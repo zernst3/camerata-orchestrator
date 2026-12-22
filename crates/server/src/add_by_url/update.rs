@@ -39,6 +39,14 @@ impl FetchedBranches {
         self.branches.iter().any(|name| name == branch)
     }
 
+    /// How many branches there were, in words.
+    pub(crate) fn count_label(&self) -> String {
+        match self.branches.len() {
+            1 => "1 branch".to_string(),
+            n => format!("{n} branches"),
+        }
+    }
+
     fn from_ref_map(ref_map: &gix::protocol::fetch::RefMap) -> Self {
         use gix::protocol::handshake::Ref;
         let mut branches: Vec<String> = ref_map
@@ -172,6 +180,7 @@ fn fetch_with(
     local
         .committer_or_set_generic_fallback()
         .map_err(|e| chain(&e))?;
+    leave_out_own_network_settings(&mut local);
     let outcome = local
         .remote_at(url)
         .map_err(|e| chain(&e))?
@@ -185,6 +194,28 @@ fn fetch_with(
         .receive(gix::progress::Discard, stop)
         .map_err(|e| chain(&e))?;
     Ok(FetchedBranches::from_ref_map(&outcome.ref_map))
+}
+
+/// Leave out what the clone's own configuration says about reaching a remote: another address for
+/// a host (`url.<base>.insteadOf`), a proxy, a certificate rule or a credential program. A folder
+/// the operator linked brings that configuration, so it must not decide where the token goes. The
+/// operator's own settings stay, and the files are not changed.
+pub(crate) fn leave_out_own_network_settings(repo: &mut gix::Repository) {
+    use gix::config::Source;
+    let mut config = repo.config_snapshot_mut();
+    let own: Vec<_> = config
+        .sections_and_ids()
+        .filter(|(section, _)| {
+            matches!(section.meta().source, Source::Local | Source::Worktree)
+                && [&b"url"[..], b"http", b"credential", b"gitoxide"]
+                    .iter()
+                    .any(|name| section.header().name().eq_ignore_ascii_case(name))
+        })
+        .map(|(_, id)| id)
+        .collect();
+    for id in own {
+        config.remove_section_by_id(id);
+    }
 }
 
 #[cfg(test)]

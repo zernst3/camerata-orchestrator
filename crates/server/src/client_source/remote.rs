@@ -8,20 +8,22 @@
 //! [`GitRemotes`] overrides use): gitoxide reads it through `git-upload-pack`. See
 //! [`crate::client_source::git_requirement`].
 //!
-//! The token only ever appears in the URL of the network step, exactly as everywhere else in
-//! Camerata (`workspace` module docs). The persisted `origin` is rewritten to the tokenless URL
-//! straight after a clone, the clone's reflog is scrubbed of it, and every message about a
-//! failure is run through [`redact_token`] before it is classified or shown. No step can stop to
-//! ask for a password: a server that asks for credentials is answered with none.
+//! No address here holds the token: it is the answer to the server's request for credentials
+//! ([`crate::add_by_url::clone`], as in every other network step). The clone's files are checked
+//! for it all the same, and every message about a failure is run through [`redact_token`] before
+//! it is classified or shown. No step can stop to ask for a password.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::workspace::{authed_url, clean_url};
+use crate::add_by_url::clone::{credentials_from, token_may_travel};
+use crate::add_by_url::token_guard::Token;
+use crate::add_by_url::update::leave_out_own_network_settings;
+use crate::workspace::clean_url;
 
 /// Where a repo's remote lives, with a seam for tests. Production resolves every repo to its
-/// GitHub HTTPS URL with the token embedded; a test maps a repo to a local `file://` bare
+/// GitHub HTTPS URL; a test maps a repo to a local `file://` bare
 /// repository instead (and may declare a GitHub rename), so nothing touches the network.
 #[derive(Debug, Clone, Default)]
 pub struct GitRemotes {
@@ -51,12 +53,9 @@ impl GitRemotes {
         self.urls.get(&repo.to_ascii_lowercase()).cloned()
     }
 
-    /// The URL to run network git steps against: the override, else GitHub with the token.
-    pub fn fetch_url(&self, repo: &str, token: &str) -> String {
-        self.urls
-            .get(&repo.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| authed_url(repo, token))
+    /// The URL to run network git steps against: the override, else GitHub's.
+    pub fn fetch_url(&self, repo: &str) -> String {
+        self.override_url(repo).unwrap_or_else(|| clean_url(repo))
     }
 
     /// What GitHub currently calls `repo` (`owner/name`), or `None` when it cannot be learned.
@@ -107,12 +106,13 @@ pub enum RefetchError {
     Network(String),
 }
 
-/// Remove the token from git's output: the whole authed URL becomes the clean one, and any
-/// remaining occurrence of the token itself is masked.
+/// Remove the token from git's output: an address that holds it (an old clone's) becomes the
+/// clean one, and any remaining occurrence of the token itself is masked.
 pub fn redact_token(text: &str, repo: &str, token: &str) -> String {
     let mut out = text.to_string();
     if !token.is_empty() {
-        out = out.replace(&authed_url(repo, token), &clean_url(repo));
+        let with_token = format!("https://x-access-token:{token}@github.com/{repo}.git");
+        out = out.replace(&with_token, &clean_url(repo));
         out = out.replace(token, "[token]");
     }
     out
@@ -164,12 +164,10 @@ pub(super) fn ensure_tls_provider() {
     });
 }
 
-/// The answer to every credential request: none. A step never prompts and never runs a
-/// credential helper; the token travels in the URL or not at all.
-fn no_credentials(
-    _: gix::credentials::helper::Action,
-) -> gix::Result<Option<gix::credentials::protocol::Outcome>> {
-    Ok(None)
+/// The token as the answer to a request for credentials from `url`, or none for an address it may
+/// not travel to.
+fn token_for(url: &str, secret: &str) -> Option<Token> {
+    Token::new(secret).filter(|_| token_may_travel(url))
 }
 
 /// Set when the future that started a gitoxide step is dropped, so the step stops at its next
@@ -226,7 +224,8 @@ pub async fn clone_full_from(
     }
     let url = source_url.to_string();
     let dest = dir.to_path_buf();
-    run_blocking(move |stop| clone_blocking(&url, &dest, stop))
+    let token = token_for(source_url, secret);
+    run_blocking(move |stop| clone_blocking(&url, &dest, token, stop))
         .await
         .map_err(|text| classify_git_failure(&redact_token(&text, repo, secret)))?;
     // Scrub the token from origin so it never persists on disk.
@@ -251,7 +250,12 @@ pub async fn clone_full_from(
 
 /// The clone itself: every branch, the whole history, then the default branch checked out. A
 /// failed clone removes what it wrote (gitoxide's own clean-up, as git's).
-pub(super) fn clone_blocking(url: &str, dir: &Path, stop: &AtomicBool) -> Result<(), String> {
+pub(super) fn clone_blocking(
+    url: &str,
+    dir: &Path,
+    token: Option<Token>,
+    stop: &AtomicBool,
+) -> Result<(), String> {
     let dir = camerata_checks::repo_path::absolute_for_gix(dir)?;
     let mut prepare = gix::clone::PrepareFetch::new(
         url,
@@ -262,8 +266,8 @@ pub(super) fn clone_blocking(url: &str, dir: &Path, stop: &AtomicBool) -> Result
     )
     .map_err(|e| chain(&e))?
     .with_shallow(full_clone_shallow())
-    .configure_connection(|connection| {
-        connection.set_credentials(no_credentials);
+    .configure_connection(move |connection| {
+        connection.set_credentials(credentials_from(token.clone()));
         Ok(())
     });
     let (mut checkout, _) = prepare
@@ -379,7 +383,8 @@ pub async fn probe_remote_from(
         return Err(RefetchError::Network(why));
     }
     let url = source_url.to_string();
-    let refs = run_blocking(move |_| probe_blocking(&url))
+    let token = token_for(source_url, secret);
+    let refs = run_blocking(move |_| probe_blocking(&url, token))
         .await
         .map_err(|text| classify_git_failure(&redact_token(&text, repo, secret)))?;
     remote_head_from_refs(&refs).ok_or_else(|| {
@@ -389,7 +394,10 @@ pub async fn probe_remote_from(
 
 /// Ask the remote for its `HEAD` (and nothing is fetched). gitoxide talks to a remote from a
 /// repository, so a throwaway one is made and removed afterwards.
-pub(super) fn probe_blocking(url: &str) -> Result<Vec<gix::protocol::handshake::Ref>, String> {
+pub(super) fn probe_blocking(
+    url: &str,
+    token: Option<Token>,
+) -> Result<Vec<gix::protocol::handshake::Ref>, String> {
     let scratch =
         tempfile::TempDir::new().map_err(|e| format!("couldn't make a scratch folder: {e}"))?;
     camerata_checks::repo_path::keep_a_current_folder()?;
@@ -402,7 +410,7 @@ pub(super) fn probe_blocking(url: &str) -> Result<Vec<gix::protocol::handshake::
     let (ref_map, _) = remote
         .connect(gix::remote::Direction::Fetch)
         .map_err(|e| chain(&e))?
-        .with_credentials(no_credentials)
+        .with_credentials(credentials_from(token))
         .ref_map(gix::progress::Discard, Default::default())
         .map_err(|e| chain(&e))?;
     Ok(ref_map.remote_refs)
@@ -425,7 +433,8 @@ pub async fn fetch_commit_from(
         return false;
     }
     let (dir, url, wanted) = (dir.to_path_buf(), source_url.to_string(), sha.to_string());
-    match run_blocking(move |stop| fetch_blocking(&dir, &url, &wanted, stop)).await {
+    let token = token_for(source_url, secret);
+    match run_blocking(move |stop| fetch_blocking(&dir, &url, &wanted, token, stop)).await {
         Ok(have) => have,
         Err(text) => {
             tracing::warn!(error = %redact_token(&text, repo, secret), "the commit fetch failed");
@@ -439,11 +448,13 @@ pub(super) fn fetch_blocking(
     dir: &Path,
     url: &str,
     sha: &str,
+    token: Option<Token>,
     stop: &AtomicBool,
 ) -> Result<bool, String> {
     let id = gix::ObjectId::from_hex(sha.as_bytes()).map_err(|e| e.to_string())?;
     let dir = camerata_checks::repo_path::absolute_for_gix(dir)?;
-    let local = gix::open(&dir).map_err(|e| chain(&e))?;
+    let mut local = gix::open(&dir).map_err(|e| chain(&e))?;
+    leave_out_own_network_settings(&mut local);
     local
         .remote_at(url)
         .map_err(|e| chain(&e))?
@@ -452,7 +463,7 @@ pub(super) fn fetch_blocking(
         .map_err(|e| chain(&e))?
         .connect(gix::remote::Direction::Fetch)
         .map_err(|e| chain(&e))?
-        .with_credentials(no_credentials)
+        .with_credentials(credentials_from(token))
         .prepare_fetch(gix::progress::Discard, Default::default())
         .map_err(|e| chain(&e))?
         .receive(gix::progress::Discard, stop)
@@ -475,7 +486,7 @@ mod tests {
 
     #[test]
     fn redact_token_removes_authed_url_from_stderr() {
-        let authed = authed_url("acme/app", TOKEN);
+        let authed = format!("https://x-access-token:{TOKEN}@github.com/acme/app.git");
         let stderr =
             format!("fatal: unable to access '{authed}': Could not resolve host\nheader {TOKEN}");
         let clean = redact_token(&stderr, "acme/app", TOKEN);
@@ -614,15 +625,12 @@ mod tests {
     }
 
     #[test]
-    fn fetch_url_is_the_override_or_github_with_the_token() {
+    fn fetch_url_is_the_override_or_github() {
         let remotes = GitRemotes::default().with_url("Acme/App", "file:///tmp/remote.git");
+        assert_eq!(remotes.fetch_url("acme/app"), "file:///tmp/remote.git");
         assert_eq!(
-            remotes.fetch_url("acme/app", TOKEN),
-            "file:///tmp/remote.git"
-        );
-        assert_eq!(
-            GitRemotes::default().fetch_url("acme/app", "t0k"),
-            "https://x-access-token:t0k@github.com/acme/app.git"
+            GitRemotes::default().fetch_url("acme/app"),
+            "https://github.com/acme/app.git"
         );
     }
 

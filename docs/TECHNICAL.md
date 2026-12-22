@@ -2458,9 +2458,26 @@ read`. A refused fast-forward (a diverged branch or a dirty working tree) leaves
 is and the status says `not updated: <reason>`: divergence is decided by `git merge-base
 --is-ancestor`, never by searching git's message, which lists the paths it would overwrite (a file
 named `docs/divergence.md` is reported as uncommitted changes). Any other refusal shows git's first
-line after it is scrubbed of the token. The other network steps of
-`workspace.rs` (`pull_branch` behind the git pull route, `fetch_branch`, `fetch_all`, push) still put
-the token in the address of the one `git` command. In a test build `github_remote_url` maps the plain
+line after it is scrubbed of the token. The other network steps use the same path since #1263:
+
+- `pull_branch` (the git pull route), `fetch_branch` and `fetch_all` run
+  `update::fetch_all_branches_reporting`. The pull then runs `fast_forward_current_branch` and
+  refuses a branch that is not the checked-out one. `fetch_branch` refuses a branch the remote did
+  not advertise.
+- `push_branch`, `ship` and the governance push of `apply_local` go through `push::push_branch_to`,
+  because gitoxide cannot push. It starts `git` with the plain address. A credential helper named on
+  the command, bound to the host of that address, reads the token from a pipe (file descriptor 3)
+  when GitHub asks. A POSIX shell sets the pipe up, so a push needs one. The push runs in a
+  throwaway bare repository that borrows the clone's objects (`objects/info/alternates`), so the
+  clone's own configuration and hooks take no part: a `pre-push` hook does not run, and files kept
+  in Git LFS are not uploaded by this push. The governance push still replaces the remote branch,
+  and `branch.<name>.remote` is then set to `origin`.
+- The re-fetch (`client_source/remote.rs`: probe, clone and commit fetch) gets the plain address and
+  answers the credential request the same way.
+
+A clone's own `url`, `http`, `credential` and `gitoxide` settings are left out of the in-process
+steps (`update::leave_out_own_network_settings`), so a linked folder's `.git/config` does not decide
+where a request goes. The operator's own git settings still apply. In a test build `github_remote_url` maps the plain
 address through `workspace::test_seams::rewrite_remote` to a `TestRemote`;
 `test_seams::started_commands` records every command line and environment value `workspace::git`
 set, so a test can search them.
@@ -2472,7 +2489,9 @@ workspace setting only when accepted. A clone that ends adds the repository thro
 `/api/repo-path` save as a picked folder, so its notices (inside a repository, a changed shared folder)
 apply unchanged.
 
-**Tests.** `workspace_token_tests.rs` (#1197: the made-up token searched for in every command line
+**Tests.** `workspace_network_token_tests.rs` (#1263: the same search for the pull, the branch fetch,
+the pushes and the re-fetch, and a clone whose configuration names another address).
+`workspace_token_tests.rs` (#1197: the made-up token searched for in every command line
 and environment, in the requests, in the clone's files, in the log and in each failure's text, for the
 clone, the pull, a bad address, refused credentials, an unreachable host, an existing folder, a
 branch with no namesake on origin, a detached HEAD, a branch that cannot be read, a diverged branch,
@@ -11431,11 +11450,11 @@ workspace root. Each repo clones to `<workspace_root>/<owner>/<repo>`. Git is
 driven by shelling out to the system `git` binary (gets the user's credentials
 and SSH config for free).
 
-Token safety: `authed_url` (for transient branch fetch, pull and push) embeds the
-`x-access-token` in the URL but is never written to `.git/config`. `clean_url`
-(the token-free HTTPS remote) is what persists on disk. `clone_or_pull` and `refresh_resolved` do not use
-`authed_url`: they clone and fetch in process and hand the token over in memory (#1197, see
-"Adding a repository by GitHub address").
+Token safety: every git call that reaches GitHub uses the one credential path (#1197, #1263, see
+"Adding a repository by GitHub address"). The address is always `clean_url` (the token-free HTTPS
+remote, which is also what persists on disk) and the token is the answer to GitHub's request for
+credentials. Clone, pull, fetch and re-fetch run in process and hold it in memory. A push starts
+`git`, which gets it over a pipe (`add_by_url/push.rs`).
 
 Key functions:
 - `repo_dir(root, repo)` — `root.join(repo)` (so `<root>/owner/repo`).
@@ -12162,8 +12181,8 @@ Two endpoints + one per-UoW UI control (`crates/server/src/update_branch_run.rs`
   spawns the merge work.
 
 **Merge → conflict → gated-agent flow** (`execute_update_branch_run`): check out the UoW branch
-(`switch_branch`); for an origin source `git fetch` it first (the token is injected ONLY into that
-fetch's transient authenticated URL, per the `workspace.rs` token rule); `git merge --no-edit
+(`switch_branch`); for an origin source fetch it first (`fetch_branch`, in process, the token held
+in memory, per the `workspace.rs` token rule); `git merge --no-edit
 <ref>` (`merge_source`). A clean merge auto-commits and reports success; a conflict spawns ONE
 gated agent to resolve the markers and `git add` — the agent does NOT commit or push; the SERVER
 completes the merge commit. The gated agent is built by the SAME shared prepare step
@@ -14507,8 +14526,9 @@ when a newer complete run exists for the same commits; a run a live process work
 4. **Additive enforcement.** Adding a gate arm is one `check_*` fn + one
    `RuleEntry` in `RULE_REGISTRY`. It propagates to the live demo, the fleet,
    and `enforced_gate_rules()` automatically.
-5. **Token never hits `.git/config`.** The `authed_url` is used only for the
-   transient network call; `clean_url` is the persisted remote.
+5. **Token never hits `.git/config`, an address or a command line.** `clean_url` is both the
+   persisted remote and the address of every network call; the token only answers GitHub's
+   request for credentials.
 6. **The UI never calls backend crates in-process.** All cockpit data flows
    through the embedded BFF over localhost HTTP. This is the seam that makes the
    same server cloud-hostable.

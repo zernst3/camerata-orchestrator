@@ -163,7 +163,7 @@ pub fn destination(parent: &Path, repo: &GithubRepo) -> PathBuf {
 /// Whether the token may be offered to `url`: an `https` address always; a loopback `http` one
 /// only in a build with the test remote, because gitoxide itself refuses a password over http
 /// unless that build says otherwise.
-pub(super) fn token_may_travel(url: &str) -> bool {
+pub(crate) fn token_may_travel(url: &str) -> bool {
     if url.starts_with("https://") {
         return true;
     }
@@ -376,7 +376,7 @@ fn text(e: impl std::fmt::Debug) -> Failure {
 /// The credentials GitHub asks for, from memory: the token as the password of
 /// `x-access-token`. Asked to store or erase what it was given, it does nothing, so no helper
 /// and no file ever holds it.
-pub(super) fn credentials_from(
+pub(crate) fn credentials_from(
     token: Option<Token>,
 ) -> impl FnMut(
     gix::credentials::helper::Action,

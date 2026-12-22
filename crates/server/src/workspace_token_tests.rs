@@ -718,3 +718,6 @@ async fn a_fast_forward_refused_for_another_reason_shows_gits_first_line() {
 
 #[path = "workspace_refresh_token_tests.rs"]
 mod refresh;
+
+#[path = "workspace_network_token_tests.rs"]
+mod network;

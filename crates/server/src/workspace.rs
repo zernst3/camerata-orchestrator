@@ -7,14 +7,13 @@
 //! `ship` step pushes the branch and opens a PR. Nothing auto-merges.
 //!
 //! Git is driven by shelling out to the system `git` (the desktop dev tool assumes
-//! git is installed, which gets the user's credentials/SSH config for free). The exception is
-//! [`clone_or_pull`], the clone and update the readiness gate runs, and [`refresh_resolved`], the
-//! update "Clone / update all repos" runs on a repository that is already linked (#1197): both
-//! run in process (gitoxide) through [`update_existing_clone`] or the clone engine and hand the
-//! token over in memory, so it is on no command line. The other network commands here (fetch /
-//! push for a branch) inject the token via an `x-access-token` URL into the transient command,
-//! and the persisted `origin` is the tokenless URL so the secret never lands in `.git/config` on
-//! disk.
+//! git is installed, which gets the user's credentials/SSH config for free) for everything local.
+//! The steps that talk to GitHub have one way to hand over the token (#1197, #1263): the address
+//! never holds it, and it is the answer to GitHub's request for credentials. Clone, pull and
+//! fetch run in this process (gitoxide, [`crate::add_by_url`]). gitoxide cannot push, so a push
+//! starts `git` ([`crate::add_by_url::push`]), which gets the token over a pipe. The token is on
+//! no command line, in no environment variable and in no file, and the persisted `origin` is the
+//! tokenless URL.
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +23,7 @@ use tokio::process::Command;
 use crate::add_by_url::address::GithubRepo;
 use crate::add_by_url::clone::{clone_repo, CloneJob};
 use crate::add_by_url::progress::CloneProgress;
+use crate::add_by_url::push::{push_branch_to, PushKind};
 use crate::add_by_url::token_guard::{scrub, Token};
 use crate::add_by_url::update::{fetch_all_branches_reporting, FetchedBranches};
 
@@ -104,12 +104,6 @@ pub(crate) fn clean_url(repo: &str) -> String {
     format!("https://github.com/{repo}.git")
 }
 
-/// The authenticated HTTPS remote — used ONLY for transient network commands, never
-/// written into `.git/config`.
-pub(crate) fn authed_url(repo: &str, token: &str) -> String {
-    format!("https://x-access-token:{token}@github.com/{repo}.git")
-}
-
 /// Environment variables that point git at a repository, index, object store or configuration
 /// other than the one in the working directory. A server started from a shell with one of them
 /// set (a hook, a CI step, a developer's `GIT_DIR`) would otherwise read the wrong repository,
@@ -169,7 +163,19 @@ pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 /// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]) and `GIT_OPTIONAL_LOCKS=0` so a
 /// read never takes the index lock.
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
-    let mut cmd = Command::new("git");
+    prepared(Command::new("git"), cwd, mode)
+}
+
+/// [`git_command`] for a network step that is handed a secret: what is written to the command's
+/// stdin reaches the programs `git` starts as file descriptor 3, and `git` itself reads nothing.
+/// A POSIX shell moves the descriptor and is then replaced by `git`.
+pub(crate) fn git_command_with_a_pipe(cwd: &Path) -> Command {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "exec 3<&0 </dev/null; exec git \"$@\"", "git"]);
+    prepared(cmd, Some(cwd), GitEnv::Network)
+}
+
+fn prepared(mut cmd: Command, cwd: Option<&Path>, mode: GitEnv) -> Command {
     cmd.args(GIT_NO_REPO_COMMANDS);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
@@ -205,7 +211,7 @@ pub(crate) mod test_seams {
     }
 
     /// Remember what `cmd` was given, so a test can search it for a secret.
-    pub(super) fn record(cmd: &std::process::Command) {
+    pub(crate) fn record(cmd: &std::process::Command) {
         let mut text = cmd.get_program().to_string_lossy().into_owned();
         for arg in cmd.get_args() {
             text.push(' ');
@@ -622,7 +628,18 @@ async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> F
         return FastForwardOutcome::NotUpdated(format!("origin has no branch {branch}"));
     }
     let remote_ref = format!("refs/remotes/origin/{branch}");
-    let merged = git(Some(dir), &["merge", "--ff-only", &remote_ref]).await;
+    let merged = git(
+        Some(dir),
+        &[
+            // A linked folder brings its own hooks. The update runs none of them.
+            "-c",
+            "core.hooksPath=/dev/null",
+            "merge",
+            "--ff-only",
+            &remote_ref,
+        ],
+    )
+    .await;
     // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is: the
     // status line says it was not updated and why. The reason is logged too.
     match merged {
@@ -1238,7 +1255,7 @@ pub async fn create_branch(root: &Path, repo: &str, branch: &str) -> anyhow::Res
 ///
 /// Steps: ensure the clone exists (clone if missing) → create/switch to `branch` →
 /// write each `(path, content)` file → `git add -A` → commit (tolerating "nothing to
-/// commit" on a re-apply) → push the branch with the authenticated URL (token stays out of
+/// commit" on a re-apply) → push the branch (the token goes to git over a pipe and stays out of
 /// config). Returns the local working-copy path.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_local_and_push(
@@ -1368,19 +1385,20 @@ pub async fn apply_local(
         // stale remote one left by a prior Apply, so an ordinary push is rejected non-fast-forward.
         // Force-pushing makes origin mirror the freshly regenerated branch, which is exactly the
         // intent. It only ever touches `camerata/onboard-governance`, never the repo's own branches.
-        let push = git(
-            Some(dir),
-            &[
-                "push",
-                "--force",
-                "--set-upstream",
-                &authed_url(repo, token),
-                branch,
-            ],
-        )
-        .await?;
-        if !push.status.success() {
-            anyhow::bail!("git push {branch}: {}", stderr_of(&push));
+        push_to_github(dir, repo, branch, token, PushKind::Replace).await?;
+        // The branch follows its namesake on origin (what `--set-upstream` records).
+        for (key, value) in [
+            ("remote", "origin".to_string()),
+            ("merge", format!("refs/heads/{branch}")),
+        ] {
+            let set = git(
+                Some(dir),
+                &["config", &format!("branch.{branch}.{key}"), &value],
+            )
+            .await?;
+            if !set.status.success() {
+                anyhow::bail!("git config branch.{branch}.{key}: {}", stderr_of(&set));
+            }
         }
     }
     Ok(dir.to_string_lossy().into_owned())
@@ -2334,43 +2352,51 @@ pub async fn commit_merge_with_message(dir: &Path, message: &str) -> anyhow::Res
     anyhow::bail!("git commit (merge): {}", stderr_of(&out));
 }
 
-/// Fetch a single `branch` from origin into the local `origin/<branch>` tracking ref,
-/// using an authenticated transient URL (token never lands in `.git/config`). Used by
-/// the update-branch flow when the merge source is an origin branch, so the local
-/// `origin/<branch>` ref is current before the merge. No fast-forward of any local branch.
+/// Bring the local `origin/<branch>` tracking ref up to date from GitHub, before a merge from it.
+/// Every branch comes along ([`fetch_from_github`]); no local branch is moved. A `branch` the
+/// remote does not have is an error, even when an old tracking ref is still there.
 pub async fn fetch_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
-    require_github_repo(repo)?;
-    let out = git(Some(dir), &["fetch", &authed_url(repo, token), branch]).await?;
-    if out.status.success() {
+    let fetched = fetch_from_github(dir, repo, token).await?;
+    if fetched.has_branch(branch) {
         return Ok(());
     }
-    anyhow::bail!("git fetch {branch}: {}", stderr_of(&out));
+    anyhow::bail!("git fetch {branch}: origin has no branch {branch}");
 }
 
-/// Fetch EVERY branch from origin into its local `refs/remotes/origin/*` tracking ref, using an
-/// authenticated transient URL (the token never lands in `.git/config`). Unlike [`fetch_branch`]
-/// (a single named branch), this brings the full set of origin branches up to date locally in one
-/// call, e.g. so the branch list / ahead-behind counts reflect branches other people pushed. Never
-/// touches the working tree or any local branch — a pure network refresh.
+/// Fetch EVERY branch from origin into its local `refs/remotes/origin/*` tracking ref, e.g. so
+/// the branch list and the ahead-behind counts reflect branches other people pushed. Never
+/// touches the working tree or any local branch: a pure network refresh.
 pub async fn fetch_all(dir: &Path, repo: &str, token: &str) -> anyhow::Result<String> {
+    let fetched = fetch_from_github(dir, repo, token).await?;
+    Ok(format!("Fetched {} from origin.", fetched.count_label()))
+}
+
+/// The fetch behind [`fetch_branch`], [`fetch_all`] and [`pull_branch`].
+async fn fetch_from_github(dir: &Path, repo: &str, token: &str) -> anyhow::Result<FetchedBranches> {
     require_github_repo(repo)?;
-    let out = git(
-        Some(dir),
-        &[
-            "fetch",
-            &authed_url(repo, token),
-            "+refs/heads/*:refs/remotes/origin/*",
-        ],
+    let secret = Token::new(token);
+    fetch_all_branches_reporting(dir, repo, &github_remote_url(repo), secret.as_ref())
+        .await
+        .map_err(|why| anyhow::anyhow!(why))
+}
+
+/// Push local `branch` of the clone at `dir` to its namesake on GitHub.
+async fn push_to_github(
+    dir: &Path,
+    repo: &str,
+    branch: &str,
+    token: &str,
+    kind: PushKind,
+) -> anyhow::Result<()> {
+    push_branch_to(
+        dir,
+        &github_remote_url(repo),
+        branch,
+        Token::new(token).as_ref(),
+        kind,
     )
-    .await?;
-    if out.status.success() {
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !stdout.is_empty() {
-            return Ok(stdout);
-        }
-        return Ok(stderr_of(&out));
-    }
-    anyhow::bail!("git fetch --all: {}", stderr_of(&out));
+    .await
+    .map_err(|why| anyhow::anyhow!("git push {branch}: {why}"))
 }
 
 /// Stage all changes with `git add -A` then commit with `message`. Returns the
@@ -2461,8 +2487,8 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
     }
 }
 
-/// Push `branch` to origin using an authenticated transient URL (token never lands
-/// in `.git/config`).
+/// Push `branch` to the repository on GitHub. The token goes to git over a pipe: it is not on a
+/// command line, in a variable or in `.git/config` (`workspace_network_token_tests.rs`).
 ///
 /// Who calls it:
 /// - Operator actions: the Git settings push (`routes/settings_git.rs`), opening a PR for a
@@ -2498,14 +2524,12 @@ pub async fn push_branch(
     }
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
-    let out = git(Some(dir), &["push", &authed_url(repo, token), branch]).await?;
-    if out.status.success() {
-        return Ok(());
-    }
-    anyhow::bail!("git push {branch}: {}", stderr_of(&out));
+    push_to_github(dir, repo, branch, token, PushKind::FastForward).await
 }
 
-/// Fast-forward `branch` from origin using an authenticated transient URL.
+/// Bring the checked-out `branch` up to date from GitHub: the fetch and the fast-forward
+/// [`refresh_resolved`] uses. Never a merge commit and never over local work: a branch that
+/// cannot simply move forward is an error that says why.
 pub async fn pull_branch(
     dir: &Path,
     repo: &str,
@@ -2514,15 +2538,16 @@ pub async fn pull_branch(
 ) -> anyhow::Result<String> {
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
-    let out = git(
-        Some(dir),
-        &["pull", "--ff-only", &authed_url(repo, token), branch],
-    )
-    .await?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    let current = git(Some(dir), &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+    let current = String::from_utf8_lossy(&current.stdout).trim().to_string();
+    if current != branch {
+        anyhow::bail!("git pull {branch}: {branch} is not the checked-out branch");
     }
-    anyhow::bail!("git pull {branch}: {}", stderr_of(&out));
+    let fetched = fetch_from_github(dir, repo, token).await?;
+    match fast_forward_current_branch(dir, &fetched).await {
+        FastForwardOutcome::Updated => Ok(format!("{branch} is up to date with origin.")),
+        FastForwardOutcome::NotUpdated(why) => anyhow::bail!("git pull {branch}: {why}"),
+    }
 }
 
 /// Switch to an existing local branch (no creation). Use `create_branch_at` to create + switch.
@@ -2575,7 +2600,7 @@ pub async fn open_branch_pr(
     open_pr(projects, repo, branch, title, body, token).await
 }
 
-/// Push the local branch to GitHub (authenticated transient command), then open a PR
+/// Push the local branch to GitHub, then open a PR
 /// into the default branch. Returns the PR URL. This is the explicit ship step.
 pub async fn ship(
     projects: &crate::project::ProjectStore,
@@ -2596,11 +2621,8 @@ pub async fn ship(
     if !is_git_repo(&dir) {
         anyhow::bail!("{repo} is not cloned yet");
     }
-    // 1. Push the branch using the authenticated URL (token stays out of config).
-    let push = git(Some(&dir), &["push", &authed_url(repo, token), branch]).await?;
-    if !push.status.success() {
-        anyhow::bail!("git push {branch}: {}", stderr_of(&push));
-    }
+    // 1. Push the branch.
+    push_to_github(&dir, repo, branch, token, PushKind::FastForward).await?;
     // 2. Open the PR via the GitHub API.
     open_pr(projects, repo, branch, title, body, token).await
 }
@@ -2948,12 +2970,12 @@ mod tests {
     }
 
     #[test]
-    fn url_helpers_inject_and_scrub_token() {
+    fn the_remote_address_holds_no_token() {
         assert_eq!(clean_url("acme/api"), "https://github.com/acme/api.git");
-        let a = authed_url("acme/api", "ghp_secret");
-        assert!(a.contains("x-access-token:ghp_secret@github.com/acme/api.git"));
-        // The clean URL never carries the token.
-        assert!(!clean_url("acme/api").contains("ghp_secret"));
+        assert_eq!(
+            scrub_remote_url("https://x-access-token:ghp_secret@github.com/acme/api.git"),
+            clean_url("acme/api")
+        );
     }
 
     #[tokio::test]
