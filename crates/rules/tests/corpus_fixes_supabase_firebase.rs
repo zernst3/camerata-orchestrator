@@ -234,7 +234,19 @@ async fn anon_signin_accepts_the_documented_helper_function() {
 async fn firebase_functions_auth_counts_a_policy_for_what_it_asks() {
     let rule = rule("FIREBASE-FUNCTIONS-AUTH-1").await;
     let text = required(&rule);
-    assert_says(&text, &["with an HttpsError or an `authPolicy` option"]);
+    // Correct: a policy that already decides. It is accepted and never advised, because Firebase
+    // has deprecated the option.
+    assert_says(
+        &text,
+        &[
+            "A callable function rejects a caller whose request.auth is missing with an HttpsError \
+             before",
+            "An `authPolicy` option that is already there and decides who may call counts as a \
+             check too",
+            "Firebase has deprecated it, so new code checks `request.auth`",
+        ],
+    );
+    assert_never_says(&fix(&rule), &["authPolicy", "isSignedIn"]);
     // Unsafe: the documented helper, on a function that takes the user from the input.
     assert_says(
         &text,
