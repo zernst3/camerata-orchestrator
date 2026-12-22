@@ -1,0 +1,43 @@
+# Corpus review, Q1 2027, issue #1221. Domain: sql. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 1 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1):
+# - ARCH-EXPAND-CONTRACT-1 [Fact, medium, changes what is reported] was UNCERTAIN, source not reached
+#   Accept. It also ends the conflict with PROC-MIGRATION-ROLE-GRANTS-1. The same sentence stands in
+#   AGENTS.md and would need the same change there.
+#
+# Where the first verdict or its advice is wrong:
+# - ARCH-EXPAND-CONTRACT-1: It advised to confirm the pattern. The pattern is right, but the last
+#   sentence contradicts the rule's own source.
+
+[[entry]]
+rule = "ARCH-EXPAND-CONTRACT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. Expand, migrate and contract are confirmed by both pages. One sentence is contradicted by the second: the rule says that migrations are schema-only, while that article lists reference data, transaction data and fixes to production data among the contents of migration scripts. Its own example of a column split needs a data step."
+since = "unknown, the cited article already said so"
+should_say = "Replace \"Migrations are schema-only; never seed user data in a migration.\" with \"Migrations may move or correct existing data and add reference data. They never insert test or demo users.\""
+seriousness = "medium"
+recommend = "Fact. Accept. It also ends the conflict with PROC-MIGRATION-ROLE-GRANTS-1. The same sentence stands in AGENTS.md and would need the same change there."
+
+[[entry.sources]]
+title = "martinfowler.com: Parallel Change"
+address = "https://martinfowler.com/bliki/ParallelChange.html"
+version = "2014-05-13"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "martinfowler.com: Evolutionary Database Design"
+address = "https://martinfowler.com/articles/evodb.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
