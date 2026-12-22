@@ -1,0 +1,11 @@
+{
+  "name": "acme-app",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "debug": "4.3.4"
+  },
+  "devDependencies": {
+    "chalk": "4.1.2"
+  }
+}

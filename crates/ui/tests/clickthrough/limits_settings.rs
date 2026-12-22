@@ -45,10 +45,7 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
     stack.click(".limits-view-btn", "Run limits");
     stack.type_into(AGENTS_FIELD, "", "2");
     stack.click("[data-control='limits-save']", "Save limits");
-    stack.wait_text(
-        ".toast-msg",
-        "Limits saved. They apply from the next run start.",
-    );
+    stack.wait_toast("Limits saved. They apply from the next run start.");
     assert_eq!(agents_at_once(&stack)["value"], 2, "the server holds 2");
 
     // Reload the app: the 2 is read back from the server.
@@ -100,5 +97,54 @@ fn a_value_past_its_bound_is_not_saved_and_unread_settings_say_when() {
         "[data-control='limits-tier-takes-effect']",
         "Takes effect when #661 lands.",
     );
+    stack.assert_no_model_calls();
+}
+
+const BUDGET_FIELD: &str = "[data-control='limit-input-batch_highlight_budget_seconds']";
+
+/// The Batch highlight budget per file row of what the server holds.
+fn batch_highlight_budget(stack: &Stack) -> Value {
+    let view = get_json(&format!("{}/limits", stack.api));
+    view["rows"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|r| r["key"] == "batch_highlight_budget_seconds")
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("no batch_highlight_budget_seconds row: {view}"))
+}
+
+/// #1023 (PO ruling): Batch highlight budget per file is a Run limits row, 5 seconds by default.
+/// Change it to 9, save, reload the app and see the 9 kept, read back from the server.
+#[test]
+fn the_batch_highlight_budget_is_saved_and_kept_after_a_reload() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    assert_eq!(batch_highlight_budget(&stack)["value"], 5, "the default");
+    stack.wait_text(".limits-section", "Batch highlight budget per file");
+
+    stack.click(".limits-view-btn", "Run limits");
+    stack.type_into(BUDGET_FIELD, "", "9");
+    stack.click("[data-control='limits-save']", "Save limits");
+    stack.wait_text(
+        ".toast-msg",
+        "Limits saved. They apply from the next run start.",
+    );
+    assert_eq!(
+        batch_highlight_budget(&stack)["value"],
+        9,
+        "the server holds 9"
+    );
+
+    stack.reload();
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    let value = stack.js_string(&format!(
+        "document.querySelector({}).value",
+        js_str(BUDGET_FIELD)
+    ));
+    assert_eq!(value, "9", "the field shows the saved 9");
     stack.assert_no_model_calls();
 }

@@ -4,12 +4,13 @@
 //! only, never a comment or a string that merely mentions what it looks for.
 
 use std::ops::Range;
-use std::time::Duration;
 
 use crate::extract::highlight::{
-    highlight_lang_for_path, highlight_with_budget, line_ranges, HighlightStatus, TokenClass,
-    DEFAULT_BUDGET,
+    highlight_lang_for_path, highlight_with_clock, line_ranges, past_structural_guard,
+    HighlightStatus, TokenClass,
 };
+use crate::extract::highlight_budget::{BudgetKind, HighlightBudget};
+use crate::extract::nesting::{MAX_HIGHLIGHT_LINE_BYTES, MAX_HIGHLIGHT_NESTING};
 
 /// One string literal: its byte range in the file (quotes included, as the highlighter spans
 /// it) and its text without the quotes.
@@ -18,18 +19,6 @@ pub struct StringLit {
     pub range: Range<usize>,
     pub text: String,
 }
-
-/// The highlight budget [`CodeView::new`] reads a file within. In production it is the
-/// highlighter's [`DEFAULT_BUDGET`]: a real file that takes longer is skipped like any other the
-/// highlighter cannot read (an open coverage question, docs/TECHNICAL.md). In this crate's tests
-/// it is ten minutes, a budget no loaded runner reaches (#1009), so a test about what a rule
-/// reads never depends on how busy the machine is; the budget path itself is tested with an
-/// explicit budget ([`CodeView::with_budget`]).
-const VIEW_BUDGET: Duration = if cfg!(test) {
-    Duration::from_secs(600)
-} else {
-    DEFAULT_BUDGET
-};
 
 /// A file read as code tokens.
 #[derive(Debug, Clone)]
@@ -45,21 +34,66 @@ pub struct CodeView<'a> {
     line_starts: Vec<usize>,
 }
 
+/// Why a file gave no [`CodeView`] (#1023). A rule that wanted the file turns it into a Not
+/// assessed row with [`Unread::reason`], never into silence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// No highlighter grammar for the file's type.
+    NoGrammar,
+    /// Nested deeper or with a longer line than the highlighter reads, whatever the budget.
+    PastStructuralGuard,
+    /// The highlight ran past the run's highlight budget.
+    OverBudget(HighlightBudget),
+    /// The highlighter failed on the file.
+    HighlighterFailed,
+}
+
+impl Unread {
+    /// The reason in plain words, for a Not assessed row: "it took longer to read than the Batch
+    /// highlight budget per file (5 seconds) allows".
+    pub fn reason(&self) -> String {
+        match self {
+            Unread::NoGrammar => "the highlighter has no grammar for this file type".to_string(),
+            Unread::PastStructuralGuard => format!(
+                "it is nested deeper than {MAX_HIGHLIGHT_NESTING} brackets or has a line longer \
+                 than {MAX_HIGHLIGHT_LINE_BYTES} bytes, which the highlighter does not read"
+            ),
+            Unread::OverBudget(budget) => match budget.kind() {
+                BudgetKind::Batch => format!(
+                    "it took longer to read than {} allows (raise it in Settings, This project, \
+                     Limits)",
+                    budget.describe()
+                ),
+                BudgetKind::WriteTimeGate => {
+                    format!("it took longer to read than {} allows", budget.describe())
+                }
+            },
+            Unread::HighlighterFailed => "the highlighter could not read it".to_string(),
+        }
+    }
+}
+
 impl<'a> CodeView<'a> {
-    /// Read `content` as code tokens. `None` when the highlighter has no grammar for the path,
-    /// or could not read the file within its limits (time, line length and nesting depth): the
-    /// caller then reads nothing from it and never guesses.
+    /// [`CodeView::read`] within a ten-minute budget: what this crate's tests read with, so a
+    /// test about what a rule reads never depends on how busy the machine is (#1009).
+    #[cfg(test)]
     pub fn new(path: &'a str, content: &'a str) -> Option<Self> {
-        Self::with_budget(path, content, VIEW_BUDGET)
+        Self::read(path, content, &HighlightBudget::unhurried()).ok()
     }
 
-    /// [`CodeView::new`] within an explicit highlight `budget`: `None` when the highlight runs
-    /// past it.
-    pub(crate) fn with_budget(path: &'a str, content: &'a str, budget: Duration) -> Option<Self> {
-        let lang = highlight_lang_for_path(path)?;
-        let highlighted = highlight_with_budget(Some(lang), content, budget);
-        if highlighted.status != HighlightStatus::Highlighted {
-            return None;
+    /// Read `content` as code tokens within `budget`. `Err` names why the file could not be
+    /// read: the caller then reads nothing from it, never guesses, and says so.
+    pub fn read(path: &'a str, content: &'a str, budget: &HighlightBudget) -> Result<Self, Unread> {
+        let lang = highlight_lang_for_path(path).ok_or(Unread::NoGrammar)?;
+        if past_structural_guard(lang, content) {
+            return Err(Unread::PastStructuralGuard);
+        }
+        let highlighted =
+            highlight_with_clock(Some(lang), content, budget.per_file(), budget.clock());
+        match highlighted.status {
+            HighlightStatus::Highlighted => {}
+            HighlightStatus::Skipped => return Err(Unread::OverBudget(*budget)),
+            HighlightStatus::Plain => return Err(Unread::HighlighterFailed),
         }
         let ranges = line_ranges(content);
         let mut masked = content.as_bytes().to_vec();
@@ -98,7 +132,7 @@ impl<'a> CodeView<'a> {
                     .map(|(i, _)| i + 1),
             )
             .collect();
-        Some(CodeView {
+        Ok(CodeView {
             path,
             content,
             code,
@@ -281,6 +315,8 @@ fn unquote(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extract::highlight::{HighlightClock, DEFAULT_BUDGET, STEPS_TAKEN};
+    use std::time::Duration;
 
     fn view<'a>(path: &'a str, content: &'a str) -> CodeView<'a> {
         CodeView::new(path, content).expect("the highlighter reads it")
@@ -433,23 +469,89 @@ mod tests {
     }
 
     #[test]
-    fn a_highlight_skipped_over_its_budget_gives_no_view() {
-        // The budget path alone (#1009): a zero budget skips the highlight, and a skipped
-        // highlight gives no view, so a rule reads nothing from the file and never guesses.
+    fn a_highlight_skipped_over_its_budget_gives_no_view_and_says_why() {
+        // The budget path alone (#1009, #1023): a zero budget skips the highlight, and a skipped
+        // highlight gives no view but the reason, which names the budget.
         let src = "const a = f(\"x\");\n";
-        let skipped = highlight_with_budget(highlight_lang_for_path("a.ts"), src, Duration::ZERO);
-        assert_eq!(skipped.status, HighlightStatus::Skipped);
-        assert!(CodeView::with_budget("a.ts", src, Duration::ZERO).is_none());
+        let zero = HighlightBudget::batch(Duration::ZERO);
+        let why = CodeView::read("a.ts", src, &zero).expect_err("over the budget");
+        assert_eq!(why, Unread::OverBudget(zero));
+        assert_eq!(
+            why.reason(),
+            "it took longer to read than the Batch highlight budget per file (0 seconds) allows \
+             (raise it in Settings, This project, Limits)"
+        );
         // The same file within a budget it does not reach is read.
-        assert!(CodeView::with_budget("a.ts", src, VIEW_BUDGET).is_some());
+        assert!(CodeView::read("a.ts", src, &HighlightBudget::unhurried()).is_ok());
+    }
+
+    /// The steps a [`HighlightClock::PerStep`] highlight of `src` takes: a work count.
+    fn steps_to_highlight(path: &str, src: &str) -> u32 {
+        let before = STEPS_TAKEN.with(std::cell::Cell::get);
+        let h = highlight_with_clock(
+            highlight_lang_for_path(path),
+            src,
+            Duration::MAX,
+            HighlightClock::PerStep(Duration::ZERO),
+        );
+        assert_eq!(h.status, HighlightStatus::Highlighted);
+        u32::try_from(STEPS_TAKEN.with(std::cell::Cell::get) - before).unwrap()
+    }
+
+    /// #1023, the PO's test: a file that takes about one second to highlight is read in a batch
+    /// run (the setting's default, 5 seconds) and skipped in the code viewer (250 ms). The time
+    /// is a work count: each highlight step is charged a fixed share of one second.
+    #[test]
+    fn a_file_that_takes_one_second_is_read_in_a_batch_run_and_skipped_in_the_viewer() {
+        let src = "// a client\nconst client = new OpenAI({ dangerouslyAllowBrowser: true });\n\
+                   export function ask(q: string) {\n  return client.chat(q);\n}\n";
+        let steps = steps_to_highlight("a.ts", src);
+        assert!(steps > 10, "{steps} steps is too few to share a second");
+        let one_second = HighlightClock::PerStep(Duration::from_secs(1) / steps);
+        // The code viewer's budget.
+        let viewer = highlight_with_clock(
+            highlight_lang_for_path("a.ts"),
+            src,
+            DEFAULT_BUDGET,
+            one_second,
+        );
+        assert_eq!(viewer.status, HighlightStatus::Skipped);
+        // A batch run's budget, at the setting's default.
+        let batch = HighlightBudget::batch(Duration::from_secs(5)).with_clock(one_second);
+        let view = CodeView::read("a.ts", src, &batch).expect("read in the batch run");
+        assert_eq!(view.word_offsets("dangerouslyAllowBrowser").len(), 1);
+        // And at a batch budget under one second, the same file is not read, and says why.
+        let short = HighlightBudget::batch(Duration::from_millis(900)).with_clock(one_second);
+        assert_eq!(
+            CodeView::read("a.ts", src, &short).expect_err("over 900 ms"),
+            Unread::OverBudget(short)
+        );
     }
 
     #[test]
-    fn these_tests_read_within_a_budget_no_loaded_runner_reaches() {
-        // #1009: a 526 ms highlight on a loaded runner skipped a view these tests need, at the
-        // default 250 ms. In tests `CodeView::new` reads within minutes instead.
-        assert!(VIEW_BUDGET >= Duration::from_secs(60), "{VIEW_BUDGET:?}");
-        assert!(view("a.ts", "f();\n").code.contains("f()"));
+    fn every_reason_a_file_is_not_read_is_plain() {
+        assert_eq!(
+            CodeView::read("README.md", "fetch()", &HighlightBudget::unhurried())
+                .expect_err("no grammar"),
+            Unread::NoGrammar
+        );
+        let deep = format!("const a = {}0{};\n", "[".repeat(1_200), "]".repeat(1_200));
+        let why = CodeView::read("a.js", &deep, &HighlightBudget::unhurried())
+            .expect_err("past the guard");
+        assert_eq!(why, Unread::PastStructuralGuard);
+        assert!(
+            why.reason().contains("nested deeper than 1000 brackets"),
+            "{}",
+            why.reason()
+        );
+        assert_eq!(
+            Unread::HighlighterFailed.reason(),
+            "the highlighter could not read it"
+        );
+        assert_eq!(
+            Unread::NoGrammar.reason(),
+            "the highlighter has no grammar for this file type"
+        );
     }
 
     #[test]

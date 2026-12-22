@@ -78,6 +78,7 @@ fn cli_llm() -> Llm {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     }
 }
 

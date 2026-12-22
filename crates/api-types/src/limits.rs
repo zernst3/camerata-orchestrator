@@ -70,6 +70,11 @@ pub const IMPORTER_FILES_HELP: &str = "The most files that did not change a re-i
      reads because they import a changed file, when Also read files that import a changed file \
      is ticked. Past it the re-inspection refuses: raise the limit or untick the box.";
 
+/// The Batch highlight budget per file row's help line (PO ruling on #1023).
+pub const BATCH_HIGHLIGHT_BUDGET_HELP: &str = "How long a batch inspection may spend reading one \
+     file's code. A file that takes longer is listed as Not assessed in Coverage with this \
+     budget named, never skipped silently. The code viewer keeps its own quarter second.";
+
 /// Help for the Scheduled inspection spend limit row: why it alone has no default.
 pub const SCHEDULED_SPEND_HELP: &str = "The most one scheduled inspection may spend on model \
      calls. It has no default on purpose: no schedule is saved and no scheduled inspection runs \
@@ -114,6 +119,7 @@ pub enum LimitKey {
     UsageLinePercent,
     RenameLimit,
     ImporterFiles,
+    BatchHighlightBudgetSeconds,
 }
 
 /// Which code reads a limit. Kept honest by a test: each file of a `Code` entry must name the key.
@@ -196,7 +202,7 @@ impl LimitSpec {
 
 impl LimitKey {
     /// Every run limit, in the order Settings lists them.
-    pub const ALL: [LimitKey; 19] = [
+    pub const ALL: [LimitKey; 20] = [
         LimitKey::AgentsAtOnce,
         LimitKey::CompilingAgents,
         LimitKey::ReviewRounds,
@@ -216,6 +222,7 @@ impl LimitKey {
         LimitKey::UsageLinePercent,
         LimitKey::RenameLimit,
         LimitKey::ImporterFiles,
+        LimitKey::BatchHighlightBudgetSeconds,
     ];
 
     /// The key as saved and sent (`agents_at_once`).
@@ -240,6 +247,7 @@ impl LimitKey {
             LimitKey::UsageLinePercent => "usage_line_percent",
             LimitKey::RenameLimit => "rename_limit",
             LimitKey::ImporterFiles => "importer_files",
+            LimitKey::BatchHighlightBudgetSeconds => "batch_highlight_budget_seconds",
         }
     }
 
@@ -434,6 +442,17 @@ impl LimitKey {
                 Some(50),
                 20_000,
                 ReadBy::Code(&["crates/server/src/client_source/rescan.rs"]),
+            ),
+            // #1023 (PO ruling): a batch run is not interactive, so it reads a file within a few
+            // seconds rather than the code viewer's quarter second. The bound is ten minutes, the
+            // longest any test of a file's reading waits.
+            LimitKey::BatchHighlightBudgetSeconds => spec(
+                "Batch highlight budget per file",
+                BATCH_HIGHLIGHT_BUDGET_HELP,
+                "seconds",
+                Some(5),
+                600,
+                ReadBy::Code(&["crates/server/src/routes/scan_jobs.rs"]),
             ),
         }
     }
@@ -781,6 +800,7 @@ struct RunValues {
     usage_line_percent: u64,
     rename_limit: u64,
     importer_files: u64,
+    batch_highlight_budget_seconds: u64,
 }
 
 /// A registry default that always has a value. The registry test
@@ -819,6 +839,7 @@ impl RunValues {
             usage_line_percent: d(LimitKey::UsageLinePercent),
             rename_limit: d(LimitKey::RenameLimit),
             importer_files: d(LimitKey::ImporterFiles),
+            batch_highlight_budget_seconds: d(LimitKey::BatchHighlightBudgetSeconds),
         }
     }
 
@@ -843,6 +864,7 @@ impl RunValues {
             LimitKey::UsageLinePercent => Some(self.usage_line_percent),
             LimitKey::RenameLimit => Some(self.rename_limit),
             LimitKey::ImporterFiles => Some(self.importer_files),
+            LimitKey::BatchHighlightBudgetSeconds => Some(self.batch_highlight_budget_seconds),
         }
     }
 
@@ -874,6 +896,9 @@ impl RunValues {
             LimitKey::UsageLinePercent => self.usage_line_percent = need(value)?,
             LimitKey::RenameLimit => self.rename_limit = need(value)?,
             LimitKey::ImporterFiles => self.importer_files = need(value)?,
+            LimitKey::BatchHighlightBudgetSeconds => {
+                self.batch_highlight_budget_seconds = need(value)?
+            }
         }
         Ok(())
     }
@@ -918,6 +943,35 @@ impl AgentLimits {
     /// CLI time: the longest one agent on the Claude CLI may run before it is stopped.
     pub fn cli_time(&self) -> std::time::Duration {
         self.cli_time
+    }
+}
+
+/// Batch highlight budget per file (#1023): how long a batch inspection may spend highlighting
+/// one file to read its code tokens. Built by [`Limits::batch_highlight_budget`]; its default is
+/// the registry's, what a batch run with no project (the `camerata inspect` command line and the
+/// `camerata-check` binary) reads within.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatchHighlightBudget {
+    seconds: u64,
+}
+
+impl Default for BatchHighlightBudget {
+    fn default() -> Self {
+        Self {
+            seconds: required_default(LimitKey::BatchHighlightBudgetSeconds.spec().default),
+        }
+    }
+}
+
+impl BatchHighlightBudget {
+    /// The budget in whole seconds, as the setting holds it and the run record names it.
+    pub fn seconds(&self) -> u64 {
+        self.seconds
+    }
+
+    /// The budget per file.
+    pub fn per_file(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.seconds)
     }
 }
 
@@ -1019,6 +1073,14 @@ impl Limits {
     /// import a changed file (#791).
     pub fn importer_files(&self) -> u64 {
         self.run.importer_files
+    }
+
+    /// Batch highlight budget per file: how long a batch inspection may spend reading one file's
+    /// code tokens (#1023).
+    pub fn batch_highlight_budget(&self) -> BatchHighlightBudget {
+        BatchHighlightBudget {
+            seconds: self.run.batch_highlight_budget_seconds,
+        }
     }
 
     /// The most one scheduled inspection may spend, in whole US dollars, or `None` while it is

@@ -52,7 +52,7 @@ impl OverrideUpgrade {
     }
 }
 
-/// The Fix's short name, for the package and the highest fixed version among its advisories:
+/// One row's action, for the package and the highest fixed version among its advisories:
 /// "Add an override for orphan to >= 1.1.0".
 pub(crate) fn label(package: &str, fixed: &str) -> String {
     format!("Add an override for {package} to >= {fixed}")
@@ -69,6 +69,12 @@ pub(crate) fn fix_text(ups: &[&OverrideUpgrade]) -> Option<String> {
         .map(|u| u.fixed.as_str())
         .max_by_key(|v| version_key(v))?;
     Some(format!("{}.", label(&first.package, fixed)))
+}
+
+/// The group's name, with the installed version too (#1609): "Add an override for orphan from 1.0.0
+/// to >= 1.1.0". `moved` is [`super::Upgrade::moves_in_words`].
+pub(super) fn group_label(moved: &str) -> String {
+    format!("Add an override for {moved}")
 }
 
 /// The Fix's cause: why an override, and what it pins.

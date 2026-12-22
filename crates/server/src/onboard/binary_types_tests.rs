@@ -160,6 +160,7 @@ fn skips<'a>(
         unrecognized_types: types.iter().map(|(t, n)| (t.to_string(), *n)).collect(),
         excluded_never_read: Vec::new(),
         symlink: Vec::new(),
+        submodule: Vec::new(),
         name_not_text: vec!["caf\\xE9.py".to_string()],
         sizes,
         file_cap: 20_000,

@@ -13,13 +13,12 @@ use camerata_api_types::limits::{InspectionStage, StageEfforts, EFFORT_LEVELS};
 
 use super::{
     thinking_allowance_tokens, ALTERNATIVES_EFFORT, CALIBRATION_EFFORT, DETAIL_EFFORT, FIX_EFFORT,
-    GROUP_REVIEW_EFFORT, SCAN_EFFORT,
+    GROUP_REVIEW_EFFORT, RULE_FIT_EFFORT, SCAN_EFFORT,
 };
 
 /// The effort of every stage the run estimate prices, read from the same settings the run uses
-/// (`camerata_api_types::limits::StageEfforts`). The rule fit judge has an effort too, but the
-/// estimate does not price that stage at all (its calls are known only once the finder has named
-/// its findings), so it is not here.
+/// (`camerata_api_types::limits::StageEfforts`). The rule fit judge is priced from the assumed
+/// problems, so its effort is here too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunEfforts {
     pub scan: &'static str,
@@ -27,6 +26,7 @@ pub struct RunEfforts {
     pub detail: &'static str,
     pub calibration: &'static str,
     pub group_review: &'static str,
+    pub rule_fit: &'static str,
     pub fix: &'static str,
 }
 
@@ -40,19 +40,21 @@ impl Default for RunEfforts {
             detail: DETAIL_EFFORT,
             calibration: CALIBRATION_EFFORT,
             group_review: GROUP_REVIEW_EFFORT,
+            rule_fit: RULE_FIT_EFFORT,
             fix: FIX_EFFORT,
         }
     }
 }
 
 /// The stages [`RunEfforts`] holds, in the order the Limits settings list them.
-pub const PRICED_STAGES: [InspectionStage; 6] = [
+pub const PRICED_STAGES: [InspectionStage; 7] = [
     InspectionStage::ScanPass,
     InspectionStage::Alternatives,
     InspectionStage::DetailRegeneration,
     InspectionStage::Calibration,
     InspectionStage::GroupReview,
     InspectionStage::FixGeneration,
+    InspectionStage::RuleFit,
 ];
 
 impl RunEfforts {
@@ -64,6 +66,7 @@ impl RunEfforts {
             detail: efforts.get(InspectionStage::DetailRegeneration),
             calibration: efforts.get(InspectionStage::Calibration),
             group_review: efforts.get(InspectionStage::GroupReview),
+            rule_fit: efforts.get(InspectionStage::RuleFit),
             fix: efforts.get(InspectionStage::FixGeneration),
         }
     }
@@ -77,7 +80,7 @@ impl RunEfforts {
             InspectionStage::Calibration => self.calibration,
             InspectionStage::GroupReview => self.group_review,
             InspectionStage::FixGeneration => self.fix,
-            InspectionStage::RuleFit => stage.default_effort(),
+            InspectionStage::RuleFit => self.rule_fit,
         }
     }
 
@@ -96,6 +99,22 @@ impl RunEfforts {
             .map(|s| format!("{} at {}", s.label(), self.get(s)))
             .collect()
     }
+}
+
+/// The fix stage's model for the estimate, read through the same resolver the run uses
+/// (`camerata_api_types::project::resolve_fix_model`): an explicit fix model wins, else Haiku
+/// while `fix_on_haiku` is on, else the calibration model, else the scan model. The server
+/// resolves the cockpit's fix model through this rule and the same setting the run reads and
+/// reports it on the models response; the screen names and prices only that reported model and
+/// never reads the setting itself, so the two agree while it is reported and a missing field
+/// fails closed as unknown.
+pub fn fix_model_for_estimate<'a>(
+    explicit: Option<&'a str>,
+    fix_on_haiku: bool,
+    scan: Option<&'a str>,
+    calibration: Option<&'a str>,
+) -> Option<&'a str> {
+    camerata_api_types::project::resolve_fix_model(explicit, fix_on_haiku, scan, calibration)
 }
 
 /// Where `effort` stands among the levels. An effort the levels do not know counts as the highest,

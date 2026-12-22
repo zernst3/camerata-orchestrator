@@ -375,6 +375,15 @@ struct DepRow {
     /// Not exported: `action` carries its sentence.
     #[serde(skip)]
     override_upgrade: Option<crate::dep_upgrade_groups::OverrideUpgrade>,
+    /// The package's scope: `production`, `development` or `unknown`, read from the row's
+    /// `dep_scope` capture. Always present.
+    scope: String,
+    /// Why the row's severity moved, as finished sentences; empty when nothing moved it. Always
+    /// present.
+    severity_adjustments: String,
+    /// The row's facts for the versions its Fix states (#1609). Not exported: the Fix carries them.
+    #[serde(skip)]
+    upgrade_row: Option<crate::dep_upgrade_groups::UpgradeRow>,
 }
 
 fn status_is_active(status: &String) -> bool {
@@ -558,13 +567,13 @@ fn partition_rows_for(
                 ownership: ownership.tag().to_string(),
                 action,
                 status: f.status.clone(),
-                advisory_id: f
-                    .captures
-                    .get(crate::dep_audit::ADVISORY_CAPTURE)
-                    .cloned()
-                    .unwrap_or_else(|| f.detail.clone()),
+                advisory_id: crate::dep_upgrade_groups::advisory_id(f),
                 parent_upgrade,
                 override_upgrade,
+                scope: crate::dep_scope::scope_of_capture(f).word().to_string(),
+                severity_adjustments: crate::severity_bounds::severity_adjustment_lines(f, corpus)
+                    .join(" "),
+                upgrade_row: crate::dep_upgrade_groups::UpgradeRow::of(f),
             });
             continue;
         }
@@ -2911,7 +2920,7 @@ pub struct FindingsExport {
     pub open_beside_ruled_out: Vec<OpenSiteJson>,
     /// The Fixes: the rule groups whose places are one change, with every place and rule of each
     /// (item #1). Every row's `fix_id` names one of these.
-    pub fixes: Vec<crate::review_tree::FixNode>,
+    pub fixes: Vec<FixJson>,
     /// The Tasks (#690): one thing a developer needs to do, covering one or more Fixes, and one
     /// ticket of `csv/tickets.csv`. Every Fix to do is in exactly one, named by its id in `fix_ids`.
     pub tasks: Vec<tasks::TaskJson>,
@@ -3077,6 +3086,26 @@ fn open_beside_ruled_out(reviewed: &ReviewedReport) -> Vec<OpenSiteJson> {
     out
 }
 
+/// One Fix in `json/inspection.json`: its rule groups, places and rules and, for a dependency
+/// upgrade, the versions it moves (#1609).
+#[derive(Serialize)]
+pub struct FixJson {
+    #[serde(flatten)]
+    pub node: crate::review_tree::FixNode,
+    /// `None` (and none of its keys written) for a Fix that is no dependency upgrade.
+    #[serde(flatten)]
+    pub upgrade: Option<crate::dep_upgrade_groups::UpgradeJson>,
+}
+
+/// The Fix itself is what every reader of the list wants, so it is read straight through.
+impl std::ops::Deref for FixJson {
+    type Target = crate::review_tree::FixNode;
+
+    fn deref(&self) -> &Self::Target {
+        &self.node
+    }
+}
+
 /// The tree in `json/inspection.json`.
 #[derive(Serialize)]
 pub struct TreeJson {
@@ -3104,6 +3133,13 @@ pub fn build_findings_export(
         let plan: Vec<&subgroups::FixFacts> = plan.iter().collect();
         tasks::tasks_json(&plan, &tasks::tasks_of(&plan))
     };
+    // The versions of each upgrade, from the one place the workbook and the PDF read them (#1609).
+    // An upgrade whose every advisory is carried or waived is still a Fix of the file.
+    let mut upgrades: HashMap<String, crate::dep_upgrade_groups::UpgradeJson> =
+        subgroups::fix_facts(reviewed, &rows, &dep_rows, corpus, true)
+            .into_iter()
+            .filter_map(|g| g.upgrade.map(|u| (g.id, u.json())))
+            .collect();
     let findings: Vec<FindingRow> = rows.into_iter().filter(|r| !r.is_fp).collect();
     FindingsExport {
         tasks,
@@ -3132,6 +3168,12 @@ pub fn build_findings_export(
                 place.path = crate::report_export::strip_zero_width(&place.path).into_owned();
             }
             fixes
+                .into_iter()
+                .map(|node| FixJson {
+                    upgrade: upgrades.remove(&node.id),
+                    node,
+                })
+                .collect()
         },
     }
 }
@@ -3225,7 +3267,7 @@ pub fn build_json_exports(
 /// one cell - CSV is flat, so a nested value is preserved losslessly as JSON rather than
 /// dropped. Deriving CSV from the SAME JSON the `json/` files carry makes the two formats agree
 /// by construction.
-fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
+fn json_array_to_csv(dataset: &str, value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
     let rows = value.as_array().cloned().unwrap_or_default();
 
     // Header: union of keys, first-seen order.
@@ -3239,6 +3281,19 @@ fn json_array_to_csv(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
                 }
             }
         }
+    }
+    // The dependencies dataset ends with its two newest columns whatever order the rows wrote
+    // them in: `status` is written only on a non-active row, so first-seen order would otherwise
+    // put it after them when the first row is active and a later one is carried from the
+    // baseline. Every other column keeps its first-seen position.
+    if dataset == DS_DEPENDENCIES {
+        let mut tail: Vec<String> = ["scope", "severity_adjustments"]
+            .into_iter()
+            .filter(|key| headers.iter().any(|h| h == key))
+            .map(str::to_string)
+            .collect();
+        headers.retain(|h| !tail.contains(h));
+        headers.append(&mut tail);
     }
 
     let mut wtr = csv::WriterBuilder::new().from_writer(Vec::new());
@@ -3281,7 +3336,7 @@ pub fn build_csv_exports(
                 .and_then(|s| s.strip_suffix(".json"))
                 .unwrap_or(&path);
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-            Ok((csv_path(name), json_array_to_csv(&value)?))
+            Ok((csv_path(name), json_array_to_csv(name, &value)?))
         })
         .collect::<anyhow::Result<_>>()?;
     // WO9b: one ticket per sub-group, for a client's Jira, Linear or GitHub Issues importer.
@@ -3317,8 +3372,10 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_columns;
     mod dependency_override_fix;
     mod dependency_place;
+    mod dependency_versions;
     mod dependency_via_fix;
     mod export_scale;
     mod related_citation;
@@ -3345,6 +3402,8 @@ mod tests {
             recommendations_by_repo: Vec::new(),
             conventions: Vec::new(),
             patterns_across_services: Default::default(),
+            system_map: None,
+            architecture_review: None,
             volume_by_repo: Default::default(),
             repos: vec!["owner/repo".to_string()],
             stacks: Vec::new(),
@@ -3391,6 +3450,7 @@ mod tests {
                 model_sessions: Vec::new(),
                 scanned_with: None,
                 inspection_started_at: None,
+                batch_highlight_budget_seconds: None,
             },
             recommendations: std::collections::HashMap::new(),
             failed_passes: Vec::new(),
@@ -6577,11 +6637,11 @@ mod tests {
             read_zip_entry(&bytes, "xl/sharedStrings.xml")
         };
         assert!(
-            !workbook_text(true).contains("no preview tool available in this inspection"),
+            !workbook_text(true).contains("were not checked in this inspection"),
             "the ledger shows the rule ran"
         );
         assert!(
-            workbook_text(false).contains("no preview tool available in this inspection"),
+            workbook_text(false).contains("were not checked in this inspection"),
             "the ledger does not show the rule as run"
         );
     }

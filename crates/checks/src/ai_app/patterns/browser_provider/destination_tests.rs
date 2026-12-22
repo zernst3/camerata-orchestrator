@@ -11,6 +11,7 @@ fn one(path: &str, content: &str) -> Vec<ArchViolation> {
     BrowserProviderChecker.check(&RepoView {
         spec: "acme/acme-chat",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

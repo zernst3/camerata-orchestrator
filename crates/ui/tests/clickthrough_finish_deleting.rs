@@ -32,14 +32,7 @@ use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
 
 use std::os::unix::fs::PermissionsExt;
 
-use support::{Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands.
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{Screen, Seed, SeededProject, Stack, INSPECTION};
 
 /// The Repository Workspace, with a card for each repository of the project.
 const WORKSPACE: Screen = Screen {

@@ -987,6 +987,7 @@ fn capped_meter(cap: f64, hint: Option<f64>) -> UsageMeter {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 

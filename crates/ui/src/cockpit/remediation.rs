@@ -425,6 +425,8 @@ pub(super) fn FindingsSourceSection(
     let mut busy = use_signal(|| false);
     // The last press's refusal on a rule library that did not load in full (#816), with its Show.
     let mut refused = use_signal(|| Option::<crate::source_ui::ApiError>::None);
+    // The last press's answer when only the rules changed (#1635).
+    let mut rules_answer = use_signal(|| Option::<camerata_api_types::rescan::RescanRules>::None);
     let rescan_label = format!("Rescan changes for {repo}");
     let retest_count = retests.len();
 
@@ -468,6 +470,10 @@ pub(super) fn FindingsSourceSection(
                         let story_id = story_id;
                         let unit_project = project_id;
                         move |_| {
+                            // A second press before the button is drawn as busy starts nothing.
+                            if busy() {
+                                return;
+                            }
                             let active = project.read().clone().flatten().map(|p| p.id);
                             let Some(project_id) = rescan_project_id(unit_project.as_deref(), active) else {
                                 crate::toast::push_toast(
@@ -480,6 +486,7 @@ pub(super) fn FindingsSourceSection(
                             let (repo, story_id) = (repo.clone(), story_id.clone());
                             busy.set(true);
                             refused.set(None);
+                            rules_answer.set(None);
                             spawn(async move {
                                 // The rescan is an audit job and this task polls it to its verdict
                                 // (up to five minutes): hold the Bombe for all of it.
@@ -492,12 +499,22 @@ pub(super) fn FindingsSourceSection(
                                             "Nothing has changed since the inspection, so there is nothing to rescan.",
                                         );
                                     }
-                                    Ok(crate::source_ui::RescanStarted::Job { header, .. }) => {
+                                    Ok(crate::source_ui::RescanStarted::RulesDiffer(rules)) => {
+                                        rules_answer.set(Some(rules));
+                                    }
+                                    Ok(crate::source_ui::RescanStarted::Job { header, rules, .. }) => {
                                         crate::toast::push_toast(
                                             toasts,
                                             crate::toast::ToastKind::Info,
                                             format!("{header} started. This unit updates when it finishes."),
                                         );
+                                        if let Some(rules) = rules {
+                                            crate::toast::push_toast(
+                                                toasts,
+                                                crate::toast::ToastKind::Info,
+                                                rules,
+                                            );
+                                        }
                                         // The retest runs as a job; poll the unit until its verdict
                                         // lands. The button is free again after the first look, so
                                         // a long retest does not hold it.
@@ -539,6 +556,9 @@ pub(super) fn FindingsSourceSection(
                         rule_file: e.rule_file,
                     }
                 }
+                if let Some(rules) = rules_answer() {
+                    crate::source_ui::RescanRulesNote { id: "retest-rules-answer", rules }
+                }
             }
             if !retests.is_empty() {
                 p { class: "uow-dev-section-h", "Retest history" }
@@ -557,6 +577,11 @@ pub(super) fn FindingsSourceSection(
 #[cfg(test)]
 #[path = "remediation/read_importers_click_tests.rs"]
 mod read_importers_click_tests;
+
+/// #1635: a rescan that finds only the rules changed says so and offers a full inspection.
+#[cfg(test)]
+#[path = "remediation/rescan_rules_click_tests.rs"]
+mod rescan_rules_click_tests;
 
 #[cfg(test)]
 mod tests {

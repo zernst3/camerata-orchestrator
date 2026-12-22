@@ -11,7 +11,7 @@
 //! A new file that parses a scanned repository's TOML joins [`SCAN_TOML_READERS`].
 
 /// The files that parse a scanned repository's TOML, with their text.
-const SCAN_TOML_READERS: [(&str, &str); 9] = [
+const SCAN_TOML_READERS: [(&str, &str); 10] = [
     (
         "ai-detect/src/lib.rs",
         include_str!("../../ai-detect/src/lib.rs"),
@@ -43,6 +43,10 @@ const SCAN_TOML_READERS: [(&str, &str); 9] = [
     (
         "server/src/dep_scope.rs",
         include_str!("../src/dep_scope.rs"),
+    ),
+    (
+        "server/src/dep_scope/python.rs",
+        include_str!("../src/dep_scope/python.rs"),
     ),
     (
         "server/src/runtime_audit/detect.rs",

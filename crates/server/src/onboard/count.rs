@@ -292,6 +292,7 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
         (SkipReason::NotInspectedVersionsOnly, &versions),
         (SkipReason::SmartContract, &smart_contract),
         (SkipReason::Symlink, &extracted.symlinks),
+        (SkipReason::Submodule, &extracted.submodules),
         (SkipReason::NameNotText, &extracted.names_not_text),
         (SkipReason::BinaryFile, &split.binary),
         (SkipReason::CompiledBuild, &split.compiled),

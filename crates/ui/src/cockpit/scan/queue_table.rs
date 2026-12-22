@@ -698,6 +698,24 @@ pub(in crate::cockpit) const CONFIRM_ALL_CONTROL: &str = "queue-hdr-confirm-all"
 pub(in crate::cockpit) const GATE_READING_TITLE: &str =
     "Waiting for the release gate, which says which findings need a decision of their own.";
 
+/// What they say when there is no open project, so no answer is on its way.
+pub(in crate::cockpit) const NO_PROJECT_TITLE: &str =
+    "No open project, so there is no release gate to say which findings need a decision of their \
+     own. Open the project first.";
+
+/// Why a group decision is off, from how the release gate's read went; `None` when it is on. A
+/// read that failed leaves it on: the press says so and has the gate read again.
+pub(in crate::cockpit) fn gate_wait_title(
+    read: crate::cockpit::export_gate::GateRead,
+) -> Option<&'static str> {
+    use crate::cockpit::export_gate::GateRead;
+    match read {
+        GateRead::Reading => Some(GATE_READING_TITLE),
+        GateRead::NoProject => Some(NO_PROJECT_TITLE),
+        GateRead::Read | GateRead::Failed => None,
+    }
+}
+
 /// THE GROUP HEADER OF A RULE, on ONE line (#800; design §2/§4, Pass 2 step 2).
 ///
 /// Left to right: the rule id as the hub link, the deviation sentence (truncated with an
@@ -748,15 +766,9 @@ pub(in crate::cockpit) fn QueueRuleHeader(
     let count_text = header_count_text(row_count, info.bulk.map(|(_, n)| n));
     // A group decision needs the release gate's answer (which rows need a decision of their own),
     // so until the first one lands the two buttons are off and say so (PROC-HIDE-DEAD-END-1).
-    let gate_reading = try_use_context::<crate::cockpit::export_gate::HeldRows>()
-        .is_some_and(|h| *h.read.read() == crate::cockpit::export_gate::GateRead::Reading);
-    let bulk_title = |title: String| {
-        if gate_reading {
-            GATE_READING_TITLE.to_string()
-        } else {
-            title
-        }
-    };
+    let gate_wait = try_use_context::<crate::cockpit::export_gate::HeldRows>()
+        .and_then(|h| gate_wait_title(*h.read.read()));
+    let bulk_title = |title: String| gate_wait.map_or(title, str::to_string);
     rsx! {
         div {
             id: "{super::rule_options::header_control_id(\"hdr\", &group_slug)}",
@@ -803,7 +815,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         id: "{super::rule_options::header_control_id(\"confirm\", &group_slug)}",
                         class: "btn-run deviation-bulk-confirm",
                         "data-control": CONFIRM_ALL_CONTROL,
-                        disabled: gate_reading,
+                        disabled: gate_wait.is_some(),
                         title: bulk_title(format!("Confirm every one of this rule's {n} row(s) in this table in one act: the convention is real and these are genuine exceptions. Identical to selecting them and confirming each. No reason required.")),
                         onclick: move |_| on_confirm_all.call(()),
                         "Confirm all {n}"
@@ -815,7 +827,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         // The button RAISES the on-demand reason prompt, which names this
                         // group's own count. The reason is still required and still enforced
                         // in `TriageModel::dispose_with_undo`.
-                        disabled: gate_reading,
+                        disabled: gate_wait.is_some(),
                         title: bulk_title(format!("Mark every one of this rule's {n} row(s) in this table as a false positive, in one act. Identical to selecting them and marking each. Asks for the required reason first.")),
                         onclick: move |_| on_false_positive_all.call(()),
                         "False positive all {n}"

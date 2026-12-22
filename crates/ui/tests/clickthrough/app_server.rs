@@ -29,7 +29,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -199,6 +199,69 @@ impl Drop for GateHold {
     }
 }
 
+/// The inspection screen's own requests, as a test needs them (#1591): the read of the saved
+/// decisions, which a test can hold back, and what each Start asked for. (Used by the Start panel
+/// lane only; other binaries build this file too.)
+#[derive(Clone, Default)]
+#[allow(dead_code)]
+pub struct ScreenRequests {
+    /// Holds every read of a project's saved decisions while a test acts on the screen.
+    pub decisions_gate: Arc<FinderGate>,
+    starts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+#[allow(dead_code)]
+impl ScreenRequests {
+    /// The rule ids of every request to `path`, oldest first, each sorted.
+    pub fn rules_sent_to(&self, path: &str) -> Vec<Vec<String>> {
+        self.starts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(p, _)| p == path)
+            .map(|(_, body)| {
+                let mut ids: Vec<String> = body["rules"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r["id"].as_str().map(str::to_string))
+                    .collect();
+                ids.sort();
+                ids
+            })
+            .collect()
+    }
+}
+
+/// Note what a Start asks for, and hold the read of the decisions while its gate is shut.
+async fn watch_the_screen(
+    State(seen): State<ScreenRequests>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_string();
+    if request.method() == axum07::http::Method::GET && path.ends_with("/decisions") {
+        seen.decisions_gate.pass().await;
+    }
+    if !matches!(
+        path.as_str(),
+        "/api/onboard/plan" | "/api/onboard/audit/start"
+    ) {
+        return next.run(request).await;
+    }
+    let (head, body) = request.into_parts();
+    let body = axum07::body::to_bytes(body, usize::MAX)
+        .await
+        .expect("the request's body");
+    if let Ok(json) = serde_json::from_slice(&body) {
+        seen.starts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((path, json));
+    }
+    next.run(Request::from_parts(head, body.into())).await
+}
+
 /// The finder's transport, behind the gate: each call waits for the gate, then is the
 /// rehearsal's own.
 struct Gated {
@@ -352,6 +415,9 @@ pub struct AppServer {
     /// view lane; the `clickthrough` binary builds this file and never reads it).
     #[allow(dead_code)]
     pub finder_gate: Arc<FinderGate>,
+    /// What the inspection screen asks for (the Start panel lane).
+    #[allow(dead_code)]
+    pub screen: ScreenRequests,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
     replies: Replies,
@@ -401,6 +467,7 @@ impl AppServer {
             spend: spend.clone(),
             hiccups_left: AtomicUsize::new(0),
             hiccups_played: AtomicUsize::new(0),
+            hiccup_wait_secs: AtomicU64::new(0),
             pauses: AtomicUsize::new(0),
             turns: AtomicUsize::new(0),
             largest_body: AtomicUsize::new(0),
@@ -454,8 +521,13 @@ impl AppServer {
             }
             None => state,
         };
+        let screen = ScreenRequests::default();
         let app = camerata_server::router(state)
-            .layer(middleware::from_fn_with_state(judgments, in_scope));
+            .layer(middleware::from_fn_with_state(judgments, in_scope))
+            .layer(middleware::from_fn_with_state(
+                screen.clone(),
+                watch_the_screen,
+            ));
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("the server binds");
         let port = listener.local_addr().expect("an address").port();
@@ -480,6 +552,7 @@ impl AppServer {
             scheduler,
             finder,
             finder_gate,
+            screen,
             batches,
             replies,
             refused_at_start,

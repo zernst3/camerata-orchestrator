@@ -18,12 +18,15 @@
 //!   at all. A method a row does not list, called with a `model` key on a client the file
 //!   constructs, is still an entry with the operation not determined (#998), so the next
 //!   endpoint an SDK adds is never silently dropped. The same holds for a function a row does
-//!   not list, exported by a listed module and called with a `model` key (#1025).
+//!   not list, exported by a listed module and called with a `model` key (#1025), and for a
+//!   class a row does not list, imported from a listed module and constructed with a model
+//!   (#1065). An unlisted class reads `model` plus every key the row's listed constructors read,
+//!   so LangChain rows read `modelName` and `model_name` too.
 //! - Anthropic's `messages.batches.create`: the model sits in each request's `params`, which no
 //!   [`ModelArg`] position can express yet.
 //! - OpenAI's older `beta.chat.completions.runTools`: the current helpers page names only
 //!   `chat.completions.runTools`, which is in the table.
-//! - Plain HTTP calls to a model API with no SDK (#723 owns them).
+//! - Plain HTTP calls to a model API with no SDK: `model_calls::http` reads them (#723).
 //!
 //! # Changing the table
 //!
@@ -74,6 +77,22 @@ const LANGCHAIN_PY: ModelArg = ModelArg {
     keys: &["model", "model_name"],
     position: None,
 };
+
+/// The option keys a class the row does not list reads as the model (#1065): `model` plus the
+/// union of the keys every listed constructor of the row reads. A row whose listed constructor
+/// reads only `model_name` (`google.generativeai`) still reads `model` on an unlisted class, as
+/// does a row with no listed constructor.
+pub(crate) fn unlisted_class_model_keys(sdk: &Sdk) -> Vec<&'static str> {
+    let mut keys = vec!["model"];
+    for shape in sdk.constructors {
+        for &key in shape.model.keys {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
 
 /// The model position of a method the table does not list (#998), read like a listed method's:
 /// the `model` key of the options object at each index (JavaScript), or the `model` keyword
