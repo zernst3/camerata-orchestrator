@@ -111,6 +111,7 @@ mod findings_table;
 mod inspection_run;
 mod onboard;
 mod preflight_panel;
+mod queue_reread;
 mod queue_table;
 mod repo_health;
 pub(crate) mod repo_picker;
@@ -146,6 +147,11 @@ mod export_panel_inspection_tests;
 /// Held rows live in the triage table; the export panel keeps one line (work order E).
 #[cfg(test)]
 mod held_rows_tests;
+
+/// The Queue and the decision store agree: a decision made in Review reaches the Queue, so a group
+/// action there never writes over it.
+#[cfg(test)]
+mod decision_store_agreement_tests;
 
 /// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
 #[cfg(test)]

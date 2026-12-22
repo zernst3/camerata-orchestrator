@@ -665,6 +665,34 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             }
         });
     }
+    // Review writes to the store itself, so the Queue's copy is behind once Review has been open.
+    let queue_behind = {
+        let bridge = decision_bridge.clone();
+        super::queue_reread::use_behind_after_review(review_open, draft_loaded, move || {
+            let bridge = bridge.clone();
+            async move {
+                // What this screen has not stored yet goes first, then the store is read.
+                let sync = DecisionSync {
+                    bridge: bridge.clone(),
+                    project_id: bridge_pid,
+                    sites: site_labels,
+                };
+                sync.flush(dispositions).await;
+                let queue = bridge.borrow().draft_queue(&dispositions.peek());
+                apply_decision_load(
+                    queue,
+                    bridge,
+                    dispositions,
+                    decision_availability,
+                    decision_banner,
+                    bridge_pid,
+                )
+                .await;
+                // The export line reads the same store: a decision made in another window counts.
+                review_refresh += 1;
+            }
+        })
+    };
     {
         let report = report.clone();
         let review_save = review.clone();
@@ -1896,6 +1924,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 button {
                                     key: "{surface.label()}",
                                     class: if active { "kind-tab active" } else { "kind-tab" },
+                                    "data-control": "kind-tab-{surface.label()}",
                                     "data-kind": "{surface.label()}",
                                     onclick: move |_| {
                                         patterns_open.set(false);
@@ -1938,6 +1967,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // The review lanes: the tree, and the Queue as the Flat view.
                 if !project_id.is_empty() {
                     button {
+                        "data-control": REVIEW_OPEN_ID,
                         id: REVIEW_OPEN_ID,
                         class: if review_open() { "kind-tab active" } else { "kind-tab" },
                         title: "The tree of groups: decide a whole group at once, with the exceptions listed.",
@@ -1960,6 +1990,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             }
                         }
                     }
+                } else if queue_behind() && !patterns_open() && kind_view() == KindSurface::Queue {
+                    p { class: "review-loading", "Reading the decisions made in Review" }
                 } else if patterns_open() {
                     PatternsPanel {
                         view: audited
@@ -2178,7 +2210,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // since Pass 2 step 3, a Confirmed row is not: it is decided, just decided to
                 // be real. The gate's whole rule lives in `TriageCounts` (core, unit-tested);
                 // `ProcessGate` renders it and this closure performs the commit.
-                if !patterns_open() && !review_open() && kind_view() == KindSurface::Queue && (triage_view() == TriageState::TechDebt || triage_counts.outstanding() == 0) {
+                if !patterns_open() && !review_open() && !queue_behind() && kind_view() == KindSurface::Queue && (triage_view() == TriageState::TechDebt || triage_counts.outstanding() == 0) {
                     {
                     // QUEUE rows only. Process commits dispositions (baseline waivers,
                     // tickets); an informational row has no disposition to commit, and
