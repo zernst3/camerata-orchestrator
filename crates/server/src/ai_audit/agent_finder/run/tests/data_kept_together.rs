@@ -92,10 +92,10 @@ const SAMPLES: [Samples; 3] = [
     },
 ];
 
-type Files = Vec<(String, String)>;
+pub(super) type Files = Vec<(String, String)>;
 
 /// Each case of a bundle with its planted and its right files.
-fn cases(bundle: &str) -> BTreeMap<String, [Files; 2]> {
+pub(super) fn cases(bundle: &str) -> BTreeMap<String, [Files; 2]> {
     let mut out: BTreeMap<String, [Files; 2]> = BTreeMap::new();
     // A header starts a line; `=== 0` inside the code does not.
     for part in format!("\n{bundle}").split("\n=== ").skip(1) {
@@ -115,7 +115,7 @@ fn cases(bundle: &str) -> BTreeMap<String, [Files; 2]> {
     out
 }
 
-async fn shipped() -> camerata_rules::RuleSet {
+pub(super) async fn shipped() -> camerata_rules::RuleSet {
     let (corpus, errors) =
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "{errors:?}");
@@ -123,7 +123,7 @@ async fn shipped() -> camerata_rules::RuleSet {
 }
 
 /// The rules an inspection of `files` arms with nothing changed by hand, as the finder gets them.
-fn armed_by_default(corpus: &camerata_rules::RuleSet, files: &Files) -> Vec<AuditRule> {
+pub(super) fn armed_by_default(corpus: &camerata_rules::RuleSet, files: &Files) -> Vec<AuditRule> {
     let domains = domains_for_stack(&detect_stack(REPO, files));
     let pairs: Vec<(String, String)> =
         propose_rules_from_library(corpus, &[(REPO.to_string(), domains)])
@@ -138,7 +138,7 @@ fn armed_by_default(corpus: &camerata_rules::RuleSet, files: &Files) -> Vec<Audi
     audit_rules(&pairs, Some(corpus))
 }
 
-fn block_of(list: &Checklist, rule: &str) -> String {
+pub(super) fn block_of(list: &Checklist, rule: &str) -> String {
     let text = list.render();
     let start = text
         .find(&format!("\n## {rule}: "))
@@ -150,7 +150,7 @@ fn block_of(list: &Checklist, rule: &str) -> String {
 
 /// The rules named, with the directive of the default option (the first one when a rule leaves the
 /// choice open).
-fn rules_named(corpus: &camerata_rules::RuleSet, ids: &[&str]) -> Vec<AuditRule> {
+pub(super) fn rules_named(corpus: &camerata_rules::RuleSet, ids: &[&str]) -> Vec<AuditRule> {
     let pairs: Vec<(String, String)> = ids
         .iter()
         .map(|id| {
@@ -162,12 +162,12 @@ fn rules_named(corpus: &camerata_rules::RuleSet, ids: &[&str]) -> Vec<AuditRule>
     audit_rules(&pairs, Some(corpus))
 }
 
-fn answer_problem(rule: &str) -> Value {
+pub(super) fn answer_problem(rule: &str) -> Value {
     json!({"rule": rule, "answer": "problems", "problems": [1]})
 }
 
 /// A scripted review of `files`: the reads, `problems`, `citations` and `answers`.
-async fn review(
+pub(super) async fn review(
     corpus: &camerata_rules::RuleSet,
     rules: &[AuditRule],
     files: &Files,
@@ -482,7 +482,7 @@ async fn a_half_saved_order_in_seaorm_is_reported_by_the_new_rule() {
 }
 
 /// What the repository's own checkers, the ones that need no model, say about `files`.
-fn checked_by_code(files: &Files) -> Vec<String> {
+pub(super) fn checked_by_code(files: &Files) -> Vec<String> {
     let view = camerata_checks::arch_checker::RepoView { spec: REPO, files };
     camerata_checks::arch_checker::all_checkers()
         .iter()
