@@ -342,6 +342,9 @@ pub const H_DECISION_SO_FAR: &str = "Decision so far";
 pub const H_WHY_IT_IS_WAITING: &str = "Why it is waiting";
 pub const H_SOURCE: &str = "Source";
 pub const H_STANDARD_CITED: &str = "Standard cited";
+/// #488: the framework items a problem's rule relates to, one label per line. On All problems and
+/// Fix plan, only in a package where a finding has a framework reference.
+pub const H_FRAMEWORK_REFERENCES: &str = "Framework references";
 pub const H_CODE_SEEN: &str = "Code seen";
 pub const H_FIX_TYPE: &str = "Fix type";
 pub const H_ALSO_FOUND_AT: &str = "Also found at";

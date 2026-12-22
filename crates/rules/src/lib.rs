@@ -42,7 +42,7 @@ pub mod severity_bounds;
 
 mod frameworks;
 pub use frameworks::{
-    format_framework_due, framework_claim_hits, framework_claim_hits_about,
+    compare_references, format_framework_due, framework_claim_hits, framework_claim_hits_about,
     framework_claim_hits_outside_rule_ids, framework_due_report, frameworks_registry_path,
     inline_code_ranges, printed_rule_text, rule_id_ranges, rule_text_with_framework_claim_words,
     rules_with_framework_claim_words, rules_with_invalid_framework_refs,
