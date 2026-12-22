@@ -33,6 +33,7 @@ fn reported(app: &str) -> Vec<(String, usize)> {
     let view = RepoView {
         spec: "acme/bookings",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     all_checkers()
         .iter()
