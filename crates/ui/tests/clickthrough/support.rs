@@ -1282,13 +1282,13 @@ impl Stack {
     /// since the click. The detail also draws its decision buttons first and the rest of the pane
     /// (what the place carries, what it duplicates) after, so the page is then let to settle.
     ///
-    /// The tree's key hint under the list is two lines tall while the tree holds the focus and one
-    /// line once it does not, and the page draws that change after a round trip to the server:
-    /// pressing a button on the pane takes the focus off the tree and the pane then moves under
-    /// the press (#1550, an app bug). So the focus is taken off the tree first, by a press on a
-    /// part of the pane that does nothing, and the hint is waited on until it has changed. The
-    /// bug itself is held by `pane_holds_still`, which opens a row with
-    /// [`Self::open_site_detail_holding_the_tree_focus`].
+    /// The tree's key hint under the list used to be taller while the tree held the focus, and the
+    /// page draws that change after a round trip to the server: pressing a button on the pane took
+    /// the focus off the tree and the pane then moved under the press (#1550). The hint now keeps
+    /// one height, which `pane_holds_still` proves: it opens its row with
+    /// [`Self::open_site_detail_holding_the_tree_focus`]. Here the focus is still taken off the
+    /// tree first, by a press on a part of the pane that does nothing, and the hint is waited on
+    /// until it has changed, so no redraw is on its way when a decision is pressed.
     #[allow(dead_code)]
     pub fn open_site_detail(&self, place: &str) {
         self.open_site_detail_holding_the_tree_focus(place);

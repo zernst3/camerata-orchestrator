@@ -1,18 +1,18 @@
 //! #1550 (found by #1193, step A8): the detail pane's decision buttons must hold still when a
 //! press takes the focus off the tree.
 //!
-//! In the Review tree the key hint under the list is two lines tall while the tree holds the
-//! focus and one line once it does not. Pressing a button on the pane takes the focus off the
-//! tree, the page draws the shorter hint after a round trip to the server, and the sticky pane
-//! slides up under the press: the release lands on a different button. A press is too quick to
+//! In the Review tree the key hint under the list was two lines tall while the tree held the
+//! focus and one line once it did not. Pressing a button on the pane takes the focus off the
+//! tree, the page drew the shorter hint after a round trip to the server, and the sticky pane
+//! slid up under the press: the release landed on a different button. A press is too quick to
 //! catch that on a fast machine, so this click-through takes the focus off the tree as a press
 //! does (the button gets the focus), waits for the hint to change and requires the hint to be as
 //! tall as it was.
 //!
-//! It FAILS wherever the hint is taller armed than not (39 pixels against 24 on a development
-//! machine, 54 against 24 in the pinned test container) until #1550 is fixed. Every other
-//! click-through opens its row with [`Stack::open_site_detail`], which takes the focus off the
-//! tree first, so this bug does not stop them.
+//! It failed (39 pixels against 24 on a development machine, 54 against 24 in the pinned test
+//! container) until the hint kept room for the tallest of its texts. Every other click-through
+//! opens its row with [`Stack::open_site_detail`], which takes the focus off the tree first.
+//! `key_hint_height.rs` holds the same for Escalations and Engine Check.
 
 use super::triage::{decidable_rows, open_tree};
 use crate::full_app::INSPECTION;
