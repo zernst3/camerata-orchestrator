@@ -1,7 +1,9 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 4
+version = 5
 title = "A privileged write (a role grant, a permission change, a financial adjustment, an admin override) leaves an append-only audit-log entry, not just the mutated row"
 domain = "sql"
+# Also for a document database (#1735): a privileged write leaves the same trace there.
+extra_domains = ["document-db"]
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
