@@ -3,26 +3,25 @@
 use camerata_api_types::system_map::{CodeSpot, PartKind};
 
 use super::build::{Builder, Found};
-use super::services::Services;
-use super::sql::table_key;
+use super::databases::Databases;
 use crate::model_calls::skipped;
 
-pub(super) fn read(files: &[(String, String)], services: &Services, map: &mut Builder) {
+pub(super) fn read(files: &[(String, String)], databases: &Databases<'_>, map: &mut Builder) {
     for (path, text) in files {
         map.work.add(1);
         if !path.ends_with(".prisma") || skipped(path) {
             continue;
         }
-        let home = services.of(path);
+        let database = databases.of(path, provider(text));
         for model in models(text) {
             map.part(Found {
                 kind: PartKind::Store,
-                key: &table_key(&model.table),
                 name: &model.table,
-                owner: home.clone(),
-                system: provider(text),
+                home: &database.folder,
+                system: database.system,
                 at: CodeSpot::new(path, model.line),
-                seen_in: home.clone(),
+                made: true,
+                seen_in: database.service.clone(),
             });
         }
     }
@@ -61,7 +60,7 @@ fn models(text: &str) -> Vec<Model> {
 }
 
 /// The database of the `datasource` block.
-fn provider(text: &str) -> Option<&'static str> {
+pub(super) fn provider(text: &str) -> Option<&'static str> {
     let mut open = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with("datasource ") {

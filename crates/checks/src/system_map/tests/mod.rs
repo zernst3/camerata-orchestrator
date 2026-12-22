@@ -1,10 +1,13 @@
 //! Planted apps for the system map. Every app and name is made up.
 
+mod ids;
 mod parts;
 mod services;
 mod whole;
 
-use camerata_api_types::system_map::{NotDetermined, Part, PartKind, SystemMap};
+use camerata_api_types::system_map::{
+    NotDetermined, NotDeterminedReason, Part, PartKind, SystemMap,
+};
 
 use super::limits::Work;
 use crate::arch_checker::RepoView;
@@ -33,7 +36,8 @@ pub(super) fn named(map: &SystemMap, kind: PartKind) -> Vec<String> {
     of_kind.map(shown).collect()
 }
 
-/// `reason kind subject @ path:line xcount` of each thing that is not determined.
+/// `reason kind subject @ path:line xcount` of each thing that is not determined. The kinds that no
+/// map looks for yet are in every map and have a test of their own.
 pub(super) fn gaps(map: &SystemMap) -> Vec<String> {
     let shown = |n: &NotDetermined| {
         let kind = n.part_kind.as_ref().map_or("-", |k| k.as_str());
@@ -46,5 +50,6 @@ pub(super) fn gaps(map: &SystemMap) -> Vec<String> {
             n.count
         )
     };
-    map.not_determined.iter().map(shown).collect()
+    let found = |n: &&NotDetermined| n.reason != NotDeterminedReason::NotLookedFor;
+    map.not_determined.iter().filter(found).map(shown).collect()
 }

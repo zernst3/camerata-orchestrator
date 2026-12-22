@@ -62,14 +62,16 @@ fn the_same_code_gives_the_same_bytes_whatever_the_order_of_the_files() {
 #[test]
 fn an_empty_repository_gives_an_empty_map_and_not_an_error() {
     let map = map_of(&[]);
-    assert_eq!(map, SystemMap::new(vec![], vec![], vec![], vec![]).unwrap());
+    let empty = SystemMap::new(vec![], vec![], vec![], vec![]).unwrap();
+    assert_eq!(map, empty.looking_only_for(map.looked_for.clone()));
+    assert!(map.parts.is_empty() && gaps(&map).is_empty());
     let blank = map_of(&[
         ("README.md", ""),
         ("a.ts", ""),
         ("b.sql", ""),
         ("package.json", ""),
     ]);
-    assert!(blank.parts.is_empty() && blank.not_determined.is_empty());
+    assert!(blank.parts.is_empty() && gaps(&blank).is_empty());
 }
 
 #[test]

@@ -94,15 +94,14 @@ pub(super) fn postgres(
 }
 
 fn job(name: &str, system: &str, path: &str, line: u32, services: &Services, map: &mut Builder) {
-    let service = services.of(path);
     map.part(Found {
         kind: PartKind::Job,
-        key: &format!("{system}: {name}"),
         name,
-        owner: service.clone(),
+        home: services.folder_of(path),
         system: Some(system),
         at: CodeSpot::new(path, line),
-        seen_in: service,
+        made: true,
+        seen_in: services.of(path),
     });
 }
 

@@ -26,6 +26,7 @@
 //! and not faster.
 
 mod build;
+mod databases;
 mod jobs;
 pub mod limits;
 mod outside;
@@ -40,9 +41,12 @@ mod tests;
 
 use std::borrow::Cow;
 
-use camerata_api_types::system_map::{CodeSpot, MapFault, NotDeterminedReason, SystemMap};
+use camerata_api_types::system_map::{
+    CodeSpot, LookedFor, MapFault, NotDeterminedReason, PartKind, SystemMap,
+};
 
 use self::build::{Builder, Gap};
+use self::databases::Databases;
 use self::limits::Work;
 use self::services::Services;
 use crate::arch_checker::RepoView;
@@ -67,9 +71,10 @@ fn counted(repositories: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault>
         of.say_damaged(&mut map);
         let readable = unread::read(files, &of, &mut map);
         screens::read(files, &of, &mut map);
-        prisma::read(files, &of, &mut map);
-        sql::read(repository.spec, files, &of, &mut map);
-        sql::declared_buckets(files, &of, &mut map);
+        let databases = Databases::read(files, &of);
+        prisma::read(files, &databases, &mut map);
+        sql::read(repository.spec, files, &databases, &of, &mut map);
+        sql::declared_buckets(files, &of, &databases, &mut map);
         jobs::read(files, &of, &mut map);
         outside::read(&readable, &of, &mut map);
         let found = map.finish();
@@ -79,7 +84,23 @@ fn counted(repositories: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault>
         not_determined.extend(found.not_determined);
         work.0 = work.0.saturating_add(found.work.0);
     }
-    SystemMap::new(services, parts, links, not_determined).map(|map| (map, work))
+    let map = SystemMap::new(services, parts, links, not_determined)?;
+    Ok((map.looking_only_for(looked_for()), work))
+}
+
+/// What this module looks for. Server addresses, messages and connections are not among it yet, and
+/// the map says so.
+fn looked_for() -> LookedFor {
+    LookedFor {
+        parts: vec![
+            PartKind::Screen,
+            PartKind::Job,
+            PartKind::Store,
+            PartKind::Bucket,
+            PartKind::OutsideService,
+        ],
+        links: Vec::new(),
+    }
 }
 
 /// The files whose path can stand in a saved map. One with a sign that no path in the map may hold

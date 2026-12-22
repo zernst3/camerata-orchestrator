@@ -1,15 +1,14 @@
 //! What the SQL files of a repository make: its tables, from the timeline of its migrations
 //! ([`crate::supabase::timeline`]), its storage buckets and its scheduled jobs.
 //!
-//! The files are read as one database for each service that holds them, because two services with
-//! migrations of their own have two databases. Migrations in a folder that no service owns are one
-//! database that the services share.
+//! The files are read as one database for each package that holds them ([`super::databases`]).
 
 use std::collections::BTreeMap;
 
-use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind, ServiceId};
+use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind};
 
 use super::build::{Builder, Found, Gap};
+use super::databases::{Database, Databases};
 use super::jobs;
 use super::services::Services;
 use crate::arch_checker::RepoView;
@@ -26,24 +25,35 @@ const SCHEMA_GLOBS: &[&str] = &["**/supabase/schemas/*.sql"];
 pub(super) fn read(
     repository: &str,
     files: &[(String, String)],
+    databases: &Databases<'_>,
     services: &Services,
     map: &mut Builder,
 ) {
-    let mut databases: BTreeMap<Option<ServiceId>, Vec<(String, String)>> = BTreeMap::new();
+    let mut by_database: BTreeMap<Database, Vec<(String, String)>> = BTreeMap::new();
     for (path, text) in files {
         map.work.add(1);
         if path.ends_with(".sql") && !skipped(path) && !takes_back(path) {
-            let home = services.of(path);
-            let of = databases.entry(home).or_default();
+            let database = databases.of(path, names_clickhouse(path, text).then_some("ClickHouse"));
+            let of = by_database.entry(database).or_default();
             of.push((path.clone(), text.clone()));
         }
     }
-    for (home, files) in databases {
-        tables(repository, &home, &files, map);
+    for (database, files) in by_database {
+        tables(repository, &database, &files, map);
         for (path, text) in &files {
-            statements(path, text, &home, services, map);
+            statements(path, text, &database, services, map);
         }
     }
+}
+
+/// `engine = MergeTree()` is only written for ClickHouse, often beside the main database. A later
+/// file of the same folder may not repeat it, so the name of the folder counts too.
+fn names_clickhouse(path: &str, text: &str) -> bool {
+    let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
+    folders
+        .split('/')
+        .any(|f| f.eq_ignore_ascii_case("clickhouse"))
+        || text.contains("MergeTree")
 }
 
 /// A migration that undoes another one is not part of the history: `0002_orders.down.sql`,
@@ -58,12 +68,7 @@ fn takes_back(path: &str) -> bool {
     WORDS.contains(&first) || WORDS.contains(&last)
 }
 
-fn tables(
-    repository: &str,
-    home: &Option<ServiceId>,
-    files: &[(String, String)],
-    map: &mut Builder,
-) {
+fn tables(repository: &str, database: &Database, files: &[(String, String)], map: &mut Builder) {
     let view = RepoView {
         spec: repository,
         files,
@@ -78,12 +83,12 @@ fn tables(
         let at = &table.created_at;
         map.part(Found {
             kind: PartKind::Store,
-            key: &table_key(&name),
             name: &name,
-            owner: home.clone(),
-            system: system_of(&at.file),
+            home: &database.folder,
+            system: database.system,
             at: CodeSpot::new(&at.file, line(at.line)),
-            seen_in: home.clone(),
+            made: true,
+            seen_in: database.service.clone(),
         });
     }
 }
@@ -97,28 +102,16 @@ pub(super) fn table_name(schema: &str, table: &str) -> String {
     }
 }
 
-/// The key of a table of a SQL database. The kind of database is part of it, so a table and a
-/// document collection with one name stay two parts.
-pub(super) fn table_key(name: &str) -> String {
-    format!("sql: {name}")
-}
-
-fn bucket(name: &str, home: &Option<ServiceId>, at: CodeSpot, map: &mut Builder) {
+fn bucket(name: &str, database: &Database, at: CodeSpot, map: &mut Builder) {
     map.part(Found {
         kind: PartKind::Bucket,
-        key: &format!("{SUPABASE}: {name}"),
         name,
-        owner: home.clone(),
+        home: &database.folder,
         system: Some(SUPABASE),
         at,
-        seen_in: home.clone(),
+        made: true,
+        seen_in: database.service.clone(),
     });
-}
-
-fn system_of(path: &str) -> Option<&'static str> {
-    format!("/{path}")
-        .contains("/supabase/")
-        .then_some(SUPABASE)
 }
 
 fn line(line: usize) -> u32 {
@@ -127,13 +120,7 @@ fn line(line: usize) -> u32 {
 
 /// The buckets and jobs that the statements of one file make, and the tables a `do` block makes:
 /// the timeline does not run a block, so those are said and not named.
-fn statements(
-    path: &str,
-    text: &str,
-    home: &Option<ServiceId>,
-    services: &Services,
-    map: &mut Builder,
-) {
+fn statements(path: &str, text: &str, database: &Database, services: &Services, map: &mut Builder) {
     let lower = text.to_lowercase();
     let buckets = lower.contains("buckets");
     let cron = lower.contains("cron");
@@ -148,7 +135,7 @@ fn statements(
         let is_block = tokens.first() == Some(&Token::Word("do".into()));
         if blocks && is_block && makes_table(&statement.text) {
             map.gap(Gap {
-                service: home.clone(),
+                service: database.service.clone(),
                 part_kind: Some(PartKind::Store),
                 at: Some(CodeSpot::new(path, at)),
                 ..Gap::new(NotDeterminedReason::NameBuiltAtRunTime)
@@ -156,7 +143,7 @@ fn statements(
         }
         if buckets {
             if let Some(from) = after_words(&tokens, &["insert", "into", "storage", "buckets"]) {
-                inserted_buckets(&tokens[from..], home, &CodeSpot::new(path, at), map);
+                inserted_buckets(&tokens[from..], database, &CodeSpot::new(path, at), map);
             }
         }
         if cron {
@@ -178,7 +165,7 @@ fn makes_table(block: &str) -> bool {
 }
 
 /// `(id, name, public) values ('avatars', 'avatars', true), ('files', ...)`
-fn inserted_buckets(tokens: &[Token], home: &Option<ServiceId>, at: &CodeSpot, map: &mut Builder) {
+fn inserted_buckets(tokens: &[Token], database: &Database, at: &CodeSpot, map: &mut Builder) {
     let mut next = 0;
     let mut position = 0;
     if tokens.first() == Some(&Token::Sign('(')) {
@@ -196,7 +183,7 @@ fn inserted_buckets(tokens: &[Token], home: &Option<ServiceId>, at: &CodeSpot, m
                 named = false;
                 break;
             };
-            bucket(name, home, at.clone(), map);
+            bucket(name, database, at.clone(), map);
             named = true;
             next = after;
             if tokens.get(next) == Some(&Token::Sign(',')) {
@@ -206,7 +193,7 @@ fn inserted_buckets(tokens: &[Token], home: &Option<ServiceId>, at: &CodeSpot, m
     }
     if !named {
         map.gap(Gap {
-            service: home.clone(),
+            service: database.service.clone(),
             part_kind: Some(PartKind::Bucket),
             at: Some(at.clone()),
             ..Gap::new(NotDeterminedReason::NameBuiltAtRunTime)
@@ -215,7 +202,12 @@ fn inserted_buckets(tokens: &[Token], home: &Option<ServiceId>, at: &CodeSpot, m
 }
 
 /// The buckets of `supabase/config.toml` (`[storage.buckets.avatars]`).
-pub(super) fn declared_buckets(files: &[(String, String)], services: &Services, map: &mut Builder) {
+pub(super) fn declared_buckets(
+    files: &[(String, String)],
+    services: &Services,
+    databases: &Databases<'_>,
+    map: &mut Builder,
+) {
     for (path, text) in files {
         map.work.add(1);
         if skipped(path) || !format!("/{path}").ends_with("/supabase/config.toml") {
@@ -238,7 +230,7 @@ pub(super) fn declared_buckets(files: &[(String, String)], services: &Services, 
             let header = format!("storage.buckets.{name}");
             let found = text.lines().position(|l| l.contains(&header));
             let at = CodeSpot::new(path, line(found.map_or(1, |i| i + 1)));
-            bucket(name, &services.of(path), at, map);
+            bucket(name, &databases.of(path, None), at, map);
         }
     }
 }
