@@ -21,9 +21,11 @@
 //! project. And at the owner's scale, 12,000 leftover app runs with no project: the table and the
 //! project's Inspection screen each open within a fixed budget, measured to the event that shows
 //! the list; the project lists none of them; **Delete runs** removes the 50 rows ticked and
-//! **Delete all matching** the 100 runs a search matches, each only after its confirmation. The
-//! whole import of a complete run from the table is the server's test
-//! `a_run_outside_every_project_is_imported_from_the_list_outside_every_project`.
+//! **Delete all matching** the 100 runs a search matches, each only after its confirmation.
+//!
+//! The import (#1557): the table is the only place in the app to bring a command line run into a
+//! project, so a complete run is imported from its row with the mouse: a refusal is read whole,
+//! then the import goes through and the run leaves the list.
 //!
 //! Run it with `scripts/clickthrough.sh outside`.
 
@@ -344,7 +346,7 @@ fn five_hundred_runs_outside_every_project_are_one_searchable_filtered_table() {
     );
     assert_eq!(
         stack.text(".outside-runs-lede").trim(),
-        "Saved runs that belong to no project, from the command line or the app. Import a complete command line run into a project with the same repositories."
+        "Saved runs no project in this data folder owns, from the command line or the app. Import a complete command line run into a project with the same repositories."
     );
     let rows = stack.js_string(
         "JSON.stringify([...document.querySelectorAll('.outside-run-row')].map(r => r.innerText))",
@@ -555,6 +557,187 @@ fn a_command_line_run_over_the_projects_repository_is_listed_outside_not_on_the_
         !stack.js_bool("!!document.querySelector('.saved-inspection-import-row')"),
         "no import row on the project's screen"
     );
+}
+
+/// The run the import test brings into the seeded project.
+const IMPORT_RUN: &str = "run-acme-20261126-0003";
+
+/// A complete command line run over the seeded project's repository (Rust), saved as `camerata
+/// inspect` saves it, so the app can import it: the rules it ran with, a record whose fingerprint
+/// is that selection's and a sealed report of three findings.
+fn plant_a_complete_run_of_the_project(_: &SeededProject) {
+    use camerata_server::onboard::{AuditedRef, Finding, ScanReport};
+    const REPO: &str = "acme/portal";
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    let rules = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(camerata_rules::load_corpus_lenient(
+            &camerata_rules::corpus_path(),
+        ))
+        .0;
+    let stack = camerata_server::onboard::RepoStack {
+        repo: REPO.to_string(),
+        languages: vec!["Rust".to_string()],
+        frameworks: Vec::new(),
+        ai_signals: Vec::new(),
+        chain_libraries: Vec::new(),
+    };
+    let selected = camerata_server::onboard::curated_rule_selection(
+        &camerata_server::onboard::propose_rules_from_library(
+            &rules,
+            &[(
+                REPO.to_string(),
+                camerata_server::onboard::propose::domains_for_stack(&stack),
+            )],
+        ),
+    );
+    let scanned = camerata_server::onboard::inspectable_rules_for_scan(&selected, Some(&rules));
+    let record_fp =
+        camerata_server::scan_cache::AiScanKey::new("claude-sonnet-5-5", None, &selected)
+            .directives_fingerprint;
+    let report_fp =
+        camerata_server::scan_cache::rules_fingerprint_with_content(scanned.iter().map(|r| {
+            (
+                r.id.as_str(),
+                r.repos.as_slice(),
+                rules
+                    .get_by_id(&r.id)
+                    .map(camerata_rules::Rule::content_hash),
+            )
+        }));
+    let dir = camerata_server::run_store::runs_dir().join(IMPORT_RUN);
+    std::fs::create_dir_all(&dir).unwrap();
+    camerata_server::run_store::rule_snapshot::write_in(&dir, &rules).unwrap();
+    let record = serde_json::json!({
+        "schema": camerata_server::run_store::STORE_SCHEMA_VERSION,
+        "run_id": IMPORT_RUN,
+        "created_at": "2026-11-26T20:00:00Z", "updated_at": "2026-11-26T20:40:00Z",
+        "status": "complete", "origin": "cli", "attempt": 1,
+        "engine_version": camerata_server::run_store::engine_version(),
+        "pin": {
+            "build": {
+                "version": env!("CARGO_PKG_VERSION"), "commit": "c".repeat(40), "dirty": false,
+                "prompt_schema": 1, "clone_prompt_schema": 1
+            },
+            "corpus_version": camerata_rules::corpus_version(&rules),
+            "clone_judge_model": "claude-haiku-5-5"
+        },
+        "project_key": "acme-portal-1234abcd",
+        "repos": [{
+            "name": REPO, "dir": "/work/acme-portal", "commit": COMMIT, "clean": true,
+            "tree_at_start": "tree-digest"
+        }],
+        "models": {
+            "audit": "claude-sonnet-5-5", "calibration": "claude-sonnet-5-5",
+            "fix": "claude-haiku-5-5", "backend": "api", "mode": "parallel"
+        },
+        "rules_fingerprint": record_fp,
+        "ai_scan_key": {
+            "audit_model": "claude-sonnet-5-5", "calibration_model": "",
+            "prompt_schema_version": 1, "directives_fingerprint": record_fp
+        },
+        "nonce_seed": "00", "args": {}, "plan": []
+    });
+    std::fs::write(dir.join("run.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+    let mut report = ScanReport::gated(&[REPO.to_string()]);
+    report.gated = false;
+    report.message = None;
+    report.run_id = Some(IMPORT_RUN.to_string());
+    report.provenance.camerata_version = env!("CARGO_PKG_VERSION").to_string();
+    report.provenance.rules_fingerprint = report_fp;
+    report.provenance.audited_rule_ids = scanned.iter().map(|r| r.id.clone()).collect();
+    report.stacks = vec![stack];
+    report.provenance.started_at = "2026-11-26T20:00:00Z".to_string();
+    report.provenance.finished_at = "2026-11-26T20:40:00Z".to_string();
+    report.provenance.audited_refs = vec![AuditedRef {
+        repo: REPO.to_string(),
+        sha: Some(COMMIT.to_string()),
+        ..AuditedRef::default()
+    }];
+    for i in 0..3 {
+        report.findings.push(Finding {
+            repo: REPO.to_string(),
+            path: format!("src/q{i}.rs"),
+            line: 10 + i,
+            rule_id: "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
+            severity: "high".to_string(),
+            snippet: format!("query(\"select\" + {i})"),
+            detail: "Title. The query is built from a request field.".to_string(),
+            ..Finding::default()
+        });
+    }
+    camerata_server::run_store::write_report(
+        &dir.join(camerata_server::run_store::REPORT_FILE),
+        &report.seal(),
+    )
+    .unwrap();
+}
+
+/// Two complete runs: one over the seeded project's repository (which imports) and one that kept
+/// no rules (which is refused).
+fn plant_runs_to_import(project: &SeededProject) {
+    plant_a_run_outside(project);
+    plant_a_complete_run_of_the_project(project);
+}
+
+/// The table is the only place in the app where a command line run is brought into a project, so
+/// the whole import is done with the mouse in a real window: **Import into a project** on the
+/// row, the choice, **Import**, a refusal that can be read whole, **Cancel**, and the import of
+/// the other run, which then leaves the list.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_complete_run_is_imported_from_its_row_with_the_mouse_and_a_refusal_is_read_whole() {
+    let claude = tempfile::tempdir().unwrap();
+    let _env = camerata_test_env::EnvGuard::set(app_server::CLAUDE_DIR_ENV, claude.path());
+    let stack = Stack::open_app(Seed::Base.then(plant_runs_to_import));
+    stack.wait_text(".outside-runs-count", "2 complete runs, 2 in all");
+
+    // The run over acme/widget kept no rules, so it cannot be imported: refused, with the reason
+    // and the way on.
+    let before = stack.mark();
+    stack.click_in(
+        ".outside-run-row",
+        "acme/widget",
+        ".outside-run-import-button",
+    );
+    stack.wait_text(".outside-run-import-confirm", "Import");
+    assert!(
+        posts_since(&stack, before).is_empty(),
+        "opening the choice sends nothing"
+    );
+    stack.click(".outside-run-import-confirm", "Import");
+    stack.wait_text(".outside-run-import-refusal", "cannot be imported");
+    // Every part of the refusal is on screen: the point at each end of its box is its own.
+    assert!(
+        stack.js_bool(
+            "(() => { const e = document.querySelector('.outside-run-import-refusal'); \
+             const r = e.getBoundingClientRect(); \
+             const own = (x, y) => { const at = document.elementFromPoint(x, y); \
+               return !!at && (at === e || e.contains(at)); }; \
+             return own(r.left + 2, r.top + 2) && own(r.right - 2, r.top + 2) \
+               && own(r.left + 2, r.bottom - 2) && own(r.right - 2, r.bottom - 2) \
+               && e.scrollWidth <= e.clientWidth; })()"
+        ),
+        "the refusal is read whole"
+    );
+    stack.click(".outside-run-import-cancel", "Cancel");
+    stack.wait_for(
+        "the choice to close",
+        "!document.querySelector('.outside-run-import-confirm')",
+    );
+
+    // The run over the project's repository goes in and leaves the list.
+    stack.click_in(
+        ".outside-run-row",
+        "acme/portal",
+        ".outside-run-import-button",
+    );
+    stack.click(".outside-run-import-confirm", "Import");
+    stack.wait_text(".outside-run-import-result", "Imported");
+    stack.wait_text(".outside-runs-count", "1 complete run, 1 in all");
+    assert!(!stack.text(".outside-runs-table").contains("acme/portal"));
+    let posts = posts_since(&stack, before);
+    assert_eq!(posts.len(), 2, "one request per Import: {posts:?}");
 }
 
 /// How many leftover app runs the scale seed plants, and how many of them carry the name the

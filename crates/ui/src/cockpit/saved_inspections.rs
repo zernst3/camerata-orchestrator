@@ -172,6 +172,11 @@ pub(super) async fn delete_run_source(run_id: &str) -> Result<String, String> {
     }
 }
 
+/// The `data-test` marks of the offer's **Run what remains** and of its plan's **Start**, for a
+/// test to press them.
+pub(super) const RUN_REMAINS_TEST: &str = "run-what-remains";
+pub(super) const START_PARTS_TEST: &str = "start-only-these-parts";
+
 /// The offer: the newest unfinished inspection with "Run what remains", and the others listed.
 /// Renders nothing when there is nothing to offer or list.
 #[component]
@@ -216,6 +221,7 @@ pub(super) fn SavedInspectionsPanel(
                     } else {
                         button {
                             class: "scan-resume-confirm",
+                            "data-test": START_PARTS_TEST,
                             r#type: "button",
                             disabled: busy,
                             onclick: {
@@ -258,6 +264,7 @@ pub(super) fn SavedInspectionsPanel(
                         } else {
                             button {
                                 class: "scan-run-what-remains",
+                                "data-test": RUN_REMAINS_TEST,
                                 r#type: "button",
                                 disabled: busy,
                                 title: "Show what would run again and what it should cost. Nothing is sent until you confirm.",

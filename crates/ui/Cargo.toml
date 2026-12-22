@@ -184,6 +184,8 @@ tempfile = "3"
 # (`pinned_tools::fixtures::seed_fakes_under_the_real_pins`), so its PDF export finds the pinned
 # Typst and nothing is downloaded (#587).
 camerata-server = { path = "../server", features = ["test-support"] }
+# The bundled rule library a saved run keeps, for the click-through that imports one.
+camerata-rules = { path = "../rules" }
 # The whole-app click-throughs (#757) run that server in the test's own process, so an inspection
 # started by a click runs on the zero-token rehearsal's recorded judgments (#568): the server's
 # router is axum 0.7 (the liveview build's is 0.8), and the rehearsal kit is shared with the

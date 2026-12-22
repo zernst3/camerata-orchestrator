@@ -1269,6 +1269,7 @@ dependencies = [
  "camerata",
  "camerata-api-types",
  "camerata-app-core",
+ "camerata-rules",
  "camerata-server",
  "camerata-test-env",
  "camerata-ui-core",

@@ -235,6 +235,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut saved_busy = use_signal(|| false);
     let mut saved_error = use_signal(|| Option::<String>::None);
     let mut active_audit_job = use_context::<Signal<Option<String>>>();
+    // The job of the saved inspection last started from this screen. Part of the results' key: a
+    // project opened on its inspection already shows results with the repositories and rules of
+    // that run, and results pick a job up only when they mount.
+    let mut saved_job = use_signal(|| Option::<String>::None);
     // Captured here, in the render body, as `poll_job` requires (see BOMBE-SILENT-MISS there).
     let loading_count = use_context::<crate::loading::LoadingCount>();
     let saved_for_resume = saved.clone();
@@ -283,6 +287,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         opened_on_saved.set(false);
                         scan.set(Some(report));
                     }
+                    saved_job.set(Some(jid.clone()));
                     super::saved_inspections::wait_for_audit_job(&jid).await;
                 },
             )
@@ -583,11 +588,13 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                 {
                                     // Key by the SCAN's identity (repo set + proposed-rule count) so a
                                     // RE-SCAN remounts ScanResults/ProposedRulesTable with fresh rows and
-                                    // a fresh "recommended -> selected" pass.
+                                    // a fresh "recommended -> selected" pass, and by the saved run
+                                    // started from here, whose job the results pick up as they mount.
                                     let scan_key = format!(
-                                        "{}|{}",
+                                        "{}|{}|{}",
                                         report.repos.join(","),
-                                        report.proposed_rules.len()
+                                        report.proposed_rules.len(),
+                                        saved_job.read().as_deref().unwrap_or_default()
                                     );
                                     rsx! { ScanResults { key: "{scan_key}", report } }
                                 }

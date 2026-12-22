@@ -651,6 +651,55 @@ async fn a_refused_delete_source_shows_the_reason_and_keeps_the_action() {
     assert!(html.contains(">Delete source<"), "{html}");
 }
 
+/// **Import into a project** on a row opens above the table, where nothing cuts it off, and names
+/// its run. Asking for a delete takes its place, and another search closes it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_import_opens_above_the_table_and_gives_way_to_the_next_question() {
+    let mut a = row("r9", "acme/widget", "complete", 2, true);
+    a.started = "2026-12-01T10:00:00Z".to_string();
+    PAGE.with(|p| {
+        *p.borrow_mut() = (page(vec![a], 1, 1), OutsideQuery::default(), 0);
+    });
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut n = 0;
+    let (mut vdom, ids) = loop {
+        let mut vdom = VirtualDom::new(list_app);
+        let mut ids = click_ids(&mut vdom);
+        ids.extend(named(&listeners_after(&mut vdom, 50).await, "click"));
+        let id = *ids.get(n).expect("a button opens the import");
+        click(&mut vdom, id);
+        let _ = listeners_after(&mut vdom, 50).await;
+        if dioxus_ssr::render(&vdom).contains("outside-run-import-confirm") {
+            break (vdom, ids);
+        }
+        n += 1;
+    };
+    let html = dioxus_ssr::render(&vdom);
+    let block = html
+        .find("outside-run-import-confirm")
+        .expect("the Import button");
+    let table = html
+        .find("class=\"outside-runs-table\"")
+        .expect("the table");
+    assert!(block < table, "above the table, not in a cell: {html}");
+    assert!(
+        html.contains("Import into a project: acme/widget, started 2026-12-01T10:00:00Z"),
+        "{html}"
+    );
+    // Whatever else is pressed, a delete's question never stands beside the import's.
+    for id in ids {
+        click(&mut vdom, id);
+        let _ = listeners_after(&mut vdom, 50).await;
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            !(html.contains("outside-runs-confirm\"")
+                && html.contains("outside-run-import-confirm")),
+            "one question at a time: {html}"
+        );
+    }
+}
+
 /// Every listener the edits of the next `ms` created, with its event name.
 async fn listeners_after(vdom: &mut VirtualDom, ms: u64) -> Vec<(String, ElementId)> {
     let mut found = Vec::new();

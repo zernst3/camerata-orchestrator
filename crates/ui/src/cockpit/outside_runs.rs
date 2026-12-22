@@ -33,8 +33,8 @@ use camerata_ui_core::outside_runs::view::{
     PAGE_SIZE,
 };
 use camerata_ui_core::outside_runs::{
-    OutsideRun, OutsideRuns, OutsideStatus, HEADING, INTO_THIS_PROJECT, LEDE, MATCHING_PROJECT,
-    OTHER_PROJECT_WARNING,
+    OutsideRun, OutsideRuns, OutsideStatus, SessionFiles, HEADING, INTO_THIS_PROJECT, LEDE,
+    MATCHING_PROJECT, OTHER_PROJECT_WARNING,
 };
 use chorale_dioxus::UseTableHandle;
 
@@ -81,10 +81,15 @@ pub(super) async fn import_run(run_id: &str, project_id: Option<String>) -> Resu
     }
 }
 
+/// The tooltip of "Import into a project".
+const IMPORT_TITLE: &str = "Bring this run into a project for review. The project must hold \
+    exactly the run's repositories.";
+
 /// "Import into a project" on one row: the button, then the project, Import and Cancel, and a
 /// refusal line.
 ///
-/// On the Projects home's list (`project` `None`) the project is chosen from `projects`, or left
+/// In the Projects home's block above its table (`project` `None`, `on_closed` set, so the button
+/// is the row's and the choice is open at once) the project is chosen from `projects`, or left
 /// to the one whose repositories are the run's; the choice is reset whenever it opens or is
 /// cancelled, and the list shows exactly the value Import sends. On a project's Inspection screen
 /// (`project` the open project's id) the import goes into that project and there is no choice.
@@ -96,9 +101,16 @@ pub(super) fn RunImport(
     #[props(default)] projects: Vec<(String, String)>,
     #[props(default)] project: Option<String>,
     #[props(default)] on_imported: Option<EventHandler<String>>,
+    /// The table's import block: the choice is open from the start, and Cancel calls this.
+    #[props(default)]
+    on_closed: Option<EventHandler<()>>,
+    /// Whether an import is on its way, for an owner that must not take the control down then.
+    #[props(default)]
+    on_its_way: Option<Signal<bool>>,
 ) -> Element {
-    let mut choosing = use_signal(|| false);
-    let mut busy = use_signal(|| false);
+    let mut choosing = use_signal(|| on_closed.is_some());
+    let own_busy = use_signal(|| false);
+    let mut busy = on_its_way.unwrap_or(own_busy);
     let mut chosen = use_signal(String::new);
     let mut refusal = use_signal(|| Option::<String>::None);
     let mut imported = use_signal(|| Option::<String>::None);
@@ -115,14 +127,17 @@ pub(super) fn RunImport(
                 Ok(line) => {
                     refusal.set(None);
                     choosing.set(false);
+                    busy.set(false);
                     match on_imported {
                         Some(handler) => handler.call(line),
                         None => imported.set(Some(line)),
                     }
                 }
-                Err(why) => refusal.set(Some(why)),
+                Err(why) => {
+                    refusal.set(Some(why));
+                    busy.set(false);
+                }
             }
-            busy.set(false);
         });
     };
     if let Some(line) = imported() {
@@ -138,7 +153,7 @@ pub(super) fn RunImport(
                 button {
                     class: "btn-edit-sm outside-run-import-button",
                     r#type: "button",
-                    title: "Bring this run into a project for review. The project must hold exactly the run's repositories.",
+                    title: "{IMPORT_TITLE}",
                     onclick: move |_| {
                         refusal.set(None);
                         chosen.set(String::new());
@@ -173,7 +188,10 @@ pub(super) fn RunImport(
                     onclick: move |_| {
                         refusal.set(None);
                         chosen.set(String::new());
-                        choosing.set(false);
+                        match on_closed {
+                            Some(handler) => handler.call(()),
+                            None => choosing.set(false),
+                        }
                     },
                     "Cancel"
                 }
@@ -209,14 +227,65 @@ enum PendingDelete {
     },
 }
 
-/// What the row's action cells share with the panel: the delete the confirmation is open for, the
-/// projects an import can go into and what to do with an import's result line.
-#[derive(Clone)]
+/// What the row's action cells share with the panel: the delete the confirmation is open for and
+/// the run the import block is open for. Both open above the table: a cell has a fixed width and
+/// cuts off what does not fit, so a button in it could be out of the mouse's reach.
+#[derive(Clone, Copy)]
 struct OutsideCtx {
     /// The delete a button asked for, until it is confirmed or cancelled.
     pending: Signal<Option<PendingDelete>>,
-    projects: Signal<Vec<(String, String)>>,
-    on_imported: EventHandler<String>,
+    /// The run "Import into a project" was pressed on, until it is imported or cancelled.
+    importing: Signal<Option<OutsideRun>>,
+    /// A delete or an import is on its way: the block it was started from stays until it answers.
+    deleting: Signal<bool>,
+    import_out: Signal<bool>,
+}
+
+impl OutsideCtx {
+    fn out(&self) -> bool {
+        (self.deleting)() || (self.import_out)()
+    }
+
+    /// Open the confirmation of `delete`, in place of what is open above the table.
+    fn ask_delete(mut self, delete: PendingDelete) {
+        if !self.out() {
+            self.importing.set(None);
+            self.pending.set(Some(delete));
+        }
+    }
+
+    /// Open the import of `run`, in place of what is open above the table.
+    fn ask_import(mut self, run: OutsideRun) {
+        if !self.out() {
+            self.pending.set(None);
+            self.importing.set(Some(run));
+        }
+    }
+
+    /// Close what is open above the table.
+    fn close(mut self) {
+        if !self.out() {
+            self.pending.set(None);
+            self.importing.set(None);
+        }
+    }
+}
+
+/// Bring a block that has just opened above the table into view: the row it was asked from can be
+/// far below it.
+fn show_block(e: &Event<MountedData>) {
+    let block = e.data();
+    spawn(async move {
+        let _ = block.scroll_to(ScrollBehavior::Instant).await;
+    });
+}
+
+/// The run a block above the table is about, in words.
+fn run_line(run: &OutsideRun) -> String {
+    if run.started.is_empty() {
+        return format!("Run {}", run.id);
+    }
+    format!("{}, started {}", run.repos_cell(), run.started)
 }
 
 /// The actions cell of one row: "Delete source" where the run lists sessions, and "Import into a
@@ -225,7 +294,6 @@ struct OutsideCtx {
 #[component]
 fn OutsideRowActions(run: OutsideRun) -> Element {
     let ctx = use_context::<OutsideCtx>();
-    let mut pending = ctx.pending;
     let id = run.id.clone();
     let importable = run.can_import && run.status == OutsideStatus::Complete;
     rsx! {
@@ -235,15 +303,19 @@ fn OutsideRowActions(run: OutsideRun) -> Element {
                     class: "btn-danger-outline saved-run-delete-button outside-run-delete",
                     r#type: "button",
                     title: "Remove the Claude Code session files this run left on this machine. Their prompts hold the client's source.",
-                    onclick: move |_| pending.set(Some(PendingDelete::Source(vec![id.clone()]))),
+                    disabled: ctx.out(),
+                    onclick: move |_| ctx.ask_delete(PendingDelete::Source(vec![id.clone()])),
                     "Delete source"
                 }
             }
             if importable {
-                RunImport {
-                    run_id: run.id.clone(),
-                    projects: ctx.projects.read().clone(),
-                    on_imported: Some(ctx.on_imported),
+                button {
+                    class: "btn-edit-sm outside-run-import-button",
+                    r#type: "button",
+                    title: "{IMPORT_TITLE}",
+                    disabled: ctx.out(),
+                    onclick: move |_| ctx.ask_import(run.clone()),
+                    "Import into a project"
                 }
             }
         }
@@ -309,10 +381,17 @@ fn outside_columns() -> Vec<ColumnDef<OutsideRun>> {
             CellValue::Text(r.backend_label.clone())
         })
         .initial_width(210.0),
-        ColumnDef::new(ColumnId("sessions"), "Session files", |r: &OutsideRun| {
-            r.session_files_count()
-                .map_or(CellValue::Empty, |n| CellValue::Integer(n as i64))
-        })
+        ColumnDef::new(
+            ColumnId("sessions"),
+            "Session files",
+            |r: &OutsideRun| match (&r.session_files, r.session_files_count()) {
+                (_, Some(n)) => CellValue::Integer(n as i64),
+                (SessionFiles::Unreadable { .. }, None) => {
+                    CellValue::Text("cannot be read".to_string())
+                }
+                _ => CellValue::Empty,
+            },
+        )
         .initial_width(120.0),
         ColumnDef::new(ColumnId("actions"), "", |_: &OutsideRun| CellValue::Empty)
             .initial_width(330.0),
@@ -453,6 +532,15 @@ fn confirmation(delete: &PendingDelete) -> (String, &'static str) {
     }
 }
 
+/// The run `delete` is about, when it is about one the page shows.
+fn one_run<'a>(delete: &PendingDelete, shown: &'a [OutsideRun]) -> Option<&'a OutsideRun> {
+    let (PendingDelete::Source(ids) | PendingDelete::Runs { ids, .. }) = delete else {
+        return None;
+    };
+    let [id] = ids.as_slice() else { return None };
+    shown.iter().find(|run| run.id == *id)
+}
+
 /// The table, for one page of the runs outside every project. `query` and `offset` are what the
 /// page was read for; `on_query` asks the owner to read another (a changed filter starts again at
 /// the first page); `on_changed` asks it to read the same page again; `imported` is the last
@@ -469,15 +557,16 @@ pub(super) fn OutsideRunsList(
     on_imported: EventHandler<String>,
 ) -> Element {
     let mut pending = use_signal(|| Option::<PendingDelete>::None);
+    let mut importing = use_signal(|| Option::<OutsideRun>::None);
+    let import_out = use_signal(|| false);
     let mut busy = use_signal(|| false);
     // What the last delete said (one sentence), and whether it was refused outright.
     let mut result = use_signal(|| Option::<(bool, String)>::None);
-    let mut project_list = use_signal(|| projects.clone());
-    use_effect(use_reactive!(|projects| project_list.set(projects)));
-    use_context_provider(|| OutsideCtx {
+    let ctx = use_context_provider(|| OutsideCtx {
         pending,
-        projects: project_list,
-        on_imported,
+        importing,
+        deleting: busy,
+        import_out,
     });
     let handle = {
         let first = page.runs.clone();
@@ -503,7 +592,10 @@ pub(super) fn OutsideRunsList(
     let pages = page_line(offset, shown.len(), page.matched);
     let previous = previous_offset(offset);
     let next = next_offset(offset, shown.len(), page.matched);
-    let confirm = pending().map(|p| confirmation(&p));
+    let confirm = pending().map(|p| {
+        let (line, button) = confirmation(&p);
+        (line, button, one_run(&p, &shown).map(run_line))
+    });
     let row_renderers = {
         let mut m = std::collections::HashMap::new();
         m.insert(
@@ -516,16 +608,16 @@ pub(super) fn OutsideRunsList(
     };
     let ask_source = {
         let ids = plan.run_ids.clone();
-        move |_| pending.set(Some(PendingDelete::Source(ids.clone())))
+        move |_| ctx.ask_delete(PendingDelete::Source(ids.clone()))
     };
     let ask_runs = {
         let ids = runs_plan.clone();
         let other_project = other_project_count(&ids, &shown);
         move |_| {
-            pending.set(Some(PendingDelete::Runs {
+            ctx.ask_delete(PendingDelete::Runs {
                 ids: ids.clone(),
                 other_project,
-            }))
+            })
         }
     };
     let ask_all = {
@@ -533,11 +625,11 @@ pub(super) fn OutsideRunsList(
         let expected = page.matched;
         let other_project = page.matched_other_project;
         move |_| {
-            pending.set(Some(PendingDelete::AllMatching {
+            ctx.ask_delete(PendingDelete::AllMatching {
                 query: query.clone(),
                 expected,
                 other_project,
-            }))
+            })
         }
     };
     let confirm_delete = move |_| {
@@ -552,11 +644,9 @@ pub(super) fn OutsideRunsList(
             on_changed.call(());
         });
     };
-    // Another search, filter or page: a confirmation left open would name rows no longer shown.
+    // Another search, filter or page: a block left open would be about rows no longer shown.
     let on_query = EventHandler::new(move |asked: (OutsideQuery, usize)| {
-        if !busy() {
-            pending.set(None);
-        }
+        ctx.close();
         on_query.call(asked);
     });
     let search_query = query.clone();
@@ -665,8 +755,31 @@ pub(super) fn OutsideRunsList(
                 }
             }
             p { class: "outside-runs-count", "{count}" }
-            if let Some((line, button_label)) = confirm {
-                div { class: "outside-runs-confirm",
+            if let Some(run) = importing() {
+                div {
+                    key: "{run.id}",
+                    class: "outside-runs-import",
+                    onmounted: move |e| show_block(&e),
+                    p { class: "outside-runs-block-run", "Import into a project: {run_line(&run)}" }
+                    RunImport {
+                        run_id: run.id.clone(),
+                        projects: projects.clone(),
+                        on_imported: move |line| {
+                            importing.set(None);
+                            on_imported.call(line);
+                        },
+                        on_closed: move |()| importing.set(None),
+                        on_its_way: import_out,
+                    }
+                }
+            }
+            if let Some((line, button_label, about)) = confirm {
+                div {
+                    class: "outside-runs-confirm",
+                    onmounted: move |e| show_block(&e),
+                    if let Some(about) = about {
+                        p { class: "outside-runs-block-run", "{about}" }
+                    }
                     p { class: "onboard-gate-b saved-run-delete-confirm", "{line}" }
                     button {
                         class: "btn-edit-sm outside-runs-confirm-cancel",

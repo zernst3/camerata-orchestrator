@@ -10570,9 +10570,12 @@ above the table (`PendingDelete`: `Source`, `Runs` or `AllMatching { query, expe
 confirmed **Delete source** posts `/api/inspections/:id/delete-source` once per run, **Delete
 runs** posts the ticked ids and **Delete all matching** posts the filter with the count shown,
 then the page is read again. Each row's actions cell is `OutsideRowActions`, which reads the
-panel's `OutsideCtx` (a table cell renderer cannot hold the panel's signals); `RunImport` (its
-project choice is reset when it opens and on Cancel, and the select is bound to it) is on a
-complete command line run only, and is the way a run gets into a project from the app. The
+panel's `OutsideCtx` (a table cell renderer cannot hold the panel's signals). A cell has a fixed
+width and cuts off what does not fit, so its buttons only ask: the import opens in a block above the
+table (`OutsideCtx::importing`), as the confirmation does, one of the two at a time, and each scrolls
+into view and names the one run it is about. `RunImport` (its project choice is reset when it opens
+and on Cancel, and the select is bound to it) is offered on a complete command line run only, and is
+the way a run gets into a project from the app. The
 project screen's `Offer::importable` ("Command line runs to import into this project") is filled
 only by a row the project owns that is still importable, which #1557's ownership rule leaves to
 none in practice. Tests: `client_source/outside_runs_tests.rs`,

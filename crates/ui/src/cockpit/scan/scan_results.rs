@@ -228,7 +228,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         });
     });
     use_future(move || async move {
-        if let Some(jid) = active_audit_job.peek().clone() {
+        // Read into a local first: a guard in the `if let` would be held for the whole poll, and
+        // the poll clears this signal when the job ends.
+        let running = active_audit_job.peek().clone();
+        if let Some(jid) = running {
             auditing.set(true);
             poll_job(
                 jid,

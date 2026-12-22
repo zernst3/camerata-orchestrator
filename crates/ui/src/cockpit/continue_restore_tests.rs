@@ -305,6 +305,48 @@ async fn list_an_interrupted_run(server: &MockServer) {
         .await;
 }
 
+/// The interrupted run's plan, its start as job `job-1`, the scan the screen asks for meanwhile
+/// (`before`, the findings on screen) and the job's end: `before` and one finding more.
+async fn finish_the_interrupted_run(server: &MockServer, before: &serde_json::Value) {
+    let mut after = before.as_array().expect("the findings").clone();
+    after.push(serde_json::json!({
+        "repo": "me/api", "path": "src/later.rs", "line": 4, "rule_id": "R-B",
+        "severity": "critical", "snippet": "later", "detail": "d", "status": "active",
+        "kind": "defect"
+    }));
+    for (verb, at, answer) in [
+        (
+            "GET",
+            "/api/inspections/run-later/plan",
+            serde_json::json!({ "text": "3 parts remain" }),
+        ),
+        (
+            "POST",
+            "/api/inspections/run-later/resume",
+            serde_json::json!({ "job_id": "job-1" }),
+        ),
+        (
+            "POST",
+            "/api/onboard/scan",
+            scan_with(&serde_json::json!([])),
+        ),
+        (
+            "GET",
+            "/api/onboard/audit/job/job-1",
+            serde_json::json!({ "job": {
+                "status": "done", "done": 3, "total": 3, "findings": [],
+                "report": scan_with(&serde_json::Value::Array(after)),
+            }}),
+        ),
+    ] {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(server)
+            .await;
+    }
+}
+
 /// #1556: opening on the latest finished inspection does not hide a later run that needs
 /// attention. The saved-runs panel, with **Run what remains**, shows with the results.
 #[tokio::test(flavor = "current_thread")]
@@ -323,6 +365,7 @@ async fn a_project_opened_on_its_inspection_still_offers_a_later_interrupted_run
     })))
     .await;
     list_an_interrupted_run(&server).await;
+    finish_the_interrupted_run(&server, &findings).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
     let mut vdom = VirtualDom::new(gate);
@@ -340,6 +383,23 @@ async fn a_project_opened_on_its_inspection_still_offers_a_later_interrupted_run
         html.contains("Run what remains"),
         "the later interrupted run is still offered: {}",
         visible_text(&html)
+    );
+
+    // Pressed: the results of the run it finishes take the place of the ones on screen. The scan
+    // it shows has the same repositories and the same rules (the opening shows the whole library,
+    // as a scan does, #1602), so nothing but the started run says that these are new results.
+    w.click(&vdom, saved_inspections::RUN_REMAINS_TEST);
+    pump(&mut vdom, &mut w, 500).await;
+    w.click(&vdom, saved_inspections::START_PARTS_TEST);
+    pump(&mut vdom, &mut w, 4_000).await;
+    let text = visible_text(&dioxus_ssr::render(&vdom));
+    assert!(
+        text.contains("1 repos 2 findings"),
+        "the finished run's review is on screen: {text}"
+    );
+    assert!(
+        !text.contains("A run is in flight"),
+        "and nothing says a run is still in flight: {text}"
     );
 }
 
