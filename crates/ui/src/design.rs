@@ -1329,6 +1329,10 @@ mod tests {
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
             for (at, _) in text.match_indices(concat!("ifr", "ame {")) {
+                // The end of a longer name, such as the stylesheet's `.mockup-` rule, is no frame.
+                if !text[..at].ends_with(char::is_whitespace) {
+                    continue;
+                }
                 frames += 1;
                 let body = &text[at..at + text[at..].find('}').unwrap()];
                 assert!(
