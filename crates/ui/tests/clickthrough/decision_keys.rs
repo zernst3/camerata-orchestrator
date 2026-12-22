@@ -2,7 +2,7 @@
 //! decision takes a row out of, and in both orders, a key only ever decides the row that shows
 //! the cursor. The saved decisions are read back from the server after each press.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::support::{self, Seed, Stack};
@@ -45,6 +45,27 @@ fn rows(stack: &Stack) -> Vec<String> {
     serde_json::from_str(&list).expect("a list of rows")
 }
 
+/// The rows of a place with two rules: a decision key asks there which of them it is about, so
+/// they are not the plain rows this test decides (`place_ruling` covers them).
+fn place_rows(stack: &Stack) -> BTreeSet<String> {
+    let tree = support::get_json(&format!("{}/review/tree", stack.api));
+    let mut out = BTreeSet::new();
+    for node in tree["nodes"].as_array().expect("nodes") {
+        if node["level"] != "subgroup" {
+            continue;
+        }
+        let id = node["id"].as_str().expect("an id");
+        let page = support::get_json(&format!("{}/review/sites?node={id}&limit=500", stack.api));
+        for row in page["rows"].as_array().expect("rows") {
+            let carries = row["carries"].as_array().is_some_and(|c| !c.is_empty());
+            if carries || row["carried_by"].is_string() || row["carried_by"].is_object() {
+                out.insert(token(row["site_key"].as_str().expect("a key")));
+            }
+        }
+    }
+    out
+}
+
 fn state_of(key: &str) -> String {
     match key {
         "c" => "\"confirmed\"",
@@ -65,9 +86,9 @@ fn wait_saved(stack: &Stack, row: &str, key: &str) {
     panic!("{row} was never saved as {want}: {:?}", live(stack));
 }
 
-/// Under `tab`: decide the first row, press a second decision key twice (once at once, once when
-/// the row has left the table), then go Down and decide the next row.
-fn work_down(stack: &Stack, tab: &str, first: &str, second: &str) {
+/// Under `tab`: decide the first plain row, press a second decision key twice (once at once, once when
+/// the row has left the table), then go Down and decide the next plain row.
+fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, second: &str) {
     stack.click(&format!("[data-tab=\"{tab}\"]"), "");
     stack.wait_for(
         &format!("the {tab} tab with a row"),
@@ -75,8 +96,13 @@ fn work_down(stack: &Stack, tab: &str, first: &str, second: &str) {
             "T.count('.review-tab.active[data-tab=\"{tab}\"]') === 1 && T.count('.site-row') > 0"
         ),
     );
-    let shown = rows(stack);
-    let row = &shown[0];
+    let plain: Vec<String> = rows(stack)
+        .into_iter()
+        .filter(|r| !places.contains(r))
+        .collect();
+    let row = plain
+        .first()
+        .unwrap_or_else(|| panic!("{tab}: no plain row"));
     let place = format!(".site-row .site-loc[data-site=\"{row}\"]");
     stack.click(&place, "");
     stack.wait_for(
@@ -105,12 +131,17 @@ fn work_down(stack: &Stack, tab: &str, first: &str, second: &str) {
     assert_eq!(written(stack, row), had + 1, "{tab}: one record, not two");
     stack.wait_text(".toast-msg", "left this tab");
 
-    if let Some(next) = shown.get(1) {
-        stack.key("ArrowDown");
-        stack.wait_for(
-            "the cursor on the next row",
-            &format!("T.count('.site-row.focused .site-loc[data-site=\"{next}\"]') === 1"),
-        );
+    if let Some(next) = plain.get(1) {
+        // Group rows (and a place's rows) may lie between the two.
+        let there = format!("T.count('.site-row.focused .site-loc[data-site=\"{next}\"]') === 1");
+        for _ in 0..12 {
+            stack.key("ArrowDown");
+            std::thread::sleep(Duration::from_millis(300));
+            if stack.js_bool(&there) {
+                break;
+            }
+        }
+        stack.wait_for("the cursor on the next plain row", &there);
         stack.key(second);
         wait_saved(stack, next, second);
         want.insert(next.clone(), state_of(second));
@@ -147,6 +178,7 @@ fn decide_down_every_tab(order: &str) {
             "T.count('tr.chorale-group-header') === 0 && T.count('.site-row') > 0",
         );
     }
+    let places = place_rows(&stack);
     for (tab, first, second) in [
         ("unresolved", "c", "t"),
         ("confirmed", "t", "c"),
@@ -155,7 +187,7 @@ fn decide_down_every_tab(order: &str) {
         ("ignored", "t", "c"),
         ("held", "c", "t"),
     ] {
-        work_down(&stack, tab, first, second);
+        work_down(&stack, &places, tab, first, second);
     }
     stack.assert_no_model_calls();
 }
