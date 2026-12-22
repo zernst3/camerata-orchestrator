@@ -180,6 +180,7 @@ const MORE_DB_HANDLES: &[(&str, &[&str])] = &[
     ("prisma", &[]),
     ("knex", &[]),
     ("supabase", &["from", "rpc"]),
+    ("supabaseAdmin", &["from", "rpc"]),
     (
         "session",
         &["query", "execute", "scalar", "scalars", "add", "merge"],
@@ -199,8 +200,22 @@ fn is_db_call(call: &extract::MethodCall) -> bool {
 /// The place of the data layer in [`crate::architecture_config::INFERRED_LAYER_TOKENS`].
 const DATA_LAYER_RANK: usize = 2;
 
-/// Where the app's database calls stand, by inferred layer. Tests are left out, because they
-/// reach past the layers by design.
+/// Work that runs beside the app and reaches past its layers by design: a script, a migration, a
+/// seed. The folder `prisma` holds the schema and the seed, unless it stands in the source folder.
+fn is_beside_the_app(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let mut folders: Vec<&str> = lower.split('/').collect();
+    let file = folders.pop().unwrap_or_default();
+    let is_seed = |word: &str| matches!(word, "seed" | "seeds" | "seeder" | "seeders");
+    folders
+        .iter()
+        .any(|f| matches!(*f, "scripts" | "migrations") || is_seed(f))
+        || (folders.contains(&"prisma") && !folders.contains(&"src"))
+        || file.split(['.', '-', '_']).any(is_seed)
+}
+
+/// Where the app's database calls stand, by inferred layer. Tests and the work beside the app are
+/// left out, because they reach past the layers by design.
 #[derive(Default)]
 struct DbCalls {
     by_rank: BTreeMap<usize, usize>,
@@ -214,7 +229,7 @@ impl DbCalls {
             let Some(lang) = extract::lang_for_path(path) else {
                 continue;
             };
-            if is_test_path(path) {
+            if is_test_path(path) || is_beside_the_app(path) {
                 continue;
             }
             let here = extract::method_calls(lang, content)
@@ -604,6 +619,37 @@ domain       = []
         );
     }
 
+    /// Work beside the running app does not count: a seed file often holds more calls than the
+    /// app and would hide its layer.
+    #[test]
+    fn database_calls_in_seeds_scripts_and_migrations_are_left_out_of_the_measure() {
+        let reported = |path: &str| {
+            let mut f = app_with_calls(8, 0);
+            f.push((path.to_string(), "db.task.create({});\n".repeat(12)));
+            ImportBoundaryChecker.check(&view(&f)).len()
+        };
+        for path in [
+            "prisma/seed.ts",
+            "apps/web/prisma/demo.ts",
+            "scripts/backfill.ts",
+            "db/migrations/001.ts",
+            "src/seeds/tasks.ts",
+            "src/lib/seed.ts",
+            "src/lib/tasks.seed.ts",
+            "src/lib/seed-tasks.ts",
+        ] {
+            assert_eq!(reported(path), 1, "{path}");
+        }
+        for path in [
+            "src/lib/tasks.ts",
+            "src/lib/proceed.ts",
+            "src/prisma/tasks.ts",
+            "src/lib/scripts.ts",
+        ] {
+            assert_eq!(reported(path), 0, "{path} is a part of the app");
+        }
+    }
+
     /// A service that imports from a controller is measured by the calls in the services and
     /// below, the domain by the data layer.
     #[test]
@@ -639,6 +685,7 @@ domain       = []
         assert!(call("this.prisma.task", "findMany"));
         assert!(call("self.pool", "acquire"));
         assert!(call("supabase", "from"));
+        assert!(call("supabaseAdmin", "from"));
         assert!(call("self.session", "execute"));
         assert!(!call("supabase.auth", "getUser"));
         assert!(!call("session", "destroy"));

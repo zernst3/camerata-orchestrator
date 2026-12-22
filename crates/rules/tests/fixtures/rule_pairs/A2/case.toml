@@ -9,6 +9,7 @@ silent = [
 ]
 reported = [
     "at least two thirds of the app's database calls go through that layer",
+    "The calls in scripts, seeds, migrations and tests don't count",
     "a route handler that imports the database client although a data layer exists",
     "a lower layer that imports a higher one",
     "it is named `internal`",
