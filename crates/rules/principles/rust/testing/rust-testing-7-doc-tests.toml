@@ -1,5 +1,5 @@
 id = "RUST-TESTING-7"
-version = 5
+version = 6
 title = "Public API items have doc-tests in their /// comments that serve as runnable usage examples"
 domain = "rust:testing"
 layer = "language"
@@ -24,7 +24,7 @@ title = "The Rustdoc Book: Documentation Tests (attributes: should_panic, no_run
 [decision]
 question = "How are usage examples for public API items documented and kept compiling?"
 default = "doc-tests-on-public-api-items"
-why = "Rust's toolchain compiles and runs code blocks in /// documentation comments as first-class tests during cargo test. A doc-test that is wrong (wrong return type, stale method name, impossible example) fails the build, meaning documentation comments that contain code are always kept in sync with the implementation. This property is unique to doc-tests: a prose comment becomes stale silently, but a doc-test comment fails the build when the code it documents changes incompatibly. The Rust Book (Ch 14.2) and Rust By Example (Doc Testing) treat this as the canonical way to write examples for public API items. Doc-tests are not appropriate for private items (they cannot access them) or for complex multi-step scenarios better suited to an examples/ or tests/ file. A doc-test should show the simplest useful invocation of the item; it is documentation first and a regression test second. Lines prefixed with # are compiled but not rendered in rustdoc output, which allows boilerplate setup/teardown to be hidden without losing the executable guarantee."
+why = "Rust's toolchain compiles and runs code blocks in /// documentation comments as first-class tests during cargo test. A doc-test that is wrong (wrong return type, stale method name, impossible example) fails `cargo test`, not `cargo build`, so comments that contain code stay in sync only where the doc-tests run. This property is unique to doc-tests: a prose comment becomes stale silently, but a doc-test comment fails `cargo test` when the code it documents changes incompatibly. The Rust Book (Ch 14.2) and Rust By Example (Doc Testing) treat this as the canonical way to write examples for public API items. Doc-tests are not appropriate for private items (they cannot access them) or for complex multi-step scenarios better suited to an examples/ or tests/ file. A doc-test should show the simplest useful invocation of the item; it is documentation first and a regression test second. Lines prefixed with # are compiled but not rendered in rustdoc output, which allows boilerplate setup/teardown to be hidden without losing the executable guarantee."
 
 [[option]]
 id = "doc-tests-on-public-api-items"
@@ -33,7 +33,7 @@ directive = "Every pub function, pub method, pub struct and pub trait in a libra
 remediation = """
 Add a /// documentation comment with a runnable ```rust code block demonstrating usage to the public API item that's missing one, instead of leaving it with prose-only documentation or an example that lives only in examples/. Verify by running cargo test --doc and confirming the new doc-test compiles and passes.
 """
-why = "Doc-tests are a first-class Rust feature that keep documentation examples synchronized with the API they document, enforced by the build."
+why = "Doc-tests are a first-class Rust feature that keep documentation examples synchronized with the API they document, enforced by `cargo test` (run `cargo test --doc` in CI if another test command is used)."
 
 [[option]]
 id = "examples-dir-only-no-doc-tests"
