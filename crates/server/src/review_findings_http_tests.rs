@@ -132,7 +132,7 @@ async fn sign_off_is_blocked_by_an_open_high_review_finding_and_allowed_after_ac
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         body["reason"],
-        "1 reviewer finding(s) are still open. Fix them or record a decision on each before signing off."
+        "1 reviewer finding(s) are still open. Fix them or record a decision on each before marking the run reviewed."
     );
     assert!(
         state.uow.get_or_create("acme/api#7").sign_off.is_none(),

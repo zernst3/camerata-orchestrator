@@ -622,7 +622,7 @@ fn the_totals_count_every_skipped_file_including_those_past_the_named_list() {
         gaps.skipped_summary.as_deref(),
         Some(
             format!(
-                "3700 files were not read for the inspection: 2500 over the {} file size limit, 1200 beyond the \
+                "3,700 files were not read for the inspection: 2,500 over the {} file size limit, 1,200 beyond the \
                  20,000-file limit.",
                 max_file_label()
             )
@@ -953,9 +953,9 @@ fn coverage_says_how_many_absorbed_sites_were_not_checked() {
     assert_eq!(
         gaps.evidence_note.as_deref(),
         Some(
-            "3 absorbed sites were not checked against their files: they describe an impact \
-             rather than quote code, belong to a summary row, sit in another repo or cite \
-             no line."
+            "3 places listed under another problem were not checked again against their files: \
+             each one describes an impact rather than quotes code, belongs to a summary row, sits \
+             in another repo or cites no line."
         )
     );
     // The PDF data, json/inspection.json and the workbook carry it.
@@ -967,7 +967,7 @@ fn coverage_says_how_many_absorbed_sites_were_not_checked() {
     );
     assert!(render_data_json(&json)
         .unwrap()
-        .contains("3 absorbed sites were not checked"));
+        .contains("3 places listed under another problem were not checked again"));
     let export = crate::xlsx_export::build_findings_export(
         &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
         None,
@@ -985,7 +985,10 @@ fn coverage_says_how_many_absorbed_sites_were_not_checked() {
     let all = crate::release_gate::xlsx_strings(&bytes)
         .unwrap()
         .join("\n");
-    assert!(all.contains("3 absorbed sites were not checked"), "{all}");
+    assert!(
+        all.contains("3 places listed under another problem were not checked again"),
+        "{all}"
+    );
 }
 
 #[test]

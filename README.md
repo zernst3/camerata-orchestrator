@@ -33,7 +33,7 @@ Two kinds of check run. A deterministic scan answers the questions that have a p
 
 - **Agents work behind a deterministic gate.** Every agent tool call goes through a Rust MCP gateway that allows or denies it before anything executes. A forbidden write is blocked before a byte reaches disk. The gate is fail-closed, provider-neutral and binary pass or fail, not an AI grading an AI.
 - **Four enforcement layers consume the same rules:** the gate before a write, mechanical checks after a task, an optional AI code review and the CI files Camerata generates for the team to own ([`docs/ENFORCEMENT_MODEL.md`](docs/ENFORCEMENT_MODEL.md)).
-- **From work item to pull request.** Issues become Units of Work that move through investigation, decisions, development, update-branch, PR and sign-off. Each phase is saved as data, and a run that meets a rule's escalation condition pauses for a person to approve, amend or reject.
+- **From work item to pull request.** Issues become Units of Work that move through investigation, decisions, development, update-branch, PR and review. Each phase is saved as data, and a run that meets a rule's escalation condition pauses for a person to approve, amend or reject.
 - **Every agent is grounded.** It can read all of a project's repositories and its rules. Writes are jailed to one worktree.
 - **Onboarding turns an inspection into governance.** Triaged findings become baseline waivers, GitHub issues and governance files. Camerata reports everything but enforces only on new or changed code.
 

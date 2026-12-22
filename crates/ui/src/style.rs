@@ -3141,7 +3141,7 @@ html, body {
  *
  * Design intent:
  *   verified      -> prominent GREEN checkmark — the one mark that means a human confirmed it.
- *   grounded      -> subtle BLUE pill — cited source, usable, but not human-signed-off yet.
+ *   grounded      -> subtle BLUE pill — cited source, usable, but not reviewed by a person yet.
  *   draft         -> muted GRAY italic — AI-generated, de-emphasized; not in the armed set.
  *   needs_recheck -> distinct AMBER warning — was verified, source drifted; needs attention.
  *
@@ -6578,7 +6578,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .uow-agent-chat-input-row .btn-run { margin-bottom: 0; flex: none; }
 
-/* ── Part 2: run provenance + sign-off (live_run.rs RunProvenancePanel) ──
+/* ── Part 2: run provenance + review (live_run.rs RunProvenancePanel) ──
    A distinct (but visually-consistent) family from .uow-provenance*/.uow-signoff-row —
    this panel shows the fuller allow/deny/bounce tally breakdown. ── */
 .run-provenance { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
@@ -6738,7 +6738,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .authoring-parent { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 14px 16px; }
 .govdev-new-uow-area { margin-bottom: 6px; }
 
-/* ── Part 2: sign-off read-out val/none (uow.rs UowPanel) ── */
+/* ── Part 2: review read-out val/none (uow.rs UowPanel) ── */
 .uow-signoff-val { font-size: 12px; color: #4ade80; font-weight: 600; }
 .uow-signoff-none { font-size: 12px; color: var(--ink-faint); font-style: italic; }
 

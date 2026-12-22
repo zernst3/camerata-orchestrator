@@ -312,6 +312,13 @@ impl RuleLedgerEntry {
                 sites: self.findings_emitted,
             };
         }
+        self.state_beside_findings()
+    }
+
+    /// What the entry says once its findings are answered for elsewhere (each is a followed
+    /// convention or was ruled out by the reviewer). A ruling changes what was found, never how
+    /// much was checked: a rule that read part of the code is still a rule that read part of it.
+    pub(crate) fn state_beside_findings(&self) -> CellState {
         if self.not_applicable {
             return CellState::NotApplicable {
                 reason: "judged not applicable: no evidence the concern exists here".to_string(),
@@ -356,12 +363,25 @@ impl RuleLedgerEntry {
         // read as "this service handles the rule differently" against a service that violates
         // it. (Carried results and the semantic tier legitimately evaluate no FRESH file and
         // stay clean; a repo-level rule has no files by design.)
-        if self.tier == RuleTier::Architectural && self.files_evaluated == 0 && !self.repo_level {
+        if self.tier == RuleTier::Architectural
+            && self.files_evaluated == 0
+            && self.findings_emitted == 0
+            && !self.repo_level
+        {
             return CellState::NotApplicable {
                 reason: "no files in scope".to_string(),
             };
         }
         CellState::Clean
+    }
+
+    /// The entry's own record that its repo was not checked in full: the rule did not run there
+    /// though it should have, or it ran on part of the code. Findings and rulings do not enter.
+    pub(crate) fn not_checked_in_full(&self) -> bool {
+        self.partial_reason.is_some()
+            || (!self.ran
+                && !self.not_applicable
+                && !is_out_of_scope_skip(self.skip_reason.as_deref()))
     }
 
     /// The one predicate every "what's healthy" / scorecard "Clean" derivation must use
@@ -567,6 +587,10 @@ pub struct ScanLedger {
     #[serde(skip)]
     final_findings_under_rule: BTreeMap<(String, String), usize>,
     stages: Vec<StageLedgerEntry>,
+    /// The run's settings turned the deterministic checks off. A flag of its own, because the
+    /// model review records the same rules after it and clears the reason on their entries.
+    #[serde(default)]
+    deterministic_deselected: bool,
     /// The keyed digests of every key value the secret search found (#924,
     /// [`crate::key_values`]): every export is checked against them. A ledger saved before they
     /// were recorded loads as `SavedBeforeRecording`, and a record that does not load as
@@ -2808,6 +2832,8 @@ impl ScanLedger {
         findings_emitted: usize,
     ) -> &RuleLedgerEntry {
         let rule_id = rule_id.into();
+        self.deterministic_deselected |=
+            skip_reason.as_deref() == Some(DETERMINISTIC_DESELECTED_REASON);
         let coverage_note = self.pending_coverage_note(repo, &rule_id);
         let not_applicable = self
             .not_applicable_pending
@@ -2853,6 +2879,12 @@ impl ScanLedger {
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
+    }
+
+    /// Whether this run turned the deterministic checks off. False on a ledger saved before the
+    /// flag was kept.
+    pub fn deterministic_deselected(&self) -> bool {
+        self.deterministic_deselected
     }
 
     /// Mark a rule that [`Self::record_rule`] already recorded for `repo` as having run on only

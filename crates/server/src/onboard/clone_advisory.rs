@@ -42,6 +42,7 @@ use camerata_checks::clone_rules::{
 
 use crate::ai_audit::{scaled_max_tokens, AttemptRecord, FailedPass, UsageMeter};
 use crate::llm::{LlmPort, LlmRequest};
+use crate::report_export::counts_prose::{noun, word};
 use crate::scan_ledger::{RuleTier, ScanLedger};
 use crate::stage_telemetry::Stage;
 use crate::transcript::{AgentTranscript, TranscriptStore};
@@ -681,15 +682,25 @@ fn not_assessed_row(
             rule,
             NotAssessedReason::PassFailed,
             format!(
-                "advisory judgment did not run ({}); {} candidate families found, 0 judged",
-                req.unavailable_reason, counts.found
+                "advisory judgment did not run ({}); {} found, 0 judged",
+                req.unavailable_reason,
+                noun(
+                    counts.found as usize,
+                    "candidate family",
+                    "candidate families"
+                )
             ),
             format!(
-                "{} candidate site groups for {id} were found by a deterministic search of the \
-                 code, but the reviewed assessment that decides which of them are real did not \
-                 run in this inspection ({}), so the rule is reported as not assessed rather than \
-                 clean.",
-                counts.found, req.unavailable_reason
+                "{} for {id} {} found by a deterministic search of the code, but the reviewed \
+                 assessment that decides which of them are real did not run in this inspection \
+                 ({}), so the rule is reported as not assessed rather than clean.",
+                noun(
+                    counts.found as usize,
+                    "candidate site group",
+                    "candidate site groups"
+                ),
+                word(counts.found as usize, "was", "were"),
+                req.unavailable_reason
             ),
         ));
     }
@@ -707,12 +718,11 @@ fn not_assessed_row(
             reason,
             unsettled_summary(counts),
             format!(
-                "{} of the {} candidate site groups for {id} were not settled in this inspection: \
-                 {}. Those candidates are not reported, so the rule is reported as not fully \
-                 assessed rather than clean.",
-                counts.unjudged + counts.over_cap,
-                counts.found,
-                unsettled_clauses(counts).join("; ")
+                "{} not settled in this inspection: {}. {} not reported, so the rule is reported \
+                 as not fully assessed rather than clean.",
+                groups_left(counts, id),
+                unsettled_clauses(counts).join("; "),
+                those_candidates(counts),
             ),
         ));
     }
@@ -726,41 +736,65 @@ fn not_assessed_row(
     }
     if counts.over_cap > 0 {
         parts.push(format!(
-            "{} were beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per inspection",
-            counts.over_cap
+            "{} {} beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per inspection",
+            counts.over_cap,
+            word(counts.over_cap as usize, "was", "were")
         ));
     }
     let summary = parts.join("; ");
+    let left = counts.unjudged + counts.over_cap;
     Some(findings::not_assessed_row(
         req.repo,
         rule,
         reason,
         format!(
-            "{} of {} candidate families were not assessed ({summary}); {} judged",
-            counts.unjudged + counts.over_cap,
-            counts.found,
+            "{} of {} {} not assessed ({summary}); {} judged",
+            left,
+            noun(
+                counts.found as usize,
+                "candidate family",
+                "candidate families"
+            ),
+            word(left as usize, "was", "were"),
             counts.judged
         ),
         format!(
-            "{} of the {} candidate site groups for {id} were not assessed in this inspection: \
-             {summary}. Those candidates are not reported, so the rule is reported as not fully \
-             assessed rather than clean.",
-            counts.unjudged + counts.over_cap,
-            counts.found
+            "{} not assessed in this inspection: {summary}. {} not reported, so the rule is \
+             reported as not fully assessed rather than clean.",
+            groups_left(counts, id),
+            those_candidates(counts),
         ),
     ))
 }
 
+/// "2 of the 3 candidate site groups for X were", or "was" when one is left.
+fn groups_left(counts: &JudgeCounts, id: &str) -> String {
+    let left = counts.unjudged + counts.over_cap;
+    format!(
+        "{left} of the {} for {id} {}",
+        noun(
+            counts.found as usize,
+            "candidate site group",
+            "candidate site groups"
+        ),
+        word(left as usize, "was", "were")
+    )
+}
+
+/// The candidates left, as the subject of the next sentence.
+fn those_candidates(counts: &JudgeCounts) -> &'static str {
+    let left = counts.unjudged + counts.over_cap;
+    word(left as usize, "That candidate is", "Those candidates are")
+}
+
 /// What the model left unsettled for a rule, as clauses in the operator's words.
 fn unsettled_clauses(counts: &JudgeCounts) -> Vec<String> {
-    let noun = |n: u32| if n == 1 { "candidate" } else { "candidates" };
     let mut clauses = Vec::new();
     if counts.unsure > 0 {
         clauses.push(format!(
-            "the model was unsure about {} of {} {}",
+            "the model was unsure about {} of {}",
             counts.unsure,
-            counts.found,
-            noun(counts.found)
+            noun(counts.found as usize, "candidate", "candidates")
         ));
     }
     let silent = counts.unjudged.saturating_sub(counts.unsure);
@@ -769,8 +803,9 @@ fn unsettled_clauses(counts: &JudgeCounts) -> Vec<String> {
     }
     if counts.over_cap > 0 {
         clauses.push(format!(
-            "{} were beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per inspection",
-            counts.over_cap
+            "{} {} beyond the limit of {CLONE_JUDGE_MAX_PER_RULE} assessed per inspection",
+            counts.over_cap,
+            word(counts.over_cap as usize, "was", "were")
         ));
     }
     clauses

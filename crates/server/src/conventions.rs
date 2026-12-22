@@ -293,8 +293,8 @@ fn remainder_row(
     k: usize,
     standard_label: &str,
 ) -> Finding {
-    let places = if k == 1 { "place" } else { "places" };
-    let verb = if k == 1 { "follows" } else { "follow" };
+    use crate::report_export::counts_prose::noun;
+    let more = noun(k, "more place follows", "more places follow");
     let mut f = Finding {
         repo: c.repo.clone(),
         path: String::new(),
@@ -302,11 +302,11 @@ fn remainder_row(
         rule_id: c.rule_id.clone(),
         severity: "low".to_string(),
         snippet: format!(
-            "{k} more {places} {verb} \"{}\". This inspection did not record where.",
+            "{more} \"{}\". This inspection did not record where.",
             option.label
         ),
         detail: format!(
-            "{k} more {places} {verb} \"{}\". This inspection did not record where. {}",
+            "{more} \"{}\". This inspection did not record where. {}",
             option.label,
             standard_sentence(standard_label, c.standard.source)
         ),
@@ -919,13 +919,13 @@ fn observed_row(c: &RuleConvention, standard: &OptionCensus) -> Finding {
                     standard.label, c.rule_id
                 )
             } else {
-                let (places, verb) = if by_default == 1 {
-                    ("place", "follows")
-                } else {
-                    ("places", "follow")
-                };
+                let by_default = crate::report_export::counts_prose::noun(
+                    by_default,
+                    "place follows",
+                    "places follow",
+                );
                 format!(
-                    "The codebase mostly follows \"{}\" for {}. {by_default} {places} {verb} the rule's default instead, which is not counted as a departure.",
+                    "The codebase mostly follows \"{}\" for {}. {by_default} the rule's default instead, which is not counted as a departure.",
                     standard.label, c.rule_id
                 )
             }

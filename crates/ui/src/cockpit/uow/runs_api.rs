@@ -201,7 +201,7 @@ pub(in crate::cockpit) async fn sign_off_run(
             .ok()
             .and_then(|v| v.get("reason").and_then(|r| r.as_str().map(String::from)))
             .unwrap_or_else(|| {
-                "Sign-off is blocked by a Critical security finding. Supply a waiver reason."
+                "A Critical security finding keeps this run from being marked reviewed. Supply a waiver reason."
                     .to_string()
             });
         return SignOffOutcome::Blocked(reason);

@@ -808,7 +808,7 @@ fn the_labels_are_the_flows_words() {
         [
             "Running",
             "Waiting for review",
-            "Signed off",
+            "Reviewed",
             "Released",
             "Nothing changed",
             "Not run",

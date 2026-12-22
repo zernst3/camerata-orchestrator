@@ -262,14 +262,16 @@
 
 #let chip(label, kind) = {
   // Status chips stay neutral apart from "Action-needed", which takes the accent on the
-  // highlight-panel blue (vivid is reserved for Critical severity).
-  let bg = if kind == "action" { bg_blue } else { chip_fill }
-  let fg = if kind == "action" { accent_deep } else if kind == "attention" { ink_soft } else { ink_faint }
-  box(fill: bg, inset: (x: 7pt, y: 3pt), radius: 99pt, [#text(fill: fg, size: 8pt, weight: 600, tracking: 0.04em)[#label]])
+  // highlight-panel blue (vivid is reserved for Critical severity). A status that says a check is
+  // missing is an outline with no fill, so it never looks like "Clean".
+  let bg = if kind == "action" { bg_blue } else if kind == "unchecked" { none } else { chip_fill }
+  let fg = if kind == "action" { accent_deep } else if kind == "clean" { ink_faint } else { ink_soft }
+  let line = if kind == "unchecked" { 0.75pt + line_strong } else { none }
+  box(fill: bg, stroke: line, inset: (x: 7pt, y: 3pt), radius: 99pt, [#text(fill: fg, size: 8pt, weight: 600, tracking: 0.04em)[#label]])
 }
 
 #let status_kind(status) = {
-  if status == "Clean" { "clean" } else if status == "Attention" { "attention" } else { "action" }
+  if status == "Clean" { "clean" } else if status in ("Not checked", "Partly checked", "Nothing to check") { "unchecked" } else if status == "Attention" { "attention" } else { "action" }
 }
 
 // S2: severity as a chip, not the lightest gray ink on the page — a "critical" finding's
@@ -553,7 +555,7 @@
 #section("Priorities", sec(4))
 
 #if d.three_things.items.len() == 0 [
-  No fix is due first this run.
+  #d.three_things.total_hours_label
 ] else [
   #panel[
     #for item in d.three_things.items [
@@ -608,7 +610,7 @@
       heat_cell(row.high, "high"),
       heat_cell(row.medium, "medium"),
       heat_cell(row.low, "low"),
-      [#str(row.audited_rules) checked · #str(row.clean_rules) clean],
+      [#row.rules_line],
       [#chip(row.status, status_kind(row.status))],
     )).flatten()
   )
@@ -682,7 +684,7 @@
 ]
 
 #if d.escalations.items.len() == 0 [
-  No place was sent for review in person in this inspection.
+  No place was picked for this list in this inspection. Every problem is on the All problems sheet.
 ] else [
   #text(size: 9pt, style: "italic", fill: ink_faint)[#d.escalations.intro]
   #v(4pt)
@@ -820,9 +822,8 @@
 #if d.dependency_snapshot.clean [
   No known vulnerable dependencies detected.
 ] else if d.dependency_snapshot.rows.len() == 0 [
-  // M11: no rows is not the same as clean. The audit did not run, or left manifests out, so
-  // this section cannot say that no dependency is vulnerable.
-  Dependencies were not fully checked in this inspection, so this report cannot say that none are vulnerable. The notes below say what was not checked.
+  // M11: no rows is not the same as clean. The report says why it cannot say so.
+  #d.dependency_snapshot.empty_line
 ] else [
   #d.dependency_snapshot.summary_line.
   #for row in d.dependency_snapshot.worst [
@@ -903,7 +904,7 @@
 
 #d.methodology.severity_scale_note
 
-Not performed in this engagement:
+Limits of this engagement:
 #for item in d.methodology.not_done [
   - #item
 ]

@@ -237,7 +237,7 @@ fn counted(class: SecretOnlyClass, n: usize) -> String {
         ),
         SecretOnlyClass::Lockfile => ("lockfile", "lockfiles"),
     };
-    format!("{n} {}", if n == 1 { one } else { many })
+    crate::report_export::counts_prose::noun(n, one, many)
 }
 
 /// The pass name a failed search is recorded under. Stable: a saved report carries it.

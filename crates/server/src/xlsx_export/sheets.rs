@@ -22,6 +22,7 @@
 //! Every name comes from [`super::vocabulary`]; nothing here spells a sheet or a shared column
 //! for itself.
 
+use crate::report_export::rule_results::{GapKind, RuleResult};
 use std::collections::{BTreeMap, HashMap};
 
 use rust_xlsxwriter::{Color, Workbook, XlsxError};
@@ -977,12 +978,7 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
 
 /// The text of the Fix plan link to a dependency Fix: how many advisories are still to fix.
 pub(super) fn dependency_go_text(advisories: usize) -> String {
-    let word = if advisories == 1 {
-        "advisory"
-    } else {
-        "advisories"
-    };
-    format!("{advisories} {word}")
+    crate::report_export::counts_prose::noun(advisories, "advisory", "advisories")
 }
 
 pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
@@ -1319,7 +1315,11 @@ fn dep_action(row: &DepRow) -> String {
     }
 }
 
-pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>) -> Table {
+pub(super) fn dependencies_table(
+    sorted: &[DepRow],
+    empty_note: String,
+    audited_note: Option<String>,
+) -> Table {
     let mut table = Table::new(
         v::DEPENDENCIES,
         vec![
@@ -1361,12 +1361,26 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
             .put(v::H_EDIT_IDS, Cell::text(row.edit_ids.join(", ")));
         table.rows.push(c.assemble(&table.cols));
     }
-    table.empty_note = Some("No known vulnerable dependencies were found.".into());
+    table.empty_note = Some(empty_note);
     table.header_note = audited_note;
     table
 }
 
 // ── What we checked ─────────────────────────────────────────────────────────────────────
+
+/// The Result of a rule with no place to show, from what the ledger says of it. A rule that is
+/// not clean never reads as clean: the reason of a gap is on Not checked.
+fn result_without_places(result: RuleResult) -> &'static str {
+    match result {
+        RuleResult::Clean => "Clean",
+        RuleResult::Found => "Found, see the problems",
+        RuleResult::NotShownClean => "Nothing to report, not counted as clean",
+        RuleResult::PartlyChecked | RuleResult::NotChecked => {
+            "Not fully checked, see the Not checked sheet"
+        }
+        RuleResult::NothingToCheck => "Nothing to check here",
+    }
+}
 
 pub(super) fn rules_checked_table(
     coverage: &[CoverageRow],
@@ -1399,35 +1413,24 @@ pub(super) fn rules_checked_table(
         // never ran, and the never-ran rules are named on Not checked.
         let has_problems = lay.first_problem_of_rule.contains_key(&row.rule_id);
         let mut result = if row.findings_count == 0 {
-            "Clean".to_string()
+            result_without_places(row.result).to_string()
         } else if !has_problems && lay.convention_place_of_rule.contains_key(&row.rule_id) {
             // A convention is what the code does, not a place with a problem.
             "Convention noted, no problem".to_string()
         } else if !has_problems && lay.not_checked_rules.contains(&row.rule_id) {
             "Could not be completed".to_string()
         } else {
-            format!(
-                "Found {} {}",
-                row.findings_count,
-                if row.findings_count == 1 {
-                    "place"
-                } else {
-                    "places"
-                }
-            )
+            format!("Found {}", v::places_count(row.findings_count))
         };
+        if row.not_fully_checked && row.findings_count > 0 {
+            result.push_str("\nNot fully checked, see the Not checked sheet");
+        }
         if !row.by_repo.is_empty() {
             let everywhere = row.by_repo.iter().all(|c| c.result == "Clean");
-            if row.findings_count == 0 && !everywhere {
-                let unreviewed = row
-                    .by_repo
-                    .iter()
-                    .any(|c| c.result.starts_with("Not reviewed"));
-                result = if unreviewed {
-                    "Not reviewed in every service".to_string()
-                } else {
-                    "Clean where it applies".to_string()
-                };
+            if row.findings_count == 0 && row.result == RuleResult::Clean && !everywhere {
+                result = "Clean where it applies".to_string();
+            } else if row.findings_count == 0 && row.result == RuleResult::PartlyChecked {
+                result = "Not reviewed in every service".to_string();
             }
             for cell in &row.by_repo {
                 result.push_str(&format!("\n{}: {}", cell.repo, cell.result));
@@ -1652,11 +1655,18 @@ pub(super) fn ruled_out_table(
 /// What the Not checked sheet lists, collected from every place the inspection records a gap.
 pub(super) struct NotChecked<'a> {
     pub not_assessed: &'a [NotAssessedRow],
-    pub rules_not_run: &'a [(String, String)],
+    pub rules_not_run: &'a [crate::report_export::rule_results::RuleGap],
     pub tool_notes: &'a [String],
     pub dependency_notes: &'a [String],
     pub excluded_mechanical: &'a [String],
     pub gaps: &'a crate::report_export::CoverageGapsJson,
+}
+
+/// Whether two notes say the same: a gap is its note with the first letter capitalised.
+fn same_note(note: &str, gap: &str) -> bool {
+    let (mut a, mut b) = (note.trim().chars(), gap.trim().chars());
+    let first = |c: Option<char>| c.map(|c| c.to_uppercase().collect::<String>());
+    first(a.next()) == first(b.next()) && a.eq(b)
 }
 
 pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::RuleSet>) -> Table {
@@ -1696,15 +1706,19 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
             &r.rule_id,
         );
     }
-    for (rid, reason) in n.rules_not_run {
+    for gap in n.rules_not_run {
         push(
-            v::GAP_RULE_NOT_RUN,
-            &rule_title(rid, corpus),
-            reason,
+            match gap.kind {
+                GapKind::PartOfFiles => v::GAP_RULE_PART_OF_FILES,
+                GapKind::NotRun => v::GAP_RULE_NOT_RUN,
+                GapKind::NothingToCheck => v::GAP_NOTHING_TO_CHECK,
+            },
+            &rule_title(&gap.rule_id, corpus),
+            &gap.reason,
             "",
             "",
             "",
-            rid,
+            &gap.rule_id,
         );
     }
     for rid in n.excluded_mechanical {
@@ -1741,7 +1755,12 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     for line in g
         .failed_ai_passes
         .iter()
-        .chain(&g.dependency_gaps)
+        // The dependency notes have their rows above: a gap that is one of them is not listed twice.
+        .chain(
+            g.dependency_gaps
+                .iter()
+                .filter(|gap| !n.dependency_notes.iter().any(|note| same_note(note, gap))),
+        )
         .chain(&g.file_limit_notes)
         .chain(g.skipped_summary.iter())
         .chain(g.evidence_note.iter())
@@ -1749,18 +1768,18 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_REVIEW_PASS, line, "", "", "", "", "");
     }
     if let Some(note) = &g.scope_limited_note {
-        push(v::GAP_RULE_PART_OF_FILES, note, "", "", "", "", "");
+        push(v::GAP_RULE_SCOPE, note, "", "", "", "", "");
         for rule in &g.scope_limited_rules {
             push(
-                v::GAP_RULE_PART_OF_FILES,
+                v::GAP_RULE_SCOPE,
                 &rule_title(&rule.rule_id, corpus),
                 &format!("Scope: {}", rule.scope),
                 "",
                 "",
                 &format!(
-                    "Checked {} of {} files ({}).",
+                    "Checked {} of {} ({}).",
                     rule.files_checked,
-                    rule.files_total,
+                    crate::report_export::counts_prose::noun(rule.files_total, "file", "files"),
                     if rule.changed_files_only {
                         "files changed since the earlier inspection"
                     } else {
@@ -2056,13 +2075,8 @@ pub(super) fn code_volume_label(report: &crate::onboard::ScanReport) -> Option<S
         return None;
     }
     let mut base = format!(
-        "{} {} of code",
-        thousands(report.code_lines),
-        if report.code_lines == 1 {
-            "line"
-        } else {
-            "lines"
-        }
+        "{} of code",
+        crate::report_export::counts_prose::noun(report.code_lines, "line", "lines")
     );
     if !report.code_lines_by_language.is_empty() {
         base.push_str(&format!(
@@ -2308,7 +2322,11 @@ pub(super) fn write_start_here(
             .map(|s| s.chars().take(7).collect::<String>())
             .unwrap_or_else(|| "no commit recorded".to_string());
         let branch = aref.branch.as_deref().unwrap_or("unknown branch");
-        let dirty = if aref.dirty { " (dirty)" } else { "" };
+        let dirty = if aref.dirty {
+            ", with uncommitted changes"
+        } else {
+            ""
+        };
         ws.write_text(r, 0, &aref.repo)?;
         ws.write_text(r, 1, format!("{sha} on {branch}{dirty}"))?;
         r += 1;

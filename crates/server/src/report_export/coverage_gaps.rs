@@ -13,6 +13,7 @@
 use camerata_api_types::package_paths::INSPECTION_JSON;
 use serde::Serialize;
 
+use super::counts_prose::{n, noun, word};
 use crate::scan_ledger::{FileCapHit, SkipReason, SkippedTotals, SKIPPED_FILES_LISTED_PER_REASON};
 
 /// The pass name a whole-repo AI review failure is recorded under (the intake side writes it,
@@ -145,17 +146,20 @@ pub(super) fn scope_limited_sentence(rules: &[ScopeLimitedRuleJson]) -> Option<S
     let first = rules.first()?;
     let count = rules.len();
     Some(format!(
-        "{count} {} checked only against the files in {} scope, not every file in the \
+        "{} checked only against the files in {} scope, not every file in the \
          repos (for example {}: {} of {}). The counts per rule are on the {} sheet and in \
          {INSPECTION_JSON}.",
-        if count == 1 { "rule was" } else { "rules were" },
-        if count == 1 { "its" } else { "their" },
+        noun(count, "rule was", "rules were"),
+        word(count, "its", "their"),
         first.rule_id,
         first.files_checked,
         if first.changed_files_only {
-            format!("the {} changed files", first.files_total)
+            format!(
+                "the {}",
+                noun(first.files_total, "changed file", "changed files")
+            )
         } else {
-            format!("{} files", first.files_total)
+            noun(first.files_total, "file", "files")
         },
         crate::xlsx_export::vocabulary::RULES_CHECKED,
     ))
@@ -166,7 +170,7 @@ pub fn skipped_beyond_cap_sentence(omitted: usize) -> Option<String> {
     (omitted > 0).then(|| {
         format!(
             "and {omitted} more skipped {}, not listed (each list names the first {} per reason)",
-            if omitted == 1 { "file" } else { "files" },
+            word(omitted, "file", "files"),
             SKIPPED_FILES_LISTED_PER_REASON
         )
     })
@@ -201,26 +205,19 @@ pub(crate) fn group_digits(n: usize) -> String {
     out
 }
 
-fn files_noun(n: usize) -> &'static str {
-    if n == 1 {
-        "file was"
-    } else {
-        "files were"
-    }
-}
-
 /// The sentence for `exempt` absorbed sites the evidence check did not apply to. `None` when none.
 fn evidence_note_sentence(exempt: usize) -> Option<String> {
     (exempt > 0).then(|| {
-        let (noun, pronoun) = if exempt == 1 {
-            ("site was", "its file")
-        } else {
-            ("sites were", "their files")
-        };
         format!(
-            "{exempt} absorbed {noun} not checked against {pronoun}: they describe an impact \
-             rather than quote code, belong to a summary row, sit in another repo or cite \
-             no line."
+            "{} not checked again against {}: {} describes an impact rather than quotes code, \
+             belongs to a summary row, sits in another repo or cites no line.",
+            noun(
+                exempt,
+                "place listed under another problem was",
+                "places listed under another problem were"
+            ),
+            word(exempt, "its file", "their files"),
+            word(exempt, "it", "each one"),
         )
     })
 }
@@ -324,12 +321,12 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
             SkipReason::NameNotText => "with a file name that is not UTF-8 text".to_string(),
             _ => in_a_list(&r.label()),
         };
-        format!("{} {label}", totals.of(r))
+        format!("{} {label}", n(totals.of(r)))
     })
     .collect();
     let mut sentence = format!(
-        "{total} {} not read for the inspection: {}.",
-        files_noun(total),
+        "{} not read for the inspection: {}.",
+        noun(total, "file was", "files were"),
         parts.join(", ")
     );
     if let Some(secrets) = secret_search_sentence(totals, &beyond) {
@@ -359,8 +356,10 @@ fn never_read_sentence(patterns: usize) -> Option<String> {
     let marking = SkipReason::ExcludedNeverRead.label();
     match patterns {
         0 => None,
-        1 => Some(format!("1 pattern is {marking}.")),
-        n => Some(format!("{n} patterns are {marking}.")),
+        n => Some(format!(
+            "{} {marking}.",
+            noun(n, "pattern is", "patterns are")
+        )),
     }
 }
 
@@ -376,41 +375,41 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
     let mut parts: Vec<String> = Vec::new();
     let ceiling = crate::onboard::files::secret_scan_label();
     if totals.secret_over_ceiling > 0 {
-        parts.push(format!("{} over {ceiling}", totals.secret_over_ceiling));
+        parts.push(format!("{} over {ceiling}", n(totals.secret_over_ceiling)));
     }
     if totals.secret_over_budget > 0 {
         parts.push(format!(
             "{} past the {} search budget for one run",
-            totals.secret_over_budget,
+            n(totals.secret_over_budget),
             crate::onboard::files::secret_search_budget_label()
         ));
     }
     if totals.beyond_file_cap > 0 {
-        parts.push(format!("{} {beyond}", totals.beyond_file_cap));
+        parts.push(format!("{} {beyond}", n(totals.beyond_file_cap)));
     }
     let not_text = totals.not_text + totals.secret_oversize_not_text;
     if not_text > 0 {
-        parts.push(format!("{not_text} not UTF-8 text"));
+        parts.push(format!("{} not UTF-8 text", n(not_text)));
     }
     // A file excluded by agreement is never opened, so it is not searched either.
     if totals.excluded_by_agreement > 0 {
         parts.push(format!(
             "{} excluded by agreement",
-            totals.excluded_by_agreement
+            n(totals.excluded_by_agreement)
         ));
     }
     // A file of a type not inspected yet is never opened, so it is not searched either.
     if totals.not_inspected_type > 0 {
         parts.push(format!(
             "{} {}",
-            totals.not_inspected_type,
+            n(totals.not_inspected_type),
             crate::onboard::files::not_inspected_in_a_list()
         ));
     }
     if totals.not_inspected_versions_only > 0 {
         parts.push(format!(
             "{} {}",
-            totals.not_inspected_versions_only,
+            n(totals.not_inspected_versions_only),
             crate::onboard::files::not_inspected_versions_in_a_list()
         ));
     }
@@ -419,28 +418,28 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
     if totals.smart_contract > 0 {
         parts.push(format!(
             "{} {}",
-            totals.smart_contract,
+            n(totals.smart_contract),
             crate::onboard::files::smart_contract_in_a_list()
         ));
     }
     if totals.binary_file > 0 {
         parts.push(format!(
             "{} {}",
-            totals.binary_file,
+            n(totals.binary_file),
             crate::onboard::files::binary_in_a_list()
         ));
     }
     if totals.compiled_build > 0 {
         parts.push(format!(
             "{} {}",
-            totals.compiled_build,
+            n(totals.compiled_build),
             crate::onboard::files::compiled_in_a_list()
         ));
     }
     if totals.unrecognized_type > 0 {
         parts.push(format!(
             "{} {}",
-            totals.unrecognized_type,
+            n(totals.unrecognized_type),
             crate::onboard::files::unrecognized_type_in_a_list()
         ));
     }
@@ -459,18 +458,14 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
     if totals.secret_searched > 0 {
         out.push(format!(
             "{} of these files {} still searched for secrets.",
-            totals.secret_searched,
-            if totals.secret_searched == 1 {
-                "was"
-            } else {
-                "were"
-            }
+            n(totals.secret_searched),
+            word(totals.secret_searched, "was", "were")
         ));
     }
     if unsearched > 0 {
         out.push(format!(
-            "{unsearched} {} not searched for secrets: {}.",
-            files_noun(unsearched),
+            "{} not searched for secrets: {}.",
+            noun(unsearched, "file was", "files were"),
             parts.join(", ")
         ));
     }
@@ -485,10 +480,9 @@ fn file_limit_sentences(hits: &[FileCapHit]) -> Vec<String> {
             let limit = group_digits(limit_of(h));
             format!(
                 "{} reached the {limit}-file limit, so the inspection read the first {limit} files in \
-                 path order. {} {} not read for the inspection.",
+                 path order. {} not read for the inspection.",
                 h.repo,
-                h.not_scanned,
-                files_noun(h.not_scanned),
+                noun(h.not_scanned, "file was", "files were"),
             )
         })
         .collect()
@@ -633,6 +627,9 @@ pub fn rules_applied(
     report: &crate::onboard::ScanReport,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<RepoNoteJson> {
+    // Rules ran, but this record does not say on which repo.
+    let not_recorded =
+        report.ledger.rules().next().is_none() && !report.provenance.audited_rule_ids.is_empty();
     report
         .repos
         .iter()
@@ -649,7 +646,9 @@ pub fn rules_applied(
                         .filter_map(|e| corpus.get_by_id(&e.rule_id))
                         .map(|rule| super::classification::category_display_label(&rule.domain))
                         .collect();
-                    if groups.is_empty() {
+                    if groups.is_empty() && not_recorded {
+                        "Rules applied: not recorded for each repo in this inspection.".to_string()
+                    } else if groups.is_empty() {
                         "Rules applied: none ran on this repository.".to_string()
                     } else {
                         format!(
@@ -672,10 +671,14 @@ pub fn rules_applied(
 /// letter capitalised. A repo with no lockfiles at all is a completed check, not a gap.
 pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
     let mut gaps: Vec<String> = Vec::new();
-    // `provenance.osv_scanner_version` is stamped only when the deterministic tier (and with it
-    // the dependency audit) ran. `None` is an AI-only scan: nothing was checked, and no note
-    // says so, because the audit never started.
-    if report.provenance.osv_scanner_version.is_none() {
+    // An audit that never started, or that ran in no repo, may leave no note of its own.
+    let failure_noted = report
+        .coverage_notes
+        .iter()
+        .any(|n| n.tool == "osv-scanner" && !crate::dep_audit::note_proves_clean(n));
+    if report.provenance.osv_scanner_version.is_none()
+        || (!super::dependency_claim::audit_ran(report) && !failure_noted)
+    {
         gaps.push(
             "Dependency audit (osv-scanner) did not run in this inspection, so known vulnerable \
              dependencies were not checked."

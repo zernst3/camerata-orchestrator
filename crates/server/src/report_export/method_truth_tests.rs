@@ -225,7 +225,12 @@ fn an_engine_finder_run_keeps_its_method_text_and_gains_only_the_not_assessed_li
         "{}",
         m.deterministic_note
     );
-    assert!(m.deterministic_note.contains("SAST"));
+    assert!(
+        m.deterministic_note
+            .contains("rules that find proven defects in the code"),
+        "{}",
+        m.deterministic_note
+    );
     assert!(
         m.ai_tier_note.contains("calibrated language-model review"),
         "{}",
@@ -329,7 +334,7 @@ fn the_severity_paragraph_follows_the_finder_that_ran() {
     assert!(engine
         .methodology
         .severity_scale_note
-        .contains("advisory findings"));
+        .contains("An advisory finding is rated by its likely impact"));
     let agent = build_report_json(
         &ReviewedReport::unreviewed(&agent_run().seal(), &HashMap::new()),
         None,

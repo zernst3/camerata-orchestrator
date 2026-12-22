@@ -2641,7 +2641,8 @@ the preflight wire (`RepoSizeWire::general_rules_only`) and the desktop's pre-st
 Coverage's "Rules applied" line per repo (`coverage_gaps::rules_applied`, filled at both export
 sites because it needs the corpus) names the corpus domains of the rules that ran on the repo,
 through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
-repository."; an export without the rule library says the line is not stated rather than guess.
+repository."; a run whose ledger holds no rule entry but whose provenance names the rules it checked says
+"Rules applied: not recorded for each repo in this inspection."; an export without the rule library says the line is not stated rather than guess.
 It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
 plain lines under "Checked against:" above the "Coverage, not reviewed in this inspection" card (which it
 never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
@@ -3808,13 +3809,42 @@ ruled the sentences on #1107 (issue body, then comment 7644926187, which wins ov
   its control mapping (`EvidenceSignOff::controls`, part of the content hash); only the line goes.
 
 Internal identifiers (`sign_off`, `SignOff`, `is_sign_off_blocked`, the `sign_off` event kind and the
-`/api/runs/:id/sign-off` route) are unchanged. The operator's own labels in the app ("Sign off this
-run", "Needs sign-off") change in a later story (#1108). Tests: `report_export/reviewed_wording_tests.rs`
+`/api/runs/:id/sign-off` route) are unchanged. The operator's own words follow the same rule
+(#1108): the button of a finished run reads "Mark reviewed" ("Mark reviewed with waiver" when a
+Critical finding is open), the toast "Run marked reviewed.", an open unit "not reviewed" and the last
+stage and the schedule outcome "Reviewed". The server's messages, the command line and the status
+written to a tracker say the same. `crates/ui/tests/review_not_sign_off.rs` reads every string of
+those sources and the User Guide and fails on the old word;
+`cockpit/uow/tests/mark_reviewed_click_tests.rs` clicks the button. Tests: `report_export/reviewed_wording_tests.rs`
 (the template as source and as rendered PDF text, both states and the next steps for one repo and
 for several), `evidence_pr_comment_tests.rs` (every status line, the note, the removed line and
 no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
 real reviewed package, released through the gate with a compiled PDF: no member, read as the client
 reads it, holds the old words).
+
+#### One plural helper and the check of the finished text (#1223)
+
+Every noun, verb and pronoun of the package that must agree with a count is chosen by
+`report_export::counts_prose::word` (one for a count of 1, many for any other, 0 included), and a
+count with its noun is printed by `counts_prose::noun`, which adds the thousands commas. New client
+text never writes `if n == 1` of its own:
+`no_plural_of_the_package_text_is_made_by_hand` reads the source of `report_export/` and
+`xlsx_export/` and fails on one. A line that is right as it stands goes on its `NOT_A_PLURAL` list
+with the reason. The template's `plural` function is the same rule for the three counts Typst
+prints itself.
+
+`tests/client_package_text.rs` exports five whole packages through the release gate (one of
+everything the package can hold in one repo and in two, three of everything in two repos, a project
+with exactly one problem and the saved public sample) and reads what a client would: the text of
+the PDF, every workbook cell, every CSV cell, every string of the JSON files and the README. The
+checker (`tests/common/package_text_check.rs`) knows three faults: a word or a phrase of up to four
+words twice in a row, or "total" twice in one clause; a count that does not agree; and a backtick of
+the source dropped with nothing in its place. After "1" it fails closed: a word that ends in "s"
+and is not on its short list of singular words is a fault, so a noun nobody listed is still caught.
+Text that is right although the check would call it a fault, such as words quoted from the client's
+code, goes on the `EXCEPTIONS` list, exact and with its reason. The check runs in our tests and
+never blocks an export. When the package gains a new sentence with a count, give the fixture
+(`tests/common/package_text_fixture.rs`) a row that prints it.
 
 #### "Inspection", never "scan", in client text (#1129)
 
@@ -9859,7 +9889,7 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 
 `event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a line cut off part way is reported as torn wherever it sits (#492 round 2 ruling) and any other unreadable line as unreadable; blank lines are skipped. A cut line is a write that never finished: the last line with no line end that does not read, or a line whose JSON runs out before it closes, also when the rest of it is the zero bytes a crash can leave. A cut write never returned, so no run started from it. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
 
-**Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
+**Outcomes.** Running, Waiting for review, Reviewed, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Reviewed, Released and Nothing changed.
 
 **Transitions.** A slot's outcome is its latest line. `transition` holds the table, and a test writes it out in full:
 
@@ -9868,8 +9898,8 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 | no line | Claimed, Missed |
 | Claimed | Running, Nothing changed, Not run, Failed, Interrupted |
 | Running | Waiting for review, Nothing changed, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted |
-| Waiting for review | Signed off, Dismissed |
-| Signed off | Signed off (again, after a row changed, #501), Released |
+| Waiting for review | Reviewed, Dismissed |
+| Reviewed | Reviewed (again, after a row changed, #501), Released |
 | Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (the resume or a new run), Skipped |
 | Missed | Dismissed |
 | Released, Nothing changed, Skipped, Dismissed | nothing |
@@ -9917,7 +9947,7 @@ Partial means the run store's state is incomplete or the check refuses the repor
 | No pending slot, and the newest recorded month's run stopped without finishing (not a bare claim) | Not due, that run offered for resume: "Not due: the scheduled run for <month> did not finish. It is offered for resume." |
 | No pending slot, and the newest passed slot is in the history | Not due: "Not due: the <month> slot is already claimed.", with the next slot time |
 | No pending slot otherwise | Not due: "Not due yet.", with the next slot time |
-| Any re-inspection unreleased (the fact), or a scheduled slot whose latest line is Waiting for review or Signed off (or the claim or Running with a live run) | Not due: "Waiting: an earlier re-inspection is not released yet." |
+| Any re-inspection unreleased (the fact), or a scheduled slot whose latest line is Waiting for review or Reviewed (or the claim or Running with a live run) | Not due: "Waiting: an earlier re-inspection is not released yet." |
 | A scheduled slot whose run stopped without finishing: the claim or Running with no live run, or Interrupted, Failed, Stopped at the spend limit, Stalled or Paused | Not due, the newest such slot and its run offered for resume: "Not due: the scheduled run for <slot> did not finish. It is offered for resume." |
 | One pending slot | Due, trigger Monthly |
 | Several pending slots | Due, trigger Catch-up, for the newest; the older ones are returned as missed |
@@ -10054,6 +10084,66 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 **Known limits.** Imports are not followed into other files (the same default as 6u). MCP servers in config files (`.mcp.json`) are not read, since no SDK in the call table reads them. The Claude Agent SDK and OpenAI Agents SDK are not in the call table, so their tools wait for their call sites. Raw SQL stores and the embedding model are out of scope (#460).
 
 **Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
+
+## 6z4. What the client package may call checked
+
+`provenance.audited_rule_ids` is every rule that was SELECTED. It never proves that a rule ran. Three
+producers answer that for every surface of the package, so the PDF, the workbook and the machine files
+cannot differ:
+
+- `report_export::rule_results::RuleOutcomes` decides what the package may say of each rule from facts
+  that nothing later overwrites: did the rule run in each repo, on how much of it, what was found there
+  and what was ruled out. It keeps two answers apart. The `RuleResult` is `Found`, `Clean`,
+  `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The gap says that the rule did not
+  run on everything it applies to. A gap can stand beside `Found` and never beside `Clean`: ruling a
+  finding out takes away the finding, not the gap.
+- `report_export::dependency_claim` says whether the dependency audit ran and checked everything. It
+  reads the `osv` feed of the vulnerability data stamp beside the pinned scanner version, because the
+  version is stamped also when the audit failed in every repo.
+- `ScanLedger::deterministic_deselected` says that the run turned the deterministic checks off, so the
+  method text does not describe them. It is a flag of its own because the model review records the same
+  rules afterwards and clears the reason on their entries. A run saved before the flag is read from that
+  reason, so one saved after such a model review is still described as before.
+
+`ReviewedReport::rule_outcomes` works the outcomes out on first use and keeps them, so one export passes
+over the rules once. The scorecard, the Rules checked and Not checked sheets, the first line of Start
+here, `counts.other.rules_checked`, `counts.other.rules_with_gap`, the healthy list, `rules_not_run` and
+the `result` and `not_fully_checked` columns of `coverage.csv` and `coverage.json` read only that. A
+report whose ledger has no rule entry (one saved before the ledger) falls back to its findings. In a run
+saved before the entries were kept by repo one entry names no repo: it is the base of the cell of every
+repo the rule applies to and the rulings apply to it like to any other (`patterns_matrix::RuleRows`).
+
+"Not fully checked" is one number everywhere: the rules the Not checked sheet names as "Rule not run" or
+"Rule checked part of the files". Rules the engine always runs are in it when they did not run, also when
+they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
+the number. A rule that read every file it is written for is listed as "Rule checked the files in its
+scope" and is not in it either.
+
+The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
+(critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
+problem in it is open (an accepted one is not); else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
+check`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
+problem was found, the first sentence of the summary is followed by the number of rules that were not
+fully checked.
+
+The first line of Start here adds up (#1223): the rules that found something, that are clean, that had
+nothing to report, that were not fully checked and found nothing and that had nothing to check are all
+the selected rules, each counted once. A rule that found something in one repo and could not be completed
+in another is one of those that found something, and the sentence on the rules not fully checked says how
+many of them those are. The Result of a rule on Rules checked counts its places only, never a
+convention or the row that says it could not be completed. `xlsx_export/rule_outcome_mix_tests.rs` exports every small mix of rules,
+repos and results and compares the line with Rules checked, the Not checked sheet, the PDF scorecard, the
+healthy list and the counts.
+
+`release_gate::rule_claim` checks this again from the ledger's own entries, without the producer. A
+package is refused under the content check when it calls a rule checked, clean or healthy that no entry
+shows as run, when it calls a rule clean or healthy that ran on part of the code or when the counts, the
+scorecard, the coverage file and the rows of the Not checked sheet do not agree on the rules that were not
+fully checked.
+
+A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
+(`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts
+disagreed with the PDF and the release gate refused every such package.
 
 ## 7. Persistence
 
@@ -11349,7 +11439,7 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
   is saved the ledger records it on the incremental record (`ScanLedger::note_importers_read`,
   `IncrementalCarry::importers_read`), so the cover sentence of the PDF and the JSON export reads
-  "12 files re-audited this run. 3 files of them did not change and were read because they import
+  "12 files inspected again in this run. 3 of them did not change and were read because they import
   a changed file. ..." Unticked, every one of these is as before. The
   app's started-rescan header adds ", plus N files that import a changed file (L lines)"
   (`camerata_ui_core::source::delta_header_with_importers`).
@@ -13156,7 +13246,7 @@ reached via the "Governed Development" tab. Its left nav (`GovDevSel`) is an
   keyed by the UoW's story id. The old standalone "Run this work (governed)" button is gone;
   runs are now bound to the UoW lifecycle stage. `UowDevControls` contains:
   - `UowStepRunControls` — the lifecycle strip (`UowLifecycleStrip`: Intake → Investigating →
-    Decisions Approved → Development → Awaiting QA → Signed Off), with the run control for the
+    Decisions Approved → Development → Awaiting QA → Reviewed), with the run control for the
     active phase rendered inline. At Intake: model select + **▶ Begin investigation** (single-model).
     At Decisions Approved: Strongest/Balanced/Fast tier selects + **▶ Run development (governed)**
     (three-tier, orchestrator-led) + the default-OFF **"Bootstrap run — skip layer-2 checks"**

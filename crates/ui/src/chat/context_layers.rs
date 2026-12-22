@@ -197,9 +197,9 @@ pub(crate) fn render_uow_section(snaps: &[UowSnapshot]) -> String {
     let mut s = String::new();
     for snap in snaps.iter().take(100) {
         let signed = if snap.sign_off.is_some() {
-            "signed-off"
+            "reviewed"
         } else {
-            "not signed off"
+            "not reviewed"
         };
         let stage = if snap.stage.is_empty() {
             "intake"
@@ -213,7 +213,7 @@ pub(crate) fn render_uow_section(snaps: &[UowSnapshot]) -> String {
             snap.updated.as_str()
         };
         s.push_str(&format!(
-            "- {}: stage={stage}, gate={gate}, sign-off={signed}, last-activity={updated}\n",
+            "- {}: stage={stage}, gate={gate}, review={signed}, last-activity={updated}\n",
             snap.story_id
         ));
         // If the gate blocked, surface which rules fired so the assistant can be specific.

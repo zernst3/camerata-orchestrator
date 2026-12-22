@@ -227,9 +227,10 @@ impl Gathered {
             .collect();
         let more = self.needs.len().saturating_sub(NAMED_PACKAGES);
         if more > 0 {
-            named.push(format!(
-                "{more} more {}",
-                if more == 1 { "package" } else { "packages" }
+            named.push(crate::report_export::counts_prose::noun(
+                more,
+                "more package",
+                "more packages",
             ));
         }
         all_of(&named)

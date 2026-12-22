@@ -517,12 +517,12 @@ fn used(
         detail.push_str(", ");
         detail.push_str(mode);
     }
-    match standard_fix_fallbacks {
-        Some(1) => detail.push_str(". 1 problem uses the rule's standard fix"),
-        Some(n) if n > 1 => {
-            detail.push_str(&format!(". {n} problems use the rule's standard fix"));
-        }
-        _ => {}
+    if let Some(n) = standard_fix_fallbacks.filter(|n| *n > 0) {
+        let n = usize::try_from(n).unwrap_or(usize::MAX);
+        detail.push_str(&format!(
+            ". {} the rule's standard fix",
+            super::counts_prose::noun(n, "problem uses", "problems use")
+        ));
     }
     entry(
         stage,

@@ -157,7 +157,7 @@ pub const SHEETS: [SheetInfo; 16] = [
     SheetInfo {
         name: RULES_CHECKED,
         group: SheetGroup::WhatWeChecked,
-        purpose: "Every rule we ran and what it found.",
+        purpose: RULES_CHECKED_PURPOSE,
     },
     SheetInfo {
         name: PATTERNS_ACROSS_SERVICES,
@@ -177,7 +177,7 @@ pub const SHEETS: [SheetInfo; 16] = [
     SheetInfo {
         name: ALL_SOURCE_ROWS,
         group: SheetGroup::ForReviewers,
-        purpose: "Raw record (complete record): every row the engine produced. A problem can be \
+        purpose: "The complete raw record: every row the engine produced. A problem can be \
                   listed several times here.",
     },
     SheetInfo {
@@ -451,11 +451,14 @@ pub fn possible_false_positive_cell(
 /// The internal Start here count: how many rows the engine flagged and how many of those a
 /// reviewer has decided (confirmed, ruled out or any other decision).
 pub fn possible_false_positive_count_line(flagged: usize, decided: usize) -> String {
-    if flagged == 1 {
-        format!("1 row flagged as a possible false positive, {decided} decided")
-    } else {
-        format!("{flagged} rows flagged as possible false positives, {decided} decided")
-    }
+    format!(
+        "{}, {decided} decided",
+        crate::report_export::counts_prose::noun(
+            flagged,
+            "row flagged as a possible false positive",
+            "rows flagged as possible false positives"
+        )
+    )
 }
 
 /// The hint on a row whose place another fix also has a problem at, and the internal column that
@@ -472,11 +475,10 @@ pub fn possible_duplicate_cell(fix_ids: &[String]) -> String {
 /// The internal Start here count: how many fixes may duplicate another and how many of those are
 /// decided (every hinted problem of the fix confirmed, ruled out or given any decision).
 pub fn possible_duplicate_count_line(hinted: usize, decided: usize) -> String {
-    if hinted == 1 {
-        format!("1 fix may duplicate another, {decided} decided")
-    } else {
-        format!("{hinted} fixes may duplicate another, {decided} decided")
-    }
+    format!(
+        "{} may duplicate another, {decided} decided",
+        crate::report_export::counts_prose::noun(hinted, "fix", "fixes")
+    )
 }
 
 // The Glossary and Start here tables.
@@ -539,10 +541,19 @@ pub const ROLE_ALSO_FLAGGED: &str = "Also flagged here";
 /// `also_matches`. "Also flagged here" stays the same-rule collapse concept.
 pub const TERM_ALSO_MATCHES: &str = "Also matches";
 
+/// What the Rules checked sheet holds, on Start here and in the Glossary: its rows are the rules,
+/// then one row for each repo.
+pub const RULES_CHECKED_PURPOSE: &str =
+    "Every rule we set out to check and what came of it, then the rule groups applied to each repo.";
+
 /// The Not checked sheet's Kind of gap values.
 pub const GAP_RULE_COULD_NOT_COMPLETE: &str = "Rule could not be completed";
 pub const GAP_RULE_NOT_RUN: &str = "Rule not run";
 pub const GAP_RULE_PART_OF_FILES: &str = "Rule checked part of the files";
+/// A rule with nothing to look at in this code. Listed, and never counted as not fully checked.
+pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
+/// A rule that read every file it is written for, which is not every file.
+pub const GAP_RULE_SCOPE: &str = "Rule checked the files in its scope";
 pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
@@ -582,11 +593,7 @@ pub const WORKBOOK_TITLE: &str = "Codebase Inspection: the details behind your r
 
 /// "place" or "places" for a count.
 pub fn places_word(n: usize) -> &'static str {
-    if n == 1 {
-        "place"
-    } else {
-        "places"
-    }
+    crate::report_export::counts_prose::word(n, "place", "places")
 }
 
 /// What a person read in this inspection and the review budget that bounds it, in one line the
@@ -597,18 +604,18 @@ pub fn places_word(n: usize) -> &'static str {
 pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
     let n = c.reviewed_in_person;
     let mut out = if n == 0 {
-        "No place was reviewed in person.".to_string()
+        format!("No place was reviewed in person among those on the {ALL_PROBLEMS} sheet.")
     } else {
         format!(
-            "{n} {} {} reviewed in person.",
-            places_word(n),
-            if n == 1 { "was" } else { "were" }
+            "{} {} reviewed in person.",
+            places_count(n),
+            crate::report_export::counts_prose::word(n, "was", "were")
         )
     };
     if let Some(budget) = c.review_budget {
         out.push_str(&format!(
-            " The review budget for this inspection is {budget} {}.",
-            places_word(budget)
+            " The review budget for this inspection is {}.",
+            places_count(budget)
         ));
     }
     if n > 0 && c.every_major_and_unsure_decided {
@@ -618,9 +625,14 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
              its fix, whatever the budget.",
         );
     }
+    let unread = if n == 0 {
+        "Those places"
+    } else {
+        "The other places"
+    };
     out.push_str(&format!(
-        " The other places were checked by the engine against the code, so their \
-         {H_REVIEWED_IN_PERSON} cell is blank."
+        " {unread} were checked by the engine against the code where they quote a line \
+         of it, so their {H_REVIEWED_IN_PERSON} cell is blank."
     ));
     out
 }
@@ -646,7 +658,7 @@ pub fn place_text(repo: &str, path: &str, line: usize) -> String {
 
 /// "3 places", "1 place".
 pub fn places_count(n: usize) -> String {
-    format!("{n} {}", places_word(n))
+    crate::report_export::counts_prose::noun(n, "place", "places")
 }
 
 /// What one Fix covers, in plain words (#626): "One package upgrade, covers 2,500 advisories in 9
@@ -732,12 +744,11 @@ pub fn task_definition() -> String {
 /// The sentence that ties the Tasks to the Fixes: "The 9 Tasks cover the 14 Fixes of the Fix plan
 /// sheet. Each Task is one ticket in csv/tickets.csv."
 pub fn tasks_cover_fixes(tasks: usize, fixes: usize) -> String {
-    use crate::report_export::counts_prose::noun;
-    let (cover, each) = if tasks == 1 {
-        ("covers", "It")
-    } else {
-        ("cover", "Each one")
-    };
+    use crate::report_export::counts_prose::{noun, word};
+    let (cover, each) = (
+        word(tasks, "covers", "cover"),
+        word(tasks, "It", "Each one"),
+    );
     format!(
         "The {} {cover} the {} of the {FIX_PLAN} sheet. {each} is one ticket in {}.",
         noun(tasks, TASK, TASKS),
@@ -857,18 +868,24 @@ pub fn task_fix_line(
     }
 }
 
+/// "1 more place", "10 more places": how many places a ticket leaves off its list.
+pub fn more_places(more: usize) -> String {
+    crate::report_export::counts_prose::noun(more, "more place", "more places")
+}
+
 /// Where the rest of a Task's places are, when a ticket lists only the first.
 pub fn task_more_places(more: usize) -> String {
     format!(
-        "and {more} more rows, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} \
-         of this ticket"
+        "and {}, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} of this \
+         ticket",
+        more_places(more)
     )
 }
 
 /// The last line of the description of a ticket of several Fixes.
 pub fn task_places_line(places: usize) -> String {
     format!(
-        "{}, listed as rows below and on the {ALL_PROBLEMS} sheet (filter {H_FIX_ID} by the \
+        "{}, listed on the {ALL_PROBLEMS} sheet (filter {H_FIX_ID} by the \
          {H_FIX_IDS} of this ticket).",
         places_count(places)
     )
@@ -940,16 +957,12 @@ pub fn task_lines_intro() -> String {
 
 /// "problem" or "problems" for a count.
 pub fn problems_word(n: usize) -> &'static str {
-    if n == 1 {
-        "problem"
-    } else {
-        "problems"
-    }
+    crate::report_export::counts_prose::word(n, "problem", "problems")
 }
 
 /// "3 problems", "1 problem": the count of open problems (the release gate's message).
 pub fn problems_count(n: usize) -> String {
-    format!("{n} {}", problems_word(n))
+    crate::report_export::counts_prose::noun(n, "problem", "problems")
 }
 
 /// What a fix that closes several rules says of them: "Closes 6 rules: A, B". Empty for a fix
@@ -992,8 +1005,8 @@ pub fn rule_at_places(title: &str, places: &[String], total: usize) -> String {
 /// the reviewer, 2 open".
 pub fn open_with_counts(decided: usize, total: usize, state: &str, open: usize) -> String {
     format!(
-        "{OPEN}, {decided} of {total} {} {}, {open} open",
-        if total == 1 { "rule" } else { "rules" },
+        "{OPEN}, {decided} of {} {}, {open} open",
+        crate::report_export::counts_prose::noun(total, "rule", "rules"),
         state.to_lowercase_first()
     )
 }
@@ -1324,23 +1337,23 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Fix order",
-        "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
+        "When to do a fix: First, Next or Later. First is every critical fix and each high fix that is quick or has no effort estimate. Next is the rest of the high fixes. Later is the medium and low ones. A reviewer can move a fix to First or to Later. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only.",
         "Fix plan; All problems; Needs a decision",
     )
     .key(8, "When to do a fix. First means before the others, Next means after those and Later means it can be planned for a later time."),
     e(
         "First",
-        "Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick.",
+        "Fix order: do this fix before the others. Every critical fix, and each high fix that is quick or has no effort estimate.",
         "Fix plan; All problems",
     ),
     e(
         "Next",
-        "Fix order: do this fix after the First ones. The rest of the medium fixes.",
+        "Fix order: do this fix after the First ones. The rest of the high fixes.",
         "Fix plan; All problems",
     ),
     e(
         "Later",
-        "Fix order: plan this fix after the Next ones. The low fixes.",
+        "Fix order: plan this fix after the Next ones. The medium and low fixes.",
         "Fix plan; All problems",
     ),
     e(
@@ -1441,7 +1454,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Reviewed in person",
-        "Yes when a person read the problem in your code. Blank means the engine checked it against your files without a person reading it.",
+        "Yes when a person read the problem in your code. Blank means it was not reviewed in person: the engine checked it against your files where it quotes a line of them.",
         "All problems; Dependencies",
     ),
     e(
@@ -1503,7 +1516,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(12, "An advisory in a package used only to build or test your code. Its severity is lowered one level, never below Low, only when an npm lockfile confirms no install script runs. The original severity is still shown."),
     e(
         "Status",
-        "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",
+        "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record we wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools.",
         "The technical columns of All problems",
     ),
     e(
@@ -1823,7 +1836,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Places covered",
-        "How many places a group decision covers.",
+        "How many places a group decision covers. Blank for a decision on one place.",
         "Reviewer decisions",
     ),
     e(
@@ -1939,7 +1952,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Rules checked",
-        "Every rule we ran and what it found.",
+        RULES_CHECKED_PURPOSE,
         "The What we checked tabs",
     ),
     e(

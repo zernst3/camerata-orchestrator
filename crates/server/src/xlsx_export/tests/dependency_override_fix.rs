@@ -89,7 +89,7 @@ fn row<'a>(report: &'a ScanReport, id: &str) -> &'a Finding {
 /// The What to do cell of each `orphan` row on the Dependencies sheet, by advisory.
 fn sheet_actions(deps: &[DepRow]) -> Vec<(String, String)> {
     let sorted = sheets::sorted_deps(deps);
-    let table = sheets::dependencies_table(&sorted, None);
+    let table = sheets::dependencies_table(&sorted, String::new(), None);
     let col = table
         .cols
         .iter()

@@ -1331,6 +1331,7 @@ impl ScanReport {
         counts: impl Fn(&crate::ai_audit::FailedPass) -> bool,
     ) -> Vec<String> {
         use crate::ai_audit::FailureClass;
+        use crate::report_export::counts_prose::{noun, word};
         let mut out: Vec<String> = Vec::new();
         if let Some(e) = &self.ai_error {
             out.push(format!("the AI review failed: {e}"));
@@ -1342,13 +1343,8 @@ impl ScanReport {
                 .map(|(repo, _)| repo.as_str())
                 .collect();
             out.push(format!(
-                "{} repositor{} not inspected: {}",
-                names.len(),
-                if names.len() == 1 {
-                    "y was"
-                } else {
-                    "ies were"
-                },
+                "{} not inspected: {}",
+                noun(names.len(), "repository was", "repositories were"),
                 names.join(", ")
             ));
         }
@@ -1374,9 +1370,8 @@ impl ScanReport {
                 names.push(format!("and {} more", failed.len() - 3));
             }
             out.push(format!(
-                "{} part{} failed ({})",
-                failed.len(),
-                if failed.len() == 1 { "" } else { "s" },
+                "{} failed ({})",
+                noun(failed.len(), "part", "parts"),
                 names.join("; ")
             ));
         }
@@ -1404,9 +1399,9 @@ impl ScanReport {
                 "the spend limit or an outage stopped the run"
             };
             out.push(format!(
-                "{cause}; {did_not_run} part{} did not run and {} never checked",
-                if did_not_run == 1 { "" } else { "s" },
-                if did_not_run == 1 { "was" } else { "were" }
+                "{cause}; {} did not run and {} never checked",
+                noun(did_not_run, "part", "parts"),
+                word(did_not_run, "was", "were")
             ));
         }
         out

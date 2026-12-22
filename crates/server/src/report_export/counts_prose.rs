@@ -25,25 +25,27 @@ pub(crate) fn n(x: usize) -> String {
     out
 }
 
-/// `"1 file"` or `"2,793 files"`.
+/// The one plural rule of the client text (#1223): `one` for a count of 1, `many` for any other,
+/// 0 included. Every noun, verb and pronoun that must agree with a count is chosen here.
+pub(crate) fn word<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 {
+        one
+    } else {
+        many
+    }
+}
+
+/// A count and its noun: `"1 file"` or `"2,793 files"`.
 pub(crate) fn noun(count: usize, one: &str, many: &str) -> String {
-    format!("{} {}", n(count), if count == 1 { one } else { many })
+    format!("{} {}", n(count), word(count, one, many))
 }
 
 fn is_are(count: usize) -> &'static str {
-    if count == 1 {
-        "is"
-    } else {
-        "are"
-    }
+    word(count, "is", "are")
 }
 
 fn needs_need(count: usize) -> &'static str {
-    if count == 1 {
-        "needs"
-    } else {
-        "need"
-    }
+    word(count, "needs", "need")
 }
 
 /// `a`, `b` and `c`: commas between, "and" before the last, no serial comma.
@@ -60,7 +62,10 @@ pub(crate) fn join_and(parts: &[String]) -> String {
 /// reviewed report says how many source rows a reviewer ruled out.
 pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     if c.rows.total == 0 {
-        return "The inspection found no problems to review in this run.".to_string();
+        return format!(
+            "The inspection found no problems to review in this run.{}",
+            no_problem_caveat(c)
+        );
     }
     let p = &c.problems;
     let found = if p.total == 0 {
@@ -103,15 +108,16 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     ));
     s.push_str(&fix_headline_sentence(c));
     if !state.is_draft() && c.rows.ruled_out > 0 {
-        let one = c.rows.ruled_out == 1;
+        let ruled_out = c.rows.ruled_out;
         s.push_str(&format!(
             " {} {} ruled out after review; {} listed with the reason on the {} sheet.",
-            noun(c.rows.ruled_out, "source row", "source rows"),
-            if one { "was" } else { "were" },
-            if one { "it is" } else { "each is" },
+            noun(ruled_out, "source row", "source rows"),
+            word(ruled_out, "was", "were"),
+            word(ruled_out, "it is", "each is"),
             crate::xlsx_export::vocabulary::RULED_OUT,
         ));
     }
+    s.push_str(&no_problem_caveat(c));
     s
 }
 
@@ -178,11 +184,13 @@ pub(crate) fn decision_sentence(c: &ReportCounts) -> String {
     if c.problems.total == 0 {
         return "no problems need a reviewer's decision".to_string();
     }
+    // The verb follows the count, and the noun beside it when that is one: "0 of 1 problem needs".
+    let (waiting, total) = (c.problems.needs_decision, c.problems.total);
     format!(
         "{} of {} {} a reviewer's decision",
-        n(c.problems.needs_decision),
-        noun(c.problems.total, "problem", "problems"),
-        needs_need(c.problems.needs_decision),
+        n(waiting),
+        noun(total, "problem", "problems"),
+        needs_need(if total == 1 { total } else { waiting }),
     )
 }
 
@@ -215,7 +223,11 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
         problem_rows,
         noun(r.dependency, "dependency advisory", "dependency advisories"),
         noun(r.convention, "convention row", "convention rows"),
-        noun(r.not_checked, "not checked row", "not checked rows"),
+        noun(
+            r.not_checked,
+            "row for a rule that could not be completed",
+            "rows for rules that could not be completed",
+        ),
         format!("{} ruled out", n(r.ruled_out)),
     ];
     let core = format!(
@@ -226,7 +238,7 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     let review = if state.is_draft() {
         "This export has not yet had a human review."
     } else if c.review.reviewed_in_person == 0 {
-        "No place was reviewed in person; the engine checked every place against the code."
+        "No place was reviewed in person among those on the All problems sheet."
     } else {
         // Not "reviewed by a human reviewer": a person read only part of the places, and the
         // method text states how many.
@@ -234,6 +246,23 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
          problems sheet shows which places."
     };
     format!("{core} {review}{}", suppressions_sentence(c))
+}
+
+/// What follows "found no problems" when rules were not checked in full; empty when a problem was
+/// found or every rule was checked.
+fn no_problem_caveat(c: &ReportCounts) -> String {
+    let gaps = c.other.rules_with_gap;
+    if gaps == 0 || c.problems.total > 0 {
+        return String::new();
+    }
+    format!(
+        " {} {} not fully checked, so there may be problems this report does not show. The {} \
+         sheet names {}.",
+        noun(gaps, "rule", "rules"),
+        word(gaps, "was", "were"),
+        crate::xlsx_export::vocabulary::NOT_CHECKED,
+        word(gaps, "it", "them"),
+    )
 }
 
 /// The sentence that says how many waivers and baseline entries the client's repository held and
@@ -244,8 +273,10 @@ pub(crate) fn suppressions_sentence(c: &ReportCounts) -> String {
         return String::new();
     }
     format!(
-        " The inspected code held {}; this first inspection did not honour them, so every problem they cover is open.",
+        " The inspected code held {}; this first inspection did not honour {}, so every problem {} is open.",
         noun(found, "waiver or baseline entry", "waivers and baseline entries"),
+        word(found, "it", "them"),
+        word(found, "it covers", "they cover"),
     )
 }
 
@@ -278,8 +309,17 @@ pub(crate) fn next_steps(
         status.push_str(&format!(
             " {} {} ruled out so far.",
             noun(c.rows.ruled_out, "source row", "source rows"),
-            if c.rows.ruled_out == 1 { "is" } else { "are" },
+            is_are(c.rows.ruled_out),
         ));
+    }
+    if c.tasks.by_severity.sum() == 0 && c.problems.for_action + c.problems.needs_decision == 0 {
+        return format!(
+            "There are three steps from here. First, the fixes: this inspection leaves no fix to \
+             do.{status} Second, a retest: the reviewing engineer re-inspects the {rescan_object} \
+             after a later fix and writes a short addendum showing which items are closed. Third, \
+             ongoing coverage: a monthly inspection of what changed plus on-call architect \
+             availability for anything new {introduces} between engagements."
+        );
     }
     format!(
         "There are three steps from here. First, the fixes above get done, by the \
@@ -351,7 +391,7 @@ pub(crate) fn grid_accepted_line(c: &ReportCounts) -> String {
     format!(
         "{} {} accepted risk and out of scope for this grid.",
         noun(a, "problem", "problems"),
-        if a == 1 { "is" } else { "are" },
+        is_are(a),
     )
 }
 
@@ -381,16 +421,8 @@ pub(crate) fn grid_left_out(c: &ReportCounts) -> String {
         p.needs_decision_by_severity.sum(),
         p.information_only_by_severity.sum(),
     );
-    let (decide_noun, decide_verb) = if decide_n == 1 {
-        ("problem", "needs")
-    } else {
-        ("problems", "need")
-    };
-    let (info_noun, info_verb) = if info_n == 1 {
-        ("problem", "is")
-    } else {
-        ("problems", "are")
-    };
+    let (decide_noun, decide_verb) = (word(decide_n, "problem", "problems"), needs_need(decide_n));
+    let (info_noun, info_verb) = (word(info_n, "problem", "problems"), is_are(info_n));
     let decide_part = format!("{decide} {decide_noun} that {decide_verb} a decision first");
     let info_part = format!("{info} {info_noun} that {info_verb} information only");
     let mut out = match (decide.is_empty(), info.is_empty()) {
@@ -408,11 +440,9 @@ pub(crate) fn grid_left_out(c: &ReportCounts) -> String {
 pub(crate) fn nothing_first_sentence(dependency_fixes_first: usize) -> String {
     match dependency_fixes_first {
         0 => "No fix is due first this run.".to_string(),
-        1 => "No code problem is due first this run. 1 dependency fix is due first; see Dependencies."
-            .to_string(),
         k => format!(
-            "No code problem is due first this run. {} dependency fixes are due first; see Dependencies.",
-            n(k)
+            "No code problem is due first this run. {} due first; see Dependencies.",
+            noun(k, "dependency fix is", "dependency fixes are")
         ),
     }
 }
@@ -424,6 +454,23 @@ pub(crate) fn more_line(more: usize, words: &str) -> String {
         return String::new();
     }
     format!("and {} {words}", n(more))
+}
+
+#[cfg(test)]
+mod plural_tests {
+    use super::*;
+
+    /// The one plural helper at 0, 1 and 2, and with a thousands comma (#1223).
+    #[test]
+    fn a_count_of_one_takes_the_singular_and_every_other_count_the_plural() {
+        assert_eq!(noun(0, "file", "files"), "0 files");
+        assert_eq!(noun(1, "file", "files"), "1 file");
+        assert_eq!(noun(2, "file", "files"), "2 files");
+        assert_eq!(noun(2_793, "file", "files"), "2,793 files");
+        assert_eq!(word(0, "was", "were"), "were");
+        assert_eq!(word(1, "was", "were"), "was");
+        assert_eq!(word(2, "was", "were"), "were");
+    }
 }
 
 #[cfg(test)]

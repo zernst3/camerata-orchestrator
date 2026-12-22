@@ -53,7 +53,7 @@ impl UowStage {
             UowStage::DecisionsApproved => "Decisions approved",
             UowStage::Development => "Development",
             UowStage::AwaitingQa => "Awaiting QA",
-            UowStage::SignedOff => "Signed off",
+            UowStage::SignedOff => "Reviewed",
         }
     }
 

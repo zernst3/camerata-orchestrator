@@ -241,7 +241,7 @@ impl StoryDocEmitter {
             completion.story_id
         ));
         out.push_str(
-            "> **DRAFT** — This file was emitted automatically at sign-off. \
+            "> **DRAFT** — This file was emitted automatically when the run was marked reviewed. \
              Edit it in the PR to add implementation detail, architecture notes, \
              and lessons learned.\n\n",
         );
@@ -316,7 +316,7 @@ impl StoryDocEmitter {
             completion.story_id
         ));
         out.push_str(
-            "> **DRAFT** — This file was emitted automatically at sign-off. \
+            "> **DRAFT** — This file was emitted automatically when the run was marked reviewed. \
              Edit it in the PR to describe the feature from the user's perspective, \
              remove or expand sections as needed.\n\n",
         );

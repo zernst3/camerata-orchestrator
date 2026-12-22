@@ -148,7 +148,15 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
                 Cell::text(if d.scope == "node" { "Group" } else { "Place" }),
             )
             .put(v::H_STATE, Cell::text(&d.state))
-            .put(v::H_PLACES_COVERED, Cell::Num(d.applies_to.len() as f64))
+            // A decision on one place carries no list: a 0 here would say it covers nothing.
+            .put(
+                v::H_PLACES_COVERED,
+                if d.scope == "node" {
+                    Cell::Num(d.applies_to.len() as f64)
+                } else {
+                    Cell::text("")
+                },
+            )
             .put(v::H_REASON_RECORDED, yes(d.has_reason))
             .put(v::H_REASON, Cell::wrap(&d.reason))
             .put(v::H_REVOKED, yes(d.revoked))

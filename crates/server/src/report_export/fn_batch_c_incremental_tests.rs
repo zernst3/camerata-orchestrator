@@ -33,7 +33,7 @@ fn incremental_report() -> crate::onboard::ScanReport {
 fn the_cover_sentence_states_both_counts_and_the_source_commit() {
     assert_eq!(
         incremental_cover_note(&carry()),
-        "12 files re-audited this run. 340 files not re-audited; 3 findings carried from the \
+        "12 files inspected again in this run. 340 files not inspected again; 3 findings carried from the \
          inspection at 0123456."
     );
     let one = IncrementalCarry {
@@ -45,7 +45,7 @@ fn the_cover_sentence_states_both_counts_and_the_source_commit() {
     };
     assert_eq!(
         incremental_cover_note(&one),
-        "1 file re-audited this run. 1 file not re-audited; 1 finding carried from an earlier \
+        "1 file inspected again in this run. 1 file not inspected again; 1 finding carried from an earlier \
          inspection."
     );
 }
@@ -60,8 +60,8 @@ fn the_cover_sentence_names_the_files_read_because_they_import_a_changed_file() 
     };
     assert_eq!(
         incremental_cover_note(&widened),
-        "12 files re-audited this run. 3 files of them did not change and were read because they \
-         import a changed file. 340 files not re-audited; 3 findings carried from the inspection \
+        "12 files inspected again in this run. 3 of them did not change and were read because they \
+         import a changed file. 340 files not inspected again; 3 findings carried from the inspection \
          at 0123456."
     );
     let one = IncrementalCarry {
@@ -69,9 +69,8 @@ fn the_cover_sentence_names_the_files_read_because_they_import_a_changed_file() 
         ..carry()
     };
     assert!(
-        incremental_cover_note(&one).contains(
-            "1 file of them did not change and was read because it imports a changed file."
-        ),
+        incremental_cover_note(&one)
+            .contains("1 of them did not change and was read because it imports a changed file."),
         "{}",
         incremental_cover_note(&one)
     );
@@ -176,7 +175,7 @@ async fn the_pdf_cover_says_what_was_carried_forward() {
     let pdf = compile_pdf(&json).await.expect("the PDF compiles");
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap_or_default();
     let joined: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(joined.contains("12filesre-auditedthisrun."), "{text}");
+    assert!(joined.contains("12filesinspectedagaininthisrun."), "{text}");
     assert!(
         joined.contains("3findingscarriedfromtheinspectionat0123456."),
         "{text}"

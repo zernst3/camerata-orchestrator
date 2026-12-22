@@ -187,8 +187,8 @@ impl UowStore {
             note: note.map(|s| s.to_string()),
         };
         let history_text = match note.filter(|n| !n.trim().is_empty()) {
-            Some(n) => format!("Run {run_id} signed off by {by}: {n}"),
-            None => format!("Run {run_id} signed off by {by}"),
+            Some(n) => format!("Run {run_id} marked reviewed by {by}: {n}"),
+            None => format!("Run {run_id} marked reviewed by {by}"),
         };
         // ── BUG-UOW-3 fix: capture the frozen decision snapshot atomically ────
         //
@@ -272,7 +272,7 @@ impl UowStore {
                         p.run_id, p.mode, p.allow_count, p.deny_count, p.total_bounces
                     )
                 })
-                .unwrap_or_else(|| format!("Story {} signed off.", story_id));
+                .unwrap_or_else(|| format!("Story {} marked reviewed.", story_id));
             let workspace_root = self
                 .workspace_root
                 .clone()
@@ -616,7 +616,7 @@ impl UowStore {
             evidence.run_id,
             evidence.history.len(),
             evidence.scoped_scan.as_ref().map(|s| s.total_findings).unwrap_or(0),
-            if has_critical { " — CRITICAL finding blocks sign-off" } else { "" },
+            if has_critical { ". A CRITICAL finding blocks the review" } else { "" },
         );
         let updated = {
             let mut map = self.mem.lock().expect("uow mutex poisoned");

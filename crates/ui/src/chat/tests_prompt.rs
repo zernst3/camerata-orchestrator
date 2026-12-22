@@ -85,8 +85,8 @@ fn render_uow_section_single_story_fields() {
     assert!(s.contains("stage=development"), "Should include stage");
     assert!(s.contains("gate=no run yet"), "Should include gate status");
     assert!(
-        s.contains("not signed off"),
-        "Should include sign-off state"
+        s.contains("review=not reviewed"),
+        "Should include the review state"
     );
     assert!(
         s.contains("2026-06-21"),
@@ -98,7 +98,10 @@ fn render_uow_section_single_story_fields() {
 fn render_uow_section_signed_off_story() {
     let snap = make_uow("CAM-2", "signed_off", true);
     let s = render_uow_section(&[snap]);
-    assert!(s.contains("signed-off"), "Should indicate signed-off state");
+    assert!(
+        s.contains("review=reviewed"),
+        "Should say the run was reviewed"
+    );
     assert!(s.contains("stage=signed_off"), "Should include stage");
 }
 

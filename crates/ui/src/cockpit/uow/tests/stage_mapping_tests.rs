@@ -44,5 +44,5 @@ fn stage_to_status_label_covers_all_stages() {
         "In Development"
     );
     assert_eq!(stage_to_status_label(UowStage::AwaitingQa), "Awaiting QA");
-    assert_eq!(stage_to_status_label(UowStage::SignedOff), "Signed Off");
+    assert_eq!(stage_to_status_label(UowStage::SignedOff), "Reviewed");
 }

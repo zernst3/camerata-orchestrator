@@ -76,7 +76,7 @@ pub(in crate::cockpit) fn stage_to_status_label(stage: UowStage) -> &'static str
         UowStage::DecisionsApproved => "Decisions Approved",
         UowStage::Development => "In Development",
         UowStage::AwaitingQa => "Awaiting QA",
-        UowStage::SignedOff => "Signed Off",
+        UowStage::SignedOff => "Reviewed",
     }
 }
 

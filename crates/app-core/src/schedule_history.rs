@@ -290,7 +290,7 @@ impl Outcome {
         match self {
             Self::Running => "Running",
             Self::WaitingForReview => "Waiting for review",
-            Self::SignedOff => "Signed off",
+            Self::SignedOff => "Reviewed",
             Self::Released => "Released",
             Self::NothingChanged => "Nothing changed",
             Self::NotRun => "Not run",
