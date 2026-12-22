@@ -200,7 +200,7 @@ fn a_workbook_shared_strings_part_that_cannot_be_read_fails_the_secrets_check_cl
     );
 }
 
-fn zip_of(entries: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+pub(super) fn zip_of(entries: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     for (name, bytes) in entries {
@@ -208,6 +208,15 @@ fn zip_of(entries: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
         writer.write_all(bytes).expect("write");
     }
     writer.finish().expect("finish").into_inner()
+}
+
+/// The secrets check over `entries`, with nothing swept before.
+fn secrets_in(
+    entries: &BTreeMap<String, Vec<u8>>,
+    pages: &BTreeMap<String, text_style::PdfText>,
+) -> Vec<Problem> {
+    let sweeps = sweeps::Sweeps::default();
+    archive_secret_problems(&sweeps::Member::all(entries), None, pages, &sweeps)
 }
 
 #[test]
@@ -220,7 +229,7 @@ fn a_key_only_in_the_pdfs_rendered_text_is_refused() {
         "report.pdf".to_string(),
         text_style::PdfText::Pages(vec!["page one".to_string(), format!("key: {value}")]),
     );
-    let problems = archive_secret_problems(&entries, None, &pages);
+    let problems = secrets_in(&entries, &pages);
     assert!(
         problems.iter().any(|p| p.file == "report.pdf"),
         "{problems:?}"
@@ -230,10 +239,10 @@ fn a_key_only_in_the_pdfs_rendered_text_is_refused() {
         "report.pdf".to_string(),
         text_style::PdfText::Unreadable("broken".to_string()),
     );
-    assert!(!archive_secret_problems(&entries, None, &pages).is_empty());
+    assert!(!secrets_in(&entries, &pages).is_empty());
     // A stand-in the check does not judge adds nothing.
     pages.insert("report.pdf".to_string(), text_style::PdfText::NotJudged);
-    assert!(archive_secret_problems(&entries, None, &pages).is_empty());
+    assert!(secrets_in(&entries, &pages).is_empty());
 }
 
 /// The compiled PDF end to end: a key printed only in the PDF's rendered text (planted through

@@ -560,6 +560,8 @@ fn merge_keeps_the_row() {
     merged.merged_into = Some(MergedIntoView {
         key: target.site_key.clone(),
         label: format!("{}:{}", target.path, target.line),
+        rule_id: target.rule_id.clone(),
+        group_id: target.group_path[2].clone(),
     });
     let line = decision_line(&merged, &ctx);
     assert_eq!(
@@ -567,6 +569,21 @@ fn merge_keeps_the_row() {
         format!("Merged into {}:{}", target.path, target.line)
     );
     assert_eq!(line.tone, LineTone::Decided);
+    // #1137: the target is a jump, named by key, rule and sub-group.
+    assert_eq!(
+        merged_into_jump(&merged),
+        Some((
+            target.site_key.clone(),
+            target.rule_id.clone(),
+            target.group_path[2].clone()
+        ))
+    );
+    // Fail closed: a merge whose target the server could not resolve to a rule is plain text,
+    // never a link that finds nothing. A row that is not merged has no jump either.
+    let mut unresolved = merged.clone();
+    unresolved.merged_into.as_mut().unwrap().rule_id.clear();
+    assert_eq!(merged_into_jump(&unresolved), None);
+    assert_eq!(merged_into_jump(row), None);
 }
 
 #[test]
@@ -584,6 +601,7 @@ fn the_merge_picker_lists_the_duplicate_first_then_a_search_over_path_line_and_r
         rule_id: other.rule_id.clone(),
         path: other.path.clone(),
         line: other.line,
+        group_id: String::new(),
     });
     let ctx = DetailContext {
         pool: pool_of(&all),
@@ -659,6 +677,7 @@ fn the_merge_form_opens_on_the_linked_duplicate() {
         rule_id: "SEC-KEY-2".into(),
         path: "web/env.ts".into(),
         line: 3,
+        group_id: String::new(),
     });
     let mode = reduce(DetailMode::Viewing, &DetailAction::BeginMerge, &row, &ctx());
     let DetailMode::Merge(d) = mode else {
@@ -1136,6 +1155,7 @@ fn also_flagged_by_and_the_possible_duplicate_are_lines_only_when_there_is_somet
         rule_id: "SEC-KEY-2".into(),
         path: "web/env.ts".into(),
         line: 3,
+        group_id: String::new(),
     });
     assert_eq!(
         duplicate_line(&row),
@@ -1403,7 +1423,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
                 .unwrap(),
         );
     }
-    let mut row = state.loaded[&sub.id].rows[0].clone();
+    let mut row = (*state.loaded[&sub.id].rows[0]).clone();
     row.new_since_decision = None;
     let ctx = context_for(&index, &state, &sub.id, &row);
 
@@ -1812,6 +1832,7 @@ fn the_merge_door_of_the_hint_offers_the_other_cause_first_and_opens_on_it() {
         rule_id: "SEC-KEY-2".into(),
         path: "web/env.ts".into(),
         line: 3,
+        group_id: String::new(),
     });
     let DetailMode::Merge(d) = reduce(
         DetailMode::Viewing,
@@ -1843,6 +1864,7 @@ fn the_possible_duplicate_line_lists_the_engine_link_then_the_same_place_causes_
         rule_id: a.rule_id.clone(),
         path: a.path.clone(),
         line: a.line,
+        group_id: String::new(),
     });
     // The engine's own target is also a same-place cause: listed once, as the engine link.
     row.same_place_as = vec![
@@ -1851,7 +1873,13 @@ fn the_possible_duplicate_line_lists_the_engine_link_then_the_same_place_causes_
     ];
     let entries = duplicate_entries(&row);
     assert_eq!(entries.len(), 2, "{entries:?}");
-    assert_eq!(entries[0].goto, None, "the engine link comes first");
+    // The engine link is a jump too (#1137): its row's key and rule, and no sub-group (the link
+    // does not carry one, so the tree reads the rule's node to find it).
+    assert_eq!(
+        entries[0].goto,
+        Some((a.site_key.clone(), a.rule_id.clone(), String::new())),
+        "the engine link comes first and jumps to its row"
+    );
     assert!(entries[0].label.contains(&a.rule_id), "{:?}", entries[0]);
     assert_eq!(entries[1].label, "Another cause");
     // The same-place entry opens its row with its key, rule and group.
@@ -2075,5 +2103,50 @@ fn a_severity_in_another_case_is_no_change() {
     assert_eq!(
         edit_request(&row, EditField::Severity, &upper, "why", &ctx, "r"),
         Err(EditRefusal::Unchanged)
+    );
+}
+
+/// #1137, fail closed: an engine link that names no rule (the target is not in this run) cannot be
+/// jumped to, so it stays plain text instead of a button that finds nothing.
+#[test]
+fn an_engine_link_whose_target_is_unknown_stays_plain_text() {
+    let all = rows();
+    let mut row = all[0].clone();
+    row.same_place_as.clear();
+    row.possible_duplicate_of = Some(DuplicateView {
+        key: "gone".into(),
+        hint: "same line".into(),
+        rule_id: String::new(),
+        path: String::new(),
+        line: 0,
+        group_id: String::new(),
+    });
+    let entries = duplicate_entries(&row);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].goto, None);
+}
+
+/// #1137: when the server names the target's sub-group the jump carries it, so it opens exactly.
+#[test]
+fn the_engine_link_jump_carries_the_targets_sub_group_when_the_server_names_it() {
+    let all = rows();
+    let mut row = all[0].clone();
+    row.same_place_as.clear();
+    row.possible_duplicate_of = Some(DuplicateView {
+        key: all[1].site_key.clone(),
+        hint: "same line".into(),
+        rule_id: all[1].rule_id.clone(),
+        path: all[1].path.clone(),
+        line: all[1].line,
+        group_id: "sub:INJ-2/3".into(),
+    });
+    let entries = duplicate_entries(&row);
+    assert_eq!(
+        entries[0].goto,
+        Some((
+            all[1].site_key.clone(),
+            all[1].rule_id.clone(),
+            "sub:INJ-2/3".to_string()
+        ))
     );
 }

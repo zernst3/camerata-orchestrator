@@ -94,6 +94,17 @@ mod not_read_groups;
 #[path = "clickthrough/queue_headers.rs"]
 mod queue_headers;
 
+/// #1137: the review surface's duplicate jump, kept column widths and header fit.
+#[path = "clickthrough/review_one_table.rs"]
+mod review_one_table;
+
+// #1714: a rule's own text as the headline leaves the table readable on a laptop.
+#[path = "clickthrough/headline_room.rs"]
+mod headline_room;
+// #1588: the old Queue's controls in the one table.
+#[path = "clickthrough/review_queue_parity.rs"]
+mod review_queue_parity;
+
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
 mod project_import_limits;
@@ -159,6 +170,22 @@ mod framework_refs_detail;
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
+
+/// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
+/// a toolbar button, and the Tree at 10,000 more sites.
+#[path = "clickthrough/review_round2.rs"]
+mod review_round2;
+
+/// Decision keys pressed one after another under each tab, in both orders: each decides the row
+/// that shows the cursor and no other.
+#[path = "clickthrough/decision_keys.rs"]
+mod decision_keys;
+
+/// #1544: the internal review timer runs in the Tree lane: a row and a group decided there are
+/// read back from the saved draft with their decision time, Undo takes them out, the Queue feeds
+/// the same log, and idle minutes are not counted.
+#[path = "clickthrough/tree_review_timer.rs"]
+mod tree_review_timer;
 
 /// Markdown a person or a model wrote shows as text and links, and builds nothing else.
 #[path = "clickthrough/markdown_text.rs"]
@@ -424,7 +451,11 @@ fn liveview_serves_only_the_review_lanes() {
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        let sel = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
+        // The chevron is the table's own (chorale's group toggle), on the node's header row.
+        let sel = format!(
+            "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+            token(node)
+        );
         stack.click(&sel, "");
         // The next node (or the sites) draws once this one is open.
     }
@@ -1308,10 +1339,12 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "the stale edit to clear",
         "T.count('.site-detail-stale') === 0",
     );
+    // One write. The code around the row is read with a POST too (its body names the row), if the
+    // cursor rests there long enough before the press: it writes nothing.
     let posts: Vec<_> = stack
         .requests_since(before)
         .into_iter()
-        .filter(|r| r.method == "POST")
+        .filter(|r| r.method == "POST" && r.path() != "/api/onboard/finding-context/batch")
         .collect();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert!(
@@ -1444,6 +1477,43 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     );
     assert_eq!(stack.js("T.count('.site-detail-undo')"), 0);
     stack.assert_no_model_calls();
+}
+
+/// The code around a row is read after its detail is open. Its place is kept, so the decision
+/// buttons stand still when it comes: a button that moves under the pointer decides the row wrongly.
+#[test]
+fn the_code_arriving_in_the_pane_does_not_move_the_decision_buttons() {
+    let model = Model::load();
+    // The code is held back on its way, so the buttons are measured before and after it.
+    let stack = Stack::open_holding(
+        Seed::Moved,
+        "/api/onboard/finding-context/batch",
+        std::time::Duration::from_secs(4),
+    );
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    stack.click(".site-row .col-loc", &moved_place(&model, "sql-03"));
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    let top = "T.count('[data-pane-context]') + ':' + (e => e.getBoundingClientRect().top - e.closest('.tree-right').getBoundingClientRect().top)(T.find('.site-detail-actions .pane-dispose', 'Confirmed'))";
+    let before = stack.js_string(top);
+    let before = before
+        .strip_prefix("0:")
+        .expect("measured before the code came");
+    stack.wait_for("the code", "T.count('[data-pane-context]') === 1");
+    assert_eq!(
+        stack.js_string(top),
+        format!("1:{before}"),
+        "the code moved the decision buttons"
+    );
 }
 
 /// A live undo dock above the columns: its window is still open.
@@ -1998,11 +2068,11 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
         if !then_on.is_empty() {
             stack.wait_for(&format!("the cursor on {then_on}"), &node_is(then_on));
         } else {
-            // Right on a closed node opens it: the cursor stays, its chevron reads open.
+            // Right on a closed node opens it: the cursor stays, its chevron (the table's own, on
+            // the node's header row) reads open.
             stack.wait_for(
                 "the node under the cursor to open",
-                "T.find('.tree-node.focused .tree-chevron', '') && \
-                 T.find('.tree-node.focused .tree-chevron', '').getAttribute('aria-expanded') === 'true'",
+                "T.count('tr:has(.tree-node.focused) .chorale-group-toggle[aria-expanded=\"true\"]') === 1",
             );
         }
     }
@@ -2580,6 +2650,12 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
             support::js_str(&carried_place)
         ),
     );
+    // The group was closed when the decision was written; opening it reads it again, so wait for
+    // the row to show the decision (the stale rows are kept until the page arrives).
+    stack.wait_for(
+        "the carried row to read the decision",
+        "T.has('.site-row.row-carried .col-dec', 'inherited')",
+    );
     let carried_row = stack.js_string(
         "(document.querySelector('.site-row.row-carried .col-dec')||{textContent:''}).textContent",
     );
@@ -2693,6 +2769,24 @@ fn a_click_survives_the_target_being_redrawn_under_it() {
              e.replaceWith(e.cloneNode(true)); return true; })()"
         ));
     });
+    stack.wait_text(".review-queue-budget", "Budget");
+}
+
+#[test]
+fn a_click_survives_the_target_being_redrawn_before_it_is_found() {
+    let stack = Stack::open(Seed::Base);
+    // The app re-draws the node as soon as it is marked, before Chrome looks the mark up: the
+    // copy has no mark, so Chrome finds nothing. Nothing was pressed yet: it is marked again.
+    assert!(stack.js_bool(
+        "(() => { window.tSwapped = 0; const seen = new MutationObserver(() => { \
+           const e = document.querySelector('[data-t-click]'); if (!e) return; \
+           seen.disconnect(); const copy = e.cloneNode(true); \
+           copy.removeAttribute('data-t-click'); e.replaceWith(copy); window.tSwapped += 1; }); \
+         seen.observe(document.body, { subtree: true, attributeFilter: ['data-t-click'] }); \
+         return true; })()"
+    ));
+    stack.click(".triage-tab", "Escalations");
+    assert_eq!(stack.js("window.tSwapped").as_u64(), Some(1));
     stack.wait_text(".review-queue-budget", "Budget");
 }
 

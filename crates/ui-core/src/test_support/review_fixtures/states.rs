@@ -16,8 +16,13 @@ use super::{
     QueueBody, SettingsBody, StateFixture, TreeBody, SEED,
 };
 
+/// A deterministic rule's own text, as every finding of it carries it for a headline (#1714).
+pub const RULE_TEXT: &str = "Every request to another service sets a timeout and checks the \
+    verification of its certificate, so that one slow or impersonated service cannot hold the \
+    whole application or read what is sent to it during an ordinary working day";
+
 /// Every id this module can build, in the order of the spec's section 12.
-pub const FIXTURE_IDS: [&str; 79] = [
+pub const FIXTURE_IDS: [&str; 81] = [
     "shell/empty",
     "shell/loading",
     "shell/error",
@@ -32,6 +37,8 @@ pub const FIXTURE_IDS: [&str; 79] = [
     "tree/not-group-reviewed",
     "tree/narrow",
     "tree/place",
+    "tree/rule-text",
+    "tree/rule-text-1280",
     "queue/empty",
     "queue/loading",
     "queue/error",
@@ -765,6 +772,25 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
                 .and_then(|s| body.pages.get(s))
                 .and_then(|p| p.rows.first())
                 .map(|r| r.site_key.clone());
+            StateFixture {
+                shell: shell_of(&ds),
+                body: Body::Tree(body),
+            }
+        }
+
+        "tree/rule-text" | "tree/rule-text-1280" => {
+            // The largest sub-group open, every headline its rule's own text (#1714): what a
+            // deterministic rule's findings look like. The second id is drawn 1280px wide.
+            let ds = base();
+            let (sub, _) = ds
+                .node_rows
+                .iter()
+                .filter(|(node, _)| node.starts_with("sub:"))
+                .max_by_key(|(node, rows)| (rows.len(), std::cmp::Reverse((*node).clone())))?;
+            let mut body = tree_body(&ds, std::slice::from_ref(sub));
+            for row in body.pages.values_mut().flat_map(|p| p.rows.iter_mut()) {
+                row.headline = RULE_TEXT.to_string();
+            }
             StateFixture {
                 shell: shell_of(&ds),
                 body: Body::Tree(body),
