@@ -6577,11 +6577,11 @@ mod tests {
             read_zip_entry(&bytes, "xl/sharedStrings.xml")
         };
         assert!(
-            !workbook_text(true).contains("no preview tool available in this inspection"),
+            !workbook_text(true).contains("were not checked in this inspection"),
             "the ledger shows the rule ran"
         );
         assert!(
-            workbook_text(false).contains("no preview tool available in this inspection"),
+            workbook_text(false).contains("were not checked in this inspection"),
             "the ledger does not show the rule as run"
         );
     }

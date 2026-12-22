@@ -1824,6 +1824,11 @@ impl ScanReport {
             self.discarded.extend(thrown);
         }
         self.sweep_secrets_before_seal();
+        // The ledger is complete here. An unrouted note says its rule was not checked, so a rule
+        // the ledger shows as run in its repo loses the note: the app and the export then carry
+        // the same notes.
+        self.coverage_notes =
+            crate::scan_tools::notes_the_ledger_backs(&self.coverage_notes, &self.ledger);
         self.refresh_patterns_across_services();
         // W21: audit every row's `path` HERE, because this is the one moment "every row" is
         // a complete and stable statement, and it is upstream of all three exporters — so
