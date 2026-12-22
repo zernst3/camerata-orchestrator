@@ -456,6 +456,17 @@ const FIXES: &[Fix] = &[
             "A work-item reference in the commit subject and PR title is what lets the tracker",
         ],
     },
+    Fix {
+        rule: "ORCH-BUDGET-MONITOR-1",
+        silent: &[],
+        reported: &[
+            "A wrapper enforces hard limits before invoking the model",
+        ],
+        gone: &[
+            "LLM10:2025",
+            "llm102025",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.

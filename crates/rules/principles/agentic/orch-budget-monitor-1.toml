@@ -1,5 +1,5 @@
 id = "ORCH-BUDGET-MONITOR-1"
-version = 4
+version = 5
 title = "Budget self-monitoring"
 domain = "agentic"
 layer = "universal"
@@ -10,8 +10,8 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
-title = "OWASP Top 10 for LLM Applications, LLM10:2025 Unbounded Consumption (quotas, resource limits and timeouts keep model use from running up unbounded cost)"
+url = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications, LLM06:2026 Unbounded Consumption (budget ceilings that halt inference; step, time and per-run cost limits on agents)"
 
 [[sources]]
 url = "AGENTS.md"
