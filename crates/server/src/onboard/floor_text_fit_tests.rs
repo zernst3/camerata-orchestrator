@@ -36,6 +36,8 @@ fn code_the_texts_call_correct_is_held_and_not_asserted() {
     for (path, content) in [
         ("src/db.ts", "const r = await sql`SELECT * FROM t WHERE id = ${id}`;\n"),
         ("src/db.ts", "const q = `SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`;\n"),
+        ("app/db.py", "cur.execute(f\"SELECT * FROM {User._meta.db_table} WHERE id = %s\", [i])\n"),
+        ("app/db.py", "cur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")\n"),
         ("app/db.py", "t = User._meta.db_table\ncur.execute(f\"SELECT * FROM {t} WHERE id = %s\", [i])\n"),
         ("app/db.py", "n = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")\n"),
         ("src/net.ts", "const o = process.env.NODE_ENV === 'production' ? {} : { rejectUnauthorized: false };\n"),
@@ -65,6 +67,11 @@ fn a_fault_keeps_its_row() {
     one(
         "app/v.py",
         "def v(request):\n    i = request.GET['id']\n    cur.execute(f\"SELECT * FROM t WHERE id = {i}\")\n",
+        "SEC-NO-RAW-SQL-CONCAT-1",
+    );
+    one(
+        "app/v.py",
+        "def v(request):\n    cur.execute(f\"SELECT * FROM t WHERE id = {request.GET['id']}\")\n",
         "SEC-NO-RAW-SQL-CONCAT-1",
     );
     one(
