@@ -1,0 +1,25 @@
+rule = "RUST-TESTING-6"
+gone = [
+    "OsRng) are used",
+    "explicitly warns that tests sharing state must",
+]
+
+[[silent]]
+code = ".config/nextest.toml is the project's runner; #[test] fn reads_region() { unsafe { std::env::set_var(\"REGION\", \"eu\") }; ... }"
+because = "Under cargo-nextest each test has its own process and the call is accepted at the start of a test"
+
+[[silent]]
+code = "CI: cargo test -- --test-threads=1 // the tests share one serial port"
+because = "run one at a time because the project's own test command or CI sets --test-threads=1"
+
+[[reported]]
+code = "static COUNT: Mutex<u32> = Mutex::new(0); // two tests change it, plain cargo test"
+because = "Do not read or write any static mutable variable"
+
+[[reported]]
+code = "#[test] fn a() { unsafe { std::env::set_var(\"MODE\", \"x\") }; ... } // plain cargo test"
+because = "Do not call std::env::set_var in tests that share a process"
+
+[[reported]]
+code = "assert_eq!(invoice.date, SystemTime::now());"
+because = "Do not assert against SystemTime::now()"
