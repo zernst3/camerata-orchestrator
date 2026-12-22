@@ -1,0 +1,17 @@
+rule = "CSHARP-EFCORE-NO-LAZY-LOADING-1"
+gone = [
+    "are not declared virtual",
+    "which is a loud, immediate signal",
+]
+
+[[silent]]
+code = "public virtual ICollection<Post> Posts { get; set; } // no UseLazyLoadingProxies()"
+because = "A virtual navigation property alone is not a fault"
+
+[[reported]]
+code = "options.UseLazyLoadingProxies().UseSqlServer(cs)"
+because = "UseLazyLoadingProxies() is not called"
+
+[[reported]]
+code = "public Blog(ILazyLoader loader)"
+because = "No entity takes an ILazyLoader"
