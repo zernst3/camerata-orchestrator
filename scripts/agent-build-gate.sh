@@ -115,6 +115,17 @@ fi
 if ! printf '%s' "$issue_json" | jq -e --arg l "$refined_label" '[.labels[].name] | index($l) != null' > /dev/null; then
   refuse "issue #${ISSUE} does not carry the label $refined_label: the PO refines the body first, because the body is the whole brief"
 fi
+# A story needs a category (a cat: label) first: without one, a pipeline story would pass a check that
+# only looks for cat:pipeline.
+if ! printf '%s' "$issue_json" | jq -e '[.labels[].name | ascii_downcase | select(startswith("cat:"))] | length > 0' > /dev/null; then
+  refuse "issue #${ISSUE} has no cat: label: the story needs a category first (for example cat:inspection), because the pipeline never builds a cat:pipeline story and cannot tell without one"
+fi
+# The pipeline never changes itself (owner rule, 2026-12-21): a story that changes the pipeline is built
+# outside it, reviewed by Fable and merged to main. The label is matched ignoring letter case. A label
+# list that cannot be read has already refused above.
+if printf '%s' "$issue_json" | jq -e '[.labels[].name | ascii_downcase] | index("cat:pipeline") != null' > /dev/null; then
+  refuse "issue #${ISSUE} carries the label cat:pipeline: the pipeline never changes itself, so build this one outside the pipeline (a developer session, reviewed by Fable, merged to main) and remove the agent-build label"
+fi
 body="$(printf '%s' "$issue_json" | jq -r '.body // empty')"
 [ -n "$body" ] || refuse "issue #${ISSUE} has no body, so there is no brief"
 

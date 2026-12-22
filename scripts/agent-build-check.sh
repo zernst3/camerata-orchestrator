@@ -9,8 +9,9 @@
 # run, never taken from the bundle). The start commit must be in the base's history and an
 # ancestor of the bundle's tip, and the bundle may only add commits after it: the base branch is
 # allowed to have moved on during the run (it often does), nothing is rewritten. There must be at
-# least one commit and none, in any commit, may touch a protected path: the workflows, the
-# agent-build scripts and their tests, the prompt, the test image and the two scripts the agent job runs,
+# least one commit and none, in any commit, may touch a protected path: every file the pipeline is
+# made of (the workflows, all agent-*, ci-*, gate-* and spend-* scripts, scripts/red-first* and the
+# test-image files, the prompts, their tests; the list is agent_build_is_pipeline_path in agent-build-planted-lib.sh),
 # CODEOWNERS, .claude or the agent's scratch folder. Nor may one touch CLAUDE.md, CLAUDE.local.md,
 # AGENTS.md, .mcp.json or a .claude folder in any folder (#1531). Matching ignores letter case, and a bundle with any
 # path outside printable ASCII is refused. Paths are read NUL separated with rename detection off, so a
@@ -90,15 +91,18 @@ while IFS= read -r -d '' p; do
   case "$p" in *[!\ -~]*) nonascii="${nonascii}${n} " ;; esac
   lp="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   case "$lp" in
-    .github/* | .claude | .claude/* | codeowners | docs/codeowners | scripts/agent-build* | scripts/test-agent-build* | scripts/agent-review* | scripts/test-agent-review* | scripts/red-first* | scripts/agent-autopilot* | scripts/test-agent-autopilot* | scripts/in-test-image.sh | scripts/ci-free-disk.sh | ci/agent-build/* | ci/agent-review/* | ci/test-image/* | .agent-out/*)
-      bad="${bad}${p} " ;;
+    .claude | .claude/*) bad="${bad}${p} " ;;
   esac
+  # Every file the pipeline is made of (the rule is agent-build-planted-lib.sh).
+  if agent_build_is_pipeline_path "$p"; then bad="${bad}${p} "; fi
   # Claude Code instruction and config files, at any depth (#1531): the one rule is shared with the
   # warm loop's pre-critic check (agent-build-planted-lib.sh).
   if agent_build_is_planted_path "$p"; then bad="${bad}${p} "; fi
 done < "$names"
 if [ -n "$bad" ]; then
-  refuse "protected path changed: $(printf '%s' "$bad" | tr -c '\040-\176' '?')"
+  extra=""
+  if [ -n "$nonascii" ]; then extra="; also a path name has a character outside plain ASCII (changed path number(s): ${nonascii% })"; fi
+  refuse "protected path changed: $(printf '%s' "$bad" | tr -c '\040-\176' '?')${extra}"
 fi
 
 if [ -n "$nonascii" ]; then

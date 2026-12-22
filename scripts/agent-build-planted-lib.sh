@@ -20,3 +20,34 @@ agent_build_is_planted_path() {
   esac
   return 1
 }
+
+# The pipeline never changes itself (owner rule, 2026-12-21): a pipeline change is built outside the
+# pipeline, reviewed by Fable and merged to main. So no agent commit may touch a file the pipeline is
+# made of: a workflow, a script, config or prompt that a workflow runs or reads, what those scripts
+# call, their tests, and the planned names (gate-*, story-check, spend-*). Sourced by
+# agent-build-check.sh; scripts/test-agent-pipeline-paths.sh proves every script a workflow runs is
+# covered, so a new pipeline script cannot slip past this list.
+#
+#   agent_build_is_pipeline_path <path>   returns 0 when the path is one
+#
+# Letter case is ignored. Ordinary product work stays allowed: crates/, docs, and the owner's Mac tools
+# (disk guard, sweep, scan build, visual and click-through helpers). Scripts used by both the pipeline
+# and ordinary work are NOT listed here; they are named, with the reason, in
+# scripts/test-agent-pipeline-paths.sh and in docs/AGENT_BUILDS.md.
+agent_build_is_pipeline_path() {
+  local lp
+  lp="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$lp" in
+    .github/* | codeowners | docs/codeowners | .agent-out/*) return 0 ;;
+    # the owner's own local tool, named like a gate script but run by no workflow
+    scripts/gate-nextest-local.sh) return 1 ;;
+    scripts/agent-* | scripts/test-agent-*) return 0 ;;
+    scripts/ci-* | scripts/test-ci-*) return 0 ;;
+    scripts/red-first* | scripts/test-red-first*) return 0 ;;
+    scripts/in-test-image.sh | scripts/test-in-test-image* | scripts/test-test-image-pins* | scripts/test-python-bytecode* | scripts/test-workflow-*) return 0 ;;
+    scripts/check-personal-paths.sh | scripts/compare-test-lists.sh) return 0 ;;
+    scripts/gate-* | scripts/story-check.sh | scripts/test-story-check* | scripts/spend-* | scripts/test-spend-*) return 0 ;;
+    ci/agent-* | ci/test-image/* | ci/spend/*) return 0 ;;
+  esac
+  return 1
+}

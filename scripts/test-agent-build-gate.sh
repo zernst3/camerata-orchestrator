@@ -43,7 +43,7 @@ run_gate() { # leaves exit status in $?; output in $base/out
       MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
       MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" PROVIDER="${PROVIDER-anthropic}" OPENROUTER_MODEL="${OR_MODEL:-}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
 }
-LABELS='[{"name":"agent-build"},{"name":"refined"},{"name":"bug"}]'
+LABELS='[{"name":"agent-build"},{"name":"refined"},{"name":"cat:inspection"},{"name":"bug"}]'
 
 # all good: passes, writes the issue body and nothing else as the brief
 issue zernst3 "$LABELS" open
@@ -77,8 +77,29 @@ grep -q 'refines' "$base/out" || fail "missing refined: reason does not say the 
 issue zernst3 '[{"name":"refined"}]' open
 if run_gate; then fail "refined without agent-build accepted"; fi
 
-# both labels pass
-issue zernst3 '[{"name":"agent-build"},{"name":"refined"}]' open
+# a pipeline story is refused (the pipeline never changes itself): built outside the pipeline
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"cat:pipeline"}]' open
+if run_gate; then fail "pipeline story accepted"; fi
+grep -q 'cat:pipeline' "$base/out" || fail "pipeline story: no reason printed"
+grep -q 'outside the pipeline' "$base/out" || fail "pipeline story: reason does not say to build it outside the pipeline"
+[ ! -e "$base/outdir/brief.md" ] || fail "pipeline story: brief written"
+# letter case of the label does not matter
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"Cat:Pipeline"}]' open
+if run_gate; then fail "pipeline story with another letter case accepted"; fi
+# no cat: label at all: a pipeline story without a category would slip past the check, so the story needs one first
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"bug"}]' open
+if run_gate; then fail "story without a cat: label accepted"; fi
+grep -q 'needs a category' "$base/out" || fail "no category: reason does not say the story needs a category first"
+[ ! -e "$base/outdir/brief.md" ] || fail "no category: brief written"
+# cat:pipeline next to another category is still a pipeline story
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"cat:inspection"},{"name":"cat:pipeline"}]' open
+if run_gate; then fail "cat:pipeline next to another category accepted"; fi
+grep -q 'outside the pipeline' "$base/out" || fail "cat:pipeline next to another category: wrong reason"
+# a category that is not pipeline passes
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"cat:inspection"}]' open
+run_gate || fail "cat:inspection story refused: $(cat "$base/out")"
+
+issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"cat:inspection"}]' open
 run_gate || fail "both labels refused: $(cat "$base/out")"
 
 # wrong actor (dispatcher), and a wrong triggering actor (a re-run by someone else)
