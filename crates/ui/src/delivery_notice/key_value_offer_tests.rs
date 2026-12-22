@@ -141,6 +141,43 @@ async fn a_refusal_for_a_value_found_offers_no_check() {
     server.verify().await;
 }
 
+#[component]
+fn MessageLine() -> Element {
+    rsx! {
+        p { "{REFUSAL}" }
+        KeyValueSendOffer { text: format!("Error: {REFUSAL}") }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_plain_message_line_offers_the_check_too() {
+    let server = MockServer::start().await;
+    list_once(&server, listed(&[(EARLIER, "a")])).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut ui = Mounted::mount_app(MessageLine);
+    ui.until("the offer", |h| {
+        h.contains(">Check this inspection for key values<")
+    })
+    .await;
+}
+
+/// The controls that show a refused send as a message of their own each mount the offer.
+#[test]
+fn every_send_message_line_mounts_the_offer() {
+    for (file, source) in [
+        ("ci_rules.rs", include_str!("../cockpit/uow/ci_rules.rs")),
+        ("design.rs", include_str!("../design.rs")),
+        (
+            "story_authoring.rs",
+            include_str!("../cockpit/uow/story_authoring.rs"),
+        ),
+    ] {
+        assert!(source.contains("KeyValueSendOffer {"), "{file}");
+    }
+}
+
 #[test]
 fn the_mark_is_the_servers_way_out() {
     assert!(camerata_server::key_values::KEY_VALUE_CHECK_WAY_OUT.contains(NEEDS_CHECK_MARK));

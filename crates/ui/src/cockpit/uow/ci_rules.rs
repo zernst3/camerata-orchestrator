@@ -279,6 +279,7 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
             }
             if !msg().is_empty() {
                 p { class: "fix-msg", "{msg}" }
+                crate::delivery_notice::key_value_offer::KeyValueSendOffer { text: msg() }
             }
         }
     }

@@ -3532,7 +3532,9 @@ refused with each such inspection named, because the text cannot be checked. Und
 app lists those inspections with one button, **Check this inspection for key values** (or **Check
 these N inspections for key values**). One press checks every one of them, earlier inspections
 included, with no model call and at no cost; when it says every listed inspection has been checked,
-send again. An inspection the check cannot read stays listed with the reason, and sends stay refused
+send again. The one refusal with no button is a comment or question Camerata posts by itself (the
+sign-off evidence comment and a clarifying question), which is recorded in the unit's history. An
+inspection the check cannot read stays listed with the reason, and sends stay refused
 (see [Check this inspection for key values](#check-this-inspection-for-key-values)). The same
 holds while an inspection file cannot be read at all: Camerata sets it aside as `<name>.json.corrupt`
 and every send is refused with that file named. Removing the file (if those inspections are not

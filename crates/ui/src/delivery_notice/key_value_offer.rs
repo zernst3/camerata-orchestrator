@@ -64,6 +64,17 @@ async fn unchecked() -> Vec<Unchecked> {
         .unwrap_or_default()
 }
 
+/// The offer under a message line that is not a [`super::DeliveryNotice`] (a CI rules story, a
+/// design or a story published): drawn only when `text` is a refusal for a missing key list.
+#[component]
+pub(crate) fn KeyValueSendOffer(text: String) -> Element {
+    rsx! {
+        if text.contains(NEEDS_CHECK_MARK) {
+            KeyValueSendCheck {}
+        }
+    }
+}
+
 /// The list and the one button. Draws nothing until the server names an inspection to check.
 #[component]
 pub(super) fn KeyValueSendCheck() -> Element {
