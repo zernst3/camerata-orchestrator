@@ -1,0 +1,27 @@
+entry = "A17"
+
+[[says]]
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+in = "finder"
+silent = [
+    "In an app organized by feature, one data file for each feature is an equal way, also when two features read the same table",
+]
+reported = ["Each domain aggregate has its own repository abstraction"]
+
+[[says]]
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+in = "option:the-domain-layer-declares-one-repository-abstrac"
+silent = ["in an app that is not organized by feature"]
+reported = ["one repository abstraction per use case"]
+
+[[app]]
+folder = "folders_by_feature"
+silent_for = ["ARCH-REPO-PER-AGGREGATE-1", "ARCH-STRICT-LAYERING-1"]
+
+[[app]]
+folder = "one_interface_per_query"
+
+[[app.report]]
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+file = "src/domain/find-member-by-email-repository.ts"
+at = "export interface FindMemberByEmailRepository {"
