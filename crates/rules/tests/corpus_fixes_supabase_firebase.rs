@@ -330,8 +330,9 @@ async fn realtime_payload_needs_a_limit_on_the_server() {
     assert_says(
         &text,
         &[
-            "a column privilege (`revoke select` on the table and `grant select (<columns>)` to \
-             the subscribing role), a separate table or a Broadcast payload built by the server",
+            "a separate table for the sensitive columns, a Broadcast payload built by the server or, \
+             last, a column privilege (`revoke select` on the table and `grant select (<columns>)` to \
+             the subscribing role)",
             "A column that some subscribers of a row must not see",
         ],
     );

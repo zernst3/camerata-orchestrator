@@ -4,7 +4,7 @@ entry = "D9"
 rule = "SEC-NO-SECRET-FILE-1"
 in = "finder"
 silent = ["A `.pem` file that holds only certificates may be committed as well"]
-reported = ["reported when it holds a private key block anywhere, an encrypted key included, and when it can't be read"]
+reported = ["reported when it holds a private key block anywhere (also an encrypted one) or can't be read"]
 
 [[says]]
 rule = "SEC-NO-SECRET-FILE-1"
