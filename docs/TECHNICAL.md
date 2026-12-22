@@ -2608,6 +2608,22 @@ row but no corpus folder yet, because their first rule has not landed. A listed 
 from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
 the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
 
+### JavaScript database libraries (`onboard/propose/db_libraries.rs`, #1735)
+
+One table maps package
+names to a label, and `FRAMEWORK_DOMAINS` maps the label to `sql`, as for SeaORM, SQLAlchemy and GORM.
+Evidence is a `package.json` that names the package under `dependencies`, `optionalDependencies` or
+`peerDependencies`, code outside the test folders that imports it (read from the syntax tree, a Deno
+`npm:` specifier included and a type import not) or a `.prisma` file with a `datasource` block. A
+package under `devDependencies` that no code imports, a lock file, a comment or a text is not
+evidence. Prisma whose schemas all name MongoDB, MikroORM's MongoDB driver, Mongoose and the MongoDB
+driver map to `document-db`, a group with no folder: a rule that makes sense without tables joins it
+with `extra_domains`. A library with an empty row (Neo4j) is named in Coverage as read under the
+general rules only. `newly_offered_database_rules` writes one operator line on the run when a library
+brings rules that the project's saved selection does not hold and that it was not offered before; the
+selection itself is never changed. The four rules with the `sql_tables` locator read a `.prisma` file
+or a model in code whole, because a locator says nothing about a file outside its language.
+
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
 Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`
