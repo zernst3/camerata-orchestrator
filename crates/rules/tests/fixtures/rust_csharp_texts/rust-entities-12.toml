@@ -5,8 +5,12 @@ gone = [
 
 [[silent]]
 code = "#[derive(EnumIter, DeriveActiveEnum)] #[sea_orm(db_type = \"Enum\", enum_name = \"order_state\", rename_all = \"snake_case\")] pub enum OrderState { Open, Paid }"
-because = "or a `rename_all` rule (`rs_type` is optional on 2.0)"
+because = "or a `rename_all` rule that gives exactly the values of the Postgres type (`rs_type` is optional on 2.0)"
 
 [[reported]]
 code = "pub state: String, // column of the Postgres type order_state"
 because = "Columns backed by a Postgres pgEnum are typed as a Rust enum with DeriveActiveEnum"
+
+[[reported]]
+code = "rename_all = \"snake_case\" on an enum whose Postgres type holds 'OPEN' and 'PAID'"
+because = "that gives exactly the values of the Postgres type"

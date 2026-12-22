@@ -10,3 +10,7 @@ because = "A mock library that swaps a concrete type or module only under cfg(te
 [[reported]]
 code = "fn remind() { let api = MailApi::new(PROD_URL); api.send(...) } // its unit test sends a real mail"
 because = "Production code depends on traits, not concrete types, for any dependency that must be replaced in tests"
+
+[[reported]]
+code = "use crate::mailer::MockMailer as Mailer; // not under cfg(test)"
+because = "mock structs must not appear in the production binary"

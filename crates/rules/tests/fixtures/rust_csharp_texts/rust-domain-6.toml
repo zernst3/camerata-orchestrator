@@ -14,3 +14,7 @@ because = "re-exports the underlying framework's or driver's error type from its
 [[reported]]
 code = "pub fn load(id: u64) -> anyhow::Result<Order> // library crate"
 because = "a library crate's public functions return Box of dyn Error or anyhow Error"
+
+[[reported]]
+code = "pub enum StoreError { Db(#[from] sqlx::Error) } // the only error type of the crate"
+because = "they do not leak through the public API directly"

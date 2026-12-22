@@ -46,11 +46,11 @@ why = "Keeps each error type local to its aggregate: the failures of one bounded
 [[option]]
 id = "the-crate-exposes-a-single-error-enum-that-mixes"
 label = "Single error enum mixing every failure category"
-directive = "the crate exposes a single error enum that mixes every failure category (persistence, validation, business rule, parsing, networking) into one type, rather than splitting failures into category enums or per-aggregate enums"
+directive = "the crate exposes a single error enum that mixes every failure category (persistence, validation, business rule, parsing, networking) into one type, rather than splitting failures into category enums or per-aggregate enums. Driver-specific or framework-specific errors are still mapped to its own variants and do not appear in the public API."
 remediation = """
 Consolidate the crate's category-scoped or per-aggregate error enums into a single enum that mixes every failure category, rather than splitting them by category or aggregate. Verify by confirming the crate's public API surfaces exactly one error type covering persistence, validation, business rule and other failures.
 """
-why = "Collapses orthogonal concerns regardless of how the rest of the crate is organized: callers tell a validation failure from a persistence failure only by the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants."
+why = "The simplest shape for a small crate: one type to import and one match. It gets weaker as the crate grows: callers tell a validation failure from a persistence failure only by the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants."
 
 [[option]]
 id = "the-crate-re-exports-the-underlying-framework-s"

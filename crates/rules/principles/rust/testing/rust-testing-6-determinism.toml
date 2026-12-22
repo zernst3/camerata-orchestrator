@@ -37,8 +37,8 @@ why = "Parallel-by-default (cargo test) and process-per-test (cargo-nextest) exe
 
 [[option]]
 id = "sequential-tests-with-global-state"
-label = "Allow global state; run tests sequentially (--test-threads=1)"
-directive = "Tests may share global mutable state; the test suite is run with --test-threads=1 to prevent concurrency issues. Accepted for a resource that cannot be split, when the project's own test command or CI sets the flag."
+label = "Run tests that share one resource sequentially (--test-threads=1)"
+directive = "Tests that share a resource that cannot be split run with --test-threads=1, and the project's own test command or CI sets the flag. Each test still puts the resource into a known state first, because the flag does not fix the order. All other tests keep their state to themselves."
 why = "The whole suite runs sequentially, so wall time scales linearly with test count, and a contributor who runs cargo test without the flag sees non-deterministic failures with no obvious cause. It does prevent concurrent failures, but the workaround's presence in CI makes the suite permanently slower than it needs to be."
 
 [[option]]

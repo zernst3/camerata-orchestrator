@@ -23,3 +23,11 @@ because = "Do not call std::env::set_var in tests that share a process"
 [[reported]]
 code = "assert_eq!(invoice.date, SystemTime::now());"
 because = "Do not assert against SystemTime::now()"
+
+[[reported]]
+code = "the README asks for --test-threads=1, but CI runs plain cargo test"
+because = "because the project's own test command or CI sets --test-threads=1"
+
+[[reported]]
+code = "start_server_threads(); unsafe { std::env::set_var(\"MODE\", \"x\") }; // cargo-nextest, in the middle of a test"
+because = "the call is accepted at the start of a test"
