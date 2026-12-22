@@ -923,6 +923,10 @@ pub(in crate::cockpit) struct JobStateView {
     /// refusal names only the library folder.
     #[serde(default)]
     pub rule_file: Option<RuleFileProblemView>,
+    /// The request to send for the same start again (#575): Anthropic could not be reached for
+    /// the key check. `None` for any other failure.
+    #[serde(default)]
+    pub start_again: Option<StartAgain>,
 }
 
 /// One rule file that did not load, as a refused start names it (`camerata_server::RuleFileProblem`):
@@ -1112,6 +1116,26 @@ pub(in crate::cockpit) async fn resume_start_at(
     }
 }
 
+/// Ask for a refused start again (#575), with the request the server kept of it; the new job's id,
+/// or the server's plain reason.
+pub(in crate::cockpit) async fn start_again(start: StartAgain) -> Result<String, String> {
+    let mut request = reqwest::Client::new().post(format!("{}{}", crate::bff_base(), start.path));
+    if let Some(body) = &start.body {
+        request = request.json(body);
+    }
+    let resp = request
+        .send()
+        .await
+        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let body: serde_json::Value = resp.json().await.unwrap_or_default();
+    body["job_id"].as_str().map(str::to_string).ok_or_else(|| {
+        body["error"]
+            .as_str()
+            .unwrap_or("the inspection could not be started")
+            .to_string()
+    })
+}
+
 /// A diagnostic bundle the app made for a saved inspection (mirror of the server's answer to
 /// `POST /api/inspections/:id/diagnostic-bundle`).
 #[derive(Clone, PartialEq, serde::Deserialize, Default, Debug)]
@@ -1253,6 +1277,9 @@ pub(in crate::cockpit) async fn poll_job(
     // The rule file a refused start names (#816), set beside the message on `failed` (and
     // cleared on every other end), for the banner's Show.
     mut job_failed_rule_file: Signal<Option<RuleFileProblemView>>,
+    // The refused start to ask for again (#575), set beside the message on `failed`, for the
+    // banner's Try again. Read only with the key check's own message, so no other end clears it.
+    mut job_failed_start: Signal<Option<StartAgain>>,
     // Captured by the CALLER in its component render scope (never resolved from context in
     // here) — see the BOMBE-SILENT-MISS note above.
     loading_count: crate::loading::LoadingCount,
@@ -1307,6 +1334,7 @@ pub(in crate::cockpit) async fn poll_job(
                             "The scan failed for an unspecified reason.".to_string()
                         })));
                         job_failed_rule_file.set(js.job.rule_file.clone());
+                        job_failed_start.set(js.job.start_again.clone());
                         auditing.set(false);
                         job_progress.set(None);
                         det_progress.set(None);

@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) use camerata_api_types::credentials::{StartAgain, KEY_CHECK_NOT_STARTED};
+
 use camerata_ui_core::order_preset::{order_findings, order_rows, Grouping, OrderPreset};
 use camerata_ui_core::pane_context::{ContextTarget, PaneContext};
 use camerata_ui_core::stack::{is_stackable, rows_of_group, StackOrigin};
@@ -115,6 +117,7 @@ mod rescan;
 mod rule_options;
 mod run_figures_panel;
 mod scan_results;
+mod start_panel;
 mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
@@ -131,6 +134,7 @@ pub use rescan::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
+pub(super) use start_panel::*;
 pub(super) use wire::*;
 
 /// The export dialog has no triage log box (the log left the client package) and offers it in an
@@ -194,6 +198,9 @@ mod rule_hub_tests;
 // #816: a start refused on a short rule library, its Show and the Rules screen it opens.
 #[cfg(test)]
 mod rule_library_refusal_click_tests;
+// #575: a start or a resume the API key check refused, and its Try again.
+#[cfg(test)]
+mod key_check_refusal_tests;
 // #885: a rule index refusal shows its own fix and no backend and models hint.
 #[cfg(test)]
 mod rule_index_refusal_banner_tests;
@@ -250,6 +257,13 @@ mod diagnostic_bundle_button_tests;
 /// that matches nothing holds Start until it is fixed or removed.
 #[cfg(test)]
 mod over_limit_start_tests;
+
+/// The Start panel acts on the shared ticks with no rules table on the page (#1591).
+#[cfg(test)]
+mod start_panel_tests;
+// #1591: Start and Add rules send what the table shows while the saved draft is still being read.
+#[cfg(test)]
+mod start_while_loading_tests;
 
 /// The Inspection screen tells the truth (work order C): per finder, the "This run" block, the
 /// estimate, the Inspect button and the help behind "?".

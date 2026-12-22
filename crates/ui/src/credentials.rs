@@ -15,6 +15,9 @@ use camerata_ui_core::backend::{show_api_key_warning, ProjectBackendExt};
 use crate::loading::{BombeEnabled, BombePreview};
 use crate::toast::{push_toast, ToastKind};
 
+/// **Test key** on the Anthropic API key's row (#575).
+pub(crate) mod test_key;
+
 // ── localStorage key for the bombe animation toggle ──────────────────────────
 const BOMBE_ENABLED_KEY: &str = "camerata.bombe.enabled";
 
@@ -27,6 +30,10 @@ const GITHUB_TOKEN: &str = "github_token";
 /// API. The same keychain entry is read by the chat on the `api` backend and by any project set
 /// to the `api` backend. Where and how it is stored is unchanged.
 pub(crate) const ANTHROPIC_API_KEY: &str = "anthropic_api_key";
+
+/// The `data-control` mark of the Anthropic row's **Remove**.
+#[cfg(test)]
+const REMOVE_KEY_ID: &str = "credential-remove-anthropic_api_key";
 
 const ALL_CREDENTIALS: &[(&str, &str)] = &[
     (ANTHROPIC_API_KEY, "Anthropic API Key"),
@@ -904,6 +911,9 @@ fn CredentialRow(
     let mut removing = use_signal(|| false);
     let row_id = credential_row_id(&name);
     let input_id = credential_input_id(&name);
+    let key_test = test_key::use_key_test();
+    let has_key_test = name == ANTHROPIC_API_KEY;
+    let remove_id = format!("credential-remove-{name}");
 
     // A link that asked for this row (the pre-flight's, #1185): bring it into view and focus its
     // input once it is drawn, then clear the request so a later visit does not jump again.
@@ -980,6 +990,7 @@ fn CredentialRow(
                                             format!("Saved — {masked}"),
                                         );
                                         input_val.set(String::new());
+                                        key_test.forget();
                                         on_saved.call(());
                                     }
                                     Err(e) => {
@@ -998,6 +1009,7 @@ fn CredentialRow(
                 }
                 if is_set {
                     button {
+                        "data-control": "{remove_id}",
                         class: "credentials-remove-btn",
                         disabled: removing(),
                         title: "Remove the saved value. A value saved here takes precedence over the environment variable.",
@@ -1014,6 +1026,7 @@ fn CredentialRow(
                                                 ToastKind::Info,
                                                 "Removed".to_string(),
                                             );
+                                            key_test.forget();
                                             on_saved.call(());
                                         }
                                         Err(e) => {
@@ -1031,6 +1044,9 @@ fn CredentialRow(
                         if removing() { "Removing…" } else { "Remove" }
                     }
                 }
+            }
+            if has_key_test {
+                test_key::TestKey { test: key_test, unsaved: !input_val().trim().is_empty() }
             }
         }
     }

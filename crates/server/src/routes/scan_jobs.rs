@@ -1840,6 +1840,15 @@ pub(crate) struct ResumeQuery {
 }
 
 impl ResumeQuery {
+    /// The path this resume of run `id` was posted to, with its raised limit when it has one.
+    fn resume_path(&self, id: &str) -> String {
+        let path = format!("/api/inspections/{id}/resume");
+        match self.max_cost_usd {
+            Some(usd) => format!("{path}?max_cost_usd={usd}"),
+            None => path,
+        }
+    }
+
     /// The saved request with the limit this resume was approved at.
     pub(crate) fn apply(&self, mut req: AuditReq) -> AuditReq {
         if self.max_cost_usd.is_some() {
@@ -1931,11 +1940,16 @@ pub(crate) async fn run_resume_start(
             )
                 .into_response(),
         };
+    let start_again = Some(crate::key_check::StartAgain {
+        path: query.resume_path(&id),
+        body: None,
+    });
     let job_id = start_audit_job(
         &state,
         query.apply(req),
         AuditJobOptions {
             resume_run: Some(id),
+            start_again,
             ..AuditJobOptions::default()
         },
     )
@@ -2005,6 +2019,10 @@ pub(crate) async fn run_restart_start(
         &state,
         req,
         AuditJobOptions {
+            start_again: Some(crate::key_check::StartAgain {
+                path: format!("/api/inspections/{id}/restart"),
+                body: None,
+            }),
             restarted_from: Some(id),
             // A restart is a fresh start: the same spend checks as Start (#564, #634).
             spend_checks: true,
@@ -2023,11 +2041,18 @@ pub(crate) async fn onboard_audit_start(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<serde_json::Value> {
+    let start_again = serde_json::to_value(&req)
+        .ok()
+        .map(|body| crate::key_check::StartAgain {
+            path: "/api/onboard/audit/start".to_string(),
+            body: Some(body),
+        });
     // A fresh start from the scan screen makes the spend checks (#564).
     let job_id = start_audit_job(
         &state,
         req,
         AuditJobOptions {
+            start_again,
             spend_checks: true,
             ..AuditJobOptions::default()
         },
@@ -2129,6 +2154,9 @@ pub(crate) struct AuditJobOptions {
     /// on the new run ([`crate::run_store::RunRecord::restarted_from`]). Never set with
     /// `resume_run`.
     pub restarted_from: Option<String>,
+    /// The request that asked for this start, for the screen's **Try again** when the key check
+    /// could not reach Anthropic (#575). `None` for a start the screen cannot repeat by itself.
+    pub start_again: Option<crate::key_check::StartAgain>,
 }
 
 /// The commits a delta retest ran between.

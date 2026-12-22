@@ -23,6 +23,16 @@ pub(super) struct Screen {
     by_html_id: HashMap<String, ElementId>,
     tours: Vec<(String, ElementId)>,
     listeners: Vec<(String, ElementId)>,
+    /// Elements by their hover text, newest last.
+    titles: Vec<(String, ElementId)>,
+    /// Elements by their `data-control` mark, newest last.
+    controls: Vec<(String, ElementId)>,
+    /// Elements by the value they show (a select, an option, a field), newest last.
+    values: Vec<(String, ElementId)>,
+    /// The checkbox of each table row, by the row's index as the table numbers it.
+    row_boxes: HashMap<String, ElementId>,
+    /// The table row being drawn, until its checkbox is.
+    row: Option<String>,
 }
 
 impl Screen {
@@ -34,6 +44,11 @@ impl Screen {
             by_html_id: HashMap::new(),
             tours: Vec::new(),
             listeners: Vec::new(),
+            titles: Vec::new(),
+            controls: Vec::new(),
+            values: Vec::new(),
+            row_boxes: HashMap::new(),
+            row: None,
         };
         screen.take(&vdom.rebuild_to_vec());
         screen.vdom = vdom;
@@ -57,7 +72,35 @@ impl Screen {
                     id,
                     ..
                 } => self.tours.push((text.clone(), *id)),
+                Mutation::SetAttribute {
+                    name: "title",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => self.titles.push((text.clone(), *id)),
+                Mutation::SetAttribute {
+                    name: "data-control",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => self.controls.push((text.clone(), *id)),
+                Mutation::SetAttribute {
+                    name: "value",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => self.values.push((text.clone(), *id)),
+                Mutation::SetAttribute {
+                    name: "data-chorale-index",
+                    value: AttributeValue::Text(text),
+                    ..
+                } => self.row = Some(text.clone()),
                 Mutation::NewEventListener { name, id } => {
+                    if name == "change" {
+                        if let Some(row) = self.row.take() {
+                            self.row_boxes.insert(row, *id);
+                        }
+                    }
                     self.listeners.push((name.clone(), *id));
                 }
                 _ => {}
@@ -141,6 +184,56 @@ impl Screen {
         self.click_id(id);
     }
 
+    /// Pick `value` in the select that shows `shown` now.
+    pub(super) fn pick_from(&self, shown: &str, value: &str) {
+        let id = self
+            .values
+            .iter()
+            .rev()
+            .filter(|(v, _)| v == shown)
+            .map(|(_, id)| *id)
+            .find(|id| self.listeners.iter().any(|(n, i)| n == "change" && i == id))
+            .unwrap_or_else(|| panic!("no select shows {shown}: {:?}", self.values));
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFormData::new(value.to_string(), Vec::new()),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("change", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
+    /// Click the newest element with the hover text `title`.
+    pub(super) fn click_title(&self, title: &str) {
+        self.click_id(newest(&self.titles, title));
+    }
+
+    /// Click the newest element marked `data-control="control"`.
+    pub(super) fn click_control(&self, control: &str) {
+        self.click_id(newest(&self.controls, control));
+    }
+
+    /// Click the checkbox of the table row whose text has `text`.
+    pub(super) fn click_row_box(&self, text: &str) {
+        let html = self.html();
+        let row = html
+            .split("<tr")
+            .skip(1)
+            .find(|row| row.contains("data-chorale-index=") && row.contains(text))
+            .unwrap_or_else(|| panic!("no row with {text}: {html}"));
+        let index = row
+            .split("data-chorale-index=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("the row's index");
+        let id = self.row_boxes[index];
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFormData::new("on".to_string(), Vec::new()),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("change", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
     fn escape(&self, html_id: &str) {
         let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
             SerializedKeyboardData::new(
@@ -158,6 +251,16 @@ impl Screen {
             self.id_of(html_id),
         );
     }
+}
+
+/// The element last drawn under `name`.
+fn newest(drawn: &[(String, ElementId)], name: &str) -> ElementId {
+    drawn
+        .iter()
+        .rev()
+        .find(|(n, _)| n == name)
+        .map(|(_, id)| *id)
+        .unwrap_or_else(|| panic!("no element {name}: {drawn:?}"))
 }
 
 // ── The stub server ─────────────────────────────────────────────────────────────────────────
@@ -307,7 +410,7 @@ fn the_report() -> ScanReportView {
     .expect("a scan with one pre-selected rule")
 }
 
-fn providers(scan: Option<ScanReportView>) {
+pub(super) fn providers(scan: Option<ScanReportView>) {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(move || Signal::new(scan));
     use_context_provider(|| Signal::new(CockpitView::Stories));

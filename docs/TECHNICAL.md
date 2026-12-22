@@ -8465,8 +8465,8 @@ sentence and a **Go to the Anthropic API key** button, which sets `credentials::
 opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
 focus once drawn. The Anthropic API Key row is in the always-shown credential list
 (`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
-shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
-check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
+shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` does not
+refuse for one (it does ask whether a saved key works, #575). With the API backend, the AI review on and no key, `audit_repos` resolves the
 backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
 the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review
 alone stops with that reason. Plan and start therefore differ here on purpose: a refusal in the
@@ -10092,6 +10092,47 @@ Keychain is read once per credential on first use, `set` and `delete` write thro
 the cache, so later reads (including on handler threads) never touch the Keychain and macOS
 prompts at most once per launch. A change made outside the app (Keychain Access) is seen on the
 next launch.
+
+#### The key check before a paid start (#575)
+
+`camerata_llm::llm::check_anthropic_key(key)` (`crates/llm/src/llm/key_check.rs`) answers whether a key
+works with one `POST /v1/messages/count_tokens` over the fixed word "Hello" (Anthropic does not bill
+token counts). The body is the guarded `count_tokens_body`, so no project text can be in it. The whole
+call has 10 seconds, there is no retry and no redirect is followed. Only the status is read:
+
+| Reply | `KeyCheck` | Sentence |
+|---|---|---|
+| 2xx | `works` | "The key works." |
+| 401 | `rejected` | "The key was rejected. Replace it in Settings, Credentials." |
+| 403 | `no_permission` | "The key is valid but has no permission for this. Check it in the Anthropic console." |
+| anything else, no reply in time | `unreachable` | "Could not reach Anthropic. Check your connection and try again." |
+
+A saved value that cannot be a header value (a line break inside it) is `rejected` with no call. The
+words live once, on `camerata_api_types::credentials::KeyCheck`. The key goes into one header marked
+sensitive and nowhere else: the reply's body and a transport error are dropped, never logged.
+
+`camerata_server::key_check` is what asks:
+
+* `POST /api/credentials/anthropic_api_key/test` (**Test key**, `crates/ui/src/credentials/test_key.rs`):
+  `{ "answer": "rejected", "message": "<sentence>" }`. It tests the saved key, takes none from the
+  request, answers 409 when none is saved and 400 for another credential.
+* `start_audit_job`, after its own refusals and before the job is created, so before the run is
+  saved (the refusals the job itself makes, such as a client engagement's model rules, come after): a start, a resume, a restart and a changes rescan. Only when the run asks for the AI review and
+  its backend resolves to `Api`. `JobStore::fail_on_key_check` fails the job with "The inspection did not
+  start." and the sentence. For `unreachable` the job also carries `JobState::start_again` (the path
+  and body of the request), which the failure banner's **Try again** sends again. A rescan has none.
+* `camerata inspect` and `--resume`, right after the rule library check: before the list of a multi-repo
+  run's folders and the run folder are written. Exit 1. A deterministic rerun does not ask.
+* `camerata key check` (`crates/cli/src/key_cmd.rs`): prints the sentence, exits 0 only on `works`.
+
+A missing key is not this check's business: `start_refusal` returns `None` and the existing refusals
+apply. `camerata repeatability` and `camerata inspect --recheck-saved` do not make the check.
+
+In test builds `with_key_check_server` points the check at a fake Anthropic for one task. Without one in
+scope a start in a test build asks nobody, so no test sends its made-up key anywhere. Tests: `key_check_tests.rs` in
+`crates/llm/src/llm` and `crates/server/src`, `crates/cli/tests/key_check_e2e.rs`,
+`crates/ui/src/cockpit/scan/key_check_refusal_tests.rs` and the click-through
+`crates/ui/tests/clickthrough_key_check.rs`. Each plants a key, and the fake server repeats it in its reply.
 
 #### Stable key reader (#574)
 
@@ -13279,6 +13320,27 @@ The brownfield audit findings table and the proposed-rules table use
 `github.com/zernst3/rust-chorale`; no git or path dependency). Columns are defined with `ColumnDef`,
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
+
+**The rules table and the Start panel (#1591).** On the inspection screen `ProposedRulesTable`
+(`rules/proposed_table.rs`) only picks rules. `StartPanel` (`scan/start_panel.rs`), mounted by
+`scan_results.rs` right below it, holds the missing source notice, the read limit notice, **Inspect
+code against selected rules**, **Add rules to repo(s)** with its overwrite confirm, **Open governance
+PR** and the note under them. The two share one signal, `repo_selection` (repository to ticked rule
+ids, saved in the onboarding draft). The table writes it on every tick, also while the saved draft or
+the saved decisions are still being read or could not be read; only the saving of the draft waits for
+both reads (`draft_loaded`). When the draft's own ticks are put in the map (`saved_ticks_in`) the
+table shows them at once, before the decisions are read, and they win over ticks made before that. A
+press of Start or Add rules asks the table itself for the ticks of the repository in view
+(`TicksOnScreen`), since the map follows a tick only after the redraw, and reads the other
+repositories' from the map. The panel never writes the map, and with no rules table on the page it
+reads all of it from there. While the map has no entry for
+the repository in view, `ticked_rule_ids` gives both the recommended rules; an empty entry means
+every rule was unticked. `unresolved_rule_ids` gives the table's warning and the hint on the two
+buttons. Start is held while a run is going, by a missing source and by an exclusion pattern that
+matches nothing or cannot be checked (`OverLimitBlock::blocks`); a file over the read limit is a
+warning only. **Export CSV** is the table's own (`ExportProposedRulesCsv`), which `scan_results.rs`
+passes to the panel as its child so it stays last in the same row. One key, on the block that holds
+both, remounts the pair when the repository in view or the custom rules change.
 
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the

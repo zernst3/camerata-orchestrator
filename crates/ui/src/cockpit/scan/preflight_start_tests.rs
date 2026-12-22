@@ -62,7 +62,7 @@ async fn mount_plan(server: &MockServer, body: Value) {
 }
 
 /// The screen with rules proposed, the spend limit typed and Inspect pressed.
-async fn inspect_with_limit(limit: &str) -> Screen {
+pub(super) async fn inspect_with_limit(limit: &str) -> Screen {
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
     screen.type_into("inspection-spend-limit", limit);

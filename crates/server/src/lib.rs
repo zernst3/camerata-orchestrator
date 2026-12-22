@@ -90,6 +90,7 @@ pub mod grounding;
 pub mod inspections;
 pub mod investigation_run;
 pub mod jobs;
+pub mod key_check;
 pub mod key_values;
 // `lifecycle` (UowStage state machine + transitions) is now the framework-agnostic
 // `camerata_app_core::lifecycle` (RUST-HEADLESS-CORE-1); re-exported so `crate::lifecycle::*` call
@@ -2316,6 +2317,11 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
             "/api/credentials/:name",
             post(set_credential).delete(delete_credential),
         )
+        // POST /api/credentials/:name/test: does the saved Anthropic key work (#575)?
+        .route(
+            "/api/credentials/:name/test",
+            post(crate::key_check::test_credential),
+        )
         // A request about an unknown native-shaped (`uow-...`) unit is a 404, never a write
         // that creates a phantom unit.
         // The review read model (WO9c): the routes live in `routes/review_routes.rs`.
@@ -2859,6 +2865,24 @@ pub(crate) async fn start_audit_job(
         state.jobs.fail(&job_id, why);
         return job_id;
     }
+    // The compliance-safety gate: resolved up front from this project's `backend` setting and
+    // key presence (see `resolve_backend_for_project`), then moved into the spawned task below.
+    let backend_resolution = resolve_backend_for_project(&state, active_project.as_ref());
+    // The last check of a paid start (#575): the key works, asked once and free, before the job
+    // exists and the run is saved. A run on Claude Code or with the AI review off asks nothing.
+    if run_ai_review
+        && !sources.is_empty()
+        && matches!(backend_resolution, crate::llm::BackendResolution::Api)
+    {
+        if let Some(answer) = crate::key_check::start_refusal(state.credential_store.as_ref()).await
+        {
+            let job_id = state.jobs.create("audit", project_id);
+            state
+                .jobs
+                .fail_on_key_check(&job_id, answer, options.start_again);
+            return job_id;
+        }
+    }
     // A pattern that matches only files never read is a warning the run goes ahead with.
     notes.extend(start_warnings);
     notes.extend(options.extra_notes);
@@ -2868,9 +2892,6 @@ pub(crate) async fn start_audit_job(
     let engagement_project = active_project.clone();
     let job_id = state.jobs.create("audit", project_id.clone());
     state.transcripts.clear(SCAN_AUDIT_KEY);
-    // The compliance-safety gate: resolved up front from this project's `backend` setting and
-    // key presence (see `resolve_backend_for_project`), then moved into the spawned task below.
-    let backend_resolution = resolve_backend_for_project(&state, active_project.as_ref());
     // An unknown scan mode fails the job before anything runs (never a silent fallback); with
     // no mode forced, the API backend runs the scan as a Message Batch (rank 2).
     let mode = match requested_mode {

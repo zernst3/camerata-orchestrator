@@ -564,6 +564,9 @@ pub(super) fn messages_request_body(
     body
 }
 
+/// The free token count endpoint, asked by [`Llm::count_tokens`] and by the key check.
+pub(super) const COUNT_TOKENS_PATH: &str = "/v1/messages/count_tokens";
+
 /// Pure request-body builder for [`Llm::count_tokens`] — mirrors `complete_api`'s content
 /// shape (same `cache_breakpoints` block split, same `system` field) via
 /// [`cached_user_content`], so the count reflects exactly what a real completion call for
@@ -658,7 +661,7 @@ impl Llm {
         let body = count_tokens_body(req, model);
         let make_request = || {
             shared_http_client()
-                .post(crate::api_base::anthropic_url("/v1/messages/count_tokens"))
+                .post(crate::api_base::anthropic_url(COUNT_TOKENS_PATH))
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")
