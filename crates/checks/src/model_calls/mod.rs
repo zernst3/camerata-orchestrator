@@ -119,6 +119,7 @@ use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
+pub(crate) use ecma::normalize_specifier;
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor

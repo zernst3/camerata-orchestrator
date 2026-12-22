@@ -196,9 +196,12 @@ pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
 
 mod cargo_crates;
 mod npm_packages;
+mod package_names;
 mod ts_extends;
 mod workspace;
 
+pub(crate) use workspace::without_jsonc;
+pub(crate) use workspace::NameResolver;
 pub use workspace::{
     workspace_name_edges, UnreadManifest, WorkspaceEdges, COMMENTS_NOT_READ, DOES_NOT_PARSE,
     PACKAGES_LIST_NOT_READ, TOO_DEEP_TO_READ,

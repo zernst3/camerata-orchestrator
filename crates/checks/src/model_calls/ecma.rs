@@ -81,7 +81,7 @@ fn worth_parsing(source: &str) -> bool {
 
 /// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts and versions
 /// dropped (`npm:openai@4` and `https://esm.sh/openai@4.20.0` are both `openai`).
-pub(super) fn normalize_specifier(specifier: &str) -> String {
+pub(crate) fn normalize_specifier(specifier: &str) -> String {
     let mut s = specifier.trim();
     for prefix in ["npm:", "jsr:"] {
         if let Some(rest) = s.strip_prefix(prefix) {

@@ -63,7 +63,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 
 | Crate | Binary / Lib | One-line purpose |
 |---|---|---|
-| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
+| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance/system-map). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
 | `camerata-core` | lib | Orchestrator brain: roles, tasks, DAG, coordination. Makes ZERO model calls. Defines the shared traits (`GovernanceGateway`, `AgentDriver`, `CheckRunner`) the rest of the stack depends on. |
 | `camerata-app-core` | lib | Framework-agnostic backend domain types + pure state transitions (`RUST-HEADLESS-CORE-1`); no `axum` dependency. Depends on `camerata-api-types`. |
 | `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection). Depends on `camerata-api-types`. |
@@ -2607,6 +2607,128 @@ first landed with #371).
 row but no corpus folder yet, because their first rule has not landed. A listed domain is exempt
 from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
 the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
+
+### The system map: the saved format (`api_types::system_map`, #1674)
+
+What an app is made of, how the parts connect and what the code does not show, plus the review
+that follows the app's main paths over it (#1675). `ScanReport::system_map` and
+`ScanReport::architecture_review` hold them. Data only: neither is a finding and no count of
+findings reads them.
+
+- **No map is not an empty map.** Both fields are an `Option` that is `None` for an inspection saved
+  before they existed, and such a report is saved again without the keys. An empty map means that
+  the code was read and holds none of these parts.
+- **Ids** (`PartId`, `ServiceId`) say what a part is and never who uses it. A part's id is made of
+  its kind, its repository, the folder it is made in, its system and its name (`PartKey`). The table
+  in `system_map/ids.rs` says what may change in an app without changing an id: the file and the
+  line, a second service that starts to use the part, a second place that makes it, the order of the
+  files and the services around it. `ID_VERSION` changes with the rule, and ids are compared only
+  within one version.
+- **Whatever is saved, the inspection opens.** A map or a review from a newer build, or a damaged
+  one, never closes the inspection around it: what can be read is shown, an entry says why the rest
+  is not, and the saved value is written back unchanged (`system_map/saved.rs`). So a map that was
+  read like that is not for changing.
+- **Open words.** Every kind and every reason is one word in JSON. A word this build does not know
+  is kept (`UnknownWord`) and written back. A new kind needs no new version, because a map says which
+  kinds it looked for (`looked_for`) and a later build says `not_looked_for` for the others. Every
+  other change of the shape bumps `SCHEMA_VERSION` or, in the review, `REVIEW_SCHEMA_VERSION`.
+- **`SystemMap::new` and `ArchitectureReview::new` are the ways to make them.** The first puts
+  everything in one order, so one repository gives the same bytes on every run, and joins one part
+  or one link that is found twice (`also_at` names the other places). Both refuse an unknown id, a
+  path or a service folder outside its repository, a name that is empty and a line 0.
+- **`not_determined`** holds what the code does not show, each entry with a reason, a place and how
+  many places it stands for. `not_determined_total()` is the number to state. A reader never shows a
+  map without it.
+- **`Link::from`** is always the part whose code makes the connection, so a link's place is in the
+  repository of `from`. A job `handles` a message; the message does not point to the job.
+
+### The system map: reading it (`checks::system_map`, #1674)
+
+`system_map(&[RepoView])` makes the map from the code alone: no model, no network, no clock. An
+inspection calls `read_repository` for each repository right after its files are read and `join`
+when all are done (`server::onboard::system_map`), so it never holds the files of two. The files that
+the inspection leaves out are handed over by path and named as not read. A defect in the reader or
+a repository that can't be read is an entry in the map and never stops the inspection.
+
+| Part | Read from |
+|---|---|
+| Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
+| Screens | The Next.js app and pages routers, also of several apps below one package file |
+| Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas with their `@@schema` |
+| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) with each environment, the `schedule` of a GitHub workflow, `cron.schedule` in SQL and the timers and queue workers in the code |
+| Outside services | The libraries a file imports and the hosts it calls, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
+| Server addresses | `client_server::server`, the reader of #1640. There is no second one. |
+| Messages | The queues and events that the code sends or handles |
+
+**Connections** (`links/`). `scan.rs`, `stores.rs` and `tasks.rs` list in one pass over each file what
+its code uses: an address, a table, a bucket, a message or an outside service. `resolve.rs` finds the
+part behind each use, or the reason why there is none. `walk.rs` then follows the code of each
+screen, address and job and links it to every use it reaches. The place of a connection is the line
+of the use, also when that stands in a helper. It is `exact` when the use stands in the part's own
+code and the code names the target there, and `derived` when a helper or a rule stands between.
+
+`steps.rs` decides about every call that no reader takes, and its default is to say it. A call is
+followed (`bind`, `actions[kind]()`, a function in a `let` or a map, an object that a function gives
+back, a class that a type names), is known to reach nothing (the language, a package that is in no
+table) or is an `action_not_shown` entry with its name, its place and the part it was reached from.
+One place that many parts reach names the first 25 and counts the rest in one entry. An object that
+is handed on is followed as a whole when it holds functions, so such a connection is `derived` and
+may be more than what runs. When a name can be one of two clients or tables, both are `derived`. A
+job belongs to itself: code that only hands it on, such as the address that serves Inngest, gets
+none of its connections. What runs before a handler belongs to its address: `app.use` and `addHook` as
+far as they are registered before it (`Route::in_front`, 100 for one router and the rest is said) and
+`middleware.ts` or `proxy.ts` of Next.js for each page and address its `matcher` lets through
+(`fronts.rs`). `tests/apps.rs` holds one small app for each of these with everything the
+map must give and say. Add an app there first when a new way to hide a call turns up.
+
+- **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
+  together while the app runs and everything past a limit is one `not_determined` entry with its
+  reason, first place and count. A framework is found by its package, so an app built with one that
+  is not read never looks like an app with no screens.
+- **Parts that are named in code** (`libraries.rs`): tables of an ORM, queues and timers, file stores
+  and the schedules of other platforms are not read. Each library is said once for each service with
+  its kind, from the package file or, when none names it, from the first import. Add a row there for
+  one more and take the row out when a reader for it is there. A client of a database, such as
+  Prisma, is said only when no file names its tables.
+- **What of a SQL file is run** (`history.rs`): a file in a migrations or schema folder is run whole,
+  but for the half that takes it back. Any other script makes tables and removes none, and what it
+  would remove is said. The quotes of MySQL and SQL Server are read.
+- **The tools of migrations** (`tools.rs`): `TOOLS` has one row for each tool, with how it writes the
+  half that takes back (below a comment, in a file of its own or in code) and how it sorts its files.
+  goose, sqlx and Flyway count (`10_drop.sql` runs after `2_orders.sql`), rambler, bun and Prisma
+  sort by text. The tool only matters when the two orders differ. Then its comments, its package, its
+  crate or its Go module tell it. When nothing does or two tools disagree, the files run by number
+  and the folder is said to be `file_not_read` with its path. The same holds for a folder whose
+  names tell no order. Below a comment that speaks of taking back in a way that is not in the table
+  nothing is removed, and that is said too. Changes written in code are said with the name of the
+  tool. `supabase/migrations` and `prisma/migrations` have no half that takes back, so every line
+  there goes forward. To add a tool, add a row and its test in `tests/tools.rs`: a row without a test
+  fails `every_tool_of_the_table_has_a_test`.
+- **A module of the app is no company.** `import square` is Square only when no file of that name
+  stands where the import would find it, or when a package file names the library. When both could be
+  meant it says `more_than_one_fits`.
+- **`build::Builder` is the only way in.** It keeps a secret out of every name (the part stays and
+  a `secret_left_out` entry says so), cuts a long name and joins a second sighting of one part.
+- **What goes into an id** is the folder of the nearest package file (`Services::folder_of`), the
+  system and the name. The service comes from who uses the part and is worked out last.
+  `databases.rs` says which database the tables of a folder live in: migrations, a Prisma schema
+  and the Supabase folder of one package are one database, so a table that two of them name is one
+  part with both places. ClickHouse beside them is another database. The system goes into the id only
+  when it is not the main one of its folder, so one more file changes the id of no table.
+- **A use with no part is said, and so is a part's use that nobody reaches.** `no_code_for_target`
+  is only said when all of the server was read; with a framework that is not read beside it the entry
+  is `framework_not_read`. `caller_not_shown` means that no screen, address or job leads to the use.
+- **Bounded.** 20,000 parts, 200,000 connections, 5,000 different gaps and 30 million steps of the
+  walk for one repository (`limits.rs`). Work is counted in steps, and tests hold the steps for
+  20,000 files. A part whose code was not followed to its end is named under `limit_reached`.
+- **To name one more outside service**, add a row to `COMPANIES` with its packages and its hosts. A
+  library that is not in the table is not named, because the code does not say that it talks to a
+  company.
+- **To read one more database, queue or timer library**, add a row to the tables in `links/stores.rs`
+  and `links/tasks.rs`, with a planted app in `tests/`.
+- **A library that is followed and gave nothing is said.** `FOLLOWED` in `libraries.rs` names them.
+  Such a library is said to be not read only when no part of its kind came out of its service.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
@@ -10035,6 +10157,26 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 **Known limits.** Imports are not followed into other files (the same default as 6u). MCP servers in config files (`.mcp.json`) are not read, since no SDK in the call table reads them. The Claude Agent SDK and OpenAI Agents SDK are not in the call table, so their tools wait for their call sites. Raw SQL stores and the embedding model are out of scope (#460).
 
 **Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
+
+## 6z4. The app and its server, side by side (#1640)
+
+`camerata_checks::client_server` maps the calls an app makes to its own server, so they can be compared with the addresses that server answers. The design and the PO's answers are in `docs/design/2026-12-22_client-server-contract.md`. No rule, no ledger entry and no report uses the map yet: nothing calls it outside its tests and its count.
+
+**The app side** (`client_server::app_calls`, folder `client_server/app/`). One `AppCall` for each call: its place, the request inside the wrapper, the addresses it may go to, the methods, the fields sent, the query names and the fields read from the answer. It reads `fetch`, `new Request`, axios, ky, ofetch, got, `supabase.functions.invoke` and `useSWR` with a fetcher of the repository, with the base address of an instance or of `defaults.baseURL`. A function whose parameter reaches the address is a wrapper: the code that calls it is the call, followed through imports, aliases and workspace packages, at most 3 wrappers deep. Calls the compiler checks (a generated client, Hono's client, tRPC, server actions) are counted by kind.
+
+**The server side** (`client_server::server_routes`, folder `client_server/server/`). One `Service` for each package with a server: the unit is the service and never the repository. It holds the addresses (`Route`: pattern, methods, place, the fields the handler refuses a request without and the fields it gives back), the ports, the base path and the rewrites. Read are Next.js (`next.rs`: `app/**/route.*`, `pages/api`, `next.config.*`; `in_front.rs`: `middleware.*` and `proxy.*`) and Express, Fastify and Hono (`routers.rs`). A router is the call that makes it or the parameter a function takes it by. Registrations are collected per router and then joined from the served app downwards, so the order of the files plays no part.
+
+**A registration that is not read opens the server.** `Service::opens` lists every part that may answer more than the map lists, with the code that caused it: a computed path, a router from a package, a middleware that is not known to pass requests on, a router nobody mounts, a file that could not be read. An address below such a part can never count as missing. A new framework or a new form of registration follows the same rule: what is not understood becomes an `Opening`, never silence. Servers that are known and not read (Koa, Django, a server in Go and others) are in `ServerSide::others`.
+
+**What is not shown stays visible.** An address from a variable, one a wrapper or an interceptor changes and one with a broken `%` code are `Base::NotShown` with the reason. A base from a setting keeps the setting's name and its written fallback. A method that is not shown is `None`. A field list has `complete: false` when it may hold more. An address written in a form that is not read (`EventSource`, a form's `action`, `sendBeacon`, `XMLHttpRequest`) is in `AppSide::written`. Files that could not be read, only in part or not at all, are in `AppMap::unread` with the reason, `.vue`, `.svelte` and `.astro` among them.
+
+**What a client does on the way counts (`app/hooks.rs`, `app/kept.rs`).** The method and the query of an instance belong to each of its calls (`axios.create({ method, params })`, through `extend` too). Interceptors, `defaults`, `transformRequest` and `transformResponse` of axios, the hooks of ky and got and `onRequest` and `onResponse` of ofetch are read for the parts they may change: address, method, body, query and answer. A part that may change is not shown at any call of that client, and a function that is not shown may change them all. An interceptor that gives `response.data` back is followed. The same holds for one object: when it is written to, or handed to a function that writes to it or is not shown, its list may hold more. A name that is given two values belongs to neither answer.
+
+**Try it.** `cargo run -p camerata-checks --example client_server_count -- <folder>` prints counts of both sides for a folder on this machine. It reads files and runs nothing. `--list` prints every call and every address, for a check by hand.
+
+**Bounded work.** The limits are in `client_server/limits.rs` and count steps, never time, so a repository gives the same map on every machine. The syntax is kept as a flat list (`syntax/tree.rs`), so no walk recurses with the depth of the code. A lookup has one allowance of steps shared by all its branches.
+
+**Names across files.** `extract::resolver::NameResolver` resolves one specifier by the graph's own rules plus four forms the graph drops: `./orders.js` for `orders.ts`, an alias in a config with comments or under another name (`tsconfig.app.json`, `jsconfig.json`), a name below `baseUrl` with no `paths` entry (`src/lib/api`) and the names a `package.json` gives its own files (`"imports"` and `"_moduleAliases"`). The import graph itself is unchanged.
 
 ## 7. Persistence
 
