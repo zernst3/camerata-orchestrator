@@ -515,3 +515,68 @@ async fn a_row_and_the_page_say_which_runs_were_started_in_another_project() {
     assert_eq!(body["matched"], 3, "{body}");
     assert_eq!(body["matched_other_project"], 1, "{body}");
 }
+
+/// #1556 with #1557, over one store: a project with a finished inspection, a later run of its own
+/// that stopped and can still be resumed, and a newer unfinished run no project owns over the same
+/// repository. The project lists its own two and opens on the finished one, whatever the newer
+/// runs are. The table outside every project never lists the run that can be resumed, and a
+/// delete that names it anyway keeps it: resuming it is the project's to offer.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_project_opens_on_its_finished_inspection_and_its_resumable_run_cannot_be_deleted_outside(
+) {
+    let fx = fixture();
+    let _state = use_fixture_state_dir(&fx);
+    let finished = "20261219T090000Z-fin001";
+    put(&fx, finished, Some(&fx.project_id), "cockpit", "complete");
+    let mut report = report_at(REPO, &"0".repeat(40));
+    report.run_id = Some(finished.to_string());
+    fx.state.set_last_scan(fx.project_id.clone(), report);
+    let resumable = "20261219T100000Z-res001";
+    let resumable_json = put(
+        &fx,
+        resumable,
+        Some(&fx.project_id),
+        "cockpit",
+        "incomplete",
+    );
+    let leftover = "20261219T110000Z-left01";
+    put(&fx, leftover, None, "cockpit", "incomplete");
+    let app = crate::router(fx.state.clone());
+
+    let listed = project_list(&app, &fx.project_id).await;
+    assert_eq!(
+        ids(&listed["inspections"]),
+        vec![resumable.to_string(), finished.to_string()],
+        "the project's own runs, and the leftover is not one: {listed}"
+    );
+
+    let (status, draft) = call(&app, "GET", "/api/onboard/draft", None).await;
+    assert_eq!(status, StatusCode::OK, "{draft}");
+    assert_eq!(
+        draft["audit"]["run_id"], finished,
+        "it opens on the finished inspection: {draft}"
+    );
+
+    let (_, outside) = call(&app, "GET", "/api/inspections/outside?status=all", None).await;
+    assert_eq!(ids(&outside["runs"]), vec![leftover.to_string()]);
+
+    let (status, done) = call(
+        &app,
+        "POST",
+        "/api/inspections/outside/delete",
+        Some(serde_json::json!({ "run_ids": [resumable, leftover] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["deleted"], 1, "{done}");
+    assert_eq!(done["refused"][0]["run_id"], resumable, "{done}");
+    assert!(resumable_json.is_file(), "the resumable run is kept");
+    assert!(!exists(&fx, leftover), "the leftover is deleted");
+    let listed = project_list(&app, &fx.project_id).await;
+    assert_eq!(
+        ids(&listed["inspections"]),
+        vec![resumable.to_string(), finished.to_string()],
+        "and the project still lists both: {listed}"
+    );
+}

@@ -10176,43 +10176,6 @@ optional `Arc<PathBuf>` for disk persistence, load-or-default on startup,
 best-effort write-through on mutation. `Clone` is a shallow handle (shared `Arc`)
 so stores live in `AppState`.
 
-### Request body limits (`crates/server/src/body_limit.rs`, #1579)
-
-axum refuses any request body over 2 MB by default, with a bare `413` and no words. Every route
-keeps that default except the ones that carry a whole review, which get their own explicit limit
-through `body_limit::limited` (a `DefaultBodyLimit` raised to the limit, plus a guard in front of
-it). The limits are sized for an inspection of `LARGEST_INSPECTION_FINDINGS` (20,000) findings that
-are all at the heavy end (an ordinary inspection of 30,000 findings fits too, and one that does not
-is refused in words), from these per-row budgets: one finding as JSON `FINDING_BYTES` (2 KiB, the
-heavy end: a 600 character detail, a 500 character fix, a 200 character snippet; the sample
-inspection fixture's findings average under 800 bytes), one disposition with its site key
-`DECISION_BYTES` (512 bytes), one review-log row `REVIEW_ROW_BYTES` (256 bytes).
-
-| Route(s) | Limit | Arithmetic |
-|---|---|---|
-| `POST /api/onboard/draft` | `DRAFT`, 96 MB | The draft holds the scan and the review (two copies of every finding), the decision state of each row and its review-log row: 20,000 x (2 x 2,048 + 512 + 256) bytes = 92.8 MB, plus 1 MB for selections, custom rules and view state. |
-| `POST /api/projects/:id/audit-report`, `POST /api/projects/:id/product-export`, `POST /api/projects/:id/remediation/plan`, `POST /api/projects/:id/remediation/create`, `POST /api/projects/:id/decisions` (a draft migration) | `DISPOSITIONS`, 16 MB | One disposition per finding: 20,000 x 512 bytes = 9.8 MB, plus 1 MB for the options. |
-| `POST /api/onboard/ignore` | `IGNORED_FINDINGS`, 48 MB | Every finding of one inspection as rows: 20,000 x 2,048 bytes = 39.1 MB, plus 1 MB for the reason. |
-
-(MB here is 1,048,576 bytes.) The guard refuses a body whose declared `Content-Length` is over the
-limit before reading any of it, and counts a body with no declared length as it arrives. The
-refusal is `413` with `{ ok: false, code: "body_too_large", message }`; the message names what the
-body is, its size and the limit ("The review draft is 101 MB, over the limit of 96 MB for one
-save. It was not saved."; the decisions and the findings to ignore "are" over the limit "for one
-request. Nothing was changed."), or "is over the limit of ..." when no length was declared. The review
-screen shows a refused draft save on screen as one line, "Draft not saved: <reason>", in place of
-the "Auto-saved at" check (`save_onboarding_draft` returns the reason; the exports and the
-remediation plan and the decision migration already show the server's `message`). A draft the
-server took but could not write to its file is a failed save too: `onboard_draft_save` answers 500
-`draft_not_written` with the reason (`DraftStore::save_checked`), the draft stays in memory for the
-session and the next save that reaches the disk writes all of it.
-
-Routes left at the 2 MB default, checked for #1579: `POST /api/onboard/ticket` (selected findings
-filed as one GitHub issue, whose body GitHub caps at 65,536 characters, so a larger request could
-never be filed), `POST /api/onboard/finding-context/batch` (at most `MAX_BATCH_ITEMS`, 200,
-coordinates), the chat routes (their own model budget), project import (a ruleset, no findings)
-and every other `Json` route (settings and single records). The source gate (`scope_gate`) reads
-the body of the routes it guards with its own 64 MB ceiling.
 ### An inspection's rule selection (#1602)
 
 Every `InspectionEntry` keeps the per-repo rule selection it ran in `selected_rules`
