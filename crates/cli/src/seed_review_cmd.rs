@@ -30,6 +30,9 @@ pub enum VariantArg {
     Pack,
     /// The base project and 10,000 generated sites in 40 rules, to try the Tree at size.
     Scale,
+    /// The same with 30,000 generated sites (#1587).
+    #[value(name = "scale-30k")]
+    Scale30k,
 }
 
 impl From<VariantArg> for Variant {
@@ -41,6 +44,7 @@ impl From<VariantArg> for Variant {
             VariantArg::MovedClean => Variant::MovedClean,
             VariantArg::Pack => Variant::Pack,
             VariantArg::Scale => Variant::Scale,
+            VariantArg::Scale30k => Variant::Scale30k,
         }
     }
 }

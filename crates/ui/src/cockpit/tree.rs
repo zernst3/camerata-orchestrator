@@ -203,23 +203,23 @@ pub(crate) fn TreeScreen(
     #[props(default)]
     back_label: Option<String>,
     #[props(default)] on_back: Callback<()>,
-    #[props(default)] on_more: Callback<String>,
     /// The reviewer chose another state tab, chip or search (#1137).
     #[props(default)]
     on_view: Callback<camerata_ui_core::tree::views::ViewState>,
     #[props(default)] on_retry_node: Callback<String>,
-    /// Retry on "N groups could not be read" (#1137).
+    /// Retry on "N findings could not be read" (#1137, #1587).
     #[props(default)]
     on_retry_feed: Callback<()>,
-    /// "Read them": every page that is left (#1137).
-    #[props(default)]
-    on_read_rest: Callback<()>,
     /// The reviewer picked another order in the Order select (#1588).
     #[props(default)]
     on_order: Callback<camerata_ui_core::tree::order::ReviewOrder>,
     /// Export CSV: the rows the table shows (#1588).
     #[props(default)]
     on_export: Callback<()>,
+    /// Export CSV was pressed while findings were still loading (#1587).
+    #[props(default)]
+    export_waiting: bool,
+    #[props(default = TABLE_HEIGHT)] table_height: f64,
     /// The commit each repo was inspected at, for the code around the focused row (#1588).
     #[props(default)]
     audited_shas: BTreeMap<String, String>,
@@ -370,16 +370,16 @@ pub(crate) fn TreeScreen(
                             state: state.clone(),
                             on_order,
                             on_export,
+                            export_waiting,
+                            table_height,
                             on_toggle,
                             on_focus_node,
                             on_focus_site,
                             on_tick,
                             on_goto,
-                            on_more,
                             on_view,
                             on_retry: on_retry_node,
                             on_retry_feed,
-                            on_read_rest,
                         }
                         }
                     }
@@ -420,7 +420,13 @@ pub(crate) fn TreeScreen(
                 } else if let Some((node, row)) = focused_site {
                     {
                         let node_label = index.node(&node).map(|n| n.label.clone()).unwrap_or_default();
-                        let ctx = context_for(&index, &state, &node, &row);
+                        // Only the merge picker lists the other findings; a cursor move must not
+                        // copy a line of each (#1587).
+                        let ctx = if matches!(detail.mode, camerata_ui_core::edits::DetailMode::Merge(_)) {
+                            context_for(&index, &state, &node, &row)
+                        } else {
+                            camerata_ui_core::edits::context_without_pool(&index, &node, &row)
+                        };
                         // A site's own reason prompt, or the place decision this row heads.
                         let site_prompt = prompt.clone().filter(|p| match p {
                             TreePrompt::Site { key, .. } => *key == row.site_key,
@@ -1134,15 +1140,16 @@ pub(crate) fn TreeHost(
     });
 
     // The review table holds the sites of every sub-group (a group with no rows has no header),
-    // so the first page of each is read as soon as the tree is, open or not (#1137). A write
-    // marks the closed ones stale instead (`TreeState::reload_under`), so this asks only for
-    // what has never been read or failed.
+    // so the first page of each is read as soon as the tree is, open or not (#1137), and every
+    // later page after them (#1587). A write marks the closed ones stale instead
+    // (`TreeState::mark_changed_stale`), so this asks only for what has never been read, has pages
+    // left or changed since.
     use_effect(move || {
         let idx = index.read().clone();
         if idx.is_empty() {
             return;
         }
-        let requests = camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
+        let requests = camerata_ui_core::tree::table::pages_to_read(&idx, &mut state.write());
         fetch.call(requests);
     });
 
@@ -1223,13 +1230,27 @@ pub(crate) fn TreeHost(
         Some((row, ctx))
     };
 
-    // `O` and `B`: the code viewer and the stacked view, reused from the flat Queue.
-    let loaded_sites = use_memo(move || {
+    // `O` and `B`: the code viewer and the stacked view, reused from the flat Queue. They read
+    // every finding in a shape of their own (a copy of each), so they get the findings from the
+    // first time one of the two is opened, and again only when a list of rows changed: a cursor
+    // move, or a page that lands before that, copies nothing (#1587).
+    let mut code_wanted = use_signal(|| false);
+    let row_lists = use_memo(move || {
+        if !code_wanted() {
+            return Vec::new();
+        }
         state
             .read()
             .loaded
             .iter()
-            .flat_map(|(node, l)| l.rows.iter().map(move |r| (node.clone(), r.clone())))
+            .map(|(node, l)| (node.clone(), l.rows.clone()))
+            .collect::<Vec<(String, camerata_ui_core::tree::state::SiteRows)>>()
+    });
+    let loaded_sites = use_memo(move || {
+        row_lists
+            .read()
+            .iter()
+            .flat_map(|(node, rows)| rows.iter().map(move |r| (node.clone(), r.clone())))
             .collect::<Vec<(String, std::sync::Arc<SiteRow>)>>()
     });
 
@@ -1460,16 +1481,35 @@ pub(crate) fn TreeHost(
         TREE_REGION_ID,
     );
     // `O` on the site under the cursor; `B` on its sub-group, or on the sub-group the cursor is on.
-    let open_code = use_callback(move |()| {
+    // The first press waits for the findings to reach the viewer.
+    let with_code = use_callback(move |then: Callback<()>| {
+        if *code_wanted.peek() {
+            then.call(());
+            return;
+        }
+        code_wanted.set(true);
+        spawn(async move {
+            for _ in 0..200 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                if bridge.holds_all(loaded_sites.peek().len()) {
+                    break;
+                }
+            }
+            then.call(());
+        });
+    });
+    let open_code_now = use_callback(move |()| {
         if let Some(TreeRef::Site { node, key }) = state.peek().cursor.clone() {
             bridge.open_code.call((node, key));
         }
     });
-    let open_stack = use_callback(move |()| match state.peek().cursor.clone() {
+    let open_stack_now = use_callback(move |()| match state.peek().cursor.clone() {
         Some(TreeRef::Site { node, key }) => bridge.open_stack.call((node, Some(key))),
         Some(TreeRef::Node(id)) => bridge.open_stack.call((id, None)),
         None => {}
     });
+    let open_code = use_callback(move |()| with_code.call(open_code_now));
+    let open_stack = use_callback(move |()| with_code.call(open_stack_now));
 
     // `C`, `I`, `F` or `T` on a node: read every page of the node, work out the plan, and raise
     // the prompt with its sentence.
@@ -2024,7 +2064,25 @@ pub(crate) fn TreeHost(
         state.write().set_order(&idx, order);
         table_extras::save_order(link, order);
     });
+    // The file has every finding: pressed while some are still loading, it is saved once the last
+    // one is in, with the view as it is then (#1587).
+    let mut export_waiting = use_signal(|| false);
     let export_csv = use_callback(move |()| {
+        let status = {
+            let idx = index.peek().clone();
+            camerata_ui_core::tree::table::feed_status(&idx, &state.peek())
+        };
+        if status.loading {
+            export_waiting.set(true);
+            return;
+        }
+        export_waiting.set(false);
+        if let Some(line) = status.failure_line() {
+            toast.call((
+                crate::toast::ToastKind::Error,
+                format!("The CSV leaves some out: {line}. Press Retry, then export again."),
+            ));
+        }
         let csv = {
             let idx = index.peek().clone();
             camerata_ui_core::tree::csv::review_csv(&idx, &state.peek())
@@ -2032,6 +2090,15 @@ pub(crate) fn TreeHost(
         spawn(async move {
             let _ = super::scan::save_csv("camerata-review.csv", csv).await;
         });
+    });
+    use_effect(move || {
+        if !export_waiting() {
+            return;
+        }
+        let idx = index.read().clone();
+        if !camerata_ui_core::tree::table::feed_status(&idx, &state.read()).loading {
+            export_csv.call(());
+        }
     });
     // The shell's palette lists the table's lines while this lane is mounted, and hands back the
     // line the reviewer ran.
@@ -2101,19 +2168,9 @@ pub(crate) fn TreeHost(
             on_view: move |view: camerata_ui_core::tree::views::ViewState| {
                 state.write().set_view(view);
             },
-            on_more: move |node: String| {
-                let request = state.write().request_more(&node);
-                fetch.call(request.into_iter().collect());
-            },
-            on_read_rest: move |()| {
-                let idx = index.peek().clone();
-                state.write().read_rest = true;
-                let requests =
-                    camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
-                fetch.call(requests);
-            },
             on_order: set_order,
             on_export: export_csv,
+            export_waiting: export_waiting(),
             audited_shas: audited_shas.read().clone(),
             on_retry_feed: move |()| {
                 let idx = index.peek().clone();
@@ -2522,12 +2579,10 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
                             }
                         }
                     }
-                    if st.read_rest || st.rereading() {
-                        let idx = index.peek().clone();
-                        camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut st)
-                    } else {
-                        Vec::new()
-                    }
+                    // The next page of every group that has one: the reading goes on by itself
+                    // until every finding is here (#1587).
+                    let idx = index.peek().clone();
+                    camerata_ui_core::tree::table::pages_to_read(&idx, &mut st)
                 },
                 &move |rest| spawn_readers(more_ctx.clone(), rest),
             )
@@ -2539,6 +2594,8 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
 mod door;
 mod reader;
 mod review_table;
+mod review_window;
+pub(crate) use review_table::TABLE_HEIGHT;
 mod table_extras;
 pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
 

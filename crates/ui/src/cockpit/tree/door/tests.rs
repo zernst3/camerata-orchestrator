@@ -280,3 +280,61 @@ async fn a_write_while_the_door_reads_leaves_the_rows_held_and_the_refresh_on() 
         })
         .await;
 }
+
+/// #1429: the group a jump goes to cannot be read. The door ends when the read fails, not at the
+/// limit, and its message gives the reason. The paused clock tells how long it waited.
+#[tokio::test(start_paused = true)]
+async fn a_jump_into_a_group_that_fails_to_load_says_so_at_once() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let ds = dataset_30k();
+            let (index, sub, key) = big(&ds, 3);
+            let rule = rule_of(&ds, &sub, &key);
+            let source = FixtureReviewSource::new(ds.clone());
+            // The group's first read failed before the jump; the jump's own read fails too.
+            let mut st = TreeState::default();
+            let _ = st.open_path(&index, &sub);
+            st.apply_failure(&sub, "the first answer");
+            let state = Rc::new(RefCell::new(st));
+            let (s1, s2, s3) = (state.clone(), state.clone(), state.clone());
+            let asked = Rc::new(std::cell::Cell::new(0));
+            let asked2 = asked.clone();
+            let host = JumpHost {
+                source: &source,
+                index: &index,
+                snapshot: &move || s1.borrow().clone(),
+                edit: &move |f| f(&mut s2.borrow_mut()),
+                fetch: &move |requests| {
+                    asked2.set(asked2.get() + requests.len());
+                    let s3 = s3.clone();
+                    tokio::task::spawn_local(async move {
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        for r in requests {
+                            s3.borrow_mut().apply_failure_for(
+                                &r.node,
+                                "the server did not answer",
+                                r.epoch,
+                            );
+                        }
+                    });
+                },
+                limit: Duration::from_secs(30),
+            };
+            let began = tokio::time::Instant::now();
+            let fail = jump_to_site(&host, &key, &rule, &sub)
+                .await
+                .expect_err("the group cannot be read");
+            assert!(
+                began.elapsed() < Duration::from_secs(1),
+                "the reviewer waited {:?}",
+                began.elapsed()
+            );
+            assert_eq!(asked.get(), 1, "the jump asks once more before it gives up");
+            assert_eq!(
+                fail.message,
+                "Could not open that row: its group could not be read: the server did not answer"
+            );
+        })
+        .await;
+}

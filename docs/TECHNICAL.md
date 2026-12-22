@@ -7898,7 +7898,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. A folder inside a repository is refused, naming the root ("<folder> is inside the repository at <root>, not its root. Run again with camerata count <root>", #995). | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
-| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|moved-clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `moved-clean` is the `clean` project, then the `moved` rerun: the earlier inspection holds nothing (#790). `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|moved-clean\|pack\|scale\|scale-30k] [--force]` | Write a demo review project into a data directory through the server's own stores. `moved-clean` is the `clean` project, then the `moved` rerun: the earlier inspection holds nothing (#790). `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. `scale` and `scale-30k` add 10,000 and 30,000 made-up sites in 40 rules to the base project, to try the Tree at size (#1137, #1587). No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata schedule set <PROJECT> --day D --time HH:MM [--run monthly]` | Set one project's inspection schedule (#491, section 6v): monthly on a day from 1 to 28 at a local time. Refused with one sentence on stderr and nothing written for an unknown project id (the known ids are named), a time that is not HH:MM, no released inspection, a release run kind (until #498), a day outside 1 to 28, an unset scheduled inspection spend limit (there is no limit flag) or a failing key check. Setting a paused schedule again keeps it paused. Prints "Saved." and the summary line. No model, no network. | 0 saved, 1 refused |
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
@@ -14756,7 +14756,7 @@ reply's `message` on any non-success status (`refusal_message` names the status 
 and the draft's auto-save shows it once as an error toast, so a draft that will not be restored is
 not lost without a word. A network failure stays quiet; the next save tries again.
 
-### How the Tree lane reads its sites (#1137, round 2)
+### How the Tree lane reads its sites (#1137, #1587)
 
 The table needs every sub-group's first page before it can draw that group's header, so the lane
 reads them through `tree::feed::Feed` (held by the state as `SharedFeed`): at most `FEED_WIDTH` (3,
@@ -14764,11 +14764,35 @@ the design's number, not measured against another) reads are out at once, each i
 each has `READ_TIMEOUT_SECONDS` (30) before it counts as failed. A reader that finishes frees its
 place and takes the next read without writing the state; pages that arrive are held and written to the
 state together (twenty, or 300 ms, or nothing left in line), because every write regroups the
-table. `FeedStatus` (from the tree's own totals) gives the lane its lines: "Loaded N of M sites"
-while reads are out, "N groups could not be read" with Retry (`retry_failed`) when a first read
-failed, and the toolbar's "N sites are not read yet and are not searched" with **Read them**
-(`TreeState::read_rest`). A closed group a decision made stale goes through the same line.
-Rows are held as `Arc<SiteRow>` so the table, the headers and the detail share them. The reader loop is `cockpit/tree/reader.rs` (`run_reader`: a read with its limit, free the place, hold the page, write held pages together, keep one ready read and start a reader for each other one, so the width is the number of readers); the door of a jump is `cockpit/tree/door.rs` (`jump_to_site`: locate, reveal, open, wait for the feed's first page, read later pages with the same limit, focus). A page upserts the rows it names and never drops one read past it; a write marks stale the closed sub-groups whose node changed between the old and the new tree and those holding a row at the place of a held row of a changed group (`mark_changed_stale`; partial, because a changed group with more sites than are held has rows at places that are not held, and the complete fix is a count on the node that moves when a row is promoted or carried, tracked in #1172). An open or stale group re-reads as many rows as it held and goes on until every held row is named or the pages end (`reread_left`, `unnamed`); only the pages of the refresh's own request stamp count for that (`epoch`, raised by each refresh and stamped on every read made from the entry, handed back with the page by the reader, and taken by the door from the snapshot it read under), whatever their offset, so a page asked for before the write (Read them, Show next, a jump) that lands during it only adds the rows not held, and a failed read of an older stamp is ignored; a Retry of a refresh that did not finish starts it again from the first page; a held row the re-read never named is dropped, because a severity edit moves a row on the server. A jump to a
+table. The queue does not stop at the first pages: `tree::table::pages_to_read` is asked after
+every write and puts the next page (`SITES_PAGE_SIZE`, 500) of each sub-group that has one behind
+the first pages still in line, until every finding is held. The sub-group under the cursor, and one a
+jump opens, goes to the front (`Feed::prefer`). `FeedStatus` gives the lane its one line: "Loaded N
+of M" while reads are out, "M findings" at the end and "N findings could not be read" with Retry
+(`retry_failed`: a first page, a later page or a refresh) and the note that the search and the
+counts leave them out. Export CSV pressed while the lane reads waits and saves once the reading
+ends. A closed group a decision made stale goes through the same line.
+Rows are held as `Arc<SiteRow>` so the table, the headers and the detail share them. The reader loop is `cockpit/tree/reader.rs` (`run_reader`: a read with its limit, free the place, hold the page, write held pages together, keep one ready read and start a reader for each other one, so the width is the number of readers); the door of a jump is `cockpit/tree/door.rs` (`jump_to_site`: locate, reveal, open, wait for the feed's first page, read later pages with the same limit, focus). A page upserts the rows it names and never drops one read past it; a write marks stale the closed sub-groups whose node changed between the old and the new tree and those holding a row at the place of a held row of a changed group (`mark_changed_stale`; partial, because a changed group with more sites than are held has rows at places that are not held, and the complete fix is a count on the node that moves when a row is promoted or carried, tracked in #1172). An open or stale group re-reads as many rows as it held and goes on until every held row is named or the pages end (`reread_left`, `unnamed`); only the pages of the refresh's own request stamp count for that (`epoch`, raised by each refresh and stamped on every read made from the entry, handed back with the page by the reader, and taken by the door from the snapshot it read under), whatever their offset, so a page asked for before the write (a later page, a jump) that lands during it only adds the rows not held, and a failed read of an older stamp is ignored; a Retry of a refresh that did not finish starts it again from the first page; a held row the re-read never named is dropped, because a severity edit moves a row on the server. A jump to a
 row past the first page reads pages until the row is held (`pages_until_row`), or says it could not
 and leaves no "Back to". After a decision hides the cursor's row, Up and Down go to the next shown
-stop around where it was (`stop_near_hidden_cursor`), never the top.
+stop around where it was (`stop_near_hidden_cursor`), never the top. A jump whose group cannot be read ends on
+`Load::Failed` with the reason (#1429) and does not wait for the limit. A read that is out when a
+decision marks its group stale cannot clear the mark: `mark_changed_stale` raises the group's
+`epoch` (#1428).
+
+**30,000 rows in one table (#1587).** The table holds every row and draws only the lines around its
+viewport, grouped and flat: `CamerataTable`'s `virtualized` sets chorale's
+`GroupedPaginationMode::Virtualized` and `variable_row_height`, with `BUFFER_LINES` (20) lines past
+each edge. chorale keeps the scroll offset and the measured heights by line number and its
+`set_rows` goes back to the top, so `cockpit/tree/review_window.rs` makes a change of rows or of open
+groups one write: `rewrite` carries the heights to the lines' new numbers and moves the offset by
+what was added or taken above the line that must stay where it is (the one under the pointer, else
+the cursor's, else the first on screen; a table at its top with none of these stays at the top). The
+element is scrolled by the same difference after the lines are drawn. A cursor on a line that is not
+drawn scrolls the table to it (`scroll_to_draw`); `follow_selected` does the last step.
+
+Nothing is copied per finding on a cursor move: a group's rows are one shared list (`SiteRows`), the
+table's rows are made again only when a list, the view or a tick changes (`rows_once`), the rows of
+a sub-group share one `GroupAt`, the cursor is not part of a row, the keyboard walk borrows its
+stops, the detail builds the list of merge candidates only while the merge form is open and the
+code viewer and the stacked view get the findings the first time one of the two is opened.

@@ -15,13 +15,14 @@
 //! write one [`CellAction`] to a global signal, and the table reads it back and calls its
 //! callbacks.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::order::ReviewOrder;
-use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
+use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
 use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
 use camerata_ui_core::tree::{
@@ -37,6 +38,7 @@ use super::super::scan::kind_chip_parts;
 use super::super::table::CamerataTable;
 use super::super::{CellValue, ColumnDef, ColumnId, RowCellRenderer, RowCellRenderers, RowClass};
 use super::super::{RowId, TableState};
+use super::review_window::{self, Hold, Line};
 
 #[cfg(test)]
 thread_local! {
@@ -45,12 +47,18 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// The height of the table's own scroller (chorale's default).
+pub(crate) const TABLE_HEIGHT: f64 = 500.0;
+
+/// What a button that needs every finding says while some are still loading (#1587).
+pub(crate) const LOADING_FIRST: &str = "Loading the rest first";
+
 /// The name of this table's view for the saved column widths.
 pub(crate) const WIDTHS_KEY: &str = "review";
 
-const COL_CATEGORY: ColumnId = ColumnId("category");
-const COL_RULE: ColumnId = ColumnId("rule");
-const COL_GROUP: ColumnId = ColumnId("group");
+pub(super) const COL_CATEGORY: ColumnId = ColumnId("category");
+pub(super) const COL_RULE: ColumnId = ColumnId("rule");
+pub(super) const COL_GROUP: ColumnId = ColumnId("group");
 const COL_TICK: ColumnId = ColumnId("tick");
 const COL_MARKERS: ColumnId = ColumnId("markers");
 const COL_SEVERITY: ColumnId = ColumnId("severity");
@@ -62,33 +70,110 @@ const COL_S2: ColumnId = ColumnId("s2");
 const COL_DECISION: ColumnId = ColumnId("decision");
 const COL_ASK: ColumnId = ColumnId("ask");
 
-/// One row of the table: a site, the sub-group it was read under, and what the screen needs to
-/// know about it that is not on the site (is it ticked, is the cursor on it).
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) struct ReviewRow {
+/// Where the rows of one sub-group sit: the sub-group they were read under, and the three groups
+/// above a row with the keys the table knows them by. One for all the rows of the sub-group, so
+/// 30,000 rows do not hold 30,000 copies of the same ids (#1587).
+#[derive(PartialEq, Debug)]
+pub(crate) struct GroupAt {
     pub node: String,
     pub path: [String; 3],
+    pub keys: [GroupKey; 3],
+}
+
+impl GroupAt {
+    fn of(index: &TreeIndex, node: &str) -> Self {
+        let path = group_path(index, node);
+        let keys = [1, 2, 3].map(|n| GroupKey::from_values(&path[..n]));
+        Self {
+            node: node.to_string(),
+            path,
+            keys,
+        }
+    }
+}
+
+/// One row of the table: a site (shared with the state that read it), where it sits, and what the
+/// screen needs to know about it that is not on the site. Whether the cursor is on it is not
+/// here: a cursor move must not change a row of the table (#1587).
+#[derive(Clone, Debug)]
+pub(crate) struct ReviewRow {
+    pub at: Arc<GroupAt>,
     pub row: Arc<SiteRow>,
     pub ticked: bool,
-    pub focused: bool,
+}
+
+impl PartialEq for ReviewRow {
+    fn eq(&self, other: &Self) -> bool {
+        // The same site is the same row: comparing 30,000 of them reads no text.
+        self.ticked == other.ticked
+            && (Arc::ptr_eq(&self.at, &other.at) || self.at == other.at)
+            && (Arc::ptr_eq(&self.row, &other.row) || self.row == other.row)
+    }
 }
 
 /// The rows of the table, in tree order, from the tree's state.
 pub(crate) fn review_rows(index: &TreeIndex, state: &TreeState) -> Vec<ReviewRow> {
-    let cursor = match &state.cursor {
-        Some(camerata_ui_core::tree::state::TreeRef::Site { key, .. }) => Some(key.as_str()),
-        _ => None,
-    };
+    let mut at: Option<Arc<GroupAt>> = None;
     ordered_sites(index, state)
         .into_iter()
-        .map(|(node, row)| ReviewRow {
-            path: group_path(index, &node),
-            focused: cursor == Some(row.site_key.as_str()),
-            ticked: state.ticked.contains(&row.site_key),
-            node,
-            row,
+        .map(|(node, row)| {
+            let here = match &at {
+                Some(a) if a.node == node => a.clone(),
+                _ => {
+                    let made = Arc::new(GroupAt::of(index, &node));
+                    at = Some(made.clone());
+                    made
+                }
+            };
+            ReviewRow {
+                ticked: state.ticked.contains(&row.site_key),
+                at: here,
+                row,
+            }
         })
         .collect()
+}
+
+/// Whether the cursor is on this row.
+pub(crate) fn cursor_is_on(cursor: Option<&TreeRef>, r: &ReviewRow) -> bool {
+    matches!(cursor, Some(TreeRef::Site { key, .. }) if *key == r.row.site_key)
+}
+
+/// The rows as the table was last given them. Two are equal when they are the same list.
+#[derive(Clone, Debug)]
+struct RowList(Rc<Vec<ReviewRow>>);
+
+impl PartialEq for RowList {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// The last rows made and the state they were made from.
+type MadeRows = Rc<RefCell<Option<(Rc<TreeIndex>, TreeState, RowList)>>>;
+
+/// Whether `b` shows the rows `a` does: the same loaded lists, the same view, the same ticks. The
+/// cursor, the open groups and a read that only started change no row.
+fn same_rows(a: &TreeState, b: &TreeState) -> bool {
+    a.view == b.view
+        && a.ticked == b.ticked
+        && a.loaded.len() == b.loaded.len()
+        && a.loaded
+            .iter()
+            .zip(&b.loaded)
+            .all(|((n, x), (m, y))| x.rows.same_list(&y.rows) && n == m)
+}
+
+/// [`review_rows`], made again only when the state shows other rows.
+fn rows_once(made: &MadeRows, index: &Rc<TreeIndex>, state: &TreeState) -> RowList {
+    if let Some((i, s, rows)) = made.borrow().as_ref() {
+        if Rc::ptr_eq(i, index) && same_rows(s, state) {
+            return rows.clone();
+        }
+    }
+    let rows = RowList(Rc::new(review_rows(index, state)));
+    *made.borrow_mut() = Some((index.clone(), state.clone(), rows.clone()));
+    rows
 }
 
 /// What a cell asked for, for the table to hand to its callbacks.
@@ -104,7 +189,7 @@ pub(crate) enum CellAction {
 static CELL_ACTION: GlobalSignal<Option<CellAction>> = Signal::global(|| None);
 
 /// The class of a site row: the cursor, the severity and the marks the old table drew.
-pub(crate) fn row_classes(r: &ReviewRow) -> String {
+pub(crate) fn row_classes(r: &ReviewRow, focused: bool) -> String {
     let mut class = String::from("site-row");
     if r.row.severity == "critical" {
         class.push_str(" finding-row-critical");
@@ -121,7 +206,7 @@ pub(crate) fn row_classes(r: &ReviewRow) -> String {
     if r.row.carried_by.is_some() {
         class.push_str(" row-carried");
     }
-    if r.focused {
+    if focused {
         class.push_str(" focused");
     }
     class
@@ -213,9 +298,11 @@ pub(crate) fn review_columns() -> Vec<ColumnDef<ReviewRow>> {
         }
     };
     vec![
-        text(COL_CATEGORY, "Category", Some(10.0), |r| r.path[0].clone()),
-        text(COL_RULE, "Rule", Some(10.0), |r| r.path[1].clone()),
-        text(COL_GROUP, "Group", Some(10.0), |r| r.path[2].clone()),
+        text(COL_CATEGORY, "Category", Some(10.0), |r| {
+            r.at.path[0].clone()
+        }),
+        text(COL_RULE, "Rule", Some(10.0), |r| r.at.path[1].clone()),
+        text(COL_GROUP, "Group", Some(10.0), |r| r.at.path[2].clone()),
         text(COL_TICK, "", fixed_width(COL_TICK), |r| {
             r.ticked.to_string()
         }),
@@ -304,7 +391,7 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
     });
     put(COL_LOC, "col-loc", |r| {
         let token = dom_token(&r.row.site_key);
-        let node = dom_token(&r.node);
+        let node = dom_token(&r.at.node);
         rsx! {
             span {
                 id: "site-{token}",
@@ -405,8 +492,37 @@ fn headline_cell(r: &ReviewRow) -> Element {
 /// What makes a table row the same row from one read to the next. A place several rules cover
 /// is one site key under each of those rules' sub-groups, so the key alone names more than one
 /// row; the sub-group is part of the name.
-fn row_identity(r: &ReviewRow) -> String {
-    format!("{}\u{0}{}", r.node, r.row.site_key)
+/// The table's id of each row, kept for as long as the lane is: a row that leaves the view and comes
+/// back, or is read again, is the same row to the table. By sub-group, then by site key.
+#[derive(Default)]
+struct RowIds(HashMap<String, HashMap<String, RowId>>);
+
+impl RowIds {
+    /// `rows` with their ids, in order.
+    fn with_ids(&mut self, rows: &[ReviewRow]) -> Vec<(RowId, ReviewRow)> {
+        let mut out = Vec::with_capacity(rows.len());
+        for chunk in rows.chunk_by(|a, b| Arc::ptr_eq(&a.at, &b.at)) {
+            let node = &chunk[0].at.node;
+            if !self.0.contains_key(node) {
+                self.0.insert(node.clone(), HashMap::new());
+            }
+            let Some(ids) = self.0.get_mut(node) else {
+                continue;
+            };
+            for r in chunk {
+                let id = match ids.get(&r.row.site_key) {
+                    Some(id) => *id,
+                    None => {
+                        let id = RowId::new();
+                        ids.insert(r.row.site_key.clone(), id);
+                        id
+                    }
+                };
+                out.push((id, r.clone()));
+            }
+        }
+        out
+    }
 }
 
 fn decision_cell_view(r: &ReviewRow) -> Element {
@@ -451,37 +567,46 @@ fn group_key_of(index: &TreeIndex, node: &str) -> GroupKey {
     GroupKey::from_values(&path[3 - depth..])
 }
 
-/// The nodes that have at least one row in the table (a group without rows has no header).
-fn nodes_with_rows(index: &TreeIndex, rows: &[ReviewRow]) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for r in rows {
-        for id in index.path_to(&r.node) {
-            out.insert(id);
+/// The nodes that have at least one row in the table (a group without rows has no header), each
+/// with the key the table knows it by.
+fn nodes_with_rows(index: &TreeIndex, rows: &[ReviewRow]) -> BTreeMap<String, GroupKey> {
+    let mut out = BTreeMap::new();
+    for chunk in rows.chunk_by(|a, b| Arc::ptr_eq(&a.at, &b.at)) {
+        for id in index.path_to(&chunk[0].at.node) {
+            if !out.contains_key(&id) {
+                let key = group_key_of(index, &id);
+                out.insert(id, key);
+            }
         }
     }
     out
 }
 
+/// The line of the table the cursor is on, if the table has it.
+fn cursor_line<'a>(
+    cursor: &TreeRef,
+    nodes: &'a BTreeMap<String, GroupKey>,
+    rows: &[(RowId, ReviewRow)],
+) -> Option<Line<'a>> {
+    match cursor {
+        TreeRef::Node(id) => nodes.get(id).map(Line::Group),
+        TreeRef::Site { node, key } => rows
+            .iter()
+            .find(|(_, r)| r.row.site_key == *key && r.at.node == *node)
+            .map(|(id, _)| Line::Row(*id)),
+    }
+}
+
 /// The open set of the table, over `nodes`.
 fn table_open(
-    index: &TreeIndex,
-    nodes: &BTreeSet<String>,
-    collapsed: &std::collections::HashSet<GroupKey>,
+    nodes: &BTreeMap<String, GroupKey>,
+    collapsed: &HashSet<GroupKey>,
 ) -> BTreeSet<String> {
     nodes
         .iter()
-        .filter(|n| !collapsed.contains(&group_key_of(index, n)))
-        .cloned()
+        .filter(|(_, key)| !collapsed.contains(key))
+        .map(|(n, _)| n.clone())
         .collect()
-}
-
-/// The words of the footer in a group header that has more sites to read.
-fn more_text(loaded: &GroupLoad) -> String {
-    format!(
-        "{} of {} loaded",
-        thousands(loaded.read),
-        thousands(loaded.total)
-    )
 }
 
 /// What a group header needs to know of its sub-group's reading, without the rows (a header is
@@ -489,20 +614,14 @@ fn more_text(loaded: &GroupLoad) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GroupLoad {
     pub read: usize,
-    pub total: usize,
     pub load: Load,
-    pub refreshing: bool,
-    pub more_label: Option<String>,
 }
 
 impl From<&LoadedSites> for GroupLoad {
     fn from(l: &LoadedSites) -> Self {
         Self {
             read: l.rows.len(),
-            total: l.total,
             load: l.load.clone(),
-            refreshing: l.refreshing,
-            more_label: l.show_more_label(),
         }
     }
 }
@@ -514,7 +633,6 @@ fn GroupHeaderLine(
     focused: bool,
     loaded: Option<GroupLoad>,
     on_focus: Callback<String>,
-    on_more: Callback<String>,
     on_retry: Callback<String>,
 ) -> Element {
     let token = dom_token(&node.id);
@@ -529,10 +647,6 @@ fn GroupHeaderLine(
     let flags = node.flags.join("\n");
     let n_flags = node.flags.len();
     let id = node.id.clone();
-    let more_label = loaded.as_ref().and_then(|l| l.more_label.clone());
-    let can_more = loaded
-        .as_ref()
-        .is_some_and(|l| l.load == Load::Idle || l.refreshing);
     let failed = loaded.as_ref().and_then(|l| match &l.load {
         Load::Failed(m) => Some(m.clone()),
         _ => None,
@@ -540,8 +654,6 @@ fn GroupHeaderLine(
     let loading = loaded
         .as_ref()
         .is_some_and(|l| l.read == 0 && l.load == Load::Loading);
-    let loaded_text = loaded.as_ref().map(more_text);
-    let id_more = node.id.clone();
     let id_retry = node.id.clone();
     rsx! {
         div {
@@ -589,19 +701,6 @@ fn GroupHeaderLine(
                     }
                 }
             }
-            if let (Some(label), true) = (more_label, can_more) {
-                span { class: "sites-more",
-                    button {
-                        class: "btn-edit-sm",
-                        onclick: move |e| {
-                            e.stop_propagation();
-                            on_more.call(id_more.clone());
-                        },
-                        "{label}"
-                    }
-                    if let Some(text) = loaded_text { span { "{text}" } }
-                }
-            }
         }
     }
 }
@@ -616,37 +715,40 @@ pub(crate) fn ReviewTable(
     #[props(default)] on_focus_site: Callback<(String, String)>,
     #[props(default)] on_tick: Callback<String>,
     #[props(default)] on_goto: Callback<(String, String, String)>,
-    #[props(default)] on_more: Callback<String>,
     #[props(default)] on_retry: Callback<String>,
     #[props(default)] on_view: Callback<ViewState>,
     #[props(default)] on_retry_feed: Callback<()>,
-    #[props(default)] on_read_rest: Callback<()>,
     /// The reviewer picked another order (#1588). The table is mounted again for it (its key).
     #[props(default)]
     on_order: Callback<ReviewOrder>,
     /// Export CSV of the rows shown (#1588).
     #[props(default)]
     on_export: Callback<()>,
+    /// Export CSV was pressed while findings were still loading: it waits for the rest (#1587).
+    #[props(default)]
+    export_waiting: bool,
+    /// How high the box the table scrolls in is, in pixels. A gallery page is a still picture that
+    /// nobody can scroll, so it may give the table the room its rows need.
+    #[props(default = TABLE_HEIGHT)]
+    table_height: f64,
 ) -> Element {
-    let rows = review_rows(&index, &state);
+    let made: MadeRows = use_hook(Rc::default);
+    let rows = rows_once(&made, &index, &state);
     // Laid out once, when the table mounts: the caller mounts another table for another order.
     let order = use_hook(|| state.order);
     let status = camerata_ui_core::tree::table::feed_status(&index, &state);
     // The rows the table starts with are made once; later reads reach it through the effect below.
+    let row_ids: Rc<RefCell<RowIds>> = use_hook(Rc::default);
     let initial: Rc<Vec<(RowId, ReviewRow)>> =
-        use_hook(|| Rc::new(rows.iter().map(|r| (RowId::new(), r.clone())).collect()));
-    let mut row_ids = use_signal(|| {
-        initial
-            .iter()
-            .map(|(id, r)| (row_identity(r), *id))
-            .collect::<HashMap<String, RowId>>()
-    });
+        use_hook(|| Rc::new(row_ids.borrow_mut().with_ids(&rows.0)));
     let handle = super::super::use_table({
         let initial = initial.clone();
         move || {
             let mut table = TableState::new(initial.as_ref().clone(), review_columns());
             // Rows read before the table mounts are all in one view; later reads grow it (below).
             table.page_size = super::super::table::page_size_for(initial.len());
+            table.buffer_rows = review_window::BUFFER_LINES;
+            table.viewport_height = table_height;
             // The three group columns hold the node ids the table groups by; they are not read.
             for col in [COL_CATEGORY, COL_RULE, COL_GROUP] {
                 table.column_visibility.insert(col, false);
@@ -673,108 +775,166 @@ pub(crate) fn ReviewTable(
     #[cfg(test)]
     TEST_HANDLE.with(|h| *h.borrow_mut() = Some(handle));
     let mut agreed = use_signal(|| Option::<BTreeSet<String>>::None);
+    // The line under the pointer, and the scroll a change of the lines asks for (below).
+    let pointer = use_hook(|| Rc::new(Cell::new(None::<usize>)));
+    use_hook({
+        let pointer = pointer.clone();
+        move || {
+            spawn(async move {
+                let mut over = dioxus::document::eval(review_window::POINTER_JS);
+                while let Ok(line) = over.recv::<i64>().await {
+                    pointer.set(usize::try_from(line).ok());
+                }
+            });
+        }
+    });
+    let mut scroll_by = use_signal(|| (0_u64, 0.0_f64));
+    use_effect(move || {
+        let (_, px) = scroll_by();
+        if px.abs() > 0.5 {
+            dioxus::document::eval(&review_window::scroll_by_js(px));
+        }
+    });
 
-    // Keep the table's rows the tree's rows: the same rows are updated in place (the cursor, a
-    // tick, a decision), and a different list is set whole. Then bring the open sets together.
+    // Keep the table's rows the tree's rows and bring the open sets together, in one write that
+    // leaves what the reviewer is on where it is (`review_window::rewrite`).
     // The table's own open groups, so a click on a group's arrow reaches the tree (it opens the
     // sub-group, reads a stale one again) and not only the table.
     let table_collapsed = use_memo(move || handle.signal().read().collapsed_groups.clone());
     {
         let index_fx = index.clone();
         let open = state.open.clone();
+        let cursor = state.cursor.clone();
+        let row_ids = row_ids.clone();
+        // The rows the table was given last, and the nodes they sit in.
+        let given = use_hook(|| {
+            Rc::new(RefCell::new((
+                rows.clone(),
+                Rc::new(nodes_with_rows(&index, &rows.0)),
+            )))
+        });
         use_effect(use_reactive((&rows, &open), move |(rows, open)| {
             let _ = table_collapsed.read();
-            // Compare with the table's own rows without copying them.
-            let (structure_changed, changed): (bool, Vec<(RowId, ReviewRow)>) = {
-                let sig = handle.signal();
-                let table = sig.peek();
-                let current = &table.rows;
-                let same_keys = current.len() == rows.len()
-                    && current
-                        .iter()
-                        .zip(&rows)
-                        .all(|((_, a), b)| a.row.site_key == b.row.site_key && a.node == b.node);
-                if same_keys {
-                    let changed = current
-                        .iter()
-                        .zip(&rows)
-                        .filter(|((_, a), b)| a != *b)
-                        .map(|((id, _), b)| (*id, b.clone()))
-                        .collect();
-                    (false, changed)
-                } else {
-                    (true, Vec::new())
-                }
-            };
-            if structure_changed {
-                let mut ids = row_ids.write();
-                let next: Vec<(RowId, ReviewRow)> = rows
-                    .iter()
-                    .map(|r| {
-                        let id = *ids.entry(row_identity(r)).or_insert_with(RowId::new);
-                        (id, r.clone())
-                    })
-                    .collect();
-                drop(ids);
-                handle.set_rows(next);
-            } else if changed.len() > 200 {
-                let next: Vec<(RowId, ReviewRow)> = {
-                    let sig = handle.signal();
-                    let table = sig.peek();
-                    table
-                        .rows
-                        .iter()
-                        .zip(&rows)
-                        .map(|((id, _), b)| (*id, b.clone()))
-                        .collect()
-                };
-                handle.set_rows(next);
+            let (had, had_nodes) = given.borrow().clone();
+            let rows_changed = had != rows;
+            let nodes = if rows_changed {
+                Rc::new(nodes_with_rows(&index_fx, &rows.0))
             } else {
-                for (id, row) in changed {
-                    handle.update_row(id, row);
-                }
+                had_nodes
+            };
+            let structure_changed =
+                rows_changed
+                    && (had.0.len() != rows.0.len()
+                        || had.0.iter().zip(rows.0.iter()).any(|(a, b)| {
+                            a.row.site_key != b.row.site_key || a.at.node != b.at.node
+                        }));
+            if rows_changed {
+                *given.borrow_mut() = (rows.clone(), nodes.clone());
             }
-            // One view holds every row read: past the usual size the view grows with the rows, so
-            // no row is dropped without a word.
-            let want = super::super::table::page_size_for(rows.len());
-            if handle.signal().peek().page_size < want {
-                let _ = handle.set_page_size(want);
-            }
+            let next_rows = rows_changed.then(|| row_ids.borrow_mut().with_ids(&rows.0));
+
             // The flat table has no groups to open: the tree's open set is left as it is, so
             // Category first shows the same groups open as before.
-            if !order.grouped() {
+            let mut next_collapsed = None;
+            if order.grouped() {
+                let collapsed = handle.signal().peek().collapsed_groups.clone();
+                let tree_open: BTreeSet<String> = open
+                    .iter()
+                    .filter(|n| nodes.contains_key(*n))
+                    .cloned()
+                    .collect();
+                let table_now = table_open(&nodes, &collapsed);
+                let known = agreed.peek().clone();
+                // The first time, and whenever the rows changed under the groups, the table is
+                // made to say what the tree says.
+                let base = if structure_changed { None } else { known };
+                let agreed_now = if let Some(base) = base {
+                    let sync = open_sync(&tree_open, &table_now, &base);
+                    if !sync.to_table.is_empty() {
+                        let mut next = collapsed;
+                        for (node, open_now) in &sync.to_table {
+                            if let Some(key) = nodes.get(node) {
+                                if *open_now {
+                                    next.remove(key);
+                                } else {
+                                    next.insert(key.clone());
+                                }
+                            }
+                        }
+                        next_collapsed = Some(next);
+                    }
+                    for (node, open_now) in &sync.to_state {
+                        if open.contains(node) != *open_now {
+                            on_toggle.call(node.clone());
+                        }
+                    }
+                    sync.agreed
+                } else {
+                    let next: HashSet<GroupKey> = nodes
+                        .iter()
+                        .filter(|(n, _)| !tree_open.contains(*n))
+                        .map(|(_, key)| key.clone())
+                        .collect();
+                    if next != collapsed {
+                        next_collapsed = Some(next);
+                    }
+                    tree_open
+                };
+                if agreed.peek().as_ref() != Some(&agreed_now) {
+                    agreed.set(Some(agreed_now));
+                }
+            }
+            if next_rows.is_none() && next_collapsed.is_none() {
                 return;
             }
-            let nodes = nodes_with_rows(&index_fx, &rows);
-            let tree_open: BTreeSet<String> = open.intersection(&nodes).cloned().collect();
-            let collapsed = handle.signal().peek().collapsed_groups.clone();
-            let table_now = table_open(&index_fx, &nodes, &collapsed);
-            let known = agreed.peek().clone();
-            // The first time, and whenever the rows changed under the groups, the table is
-            // made to say what the tree says.
-            let base = if structure_changed || known.is_none() {
-                None
-            } else {
-                known
+            let written = {
+                let mut sig = handle.signal();
+                let written = {
+                    let table = sig.peek();
+                    let on = cursor
+                        .as_ref()
+                        .and_then(|c| cursor_line(c, &nodes, &table.rows));
+                    review_window::rewrite(
+                        &table,
+                        next_rows,
+                        next_collapsed,
+                        Hold {
+                            pointer: pointer.get(),
+                            cursor: on,
+                        },
+                    )
+                };
+                sig.set(written.table);
+                (written.scroll_by, written.pointer)
             };
-            let Some(base) = base else {
-                for n in tree_open.symmetric_difference(&table_now) {
-                    handle.toggle_group(group_key_of(&index_fx, n));
-                }
-                agreed.set(Some(tree_open));
-                return;
+            pointer.set(written.1);
+            if written.0.abs() > 0.5 {
+                let turn = scroll_by.peek().0 + 1;
+                scroll_by.set((turn, written.0));
+            }
+        }));
+    }
+    // The cursor's line can be one the table does not draw (a key held down, a jump, a door): the
+    // table scrolls to it, and the lane's own `follow_selected` does the last step.
+    {
+        let index_fx = index.clone();
+        let rows_fx = rows.clone();
+        use_effect(use_reactive(&state.cursor, move |cursor| {
+            let Some(cursor) = cursor else { return };
+            let top = {
+                let sig = handle.signal();
+                let table = sig.peek();
+                let nodes = match &cursor {
+                    TreeRef::Node(_) => nodes_with_rows(&index_fx, &rows_fx.0),
+                    TreeRef::Site { .. } => BTreeMap::new(),
+                };
+                let top = cursor_line(&cursor, &nodes, &table.rows)
+                    .and_then(|line| review_window::scroll_to_draw(&table, line));
+                top
             };
-            let sync = open_sync(&tree_open, &table_now, &base);
-            for (node, _) in &sync.to_table {
-                handle.toggle_group(group_key_of(&index_fx, node));
-            }
-            for (node, open_now) in &sync.to_state {
-                if open.contains(node) != *open_now {
-                    on_toggle.call(node.clone());
-                }
-            }
-            if *agreed.peek() != Some(sync.agreed.clone()) {
-                agreed.set(Some(sync.agreed));
+            if let Some(top) = top {
+                handle.set_scroll(top);
+                dioxus::document::eval(&review_window::scroll_to_js(top));
             }
         }));
     }
@@ -802,7 +962,7 @@ pub(crate) fn ReviewTable(
             .rows
             .iter()
             .find(|(rid, _)| *rid == id)
-            .map(|(_, r)| (r.node.clone(), r.row.site_key.clone()));
+            .map(|(_, r)| (r.at.node.clone(), r.row.site_key.clone()));
         if let Some(found) = found {
             on_focus_site.call(found);
         }
@@ -822,44 +982,48 @@ pub(crate) fn ReviewTable(
             let Some(node) = index.node(&ctx.label).cloned() else {
                 return rsx! { span { "{ctx.label}" } };
             };
-            let focused = cursor
-                == Some(camerata_ui_core::tree::state::TreeRef::Node(
-                    node.id.clone(),
-                ));
+            let focused = cursor == Some(TreeRef::Node(node.id.clone()));
             let loaded = loads.get(&node.id).cloned();
             rsx! {
-                GroupHeaderLine { node, focused, loaded, on_focus: on_focus_node, on_more, on_retry }
+                GroupHeaderLine { node, focused, loaded, on_focus: on_focus_node, on_retry }
             }
         })
     };
 
     // Mounted with the tree's open groups open (the table collapses everything on mount).
-    let open_groups: Vec<GroupKey> = if !order.grouped() {
-        Vec::new()
-    } else {
-        let nodes = nodes_with_rows(&index, &rows);
-        state
-            .open
-            .iter()
-            .filter(|n| nodes.contains(*n))
-            .map(|n| group_key_of(&index, n))
+    let open_groups: Vec<GroupKey> = use_hook(|| {
+        if !order.grouped() {
+            return Vec::new();
+        }
+        nodes_with_rows(&index, &rows.0)
+            .into_iter()
+            .filter(|(n, _)| state.open.contains(n))
+            .map(|(_, key)| key)
             .collect()
+    });
+    let row_class = {
+        let cursor = state.cursor.clone();
+        RowClass::new(move |r: &ReviewRow| Some(row_classes(r, cursor_is_on(cursor.as_ref(), r))))
     };
-    let loaded_total: usize = state.loaded.values().map(|l| l.rows.len()).sum();
+    let whole = status.whole();
     rsx! {
-        if status.progress_line().is_some() || status.failure_line().is_some() {
-            div { class: "review-feed", role: "status",
-                if let Some(line) = status.progress_line() {
-                    span { class: "review-feed-progress", "data-control": "review-feed-progress", "{line}" }
+        // Always here and always one line high, so the table does not move when the loading ends.
+        div { class: "review-feed", role: "status",
+            if status.loading {
+                span { class: "review-feed-progress", "data-control": "review-feed-progress", "{status.count_line()}" }
+            } else {
+                span { class: "review-feed-count", "data-control": "review-feed-count", "{status.count_line()}" }
+            }
+            if let Some(line) = status.failure_line() {
+                span { class: "review-feed-failed", "data-control": "review-feed-failed", "{line}" }
+                button {
+                    class: "btn-edit-sm review-feed-retry",
+                    "data-control": "review-feed-retry",
+                    onclick: move |_| on_retry_feed.call(()),
+                    "Retry"
                 }
-                if let Some(line) = status.failure_line() {
-                    span { class: "review-feed-failed", "data-control": "review-feed-failed", "{line}" }
-                    button {
-                        class: "btn-edit-sm review-feed-retry",
-                        "data-control": "review-feed-retry",
-                        onclick: move |_| on_retry_feed.call(()),
-                        "Retry"
-                    }
+                if let Some(note) = status.failure_note() {
+                    span { class: "review-feed-note", "{note}" }
                 }
             }
         }
@@ -868,11 +1032,11 @@ pub(crate) fn ReviewTable(
             on_order,
             on_export,
             view: state.view.clone(),
-            shown: rows.len(),
-            loaded: loaded_total,
-            unread_line: status.unread_line(),
+            shown: rows.0.len(),
+            loaded: status.sites_read,
+            whole,
+            export_waiting,
             on_view,
-            on_read_rest,
         }
         div { class: "review-table", style: "--review-min-width: {min_width}px",
             CamerataTable::<ReviewRow> {
@@ -882,8 +1046,9 @@ pub(crate) fn ReviewTable(
                 resize_enabled: true,
                 group_by: if order.grouped() { vec![COL_CATEGORY, COL_RULE, COL_GROUP] } else { Vec::new() },
                 load_all: true,
+                virtualized: true,
                 row_cell_renderers: review_renderers(),
-                row_class: RowClass::new(|r: &ReviewRow| Some(row_classes(r))),
+                row_class,
                 on_row_click,
                 group_header_renderer: header,
                 widths_key: WIDTHS_KEY.to_string(),
@@ -901,9 +1066,10 @@ fn ReviewToolbar(
     view: ViewState,
     shown: usize,
     loaded: usize,
-    unread_line: Option<String>,
+    /// Every finding is loaded: the counts are the inspection's own.
+    whole: bool,
+    export_waiting: bool,
     on_view: Callback<ViewState>,
-    on_read_rest: Callback<()>,
 ) -> Element {
     let narrowed = !view.is_default();
     let v_search = view.clone();
@@ -989,21 +1155,13 @@ fn ReviewToolbar(
                 class: "btn-edit-sm review-export",
                 "data-control": "review-export-csv",
                 title: "Save the rows shown, in the order shown, as a CSV file (closed groups included)",
+                disabled: export_waiting,
                 onclick: move |_| on_export.call(()),
-                "Export CSV"
+                if export_waiting { "{LOADING_FIRST}" } else { "Export CSV" }
             }
             span { class: "review-shown", "data-control": "review-shown",
                 "{thousands(shown)} of {thousands(loaded)} rows shown"
-            }
-            if let Some(line) = unread_line {
-                span { class: "review-unread", "data-control": "review-unread", "{line}" }
-                button {
-                    class: "btn-edit-sm review-read-rest",
-                    "data-control": "review-read-rest",
-                    title: "Read every page that is left, so a search and the tabs see all of it",
-                    onclick: move |_| on_read_rest.call(()),
-                    "Read them"
-                }
+                if !whole { " so far" }
             }
             if narrowed {
                 button {

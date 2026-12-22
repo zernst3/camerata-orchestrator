@@ -951,7 +951,7 @@ fn path_order_js(table: &str) -> String {
         .replace("TABLE", table)
 }
 
-/// A group header whose content is not on its chevron's line, or whose "Show next" button is cut.
+/// A group header whose content is not on its chevron's line, or whose "Retry" button is cut.
 fn group_header_problems_js(table: &str) -> String {
     r#"(() => {
   const bad = [];
@@ -969,17 +969,17 @@ fn group_header_problems_js(table: &str) -> String {
     seen++;
     const chevron = tr.querySelector('button[id*="-tg-"]');
     const content = tr.querySelector('.chorale-group-header-content');
-    // The widest header there is: a group with unread sites says "Show next" and how much is loaded
-    // (the seed has no group that big). It is added here, measured, and taken away again below.
+    // The widest header there is: a group whose read failed says so with a Retry (every group of
+    // the seed is read). It is added here, measured, and taken away again below.
     const node = tr.querySelector('.tree-node');
-    if (node && !node.querySelector('.sites-more')) {
+    if (node && !node.querySelector('.sites-error')) {
       const more = document.createElement('span');
-      more.className = 'sites-more';
-      more.innerHTML = '<button class="btn-edit-sm">Show next 500 of 854 remaining</button><span>500 of 1,354 loaded</span>';
+      more.className = 'sites-error';
+      more.innerHTML = 'Could not read the sites <button class="btn-edit-sm">Retry</button>';
       node.appendChild(more);
       injected.push(more);
     }
-    // A name of about forty characters beside "Show next": it wraps onto a second line whole, never
+    // A name of about forty characters beside the failure: it wraps onto a second line whole, never
     // an ellipsis ("Handlers that s...").
     const label = tr.querySelector('.tree-label');
     if (label && !label.dataset.camerataKept) {
@@ -1602,4 +1602,48 @@ fn a_row_under_something_that_never_moves_is_refused_naming_what_is_on_top() {
         "{text}"
     );
     assert_eq!(stack.js("T.count('.site-detail')").as_u64(), Some(0));
+}
+
+/// #1137: a reviewer who scrolls the table to a row and lets go keeps that place. The table is
+/// virtualized: rows it has just scrolled to are measured once drawn, and a measured height that
+/// differs from the estimate used to shift the scroller's own offset a second time, moving the
+/// row the reviewer was looking at by hundreds of pixels a moment after the scroll. This puts the
+/// scroller at a mid-view offset the way a jump of the scrollbar does, moves focus into the table
+/// the way a press does, and asserts that after the table has had time to measure its rows the
+/// offset and the first visible row's place are what they were at the start.
+#[test]
+fn a_table_scrolled_to_a_row_keeps_its_place_after_the_rows_are_measured() {
+    let stack = Stack::open(Seed::Moved);
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    let read = stack.js_string(
+        r#"(async () => {
+          const sc = document.querySelector('.chorale-root > div');
+          const first = () => {
+            const box = sc.getBoundingClientRect();
+            const row = [...document.querySelectorAll('.site-row')]
+              .find((r) => r.getBoundingClientRect().top >= box.top);
+            return row ? [row.getAttribute('data-chorale-index') || row.textContent.slice(0, 40),
+              Math.round(row.getBoundingClientRect().top)] : null;
+          };
+          sc.scrollTop = 443;
+          document.querySelector('.chorale-root').focus({ preventScroll: true });
+          const start = { top: sc.scrollTop, row: first() };
+          await new Promise((done) => setTimeout(done, 300));
+          await new Promise((done) => requestAnimationFrame(() => done()));
+          await new Promise((done) => setTimeout(done, 300));
+          return JSON.stringify({ start, end: { top: sc.scrollTop, row: first() } });
+        })()"#,
+    );
+    let seen: serde_json::Value = serde_json::from_str(&read).expect("the page answered in JSON");
+    assert_eq!(
+        seen["start"], seen["end"],
+        "the table moved by itself after it was scrolled: {seen}"
+    );
 }

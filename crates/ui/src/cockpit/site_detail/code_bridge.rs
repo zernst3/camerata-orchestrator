@@ -38,6 +38,15 @@ pub(crate) struct CodeBridge {
     pub open_code: Callback<(String, String)>,
     /// `B`: the stacked view of this sub-group, starting on the site when there is one.
     pub open_stack: Callback<(String, Option<String>)>,
+    table: chorale_dioxus::UseTableHandle<FindingView>,
+}
+
+impl CodeBridge {
+    /// Whether the viewer's table has all `sites` sites the lane handed over (it takes them one
+    /// render after they change), so a door opened now finds its site.
+    pub(crate) fn holds_all(&self, sites: usize) -> bool {
+        sites > 0 && self.table.signal().peek().rows.len() == sites
+    }
 }
 
 /// The node a key was loaded under.
@@ -337,6 +346,7 @@ pub(crate) fn use_code_bridge(
     CodeBridge {
         open_code,
         open_stack,
+        table: handle,
     }
 }
 

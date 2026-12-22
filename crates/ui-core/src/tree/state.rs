@@ -145,11 +145,55 @@ pub enum Load {
     Failed(String),
 }
 
+/// The rows of one group, shared: a copy of the state, the table and the code viewer hold the same
+/// list, and two lists that are the same one are equal without reading a row (#1587: at 30,000
+/// findings a cursor move must not copy or compare them). A write takes its own list first.
+#[derive(Debug, Clone, Default)]
+pub struct SiteRows(std::sync::Arc<Vec<std::sync::Arc<SiteRow>>>);
+
+impl SiteRows {
+    /// The very same list, not only an equal one.
+    pub fn same_list(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl PartialEq for SiteRows {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_list(other)
+            || (self.0.len() == other.0.len()
+                && self
+                    .0
+                    .iter()
+                    .zip(other.0.iter())
+                    .all(|(a, b)| std::sync::Arc::ptr_eq(a, b) || a == b))
+    }
+}
+
+impl std::ops::Deref for SiteRows {
+    type Target = Vec<std::sync::Arc<SiteRow>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SiteRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl FromIterator<std::sync::Arc<SiteRow>> for SiteRows {
+    fn from_iter<I: IntoIterator<Item = std::sync::Arc<SiteRow>>>(rows: I) -> Self {
+        Self(std::sync::Arc::new(rows.into_iter().collect()))
+    }
+}
+
 /// The sites of one node that have been loaded so far.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LoadedSites {
     /// Shared, so a table that holds the same rows takes a pointer and not a copy (#1137).
-    pub rows: Vec<std::sync::Arc<SiteRow>>,
+    pub rows: SiteRows,
     /// Sites under the node in all, as the last page said.
     pub total: usize,
     /// Pass back for the next page; `None` once the last page is in (or before the first).
@@ -241,6 +285,34 @@ pub struct SitesRequest {
 
 // ── The cursor ────────────────────────────────────────────────────────────────────────────
 
+/// One stop, borrowed from the tree and the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Stop<'a> {
+    Node(&'a str),
+    Site { node: &'a str, key: &'a str },
+}
+
+impl Stop<'_> {
+    fn to_ref(&self) -> TreeRef {
+        match *self {
+            Self::Node(id) => TreeRef::Node(id.to_string()),
+            Self::Site { node, key } => TreeRef::Site {
+                node: node.to_string(),
+                key: key.to_string(),
+            },
+        }
+    }
+}
+
+impl<'a> From<&'a TreeRef> for Stop<'a> {
+    fn from(at: &'a TreeRef) -> Self {
+        match at {
+            TreeRef::Node(id) => Self::Node(id),
+            TreeRef::Site { node, key } => Self::Site { node, key },
+        }
+    }
+}
+
 /// One stop of the keyboard cursor.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TreeRef {
@@ -291,33 +363,44 @@ impl TreeState {
 
     /// The stops with or without the view's filter (the second is where a hidden row was).
     fn stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
-        if !self.order.grouped() {
-            return self.flat_stops(index, filtered);
-        }
+        self.stops_ref(index, filtered)
+            .iter()
+            .map(Stop::to_ref)
+            .collect()
+    }
+
+    /// The stops, borrowed: a key press walks 30,000 of them, and copying two ids for each made a
+    /// held arrow key fall behind (#1587).
+    fn stops_ref<'a>(&'a self, index: &'a TreeIndex, filtered: bool) -> Vec<Stop<'a>> {
+        // The flat order draws no node, and every row whether its group is open or not.
+        let grouped = self.order.grouped();
         let mut out = Vec::new();
-        let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
+        let mut stack: Vec<&'a str> = index.roots().map(|n| n.id.as_str()).collect();
         stack.reverse();
         while let Some(id) = stack.pop() {
-            out.push(TreeRef::Node(id.clone()));
-            if !self.open.contains(&id) {
-                continue;
+            if grouped {
+                out.push(Stop::Node(id));
+                if !self.open.contains(id) {
+                    continue;
+                }
             }
-            if index.holds_sites(&id) {
-                if let Some(loaded) = self.loaded.get(&id) {
+            if index.holds_sites(id) {
+                if let Some(loaded) = self.loaded.get(id) {
                     out.extend(
                         loaded
                             .rows
                             .iter()
                             .filter(|r| !filtered || super::views::visible_in(&self.view, r))
-                            .map(|r| TreeRef::Site {
-                                node: id.clone(),
-                                key: r.site_key.clone(),
+                            .map(|r| Stop::Site {
+                                node: id,
+                                key: r.site_key.as_str(),
                             }),
                     );
                 }
             } else {
-                let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
-                stack.extend(kids.into_iter().rev());
+                let from = stack.len();
+                stack.extend(index.children(id).map(|n| n.id.as_str()));
+                stack[from..].reverse();
             }
         }
         out
@@ -362,37 +445,16 @@ impl TreeState {
 
     /// The first row shown under `node` in the flat order, if there is one.
     fn first_row_under(&self, index: &TreeIndex, node: &str) -> Option<TreeRef> {
-        self.flat_stops(index, true)
-            .into_iter()
-            .find(|s| matches!(s, TreeRef::Site { node: n, .. } if index.is_under(n, node)))
-    }
-
-    /// The flat order's stops: every loaded row in tree order, whether its group is open or not
-    /// (the rows the flat table draws).
-    fn flat_stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
-        let mut out = Vec::new();
-        let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
-        stack.reverse();
-        while let Some(id) = stack.pop() {
-            if index.holds_sites(&id) {
-                if let Some(loaded) = self.loaded.get(&id) {
-                    out.extend(
-                        loaded
-                            .rows
-                            .iter()
-                            .filter(|r| !filtered || super::views::visible_in(&self.view, r))
-                            .map(|r| TreeRef::Site {
-                                node: id.clone(),
-                                key: r.site_key.clone(),
-                            }),
-                    );
-                }
-            } else {
-                let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
-                stack.extend(kids.into_iter().rev());
-            }
-        }
-        out
+        index.subgroups_under(node).into_iter().find_map(|sub| {
+            let row = self
+                .loaded
+                .get(&sub)?
+                .rows
+                .iter()
+                .find(|r| super::views::visible_in(&self.view, r))?;
+            let key = row.site_key.clone();
+            Some(TreeRef::Site { node: sub, key })
+        })
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -566,14 +628,15 @@ impl TreeState {
             }
             return;
         }
+        let rows: &mut Vec<_> = &mut entry.rows;
         // A page replaces the rows it names and adds the ones it brings; it never drops a row
         // read past it (a late first page must not undo a jump, a reload keeps the rows read
         // past the first page).
         for row in &page.rows {
             let fresh = std::sync::Arc::new(row.clone());
             match at.get(row.site_key.as_str()).copied().flatten() {
-                Some(i) => entry.rows[i] = fresh,
-                None => entry.rows.push(fresh),
+                Some(i) => rows[i] = fresh,
+                None => rows.push(fresh),
             }
         }
         entry.total = page.total;
@@ -594,13 +657,15 @@ impl TreeState {
             // The pages ended: a held row the re-read never named is not in the group any more
             // at that place (a severity edit moved it), so it must not stay with its old values.
             let never = std::mem::take(&mut entry.unnamed);
-            entry.rows.retain(|r| {
-                let keep = !never.contains(&r.site_key);
-                if !keep {
-                    dropped_keys.push(r.site_key.clone());
-                }
-                keep
-            });
+            if !never.is_empty() {
+                entry.rows.retain(|r| {
+                    let keep = !never.contains(&r.site_key);
+                    if !keep {
+                        dropped_keys.push(r.site_key.clone());
+                    }
+                    keep
+                });
+            }
         }
         entry.load = Load::Idle;
         entry.refreshing = false;
@@ -739,31 +804,34 @@ impl TreeState {
     /// Move the cursor one stop. No wrap-around (the Queue's rule: a held key must not restart
     /// at the top and read as if it were still making progress).
     pub fn move_cursor(&mut self, index: &TreeIndex, dir: FocusMove) {
-        let visible = self.visible(index);
-        if visible.is_empty() {
-            return;
+        if let Some(to) = self.next_stop(index, dir) {
+            self.cursor = Some(to);
         }
+    }
+
+    /// Where one move takes the cursor; `None` when there is no stop at all.
+    fn next_stop(&self, index: &TreeIndex, dir: FocusMove) -> Option<TreeRef> {
+        let visible = self.stops_ref(index, true);
+        let first = visible.first()?;
         // With no cursor, or one on something that no longer shows, the first press lands on the
         // first stop in either direction.
-        let on_screen = self
-            .cursor
-            .as_ref()
-            .and_then(|c| visible.iter().position(|v| v == c));
+        let on_screen = self.cursor.as_ref().and_then(|c| {
+            let at = Stop::from(c);
+            visible.iter().position(|v| *v == at)
+        });
         let Some(at) = on_screen else {
             // A row a decision just hid (the cursor still names it): go to the next shown stop
             // after where it was, or the one before it, or its group; never to the top.
-            if let Some(near) = self.stop_near_hidden_cursor(index, &visible, dir) {
-                self.cursor = Some(near);
-            } else {
-                self.cursor = Some(visible[0].clone());
-            }
-            return;
+            return Some(
+                self.stop_near_hidden_cursor(index, &visible, dir)
+                    .unwrap_or_else(|| first.to_ref()),
+            );
         };
         let to = match dir {
             FocusMove::Up => at.saturating_sub(1),
             FocusMove::Down => (at + 1).min(visible.len() - 1),
         };
-        self.cursor = Some(visible[to].clone());
+        Some(visible[to].to_ref())
     }
 
     /// Where the cursor goes from a row the view now hides: the next shown stop after it (Down)
@@ -771,31 +839,31 @@ impl TreeState {
     fn stop_near_hidden_cursor(
         &self,
         index: &TreeIndex,
-        visible: &[TreeRef],
+        visible: &[Stop<'_>],
         dir: FocusMove,
     ) -> Option<TreeRef> {
-        let TreeRef::Site { node, .. } = self.cursor.as_ref()? else {
+        let cursor = self.cursor.as_ref()?;
+        let TreeRef::Site { node, .. } = cursor else {
             // The flat order draws no group: a cursor left on one (Shift+Left, a hidden row) goes
             // to the group's first row, never to the top of the table.
-            if let Some(TreeRef::Node(id)) = self.cursor.as_ref() {
-                if !self.order.grouped() {
-                    return self.first_row_under(index, id);
-                }
+            if !self.order.grouped() {
+                return self.first_row_under(index, cursor.node_id());
             }
             return None;
         };
-        let all = self.stops(index, false);
+        let all = self.stops_ref(index, false);
         // The row is no longer held at all: its group, never the top of the table.
-        let Some(was) = all.iter().position(|s| Some(s) == self.cursor.as_ref()) else {
+        let at = Stop::from(cursor);
+        let Some(was) = all.iter().position(|s| *s == at) else {
             return Some(TreeRef::Node(node.clone()));
         };
-        let on_view: std::collections::HashSet<&TreeRef> = visible.iter().collect();
-        let shown = |s: &&TreeRef| on_view.contains(*s);
+        let on_view: std::collections::HashSet<&Stop<'_>> = visible.iter().collect();
+        let shown = |s: &&Stop<'_>| on_view.contains(*s);
         let near = match dir {
             FocusMove::Down => all[was + 1..].iter().find(shown),
             FocusMove::Up => all[..was].iter().rev().find(shown),
         };
-        Some(near.cloned().unwrap_or_else(|| TreeRef::Node(node.clone())))
+        Some(near.map_or_else(|| TreeRef::Node(node.clone()), Stop::to_ref))
     }
 
     /// Put the cursor on `node`.

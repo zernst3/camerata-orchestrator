@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use camerata_api_types::review_view::{SitesPage, SITES_PAGE_SIZE};
 use camerata_ui::review_source::ReviewSource;
-use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeState};
+use camerata_ui_core::tree::state::{Load, SitesRequest, TreeIndex, TreeState};
 
 use crate::toast::ToastKind;
 
@@ -103,11 +103,20 @@ pub(crate) async fn jump_to_site(
     // for too: pages read now would be taken as its own and could end it early.
     let mut waited = Duration::ZERO;
     let step = Duration::from_millis(50);
-    while !(host.snapshot)()
-        .loaded
-        .get(&sub)
-        .is_some_and(|l| l.first_page_in && !l.rereading())
-    {
+    loop {
+        let now = (host.snapshot)();
+        let group = now.loaded.get(&sub);
+        if group.is_some_and(|l| l.first_page_in && !l.rereading()) {
+            break;
+        }
+        // The read failed: waiting longer brings nothing (#1429). A read that failed before the
+        // jump was asked for again above, so this is the answer to the jump's own.
+        if let Some(Load::Failed(m)) = group.map(|l| &l.load) {
+            return Err(fail(
+                ToastKind::Error,
+                format!("Could not open that row: its group could not be read: {m}"),
+            ));
+        }
         if waited >= host.limit {
             return Err(fail(
                 ToastKind::Error,

@@ -7286,6 +7286,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
 .review-table thead th,
 .review-table tr:not(.chorale-group-header) > td { padding-left: 4px !important; padding-right: 4px !important; }
+/* The table draws only the lines around the viewport and measures each (#1587), so a row is as high as
+   its content, never less than chorale's 40px, and a header that wraps is not cut to one line. */
+.review-table tbody tr[data-chorale-index] > td { height: 40px; white-space: nowrap; overflow: hidden; }
+.review-table .chorale-group-header > td { white-space: normal !important; }
+.review-table .chorale-group-header-content { max-height: none !important; }
 /* A group header keeps its content on the chevron's line, like the Queue's (#800): chorale sets the
    content `inline-block` with an inline max-width, so the width is bound here with `!important`. What
    does not fit the line wraps inside the node's own box; nothing is clipped. */
@@ -7299,8 +7304,6 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table .chorale-group-header-content .tree-label {
   flex: 1 1 8em; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word;
 }
-.review-table .chorale-group-header-content .sites-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.review-table .chorale-group-header-content .sites-more button { flex: none; white-space: nowrap; }
 /* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
    upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
    cut: its column is as wide as the whole label. */

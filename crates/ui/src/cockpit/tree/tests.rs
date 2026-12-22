@@ -360,7 +360,7 @@ async fn a_failed_page_read_is_an_error_not_a_missing_row() {
 /// table so a jump has a row to land on), and only the row under the cursor is focused.
 #[test]
 fn the_table_rows_are_the_loaded_sites_and_only_the_cursor_row_is_focused() {
-    use super::review_table::review_rows;
+    use super::review_table::{cursor_is_on, review_rows};
     let ds = dataset_base();
     let index = TreeIndex::new(&ds.tree);
     assert!(review_rows(&index, &TreeState::default()).is_empty());
@@ -385,20 +385,17 @@ fn the_table_rows_are_the_loaded_sites_and_only_the_cursor_row_is_focused() {
     state.focus_site(&sub, &first);
     let rows = review_rows(&index, &state);
     assert_eq!(rows.len(), state.loaded[&sub].rows.len());
-    assert!(rows.iter().all(|r| r.node == sub && r.path[2] == sub));
-    assert_eq!(
-        rows.iter().filter(|r| r.focused).count(),
-        1,
-        "one focused row"
-    );
-    assert!(rows.iter().find(|r| r.focused).unwrap().row.site_key == first);
+    assert!(rows.iter().all(|r| r.at.node == sub && r.at.path[2] == sub));
+    let on = |r: &&super::review_table::ReviewRow| cursor_is_on(state.cursor.as_ref(), r);
+    assert_eq!(rows.iter().filter(on).count(), 1, "one focused row");
+    assert!(rows.iter().find(on).unwrap().row.site_key == first);
 
     // Closing the group keeps its rows in the table.
     state.close_node(&index, &sub);
     assert_eq!(review_rows(&index, &state).len(), rows.len());
 }
 
-/// Scale (DEVELOPMENT_PROCESS section 16): the 30,000-site set, every sub-group's first page read.
+/// Scale (DEVELOPMENT_PROCESS section 16): the 30,000-site set, every page read (#1587).
 /// The default view holds every row that was read (none cut), a search narrows them to the ones
 /// that match, a state tab narrows them again, and the toolbar says how many of how many.
 #[test]
@@ -410,15 +407,11 @@ fn thirty_thousand_sites_fill_the_table_and_search_and_a_tab_narrow_it() {
     let ds = dataset_30k();
     let index = Rc::new(TreeIndex::new(&ds.tree));
     let mut state = TreeState::default();
-    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut state);
+    camerata_ui_core::test_support::review_fixtures::read_every_page(&ds, &index, &mut state);
     let loaded: usize = state.loaded.values().map(|l| l.rows.len()).sum();
-    assert!(loaded >= 10_000, "{loaded} sites read");
+    assert_eq!(loaded, ds.rows.len(), "every site of the set is read");
     for (node, l) in &state.loaded {
-        if l.total <= camerata_api_types::review_view::SITES_PAGE_SIZE {
-            assert_eq!(l.rows.len(), l.total, "{node} is whole: nothing is cut");
-        } else {
-            assert!(l.show_more_label().is_some(), "{node} says there is more");
-        }
+        assert_eq!(l.rows.len(), l.total, "{node} is whole: nothing is cut");
     }
     let rows = review_rows(&index, &state);
     assert_eq!(rows.len(), loaded, "the default view holds every row read");
@@ -1378,15 +1371,15 @@ fn lane(state: TreeState) -> String {
 }
 
 /// One sub-group failed its first read, and reads are still in line: the lane says so in two
-/// lines, and has a Retry for the failed one.
+/// lines, and has a Retry for the failed one. Once every finding is held it gives their number.
 #[test]
 fn the_lane_says_how_far_the_reading_is_and_which_groups_could_not_be_read() {
-    use camerata_ui_core::tree::table::first_pages_to_read;
+    use camerata_ui_core::tree::table::pages_to_read;
     let ds = dataset_base();
     let index = TreeIndex::new(&ds.tree);
     let mut state = TreeState::default();
     // The first three reads go out; one of them fails; the rest are still in line.
-    let out = first_pages_to_read(&index, &mut state);
+    let out = pages_to_read(&index, &mut state);
     assert_eq!(out.len(), camerata_ui_core::tree::feed::FEED_WIDTH);
     for r in &out[1..] {
         state.feed.finished(&r.node);
@@ -1398,27 +1391,37 @@ fn the_lane_says_how_far_the_reading_is_and_which_groups_could_not_be_read() {
     let html = lane(state.clone());
     assert!(html.contains("review-feed-progress"), "a progress line");
     assert!(html.contains("Loaded "), "{html}");
-    assert!(html.contains(" sites"), "the line names sites");
-    assert!(html.contains("1 group could not be read"), "a failure line");
+    let missing = index.node(&out[0].node).unwrap().counts.sites;
+    let line = format!(
+        "{} could not be read",
+        camerata_ui_core::tree::feed::findings(missing)
+    );
+    assert!(html.contains(&line), "a failure line that counts: {line}");
+    assert!(html.contains("The search and the counts leave them out"));
+    assert!(html.contains("rows shown so far"), "the counts say so too");
     assert!(html.contains("review-feed-retry"), "a Retry");
-    // Nothing failed and nothing is in line: no lane line at all.
+    // Nothing failed and nothing is in line: the number of findings and nothing else.
     let mut whole = TreeState::default();
-    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut whole);
+    camerata_ui_core::test_support::review_fixtures::read_every_page(&ds, &index, &mut whole);
+    let held: usize = whole.loaded.values().map(|l| l.rows.len()).sum();
     let quiet = lane(whole);
     assert!(!quiet.contains("review-feed-progress"));
     assert!(!quiet.contains("could not be read"));
+    assert!(!quiet.contains("shown so far"));
+    assert!(quiet.contains(&camerata_ui_core::tree::feed::findings(held)));
 }
 
-/// A search or a tab sees only the sites read: the toolbar names the rest from the tree's totals.
+/// A search or a tab sees only the sites read: while some are on their way the lane says how many
+/// of how many are here, and there is nothing to press to get the rest (#1587).
 #[test]
-fn the_toolbar_names_the_sites_not_read_yet_and_a_control_to_read_them() {
+fn the_lane_counts_the_sites_still_to_come_and_has_no_control_to_read_them() {
     let ds = dataset_30k();
     let index = TreeIndex::new(&ds.tree);
     let mut state = TreeState::default();
     camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut state);
-    let status = camerata_ui_core::tree::table::feed_status(&index, &state);
+    let read: usize = state.loaded.values().map(|l| l.rows.len()).sum();
     assert!(
-        status.unread() > 0,
+        read < ds.rows.len(),
         "the 30k set has sub-groups past one page"
     );
     let html = test_harness::render_props(
@@ -1430,25 +1433,26 @@ fn the_toolbar_names_the_sites_not_read_yet_and_a_control_to_read_them() {
             focus: PaneFocus::Cursor,
         },
     );
-    assert!(
-        html.contains(&format!(
-            "{} sites are not read yet and are not searched",
-            camerata_ui_core::tree::thousands(status.unread())
-        )),
-        "the unread count is named"
+    let line = format!(
+        "Loaded {} of {}",
+        camerata_ui_core::tree::thousands(read),
+        camerata_ui_core::tree::thousands(ds.rows.len())
     );
-    assert!(html.contains("review-read-rest"), "a control to read them");
+    assert!(html.contains(&line), "{line}");
+    for gone in ["review-read-rest", "Show next", "not searched"] {
+        assert!(!html.contains(gone), "`{gone}` is still on the page");
+    }
 }
 
 /// The one view holds every row read: past 5,000 rows the view grows with them. Red without the
-/// `set_page_size` call in the table's effect.
+/// page size in `review_window::rewrite` (and in the table's first state).
 #[test]
 fn the_table_view_grows_past_five_thousand_rows() {
     use super::review_table::TEST_HANDLE;
     let ds = dataset_30k();
     let index = Rc::new(TreeIndex::new(&ds.tree));
     let mut state = TreeState::default();
-    camerata_ui_core::test_support::review_fixtures::read_first_pages(&ds, &index, &mut state);
+    camerata_ui_core::test_support::review_fixtures::read_every_page(&ds, &index, &mut state);
     // Every sub-group open, so every row is in an open group.
     for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
         state.open.insert(root.clone());
@@ -1476,4 +1480,41 @@ fn the_table_view_grows_past_five_thousand_rows() {
         let size = sig.read().page_size;
         assert!(size >= rows, "page size {size} holds {rows} rows");
     });
+}
+
+/// #1587, rule 5: all 30,000 rows are in the table and only the lines around the viewport are in
+/// the page, grouped with every group open and in the flat order.
+#[test]
+fn the_table_holds_every_row_and_draws_only_the_ones_around_the_viewport() {
+    use super::review_table::TEST_HANDLE;
+    use camerata_ui_core::tree::order::ReviewOrder;
+    let ds = dataset_30k();
+    let index = Rc::new(TreeIndex::new(&ds.tree));
+    let mut state = TreeState::default();
+    camerata_ui_core::test_support::review_fixtures::read_every_page(&ds, &index, &mut state);
+    for root in index.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
+        for sub in index.subgroups_under(&root) {
+            state.open.extend(index.path_to(&sub));
+        }
+    }
+    for order in ReviewOrder::ALL {
+        state.order = order;
+        let mut vdom = VirtualDom::new_with_props(
+            ScreenHarness,
+            ScreenProps {
+                index: index.clone(),
+                state: state.clone(),
+                prompt: None,
+                focus: PaneFocus::Cursor,
+            },
+        );
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        let drawn = html.matches("data-chorale-index=").count();
+        assert!((10..=60).contains(&drawn), "{order:?}: {drawn} rows drawn");
+        let handle = TEST_HANDLE.with(|h| h.borrow().expect("the table stored its handle"));
+        vdom.in_scope(ScopeId::APP, || {
+            assert_eq!(handle.signal().read().rows.len(), ds.rows.len());
+        });
+    }
 }

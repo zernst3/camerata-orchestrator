@@ -190,6 +190,11 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// mounts with the groups the tree has open already open. Ignored unless grouped.
     #[props(default)]
     open_groups: Vec<chorale_core::GroupKey>,
+    /// Draw only the lines around the viewport, for a table that holds every row of a big list
+    /// (#1587), grouped or flat, at the height each line has. Needs one view (`group_by` or
+    /// `load_all`). Defaults to `false`: a grouped table then draws every line.
+    #[props(default = false)]
+    virtualized: bool,
 ) -> Element {
     // Collapse-by-default, ONCE on mount, for grouped tables. Ungrouped tables (`group_by` empty)
     // skip this entirely and keep chorale's default pagination, unless `load_all`.
@@ -202,6 +207,9 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
                 apply_grouping(handle, &group_by, load_all || !group_by.is_empty());
                 for key in open_groups {
                     handle.toggle_group(key);
+                }
+                if virtualized {
+                    handle.set_grouped_pagination(chorale_core::GroupedPaginationMode::Virtualized);
                 }
             }
         });
@@ -276,6 +284,7 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
             row_class,
             on_row_click,
             group_header_renderer,
+            variable_row_height: virtualized,
             // House defaults — set in ONE place so every cockpit table matches.
             sticky_header: true,
             theme: Theme::Dark,

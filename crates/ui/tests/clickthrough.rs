@@ -130,6 +130,11 @@ mod review_round2;
 #[path = "clickthrough/tree_review_timer.rs"]
 mod tree_review_timer;
 
+/// #1587: every finding loads by itself at 30,000 findings, while the reviewer decides, points,
+/// moves the cursor, scrolls and searches.
+#[path = "clickthrough/review_loads_itself.rs"]
+mod review_loads_itself;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

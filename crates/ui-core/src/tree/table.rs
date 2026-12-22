@@ -188,7 +188,7 @@ pub fn group_outliers(index: &TreeIndex, state: &TreeState, node: &str) -> Vec<O
         let Some(loaded) = state.loaded.get(&sub) else {
             continue;
         };
-        for row in &loaded.rows {
+        for row in loaded.rows.iter() {
             if super::is_outlier(row) && super::views::visible_in(&state.view, row) {
                 out.push(OutlierLink {
                     key: row.site_key.clone(),

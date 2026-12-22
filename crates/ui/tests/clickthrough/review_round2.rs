@@ -111,8 +111,8 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
 fn a_group_that_fails_its_first_read_is_named_and_retry_brings_it_in() {
     let stack = Stack::open_failing_once(Seed::Base, "/review/sites?");
     stack.wait_for(
-        "the lane names the group it could not read",
-        "/1 group could not be read/.test((document.querySelector('.review-feed-failed')||{textContent:''}).textContent)",
+        "the lane counts the findings it could not read",
+        "/^[0-9,]+ findings? could not be read/.test((document.querySelector('.review-feed-failed')||{textContent:''}).textContent)",
     );
     assert_eq!(stack.js("T.count('.review-feed-retry')").as_u64(), Some(1));
     stack.click(".review-feed-retry", "Retry");

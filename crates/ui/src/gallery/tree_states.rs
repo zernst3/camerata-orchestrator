@@ -174,9 +174,9 @@ pub(super) fn TreePage(props: PageProps) -> Element {
     let (status, index, group_reviewed) = tree_parts(&body.tree);
     let mut state = tree_state_of(&body);
     if props.id == "tree/30k" {
-        // The live lane reads the first page of every sub-group (a group with no rows has no
-        // header), so the 30,000-site page shows every category, as the app does.
-        camerata_ui_core::test_support::review_fixtures::read_first_pages(
+        // The live lane reads every page of every sub-group by itself (#1587), so the page holds
+        // all 30,000 findings, as the app does a moment after it opens.
+        camerata_ui_core::test_support::review_fixtures::read_every_page(
             &camerata_ui_core::test_support::review_fixtures::dataset_30k(),
             &index,
             &mut state,
@@ -190,9 +190,17 @@ pub(super) fn TreePage(props: PageProps) -> Element {
     } else {
         PaneFocus::Cursor
     };
+    // The table draws the lines around its viewport only (#1587); this page exists to show every
+    // chip, so its table is as high as the rows that carry them.
+    let table_height = if props.id == "tree/markers" {
+        2_400.0
+    } else {
+        crate::cockpit::tree::TABLE_HEIGHT
+    };
     rsx! {
         ReviewShell { status: (&shell).into(), active: Lane::Tree,
             TreeScreen {
+                table_height,
                 index,
                 state,
                 status,

@@ -205,6 +205,21 @@ pub fn context_for(
     node: &str,
     row: &SiteRow,
 ) -> DetailContext {
+    DetailContext {
+        pool: state
+            .loaded
+            .values()
+            .flat_map(|l| l.rows.iter())
+            .map(|r| PoolSite::of(r))
+            .collect(),
+        ..context_without_pool(index, node, row)
+    }
+}
+
+/// [`context_for`] with no pool of sites to merge into: every part of the detail but the merge
+/// picker. The pool copies a line of every finding the lane holds, so a pane that draws no picker
+/// does not make it on each cursor move (#1587).
+pub fn context_without_pool(index: &TreeIndex, node: &str, row: &SiteRow) -> DetailContext {
     let crumbs = index
         .breadcrumb(node)
         .into_iter()
@@ -241,18 +256,12 @@ pub fn context_for(
         .and_then(|n| index.node(&n.node_id))
         .and_then(|n| n.decision.as_ref())
         .map(|d| d.state.clone());
-    let pool = state
-        .loaded
-        .values()
-        .flat_map(|l| l.rows.iter())
-        .map(|r| PoolSite::of(r))
-        .collect();
     DetailContext {
         crumbs,
         rule_ids,
         subgroups,
         node_decision,
-        pool,
+        pool: Vec::new(),
         pool_none: POOL_NONE_TREE,
     }
 }

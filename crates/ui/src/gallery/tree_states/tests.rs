@@ -104,19 +104,23 @@ fn tree_markers_draws_every_chip_the_indentation_and_the_counts_line() {
     assert!(html.contains("pane-keys armed"), "the keys are armed");
 }
 
+/// #1587: the page holds all 30,000 findings, says so in one line, offers no control to load
+/// more, and draws only the lines around the viewport.
 #[test]
-fn tree_30k_pages_a_big_sub_group_with_show_next_500_and_holds_one_page() {
+fn tree_30k_holds_every_finding_and_draws_only_the_lines_around_the_viewport() {
+    use camerata_ui_core::tree::state::TreeIndex;
     let ds = dataset_30k();
     let html = page("tree/30k");
-    assert!(
-        html.contains("Show next 500 of "),
-        "{}",
-        &html[..html.len().min(400)]
-    );
+    let line = camerata_ui_core::tree::feed::findings(ds.rows.len());
+    assert!(html.contains(&line), "{line}");
+    assert!(!html.contains("Show next"), "nothing is left to load");
     let rows = html.matches("class=\"site-row").count();
-    assert!((400..=500).contains(&rows), "one page of sites, got {rows}");
-    // The page reads the first page of every sub-group as the live lane does, so every one of the
-    // set's 59 top-level categories has its header.
+    assert!(
+        (5..=60).contains(&rows),
+        "one screenful of sites, got {rows}"
+    );
+    // Every one of the set's 59 top-level categories has its line, drawn or not, and so has every
+    // row of the open sub-group: the grid tells a screen reader how many lines there are.
     let categories = ds
         .tree
         .nodes
@@ -124,10 +128,23 @@ fn tree_30k_pages_a_big_sub_group_with_show_next_500_and_holds_one_page() {
         .filter(|n| n.level == camerata_api_types::review_view::TreeLevel::Category)
         .count();
     assert_eq!(categories, 59);
-    assert_eq!(
-        html.matches("aria-level=\"1\"").count(),
-        categories,
-        "every category has its header"
+    let index = TreeIndex::new(&ds.tree);
+    let biggest = index
+        .roots()
+        .flat_map(|r| index.subgroups_under(&r.id))
+        .filter_map(|s| index.node(&s).map(|n| n.counts.sites))
+        .max()
+        .unwrap();
+    assert!(biggest > 500, "more than one page: {biggest}");
+    let lines: usize = html
+        .split("aria-rowcount=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|n| n.parse().ok())
+        .expect("the grid names its lines");
+    assert!(
+        lines >= categories + biggest,
+        "{lines} lines for {categories} categories and {biggest} sites"
     );
     assert!(ds.tree.nodes.len() > 2_800);
     // The table never renders a closed node's children.

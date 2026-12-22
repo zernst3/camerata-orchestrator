@@ -65,7 +65,8 @@ pub const CAP_MARGIN: u32 = 64;
 /// The states that are expected to run past `MAX_CAPTURE_HEIGHT`, so only their first rows are
 /// compared. None at present: `tree/30k` was one while the lane drew its 30,000 rows as a flat
 /// list, but the one table (#1137) groups them under closed headers and no longer paints past the
-/// cap. Its "Show next 500" row is still compared by the `tree/30k-show-next` capture. Any state
+/// cap, and since #1587 it draws only the lines around its viewport and has no "Show next 500"
+/// row: its `tree/30k-show-next` capture shows the end of the page. Any state
 /// reaching the cap without being named here, or a named one that stops reaching it, fails
 /// (`cap_failure`): a screen can no longer outgrow its baseline unseen.
 pub const CAPPED: &[&str] = &[];

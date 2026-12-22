@@ -1573,10 +1573,15 @@ of whatever the cursor is on (a node or a place).
   title or counts line wraps onto a second line of the row, and the arrow stays on the first. The
   words are: `esc` escalated, `outl` outliers, `new` new since a decision, `stale` stale, `held`
   held, `decided` decided. The review screens call a place a "site".
-- **Opening a group** shows its sites in the same table. The first page of every group is read
-  when the lane opens, so every group is there to open; a group with more than one page says
-  "Show next N of M remaining" and "N of M loaded" in its row, and a failed page shows its reason
-  and **Retry**.
+- **Opening a group** shows its sites in the same table. Every finding
+  loads by itself when the lane opens, the start of every group first and then the rest, and the
+  group the cursor is on goes ahead of the others. You can open groups, decide, search and scroll
+  meanwhile: a row that arrives never moves the row under the pointer or the cursor. A group that
+  could not be read says so in its row, with **Retry**.
+- **How much is loaded.** The line above the tabs says "Loaded 12,500 of 30,112" while findings
+  are on their way and "30,112 findings" once they are all there. If some could not be read it says
+  "812 findings could not be read", that the search and the counts leave them out and has
+  **Retry**.
 - **The columns** are a checkbox (only on an outlier), **Markers**, **Severity**, **Kind**,
   **File:line**, **Headline**, **Stage 1**, **Stage 2**, **Decision** and **Ask**. At most two
   markers are shown; the rest fold into `+N` with a tooltip that lists them. Every column can be
@@ -1607,22 +1612,20 @@ of whatever the cursor is on (a node or a place).
   words and shows the rows that contain every one of them in their rule, file and line, headline or
   detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
   filters** brings every row back. The keys skip a row the view hides. The tabs, the chips and the
-  search see only the sites that have been read: a group reads its first 500 sites and the rest on
-  **Show next**. Whenever some are not read, a line under the tabs says so ("2,112 sites are not
-  read yet and are not searched") with **Read them**, which reads every page that is left. While
-  the lane is still reading it says "Loaded 12,500 of 30,112 sites", and when a group could not be
-  read it says "N groups could not be read" with **Retry**. A decision on a group or a batch
+  search cover every finding that is loaded, which is all of them once the line above says so;
+  until then the count ends in "so far". A decision on a group or a batch
   covers every site of the group, including the ones the view hides, and its prompt says "including
-  N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
+  N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and each keeps its rows on screen while it is read again, with the cursor on them.
 - **Order, Export CSV and the palette (#1588).** The **Order** select above the table has two
   orders. **Category first** (the default) shows the rows under their area, rule and group rows.
-  **Flat** shows every row that has been read in one list with no group rows, in the same order,
+  **Flat** shows every row in one list with no group rows, in the same order,
   so a closed group's rows show too, and the arrow keys walk the rows (Left has no group to go to
   and keeps the row). A cursor on a group when you pick **Flat** goes to that group's first row.
   The order is saved with the inspection, in the same place the Queue's Order select saved its
   choice, so it comes back after a reload: the Queue's **Critical first** reads as **Flat** here
   and its other three orders read as **Category first**. **Export CSV** saves the rows the table
-  shows, in the order it shows them: the state tab, the chips and the search decide the rows, and
+  shows, in the order it shows them (pressed while findings are still loading, the button says
+  "Loading the rest first" and the file is saved once they are all there): the state tab, the chips and the search decide the rows, and
   a closed group's rows are in the file too. The file is `camerata-review.csv`, one line per row,
   with the repository, the area, the rule and the group, then severity, kind, path, line,
   headline, Stage 1, Stage 2, decision, the hold reason, the markers and the site key. A cell a
@@ -6029,7 +6032,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
 | Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
 | Tree lane | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
-| Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
+| Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Retry** on "findings could not be read" | 3a |
 | Tree lane | **Back to** (row), **Back to** (lane: Escalations or Engine Check) | 3a |
 | Tree lane | **Order** (Category first, Flat), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
 | Flat view lane | **Show the flat list** | 3a |

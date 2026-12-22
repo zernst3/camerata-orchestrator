@@ -393,10 +393,16 @@ pub enum Variant {
     /// Tree lane can be tried at the size of a real inspection. The held rows and the Engine
     /// Check are the base project's own.
     Scale,
+    /// `Scale` at [`SCALE_30K_SITES`] sites: the largest inspection the Tree lane is held to
+    /// (#1587).
+    Scale30k,
 }
 
 /// How many generated sites the `scale` variant adds to the base run (#1137).
 pub const SCALE_SITES: usize = 10_000;
+
+/// How many the `scale-30k` variant adds (#1587): 750 in each rule, so every rule takes two pages.
+pub const SCALE_30K_SITES: usize = 30_000;
 
 /// How many rules the generated sites are spread over, so the Tree has many sub-groups.
 pub const SCALE_RULES: usize = 40;
@@ -562,8 +568,10 @@ impl Seeding {
         }
         self.rules = rules;
         self.sample = variant == Variant::Pack;
-        if variant == Variant::Scale {
-            self.add_scale_sites()?;
+        match variant {
+            Variant::Scale => self.add_scale_sites(SCALE_SITES)?,
+            Variant::Scale30k => self.add_scale_sites(SCALE_30K_SITES)?,
+            _ => {}
         }
         let project = self
             .state
@@ -607,7 +615,7 @@ impl Seeding {
         self.apply_overlays(&first.keys).await?;
 
         let last_keys = match variant {
-            Variant::Base | Variant::Scale => first.keys,
+            Variant::Base | Variant::Scale | Variant::Scale30k => first.keys,
             Variant::Clean => {
                 self.apply_clean(&first.keys).await?;
                 first.keys
@@ -631,7 +639,7 @@ impl Seeding {
         };
 
         // The generated sites may be held by the gate in ways the fixture does not list.
-        if variant != Variant::Scale {
+        if !matches!(variant, Variant::Scale | Variant::Scale30k) {
             self.check_expected_held(variant, &last_keys).await?;
         }
         let shell: ReviewShellView = self.fetch("the review shell", "review").await?;
@@ -645,9 +653,9 @@ impl Seeding {
         })
     }
 
-    /// The `scale` variant: [`SCALE_SITES`] generated sites added to the run, spread over the
-    /// first [`SCALE_RULES`] rules of the bundled library, in 100 files of 100 lines each.
-    fn add_scale_sites(&mut self) -> Result<(), SeedError> {
+    /// The `scale` variants: `count` generated sites added to the run, spread over the first
+    /// [`SCALE_RULES`] rules of the bundled library, in files of 100 lines each.
+    fn add_scale_sites(&mut self, count: usize) -> Result<(), SeedError> {
         let ids: Vec<String> = self
             .rules
             .iter()
@@ -663,7 +671,7 @@ impl Seeding {
         // The Engine Check cards of the base project name sites the draw no longer reaches once
         // thousands more are in the run, so the scale project has no recorded judgments.
         self.fixture.overlays.engine_check.clear();
-        for i in 0..SCALE_SITES {
+        for i in 0..count {
             let site: SiteSpec = serde_json::from_value(json!({
                 "id": format!("scale-{i:05}"),
                 "path": format!("src/scale/file{:03}.rs", i / 100),
@@ -1194,7 +1202,9 @@ impl Seeding {
     /// The rows the release gate refuses must be the rows the fixture says it does.
     async fn check_expected_held(&self, variant: Variant, keys: &Keys) -> Result<(), SeedError> {
         let expected = match variant {
-            Variant::Base | Variant::Scale => &self.fixture.overlays.expected_held.base,
+            Variant::Base | Variant::Scale | Variant::Scale30k => {
+                &self.fixture.overlays.expected_held.base
+            }
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
             Variant::MovedClean => &self.fixture.overlays.expected_held.moved_clean,
             Variant::Clean | Variant::Pack => &self.fixture.overlays.expected_held.clean,
