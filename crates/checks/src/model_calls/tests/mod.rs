@@ -17,6 +17,7 @@ mod rsc_package;
 mod sample;
 mod sample_twins;
 mod silent_drops;
+mod unlisted_constructors;
 mod unlisted_functions;
 mod unlisted_methods;
 

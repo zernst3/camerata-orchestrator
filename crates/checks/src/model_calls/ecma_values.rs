@@ -9,7 +9,7 @@ use tree_sitter::Node;
 use super::ecma::{unwrap, FactoryBinding, Imports};
 use super::ecma_writes::{record_member_writes, MemberWrite};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
-use super::table::{self, ModelArg, Sdk, SdkLang};
+use super::table::{self, Sdk, SdkLang};
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, ModelId, Operation, Scope, ANONYMOUS};
 use crate::extract::ecma_walk::{
@@ -109,10 +109,11 @@ pub(super) struct Resolution {
     pub(super) visible: bool,
 }
 
-/// The model id of a call whose model sits at `spec` in `args`.
+/// The model id of a call whose model sits at `position` in `args`, under one of `keys`.
 pub(super) fn model_of_call(
     args: Option<Node<'_>>,
-    spec: ModelArg,
+    keys: &[&str],
+    position: Option<usize>,
     sdk: &Sdk,
     names: &Names<'_>,
     factories: &HashMap<String, FactoryBinding>,
@@ -125,11 +126,11 @@ pub(super) fn model_of_call(
     };
     let Some(arg) = args
         .map(named_children)
-        .and_then(|a| a.into_iter().nth(spec.position.unwrap_or(0)))
+        .and_then(|a| a.into_iter().nth(position.unwrap_or(0)))
     else {
         return absent;
     };
-    match option(unwrap(arg), spec.keys, names, source) {
+    match option(unwrap(arg), keys, names, source) {
         Lookup::Absent => absent,
         Lookup::Hidden => Resolution {
             model: Some(resolve::request_built_elsewhere()),
@@ -340,15 +341,15 @@ pub(super) fn has_option(construction: Node<'_>, keys: &[&str], source: &str) ->
         .is_some_and(|arg| arg.kind() == "object" && keys.iter().any(|k| has_key(arg, k, source)))
 }
 
-/// The index of the first of a call's first three arguments that is an options object with a
-/// `model` key, `None` when none is (#998).
-pub(super) fn model_key_position(call: Node<'_>, source: &str) -> Option<usize> {
+/// The index of the first of a call's first three arguments that is an options object with one
+/// of `keys`, `None` when none is (#998, #1065).
+pub(super) fn model_key_position(call: Node<'_>, keys: &[&str], source: &str) -> Option<usize> {
     let args = call.child_by_field_name("arguments")?;
     named_children(args)
         .into_iter()
         .take(3)
         .map(unwrap)
-        .position(|arg| arg.kind() == "object" && has_key(arg, "model", source))
+        .position(|arg| arg.kind() == "object" && keys.iter().any(|k| has_key(arg, k, source)))
 }
 
 /// The Vercel AI SDK's model value: a provider function call (`openai("id")`,
