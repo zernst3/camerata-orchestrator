@@ -380,6 +380,17 @@ const FIXES: &[Fix] = &[
             "why = \"Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) without a license.",
         ],
     },
+    Fix {
+        rule: "ARCH-SERVER-CLIENT-PROJECTION-1",
+        silent: &[],
+        reported: &[
+            "The raw query result or ORM entity is never passed through directly",
+        ],
+        gone: &[
+            "never appears in the network tab as a traditional XHR",
+            "included in the client bundle's hydration payload",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.

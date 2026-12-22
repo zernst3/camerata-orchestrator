@@ -1,5 +1,5 @@
 id = "ARCH-SERVER-CLIENT-PROJECTION-1"
-version = 5
+version = 6
 title = "Server-rendered output and hydration payloads carry only the client-facing projected fields, never a full raw row, internal id or token"
 domain = "fullstack"
 layer = "universal"
@@ -12,7 +12,7 @@ qualifies = "Enforced by a scan over server component/loader/getServerSideProps-
 
 [[sources]]
 url = "https://nextjs.org/docs/app/getting-started/server-and-client-components#how-do-server-and-client-components-work-in-nextjs"
-title = "Next.js docs: Server and Client Components: props passed from a Server Component to a Client Component must be serializable, and are included in the client bundle's hydration payload"
+title = "Next.js docs: Server and Client Components: props passed from a Server Component to a Client Component are serialized into the RSC Payload, which is inlined in the page's HTML on the initial load"
 
 [[sources]]
 url = "https://owasp.org/www-project-api-security/"
@@ -43,8 +43,8 @@ like (a narrower type, a projection function, a dedicated select-list) and apply
 boundary (inside the server component, the loader or the page's data-fetching function), never after, and never
 by relying on the UI to simply not render the extra fields it received. This is the same discipline
 ARCH-API-DTOS-1 and ARCH-RESPONSE-FIELD-PROJECTION-1 apply to a conventional JSON API response, generalized to the
-SSR/RSC hydration channel, which carries data to the browser just as surely as a fetch response does even though it
-never appears in the network tab as a traditional XHR.
+SSR/RSC hydration channel, which carries data to the browser just as surely as a fetch response does: in Next.js the
+payload is inlined in the page's HTML on the first load and fetched on client-side navigations.
 """
 
 [[option]]
