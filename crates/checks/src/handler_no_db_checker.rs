@@ -238,7 +238,7 @@ impl DatabaseLayer {
                  separate layer, and this one goes around it"
             ),
             Self::Declared | Self::None => {
-                "handlers must delegate to a service/repository".to_string()
+                "Handlers must delegate to a service/repository".to_string()
             }
         }
     }
@@ -464,7 +464,7 @@ fn build_violation(
             severity: SEVERITY_HIGH,
             message: format!(
                 "handler `{}` (file classified in the \"handlers\" layer by .camerata/architecture.toml) \
-                 calls `{}.{}(...)` directly — a `[db].handles` marker (\"{marker}\") — handlers must \
+                 calls `{}.{}(...)` directly, a `[db].handles` marker (\"{marker}\"). Handlers must \
                  delegate to a service or repository, never hold a database handle themselves \
                  (ARCH-HANDLER-NO-DB-1)",
                 func.name, call.receiver, call.method
@@ -478,10 +478,10 @@ fn build_violation(
             object,
             severity: SEVERITY_MEDIUM,
             message: format!(
-                "function `{}` carries a route marker (`{attr}`) and calls `{}.{}(...)` directly — a possible \
-                 database-handle call by name (\"{marker}\") — {around} \
+                "function `{}` carries a route marker (`{attr}`) and calls `{}.{}(...)` directly, a possible \
+                 database-handle call by name (\"{marker}\"). {around} \
                  (ARCH-HANDLER-NO-DB-1) [needs review: classified by a route attribute/decorator/registration \
-                 marker, not by a configured .camerata/architecture.toml `[layers]` \"handlers\" entry — \
+                 marker, not by a configured .camerata/architecture.toml `[layers]` \"handlers\" entry; \
                  confirm `{}` is really a request handler and the receiver is really a database handle before \
                  treating this as a violation]",
                 func.name, call.receiver, call.method, func.name
@@ -495,11 +495,11 @@ fn build_violation(
             object,
             severity: SEVERITY_MEDIUM,
             message: format!(
-                "function `{}` is named like a handler and calls `{}.{}(...)` directly — a possible \
-                 database-handle call by name (\"{marker}\") — {around} \
+                "function `{}` is named like a handler and calls `{}.{}(...)` directly, a possible \
+                 database-handle call by name (\"{marker}\"). {around} \
                  (ARCH-HANDLER-NO-DB-1) [needs review: name-heuristic classification (function/DB-handle \
                  identified by name, not by type, route attribute, or a configured \
-                 .camerata/architecture.toml `[layers]` \"handlers\" entry) — confirm `{}` is really a \
+                 .camerata/architecture.toml `[layers]` \"handlers\" entry); confirm `{}` is really a \
                  request handler and the receiver is really a database handle before treating this as a \
                  violation]",
                 func.name, call.receiver, call.method, func.name
