@@ -16,8 +16,9 @@ use std::collections::{HashMap, HashSet};
 
 use syn::visit::Visit;
 
-use super::words::{message, names_an_assertion, HELPER_DEPTH};
+use super::words::{message, names_an_assertion, says_nothing_fails, HELPER_DEPTH};
 use super::Finding;
+use crate::arch_checker::ViolationGrade;
 use crate::extract::rust_syn::parse_file;
 
 /// Macros known not to assert (their arguments are still searched for a panicking call).
@@ -166,7 +167,11 @@ pub(super) fn check(source: &str) -> Vec<Finding> {
     items
         .tests
         .iter()
-        .filter(|f| !context.asserts_block(&f.block, HELPER_DEPTH) && !compiles_only(f, &context))
+        .filter(|f| {
+            !context.asserts_block(&f.block, HELPER_DEPTH)
+                && !compiles_only(f, &context)
+                && !(calls_something(&f.block) && says_nothing_fails(&f.sig.ident.to_string()))
+        })
         .map(|f| {
             let name = f.sig.ident.to_string();
             let line = f.sig.ident.span().start().line;
@@ -175,9 +180,29 @@ pub(super) fn check(source: &str) -> Vec<Finding> {
                 line,
                 name,
                 message: message(&subject, f.block.stmts.is_empty()),
+                grade: ViolationGrade::Defect,
             }
         })
         .collect()
+}
+
+/// Whether the block calls a function, a method or a macro.
+fn calls_something(block: &syn::Block) -> bool {
+    struct Seen(bool);
+    impl<'v> Visit<'v> for Seen {
+        fn visit_expr_call(&mut self, _: &'v syn::ExprCall) {
+            self.0 = true;
+        }
+        fn visit_expr_method_call(&mut self, _: &'v syn::ExprMethodCall) {
+            self.0 = true;
+        }
+        fn visit_macro(&mut self, _: &'v syn::Macro) {
+            self.0 = true;
+        }
+    }
+    let mut seen = Seen(false);
+    seen.visit_block(block);
+    seen.0
 }
 
 /// Every test function, and every function by name.
