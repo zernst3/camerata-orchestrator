@@ -282,8 +282,15 @@ pub(super) fn file(known: &Known<'_, '_>, file: FileId) -> FileUses {
             "identifier" | "member_expression" | "shorthand_property_identifier"
                 if is_handed_on(code, at) =>
             {
-                let value = code.program.value(at);
-                scan.goes_to(at, value);
+                match code.program.value(at) {
+                    // `ids.map(this.remove)` in an object.
+                    Value::Unknown => {
+                        for value in code.values(at) {
+                            scan.goes_to(at, value);
+                        }
+                    }
+                    value => scan.goes_to(at, value),
+                }
             }
             _ => {}
         }

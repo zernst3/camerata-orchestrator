@@ -1989,3 +1989,200 @@ fn a_method_of_the_app_with_the_name_of_a_change_is_followed() {
         },
     ]);
 }
+
+#[test]
+fn a_document_or_a_model_that_is_one_of_two_gives_both() {
+    const MODELS: (&str, &str) = (
+        "models/order.ts",
+        "import mongoose from 'mongoose';\nexport const Order = mongoose.model('Order', new mongoose.Schema({}));\n\
+         export const Item = mongoose.model('Item', new mongoose.Schema({}));",
+    );
+    let run = |code: &str| {
+        let code = format!(
+            "import {{ Order, Item }} from '../../../models/order';\n\
+             export async function POST(x, late) {{\n{code}\n}}"
+        );
+        let map = map_of(&[MONGOOSE, MODELS, ("app/api/x/route.ts", &code)]);
+        let writes = linked(&map).into_iter().filter(|l| l.contains(" writes "));
+        (writes.collect::<Vec<_>>(), open_ends(&map))
+    };
+    let line =
+        |name: &str, sure: &str| format!("POST /api/x writes {name} @ app/api/x/route.ts:3 {sure}");
+    let of_two = [
+        "const l = x ? await Order.find() : await Item.find(); for (const o of l) await o.deleteOne();",
+        "let l = await Order.find(); if (x) l = await Item.find(); for (const o of l) await o.deleteOne();",
+        "for (const o of (await Order.find()).concat(await Item.find())) await o.deleteOne();",
+        "for (const o of [...await Order.find(), ...await Item.find()]) await o.deleteOne();",
+        "const o = x ? await Order.findOne() : await Item.findOne(); await o.deleteOne();",
+        "const o = x ? new Order({}) : new Item({}); await o.save();",
+        "const M = x ? Order : Item; await M.deleteMany({});",
+        "const M = x ? Order : Item; const o = await M.findOne(); await o.deleteOne();",
+        "let M = Order; if (x) M = Item; await new M({}).save();",
+    ];
+    for code in of_two {
+        let both = vec![line("Item", "derived"), line("Order", "derived")];
+        assert_eq!(run(code), (both, Vec::new()), "{code}");
+    }
+    // One of the two is not shown.
+    let half = [
+        (
+            "const l = x ? await Order.find() : late; for (const o of l) await o.deleteOne();",
+            "o.deleteOne",
+        ),
+        (
+            "const l = x ? await Order.find() : nowhere; await l[0].deleteOne();",
+            "l[...].deleteOne",
+        ),
+        (
+            "for (const o of (await Order.find()).concat(late)) await o.deleteOne();",
+            "o.deleteOne",
+        ),
+        (
+            "const M = x ? Order : late; await M.deleteMany({});",
+            "M.deleteMany",
+        ),
+    ];
+    for (code, name) in half {
+        let entry = format!("action_not_shown writes store {name} @ app/api/x/route.ts:3 x1");
+        assert_eq!(
+            run(code),
+            (vec![line("Order", "derived")], vec![entry]),
+            "{code}"
+        );
+    }
+    // Two values and one model.
+    let of_one = [
+        "const l = x ? await Order.find() : await Order.find({ x }); for (const o of l) await o.deleteOne();",
+        "let o = null; if (x) o = await Order.findOne(); await o.deleteOne();",
+        "let l = []; if (x) l = await Order.find(); await l[0].deleteOne();",
+        "let q = Order.find(); if (x) q = q.limit(1); const l = await q; await l[0].deleteOne();",
+        "let l = await Order.find(); l = l.filter((o) => o.old); for (const o of l) await o.deleteOne();",
+        "const l = await Order.find(); const o = l[0]; await o.deleteOne();",
+    ];
+    for code in of_one {
+        assert_eq!(
+            run(code),
+            (vec![line("Order", "exact")], Vec::new()),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_method_of_this_that_is_handed_on_or_named_by_a_key_is_followed_or_said() {
+    let one = |name, lib: &'static str, links, said| {
+        App {
+        name,
+        files: Box::leak(Box::new([
+            NEXT,
+            ("lib/orders.ts", lib),
+            (
+                "app/api/one/route.ts",
+                "import { orders } from '../../../lib/orders';\nexport async function POST() { await orders.remove(1); }",
+            ),
+            (
+                "app/api/all/route.ts",
+                "import { orders } from '../../../lib/orders';\nexport async function POST(q) { await orders.all([1], q); }",
+            ),
+        ])),
+        links,
+        said,
+    }
+    };
+    const BOTH: &[&str] = &[
+        "POST /api/all calls orders.example @ lib/orders.ts:2 derived",
+        "POST /api/one calls orders.example @ lib/orders.ts:2 derived",
+    ];
+    const ONE: &[&str] = &["POST /api/one calls orders.example @ lib/orders.ts:2 derived"];
+    const SAID: &[&str] = &["action_not_shown calls - this[...] @ lib/orders.ts:3 x1"];
+    check(&[
+        one(
+            "handed to map",
+            "export const orders = {\n  async remove(id) { await fetch('https://orders.example/a'); },\n  \
+             async all(ids) { await Promise.all(ids.map(this.remove)); },\n};",
+            BOTH,
+            &[],
+        ),
+        one(
+            "handed to forEach with this",
+            "export const orders = {\n  async remove(id) { await fetch('https://orders.example/a'); },\n  \
+             async all(ids) { ids.forEach(this.remove, this); },\n};",
+            BOTH,
+            &[],
+        ),
+        one(
+            "an open key of the object",
+            "export const orders = {\n  async remove(id) { await fetch('https://orders.example/a'); },\n  \
+             async all(ids, kind) { await this[kind](ids); },\n};",
+            BOTH,
+            &[],
+        ),
+        one(
+            "a key of the object that is shown",
+            "export const orders = {\n  async remove(id) { await fetch('https://orders.example/a'); },\n  \
+             async all(ids) { await this['remove'](ids); },\n};",
+            BOTH,
+            &[],
+        ),
+        one(
+            "an open key of a class",
+            "class Orders {\n  async remove(id) { await fetch('https://orders.example/a'); }\n  \
+             async all(ids, kind) { await this[kind](ids); }\n}\nexport const orders = new Orders();",
+            ONE,
+            SAID,
+        ),
+        one(
+            "a key of a class that is shown",
+            "class Orders {\n  async remove(id) { await fetch('https://orders.example/a'); }\n  \
+             async all(ids) { await this['remove'](ids); }\n}\nexport const orders = new Orders();",
+            BOTH,
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_document_behind_more_names_than_are_looked_at_is_said() {
+    let mut code =
+        "import { Order } from '../../../models/order';\nexport async function POST(x) {\n"
+            .to_string();
+    code.push_str("const o0 = await Order.findOne();\n");
+    for i in 1..300 {
+        // Every name stands for the one before it twice: each is looked at once.
+        code.push_str(&format!("const o{i} = x ? o{0} : o{0};\n", i - 1));
+    }
+    let map_with = |last: &str| {
+        let text = format!("{code}{last}\n}}");
+        let order = (
+            "models/order.ts",
+            "import mongoose from 'mongoose';\nexport const Order = mongoose.model('Order', new mongoose.Schema({}));",
+        );
+        map_of(&[MONGOOSE, order, ("app/api/x/route.ts", &text)])
+    };
+    let writes = |map| {
+        let all = linked(map).into_iter();
+        all.filter(|l| l.contains(" writes ")).collect::<Vec<_>>()
+    };
+    let near = map_with("await o60.deleteOne();");
+    assert_eq!(
+        writes(&near),
+        ["POST /api/x writes Order @ app/api/x/route.ts:303 exact"]
+    );
+    assert!(open_ends(&near).is_empty());
+    let far = map_with("await o299.deleteOne();");
+    assert!(writes(&far).is_empty());
+    assert_eq!(
+        open_ends(&far),
+        ["action_not_shown writes store o299.deleteOne @ app/api/x/route.ts:303 x1"]
+    );
+    // A model that is shown stands beside the names past the limit.
+    let half = map_with("const o = x ? o299 : await Order.findOne(); await o.deleteOne();");
+    assert_eq!(
+        writes(&half),
+        ["POST /api/x writes Order @ app/api/x/route.ts:303 derived"]
+    );
+    assert_eq!(
+        open_ends(&half),
+        ["action_not_shown writes store o.deleteOne @ app/api/x/route.ts:303 x1"]
+    );
+}

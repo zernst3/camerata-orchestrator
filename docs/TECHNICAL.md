@@ -2683,7 +2683,8 @@ router that is handed to it (`routers/before.rs`, 100 functions for one router a
 and `middleware.ts` or `proxy.ts` of Next.js for each page and address its `matcher` lets through
 (`fronts.rs`). `this` in a method of an object is
 that object (`Code::this_at`). A document of Mongoose taken out of a list (`list[0]`, `list.map(...)`)
-belongs to the model of the query (`model_of`). A second table that only a filter names is not said yet: `where: { items: { some } }` of
+belongs to every model the query may be of: one is as sure as any other, several are `derived` and a
+value without a model is said (`stores/behind.rs`, 200 expressions for one name). A second table that only a filter names is not said yet: `where: { items: { some } }` of
 Prisma, `$lookup` of MongoDB and a `findMany(args)` whose `args` are open. `tests/apps.rs` holds one small app for each of these with everything the
 map must give and say. Add an app there first when a new way to hide a call turns up.
 
@@ -2726,7 +2727,7 @@ map must give and say. Add an app there first when a new way to hide a call turn
   is `framework_not_read`. `caller_not_shown` means that no screen, address or job leads to the use.
 - **Bounded.** 20,000 parts, 200,000 connections, 5,000 different gaps and 30 million steps of the
   walk for one repository (`limits.rs`). Work is counted in steps, and tests hold the steps for
-  20,000 files. A part whose code was not followed to its end is named under `limit_reached`.
+  a repository at the limit of 20,000. A part whose code was not followed to its end is named under `limit_reached`.
 - **To name one more outside service**, add a row to `COMPANIES` with its packages and its hosts. A
   library that is not in the table is not named, because the code does not say that it talks to a
   company.

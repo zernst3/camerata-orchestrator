@@ -343,6 +343,7 @@ graph TD
     camerata_check --> checks
     camerata_check --> rules
     checks --> ai_detect
+    checks --> api_types
     checks --> core
     checks --> liveness
     checks --> rules
@@ -416,7 +417,7 @@ graph TD
 
 Notes on reading it:
 
-- `camerata-api-types` is the floor of the wire contract: a pure-serde leaf with no workspace dependencies, so `camerata-app-core`, `camerata-ui-core`, `camerata-llm` and `camerata-client` all depend on it directly with no cycle between each other.
+- `camerata-api-types` is the floor of the wire contract: a pure-serde leaf with no workspace dependencies, so `camerata-app-core`, `camerata-checks`, `camerata-ui-core`, `camerata-llm` and `camerata-client` all depend on it directly with no cycle between each other.
 - `camerata-client` is the shared typed-HTTP plumbing under both `camerata-mcp` and the CLI's HTTP subcommands. The CLI also links `camerata-server` directly for the in-process `inspect` pipeline.
 - `camerata-ui` does not depend on `camerata-server`: it spawns the `camerata-server` binary as a subprocess.
 - `camerata-check` is the standalone binary that carries the architectural checkers into a client's own CI, with no server in it.

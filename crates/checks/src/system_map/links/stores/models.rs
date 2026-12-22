@@ -3,15 +3,13 @@
 
 use std::collections::BTreeSet;
 
+use super::behind::{self, Models};
 use super::*;
-use crate::client_server::syntax::module::Binding;
 use crate::system_map::links::scan::Definition;
 use crate::system_map::sql::table_name;
 
 /// Relations followed from one query, each level and each key counted.
 const MAX_RELATIONS: usize = 200;
-/// Lists taken out of lists: `(await Order.find()).filter(...).at(0)`.
-const MAX_OUT_OF_LISTS: usize = 8;
 
 // ─── Prisma ─────────────────────────────────────────────────────────────────────────────
 
@@ -222,7 +220,7 @@ fn pairs<'s>(code: Code<'_, 's>, object: At) -> Option<Vec<(Option<&'s str>, At)
 
 /// What a call that defines a table shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Table {
+pub(super) enum Table {
     Named(String, Option<&'static str>),
     /// It defines one whose name is put together while the app runs.
     NotNamed,
@@ -349,11 +347,6 @@ pub(super) fn defined(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     true
 }
 
-/// The one table an expression stands for, the first of several.
-fn table_of(code: Code<'_, '_>, at: At) -> Option<Table> {
-    tables_of(code, at).into_iter().next()
-}
-
 /// Every table an expression may stand for.
 fn tables_of(code: Code<'_, '_>, at: At) -> Vec<Table> {
     let mut out: Vec<Table> = Vec::new();
@@ -369,7 +362,7 @@ fn tables_of(code: Code<'_, '_>, at: At) -> Vec<Table> {
     out
 }
 
-fn table_in(code: Code<'_, '_>, value: Value<'_>) -> Option<Table> {
+pub(super) fn table_in(code: Code<'_, '_>, value: Value<'_>) -> Option<Table> {
     match value {
         Value::Code(call) => definition(code, call),
         // `mongoose.models.Order`
@@ -393,17 +386,10 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     let Some((object, method)) = code.method(at) else {
         return false;
     };
-    let mongo = |table: Option<Table>| match table {
-        Some(Table::Named(name, Some("MongoDB"))) => Some(name),
-        _ => None,
-    };
-    let store = |name| What::Store {
-        system: Some("MongoDB"),
-        name,
-    };
-    if let Some(name) = mongo(table_of(code, object)) {
+    let models = behind::models(code, object);
+    if !models.names.is_empty() {
         let does = action(&[method], READS, WRITES);
-        scan.uses(at, does, store(name));
+        of_each(scan, at, does, models);
         return true;
     }
     if method == "populate" {
@@ -412,11 +398,27 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     if !CHANGES_ITSELF.contains(&method) {
         return false;
     }
-    if let Some(name) = model_of(code, object, 0) {
-        scan.uses(at, LinkKind::Writes, store(name));
+    let models = behind::models_of_document(code, object);
+    if !models.names.is_empty() {
+        of_each(scan, at, Some(LinkKind::Writes), models);
         return true;
     }
     method == "save" && document(scan, at)
+}
+
+/// Link each model that is meant. One of several is put together, and one that is not shown is said.
+fn of_each(scan: &mut Scan<'_, '_, '_>, at: At, does: Option<LinkKind>, models: Models) {
+    let sure = models.names.len() == 1 && !models.open;
+    for name in models.names {
+        let system = Some("MongoDB");
+        scan.uses_if(at, does.clone(), What::Store { system, name }, sure);
+    }
+    if models.open {
+        if let Some((object, method)) = scan.code.method(at) {
+            let name = crate::system_map::links::steps::name_of(scan.code, object, 0);
+            not_followed(scan, at, does, format!("{name}.{method}"));
+        }
+    }
 }
 
 /// A document of Mongoose that is changed and whose model is not shown.
@@ -446,111 +448,6 @@ pub(super) fn document(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         scan.not_shown(at, LinkKind::Writes, reason, PartKind::Store, subject);
     }
     is_document
-}
-
-/// The model of the document, or of the documents, that an expression gives.
-fn model_of(code: Code<'_, '_>, at: At, depth: usize) -> Option<String> {
-    /// Methods of a list that give one or some of what it holds.
-    const KEEPS: &[&str] = &[
-        "at",
-        "concat",
-        "filter",
-        "find",
-        "findLast",
-        "pop",
-        "reverse",
-        "shift",
-        "slice",
-        "sort",
-        "toReversed",
-        "toSorted",
-    ];
-    if depth > MAX_OUT_OF_LISTS {
-        return None;
-    }
-    let mongo = |table: Option<Table>| match table {
-        Some(Table::Named(name, Some("MongoDB"))) => Some(name),
-        _ => None,
-    };
-    let bare = code.bare(at);
-    // `const [order] = list`, `for (const order of list)`, `list.map((order) => ...)`, `list[0]`
-    let list = code
-        .program
-        .list_of(bare)
-        .or_else(|| match code.kind(bare) {
-            "identifier" => list_of_callback(code, bare),
-            "subscript_expression" => code.child(bare, "object"),
-            _ => None,
-        });
-    if let Some(list) = list {
-        return model_of(code, list, depth + 1);
-    }
-    code.values(bare).into_iter().find_map(|value| {
-        let Value::Code(made) = value else {
-            return None;
-        };
-        match code.kind(made) {
-            "new_expression" => mongo(table_of(code, code.child(made, "constructor")?)),
-            "call_expression" => {
-                let (list, method) = code.method(made)?;
-                if KEEPS.contains(&method) {
-                    if let Some(name) = model_of(code, list, depth + 1) {
-                        return Some(name);
-                    }
-                }
-                let is_query = !gives_others(code, made);
-                is_query.then(|| mongo(table_of(code, first_object(code, made)?)))?
-            }
-            _ => None,
-        }
-    })
-}
-
-/// Whether a list is turned into another one on the way: `(await Order.find()).map(wrap)`.
-fn gives_others(code: Code<'_, '_>, call: At) -> bool {
-    const TURNS: &[&str] = &[
-        "entries",
-        "flatMap",
-        "keys",
-        "map",
-        "reduce",
-        "reduceRight",
-        "then",
-        "transform",
-    ];
-    let mut at = call;
-    for _ in 0..24 {
-        match code.method(code.bare(at)) {
-            Some((_, method)) if TURNS.contains(&method) => return true,
-            Some((object, _)) => at = object,
-            None => return false,
-        }
-    }
-    true
-}
-
-/// `list` for the `order` of `list.map((order) => ...)`.
-fn list_of_callback(code: Code<'_, '_>, name: At) -> Option<At> {
-    const EACH: &[&str] = &[
-        "every", "filter", "find", "flatMap", "forEach", "map", "some",
-    ];
-    let module = code.program.module(name.file)?;
-    let binding = module.binding(module.tree.text(name.node), name.node)?;
-    let Binding::Param(param) = binding else {
-        return None;
-    };
-    if param.index != 0 || !param.path.is_empty() {
-        return None;
-    }
-    let function = At {
-        file: name.file,
-        node: param.function,
-    };
-    let arguments = code.around(function)?;
-    let call = code.around(arguments)?;
-    let is_argument = code.kind(arguments) == "arguments";
-    let (list, method) = code.method(call).filter(|_| is_argument)?;
-    EACH.contains(&method).then_some(list)
 }
 
 /// `Order.find().populate("customer")` reads the model that the schema names for the field.

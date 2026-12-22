@@ -524,9 +524,26 @@ pub(super) fn by_key(scan: &mut Scan<'_, '_, '_>, at: At) {
     let index = code.bare(index);
     let key = matches!(code.kind(index), "string" | "number")
         .then(|| crate::client_server::syntax::plain_key(code.text(index)));
-    for value in code.values(object) {
+    let objects = match code.kind(code.bare(object)) {
+        "this" => match code.this_at(object) {
+            This::Object(object) => vec![Value::Code(object)],
+            _ => code.values(object),
+        },
+        _ => code.values(object),
+    };
+    let around = code
+        .around(at)
+        .filter(|up| code.kind(*up) == "call_expression");
+    let is_called = around.and_then(|up| code.child(up, "function")) == Some(at);
+    for value in objects {
         let one = key.map(|key| code.program.member_of(value.clone(), key));
         match one {
+            // `this[kind]()` runs any method of the class.
+            Some(Value::Unknown | Value::Absent) | None
+                if is_called && matches!(value, Value::Instance(_)) =>
+            {
+                scan.uses(at, LinkKind::Calls, What::Step(name_of(code, at, 0)));
+            }
             Some(Value::Unknown | Value::Absent) | None => scan.goes_to(at, value),
             Some(one) => scan.goes_to(at, one),
         }
