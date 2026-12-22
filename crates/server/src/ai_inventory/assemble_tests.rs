@@ -9,10 +9,10 @@ use camerata_api_types::ai_inventory::{
 };
 
 use super::*;
+use crate::ai_inventory::repo_map;
 use crate::ai_inventory::tests::{
     ai_stack, line_of, read, sample_files, AI_REPO, LITERAL_JS, UNRESOLVED_JS,
 };
-use crate::ai_inventory::{repo_map, MapRead};
 use crate::onboard::{ScanReport, SealedReport};
 
 const AI_RULE: &str = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1";
@@ -292,7 +292,7 @@ fn a_map_not_built_and_a_map_unreadable_are_both_incomplete_never_silent() {
     report.repos = vec!["acme/alpha".to_string(), "acme/zeta".to_string()];
     report
         .ledger
-        .record_ai_map(super::tests::not_saved("acme/alpha"));
+        .record_ai_map(crate::ai_inventory::tests::not_saved("acme/alpha"));
     let mut newer =
         repo_map(&ai_stack("acme/zeta"), &sample_files(), read("acme/zeta")).expect("armed");
     if let Some(serde_json::Value::Object(o)) = newer.map.as_mut() {
@@ -304,7 +304,7 @@ fn a_map_not_built_and_a_map_unreadable_are_both_incomplete_never_silent() {
     assert!(s.call_sites.is_empty());
     assert_eq!(s.incomplete.len(), 2, "{:?}", s.incomplete);
     assert!(
-        s.incomplete[0].contains("was not built"),
+        s.incomplete[0].contains("could not be saved with this inspection"),
         "{:?}",
         s.incomplete
     );

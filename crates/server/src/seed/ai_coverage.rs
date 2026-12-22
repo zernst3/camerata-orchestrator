@@ -38,6 +38,7 @@ pub(super) fn record_ai_layer(report: &mut ScanReport) {
         let stack = detect_stack(&repo, &files);
         let read = MapRead {
             walk_skipped: 0,
+            code_left_out: 0,
             stopped_at_limit: false,
             repo: &repo,
         };

@@ -567,9 +567,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    in the JavaScript, TypeScript and Python code of each repo with the **AI app** chip (which
    library, provider, operation and model id) and saves it with the inspection, also when its
    deterministic checks are off. A repo with no chip has no map. A map states what it does not read: `.vue`, `.svelte`
-   and `.astro` files, Jupyter notebooks (`.ipynb`), test, vendored and built code, and the files
+   and `.astro` files, Jupyter notebooks (`.ipynb`), every other type of file that can hold code in
+   a language it does not read (`.go`, for example), test, vendored and built code, and the files
    the inspection skipped while it walked the repo (too large, not text, past the file limit,
-   excluded, generated or build output), each with a file count. **A map with no call listed does
+   excluded, generated, build output, a link or a type the inspection does not read, such as
+   `.razor`), each with a file count. The package says so too: the AI inventory and the AI coverage
+   statement name those types of file and the number of files left out. **A map with no call listed does
    not mean the app makes no model call**: a call in one of those files is not in it. An
    inspection saved before the map existed says the map was not built, never "no model calls".
    The package's AI inventory and AI coverage statement read this map.

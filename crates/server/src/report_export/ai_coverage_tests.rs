@@ -58,6 +58,7 @@ fn report_of(files: &[(&str, &str)]) -> ScanReport {
 
 const READ: MapRead<'static> = MapRead {
     walk_skipped: 0,
+    code_left_out: 0,
     stopped_at_limit: false,
     repo: REPO,
 };
@@ -411,6 +412,38 @@ fn ai_use_without_a_map_says_the_map_was_not_built_and_states_no_figure() {
         "{:#?}",
         s.not_covered
     );
+}
+
+/// A Go app with a Go AI library: the map holds no call, and the statement says the Go files were
+/// not read instead of reading as an app looked at in full (#1132).
+#[test]
+fn a_language_the_map_does_not_read_is_named_and_never_reads_as_no_call() {
+    let report = mapped_report(&[
+        (
+            "go.mod",
+            "module acme\n\nrequire github.com/sashabaranov/go-openai v1.36.0\n",
+        ),
+        (
+            "main.go",
+            "package main\n\nfunc main() {\n\tclient.CreateChatCompletion(ctx, req)\n}\n",
+        ),
+    ]);
+    let s = one(&report);
+    assert_eq!(s.state, AiCoverageState::Mapped);
+    assert_eq!(s.call_sites, Some(0));
+    assert_eq!(
+        s.headline,
+        "AI use found. The inspection found no call to a model in the files it read. Not every \
+         file of the repository was read, as Not covered says."
+    );
+    assert_eq!(
+        s.map_gaps,
+        [format!(
+            "{REPO}: the AI call map reads JavaScript, TypeScript and Python only, so these files \
+             were not read for model calls: .go (1 file)."
+        )]
+    );
+    assert!(s.has_gap());
 }
 
 // ── AI use with a map ───────────────────────────────────────────────────────────────────────

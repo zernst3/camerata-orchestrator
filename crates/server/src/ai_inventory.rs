@@ -125,6 +125,9 @@ pub struct MapRead<'a> {
     /// The files the walk named and did not hand over, for the map's own statement of what it
     /// did not read (#1132). The map cannot see them.
     pub walk_skipped: usize,
+    /// How many of [`Self::walk_skipped`] can hold code of the app: all but build output,
+    /// dependencies, images and other binary files. Any makes the map not the whole answer.
+    pub code_left_out: usize,
     /// The repo, as the run names it.
     pub repo: &'a str,
 }
@@ -151,6 +154,27 @@ pub fn repo_map(
             "{repo}: the inspection stopped at a file limit, so files past it were not read for \
              model calls."
         ));
+    }
+    if let Some(coverage) = built.map.coverage().stated() {
+        let kinds = coverage.types_not_read();
+        if !kinds.is_empty() {
+            incomplete.push(format!(
+                "{repo}: the AI call map reads JavaScript, TypeScript and Python only, so these \
+                 files were not read for model calls: {}.",
+                kinds.join(", ")
+            ));
+        }
+    }
+    match read.code_left_out {
+        0 => {}
+        1 => incomplete.push(format!(
+            "{repo}: 1 file the inspection left out (listed under Not checked) was not read for \
+             model calls."
+        )),
+        n => incomplete.push(format!(
+            "{repo}: {n} files the inspection left out (listed under Not checked) were not read \
+             for model calls."
+        )),
     }
     let call_lines = built
         .map

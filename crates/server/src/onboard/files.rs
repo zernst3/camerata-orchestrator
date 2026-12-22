@@ -911,7 +911,6 @@ pub(crate) fn is_binary_type_key(type_key: &str) -> bool {
 }
 
 /// Whether `path` is an image, a font or another binary file ([`BINARY_TYPES`]).
-#[cfg(test)]
 pub(crate) fn is_binary_type(path: &str) -> bool {
     is_binary_type_key(&type_key(path))
 }

@@ -43,6 +43,7 @@ pub(crate) fn sample_files() -> Vec<(String, String)> {
 pub(crate) fn read(repo: &str) -> MapRead<'_> {
     MapRead {
         walk_skipped: 0,
+        code_left_out: 0,
         stopped_at_limit: false,
         repo,
     }

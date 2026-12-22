@@ -321,7 +321,8 @@ fn repo_statement(
 
 /// The first line of a mapped repo: the call sites the map found and, when it could not read
 /// every file, how many it could not read. `stopped_short` says the record names another reason
-/// the map is not the whole answer (the file limit). Both counts are the record's own, so zero
+/// the map is not the whole answer (the file limit, a type of file it does not read, a file the
+/// inspection left out). Both counts are the record's own, so zero
 /// call sites with a file not read never reads as the clean "found no call to a model".
 fn mapped_headline(call_sites: usize, unread: usize, stopped_short: bool) -> String {
     if unread == 0 && !stopped_short {

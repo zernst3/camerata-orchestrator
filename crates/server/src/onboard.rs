@@ -2913,15 +2913,29 @@ pub async fn audit_repos_with_llm_controlled(
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
-                let walk_skipped_for_map = skipped_oversize.len()
-                    + skipped_beyond_cap.len()
-                    + skipped_unreadable.len()
-                    + skipped_long_line.len()
-                    + skipped_too_deep.len()
-                    + too_deep_on_disk.len()
-                    + excluded_by_agreement.len()
-                    + generated.len()
-                    + excluded_noise;
+                // Every list of the walk is in it, so no file it set aside reads as looked at.
+                let left_out_of_map: Vec<&String> = [
+                    &skipped_oversize,
+                    &skipped_beyond_cap,
+                    &skipped_unreadable,
+                    &skipped_long_line,
+                    &skipped_too_deep,
+                    &too_deep_on_disk,
+                    &excluded_by_agreement,
+                    &generated,
+                    &not_inspected,
+                    &unrecognized,
+                    &names_not_text,
+                    &symlinks,
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let walk_skipped_for_map = left_out_of_map.len() + excluded_noise;
+                let code_left_out_of_map = left_out_of_map
+                    .iter()
+                    .filter(|path| !files::is_binary_type(path))
+                    .count();
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
@@ -3266,6 +3280,7 @@ pub async fn audit_repos_with_llm_controlled(
                     &files,
                     crate::ai_inventory::MapRead {
                         walk_skipped: walk_skipped_for_map,
+                        code_left_out: code_left_out_of_map,
                         stopped_at_limit: scan_incomplete,
                         repo: spec,
                     },

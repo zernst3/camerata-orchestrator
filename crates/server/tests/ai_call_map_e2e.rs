@@ -116,6 +116,107 @@ async fn an_app_whose_only_model_call_is_in_a_vue_file_gets_a_map_that_names_vue
     assert!(map.coverage().statement().contains(".vue (1 file)"));
 }
 
+/// A Go app: stack detection finds its AI library, the map holds no call, and the Go file is
+/// named as not read (the cloud review of PR 1156, must-fix 1).
+#[tokio::test]
+async fn a_go_app_gets_a_map_that_names_go_as_not_read() {
+    let dir = app(&[
+        (
+            "go.mod",
+            "module acme\n\ngo 1.22\n\nrequire github.com/sashabaranov/go-openai v1.36.0\n",
+        ),
+        (
+            "main.go",
+            "package main\n\nfunc main() {\n\tclient.CreateChatCompletion(ctx, req)\n}\n",
+        ),
+    ]);
+    let report = inspect(dir.path()).await;
+    let map = map(&report);
+    assert!(map.call_sites().is_empty(), "the map does not read Go");
+    assert_eq!(not_read(&map, ".go"), Some(1));
+    let said = map.coverage().statement();
+    assert!(
+        said.contains("reads JavaScript, TypeScript and Python only"),
+        "{said}"
+    );
+    let gaps = recorded(&report).expect("recorded").gaps();
+    assert!(gaps.iter().any(|g| g.contains(".go (1 file)")), "{gaps:?}");
+}
+
+/// A repo with no AI library whose only model call is a plain `fetch` to a provider's host: the
+/// host alone arms the map, the call is on it and the same map still states the kinds of file it
+/// did not read (#723 and #1132 together).
+#[tokio::test]
+async fn a_plain_fetch_is_on_the_map_beside_the_statement_of_what_was_not_read() {
+    let dir = app(&[
+        (
+            "package.json",
+            "{\"name\":\"acme-shop\",\"dependencies\":{}}\n",
+        ),
+        (
+            "src/ask.ts",
+            "export const ask = (q: string) =>\n  fetch(\"https://api.openai.com/v1/chat/completions\", {\n    method: \"POST\",\n    body: JSON.stringify({ model: \"acme-1\", messages: [{ role: \"user\", content: q }] }),\n  });\n",
+        ),
+        ("src/Chat.vue", "<template><div/></template>\n"),
+        ("worker/main.go", "package main\n\nfunc main() {}\n"),
+    ]);
+    let report = inspect(dir.path()).await;
+    let map = map(&report);
+    let sites = map.call_sites();
+    assert_eq!(sites.len(), 1, "{sites:#?}");
+    assert_eq!(sites[0].location().file.as_str(), "src/ask.ts");
+    assert_eq!(sites[0].library, "fetch");
+    assert_eq!(
+        sites[0].provider.value().map(String::as_str),
+        Some("openai")
+    );
+    assert_eq!(sites[0].model.value(), Some("acme-1"));
+
+    assert_eq!(not_read(&map, ".vue"), Some(1));
+    assert_eq!(not_read(&map, ".go"), Some(1));
+    let said = map.coverage().statement();
+    assert!(
+        said.contains(".vue (1 file)") && said.contains(".go (1 file)"),
+        "{said}"
+    );
+    let gaps = recorded(&report).expect("recorded").gaps();
+    assert!(
+        gaps.iter()
+            .any(|g| g.contains(".vue (1 file)") && g.contains(".go (1 file)")),
+        "{gaps:?}"
+    );
+}
+
+/// A Blazor app whose one model call is in a `.razor` file: the walk names the file and does not
+/// hand it over, so the map counts it and the run says so (must-fix 2).
+#[tokio::test]
+async fn a_blazor_app_gets_a_map_that_counts_its_razor_file_as_left_out() {
+    let dir = app(&[
+        (
+            "App.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <ItemGroup>\n    <PackageReference Include=\"OpenAI\" Version=\"2.0.0\" />\n  </ItemGroup>\n</Project>\n",
+        ),
+        (
+            "Pages/Chat.razor",
+            "@page \"/chat\"\n@code {\n    async Task Ask() => await client.CompleteChatAsync(messages);\n}\n",
+        ),
+    ]);
+    let report = inspect(dir.path()).await;
+    let map = map(&report);
+    assert!(map.call_sites().is_empty());
+    let coverage = map.coverage().stated().expect("stated");
+    assert_eq!(
+        coverage.walk_skipped_files, 2,
+        "the .razor and the .csproj file: {coverage:?}"
+    );
+    let gaps = recorded(&report).expect("recorded").gaps();
+    assert!(
+        gaps.iter()
+            .any(|g| g.contains("2 files") && g.contains("not read for model calls")),
+        "{gaps:?}"
+    );
+}
+
 #[tokio::test]
 async fn files_the_walk_skipped_are_counted_in_the_saved_statement() {
     // A file over the size limit is named by the walk and never handed to the map.

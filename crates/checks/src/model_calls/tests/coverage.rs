@@ -126,3 +126,40 @@ fn a_map_that_states_no_coverage_never_reads_as_complete() {
     );
     assert!(said.contains("does not mean no call was made"), "{said}");
 }
+
+/// A Go app (the cloud review of PR 1156, must-fix 1): each language the map does not read is
+/// named with its count, and the statement says which languages it does read.
+#[test]
+fn a_language_the_map_does_not_read_is_named_with_its_file_count() {
+    let inv = inventory(&[
+        (
+            "main.go",
+            "package main\nfunc main() { client.CreateChatCompletion(ctx, req) }\n",
+        ),
+        ("pkg/ask.GO", "package pkg\n"),
+        ("src/lib.rs", "pub fn ask() {}\n"),
+        (
+            "app/models/chat.rb",
+            "OpenAI::Client.new.chat(parameters: {})\n",
+        ),
+        ("Dockerfile", "RUN curl https://api.openai.com/v1/models\n"),
+        ("README.md", "# acme\n"),
+        ("LICENSE", "All rights reserved.\n"),
+        (".gitignore", "node_modules\n"),
+        ("package.json", "{}\n"),
+        ("src/site.css", "a { color: red }\n"),
+        (".env.example", "OPENAI_API_KEY=\n"),
+        ("src/ok.ts", SDK_CALL),
+    ]);
+    let k: Vec<(String, usize)> = kinds(&inv).into_iter().filter(|(_, n)| *n > 0).collect();
+    let want = [(".go", 2), (".rb", 1), (".rs", 1), ("Dockerfile", 1)];
+    let want: Vec<(String, usize)> = want.map(|(kind, n)| (kind.to_string(), n)).to_vec();
+    assert_eq!(k, want);
+    let said = inv.map.coverage().statement();
+    assert!(
+        said.starts_with("This map reads JavaScript, TypeScript and Python only."),
+        "{said}"
+    );
+    assert!(said.contains(".go (2 files)"), "{said}");
+    assert!(said.contains("Dockerfile (1 file)"), "{said}");
+}
