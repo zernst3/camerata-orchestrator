@@ -335,6 +335,8 @@ protected "planned story check" 'mkname scripts/story-check.sh; git add -A; git 
 protected "planned spend script" 'mkname scripts/spend-report.sh; git add -A; git commit -qm c'
 protected "planned spend config" 'mkname ci/spend/limits.json; git add -A; git commit -qm c'
 protected "review prompt" 'mkname ci/agent-review/prompt.md; git add -A; git commit -qm c'
+protected "test-ignore allowlist" 'mkname .config/test-ignore-allowlist.txt; git add -A; git commit -qm c'
+protected "test-ignore allowlist scanner test" 'mkname crates/test-env/tests/ignore_allowlist/check.rs; git add -A; git commit -qm c'
 protected "added then removed" 'echo p > .github/tmp.yml; git add -A; git commit -qm a; git rm -q .github/tmp.yml; git commit -qm b'
 
 # letter case: the check lowercases each path, so a case variant of a protected path is refused.

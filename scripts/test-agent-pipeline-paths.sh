@@ -32,11 +32,26 @@ mustnot() { ! agent_build_is_pipeline_path "$1" || fail "$1 is protected, but or
 must .github/workflows/ci.yml; must scripts/agent-merge-gate.sh; must scripts/test-agent-merge-gate.sh
 must scripts/ci-gate.sh; must scripts/ci-scope.sh; must scripts/test-ci-scope.sh; must scripts/gate-spend.sh
 must scripts/story-check.sh; must scripts/spend-report.sh; must scripts/agent-spend-limit.sh; must ci/spend/limits.json
+must .config/test-ignore-allowlist.txt; must crates/test-env/tests/ignore_allowlist/check.rs
 must ci/agent-build/prompt.md; must ci/agent-review/prompt.md; must ci/test-image/Dockerfile
 must scripts/red-first.py; must scripts/in-test-image.sh; must SCRIPTS/Agent-Merge-Gate.sh
 mustnot crates/server/src/lib.rs; mustnot docs/AGENT_BUILDS.md; mustnot scripts/cargo-disk-guard.sh
 mustnot scripts/cargo-sweep-weekly.sh; mustnot scripts/keep-scan-build.sh; mustnot scripts/clickthrough.sh
 mustnot scripts/gate-nextest-local.sh; mustnot scripts/test-cargo-disk-guard.sh
+
+# The builder prompt must list every pattern of the function (in plain words, with the patterns), so the
+# prompt and the check cannot drift. Matched in lower case, on the prompt with its lines joined.
+prompt="$root/ci/agent-build/prompt.md"
+[ -f "$prompt" ] || fail "ci/agent-build/prompt.md is missing"
+pn="$(tr '\n' ' ' < "$prompt" | tr -s ' ' | tr '[:upper:]' '[:lower:]')"
+sed -n '/^agent_build_is_pipeline_path() {/,/^}/p' "$here/agent-build-planted-lib.sh" \
+  | grep 'return 0' | sed 's/) *return 0 *;;.*$//; s/^[[:space:]]*//' | tr '|' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+  | grep -v '^$' > "$tmp/patterns"
+[ "$(wc -l < "$tmp/patterns" | tr -d ' ')" -ge 20 ] || fail "the pattern extraction found fewer than 20 patterns: $(cat "$tmp/patterns" | tr '\n' ' ')"
+while IFS= read -r pat; do
+  printf '%s' "$pn" | grep -qF -- "\`$pat\`" || fail "ci/agent-build/prompt.md does not list the protected pattern \`$pat\`"
+done < "$tmp/patterns"
+printf '%s' "$pn" | grep -qF 'owner question' || fail "the prompt does not tell the agent to say so under Owner question"
 
 # The scripts and ci files the workflows name.
 : > "$tmp/names"

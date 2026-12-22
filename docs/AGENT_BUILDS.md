@@ -912,8 +912,10 @@ code enforces this in two places:
   `scripts/test-python-bytecode*`, `scripts/test-workflow-*`, `scripts/check-personal-paths.sh`,
   `scripts/compare-test-lists.sh`, the planned `scripts/gate-*` (except the owner's local
   `scripts/gate-nextest-local.sh`), `scripts/story-check.sh`, `scripts/spend-*` and their tests,
-  `ci/agent-*`, `ci/test-image/` and `ci/spend/`. Product code, docs and the owner's Mac tools stay allowed.
-  `scripts/test-agent-pipeline-paths.sh` reads the workflow files (this checkout and, when present,
+  `ci/agent-*`, `ci/test-image/`, `ci/spend/`, `.config/test-ignore-allowlist.txt` and
+  `crates/test-env/tests/ignore_allowlist/` (they decide which tests a build may skip, so a story that has to add an
+  `#[ignore]` goes through a developer session). Product code, docs and the owner's Mac tools stay allowed.
+  `scripts/test-agent-pipeline-paths.sh` also fails when `ci/agent-build/prompt.md` misses a pattern of that list. It reads the workflow files (this checkout and, when present,
   `origin/feat/audit-report-export`) and fails when a `scripts/` or `ci/` file a workflow runs is neither on
   that list nor on its short, commented exception list (the scripts used by both the pipeline and ordinary
   work: `clickthrough.sh`, `self-measurement.sh`, `nextest-slowest.sh`, `sign-dev.sh`, `visual-check.sh`).

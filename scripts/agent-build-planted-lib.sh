@@ -48,6 +48,8 @@ agent_build_is_pipeline_path() {
     scripts/check-personal-paths.sh | scripts/compare-test-lists.sh) return 0 ;;
     scripts/gate-* | scripts/story-check.sh | scripts/test-story-check* | scripts/spend-* | scripts/test-spend-*) return 0 ;;
     ci/agent-* | ci/test-image/* | ci/spend/*) return 0 ;;
+    # which tests a build may skip: an agent must not add its own #[ignore] to the allowlist or edit the scanner
+    .config/test-ignore-allowlist.txt | crates/test-env/tests/ignore_allowlist/*) return 0 ;;
   esac
   return 1
 }
