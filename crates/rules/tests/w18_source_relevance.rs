@@ -549,7 +549,8 @@ async fn req_w18_the_migration_did_not_change_any_rule_summary() {
         ),
         (
             "GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1",
-            "A Go test that calls time.Sleep is a flaky tes",
+            // Corrected by the quarterly review 2027-Q1 (#1221), not by the migration.
+            "A Go test that calls time.Sleep on the real clo",
         ),
         (
             "GO-TESTING-HELPER-T-HELPER-1",

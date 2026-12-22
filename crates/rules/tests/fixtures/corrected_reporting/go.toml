@@ -6,3 +6,11 @@ unsafe = "var service map[string]net.Addr, written by two handlers without a loc
 unsafe_text = "Mutable state is not stored in package-level variables without synchronization."
 not_a_fault = "sync-globals-minimally"
 gone = ["thread-local", "Mutable state is never stored in package-level variables", "off the package level entirely"]
+
+[[case]]
+rule = "GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1"
+correct = "synctest.Test(t, func(t *testing.T) { go work(); time.Sleep(time.Second); ... })"
+correct_text = "Inside a testing/synctest bubble (Go 1.25) time.Sleep and time.Now use a fake clock and are fine."
+unsafe = "go work(); time.Sleep(100 * time.Millisecond); if !done { t.Error() }"
+unsafe_text = "Tests never wait on or read the real clock."
+gone = ["Tests never call time.Sleep or time.Now directly", "no random seeds"]
