@@ -4,6 +4,7 @@
 //! now parses never hides the alias its base sets.
 
 use super::*;
+use crate::arch_checker::matches_any_glob;
 
 const PACKAGE_LAYERS: &str = r#"
 version = 1

@@ -55,11 +55,8 @@ fn bin() -> Command {
 /// without it (D3). The D3 parity tests scope to exactly these via `--rule-id`, so they
 /// exercise only the checkers they are about and not always-on checkers (e.g.
 /// ARCH-DEAD-CODE-1) that legitimately report on a tiny fixture repo with no entry point.
-const CONFIG_GATED_RULE_IDS: [&str; 3] = [
-    "ARCH-STRICT-LAYERING-1",
-    "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-    "ARCH-API-DTOS-1",
-];
+const CONFIG_GATED_RULE_IDS: [&str; 2] =
+    ["ARCH-STRICT-LAYERING-1", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"];
 
 /// `bin()` with `--rule-id` already applied for every config-gated rule.
 fn config_gated_bin() -> Command {

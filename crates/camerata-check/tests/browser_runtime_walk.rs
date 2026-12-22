@@ -54,12 +54,12 @@ fn vite_app() -> tempfile::TempDir {
     write(
         root,
         "src/main.ts",
-        "import { ask } from \"./lib/ask\";\nask(\"k\");\n",
+        "import { ask } from \"./lib/ask\";\nask();\n",
     );
     write(
         root,
         "src/lib/ask.ts",
-        "export const ask = (k: string) =>\n  fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: k } });\n",
+        "export const ask = () =>\n  fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: import.meta.env.VITE_ACME_KEY } });\n",
     );
     dir
 }

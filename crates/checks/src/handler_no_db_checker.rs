@@ -53,8 +53,7 @@
 //! deterministically. When that gate is open, most findings ARE deterministic (`high`
 //! severity); a per-FILE fallback to `needs-review` can still occur for a file the layer map
 //! doesn't classify even though the repo overall is "configured" — a known, deliberate,
-//! per-finding-level coarsening documented the same way `ImportBoundaryChecker`'s own
-//! `ARCH-API-DTOS-1` coarsening is (config-PRESENCE, not per-finding, gates the LLM-prompt
+//! per-finding-level coarsening (config-PRESENCE, not per-finding, gates the LLM-prompt
 //! exclusion).
 //!
 //! # An app with no layer for its database is no finding (owner's ruling, 2026-12-22, #1221)
@@ -66,6 +65,16 @@
 //! `.camerata/architecture.toml` declares `[layers]` has said itself that it has one, so nothing
 //! is measured there. A layer under a name this checker does not know counts as none: the rule
 //! then stays with the reviewer that reads the code.
+//!
+//! With fewer than [`ENOUGH_CALLS`] database calls in the whole repo, or with a handler known by
+//! its name alone, the row is held for a person: the rule's answer for too little code is "not
+//! determined".
+//!
+//! # Calls that are correct in a handler
+//!
+//! Opening a transaction, sign-in, storage and realtime through the same client and a health
+//! check, and every call in a migration, a seed, a script, a test or browser code
+//! ([`crate::database_calls`]). They count for nothing, also not toward the layer.
 //!
 //! # False-negative safeguards
 //!
@@ -81,7 +90,7 @@ use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
 use crate::architecture_config::{architecture_config_from_files, ArchitectureConfig};
-use crate::extract::paths::is_test_path;
+use crate::database_calls::{is_outside_the_layers, may_touch_tables, opens_a_transaction};
 use crate::extract::{self, FunctionSpan, MethodCall};
 
 pub const RULE_HANDLER_NO_DB: &str = "ARCH-STRICT-LAYERING-1";
@@ -146,6 +155,10 @@ const DATA_LAYER_WORDS: &[&str] = &[
     "services",
 ];
 
+/// With fewer database calls than this in the whole repo, "two thirds go through a layer" says
+/// too little to accuse the one that does not.
+const ENOUGH_CALLS: usize = 6;
+
 pub struct HandlerNoDbChecker;
 
 impl ArchChecker for HandlerNoDbChecker {
@@ -178,7 +191,7 @@ impl ArchChecker for HandlerNoDbChecker {
             if functions.is_empty() {
                 continue;
             }
-            let calls = extract::method_calls(lang, content);
+            let calls = table_calls(lang, path, content);
 
             for call in &calls {
                 let Some(func) = innermost_containing(&functions, call.line) else {
@@ -245,6 +258,20 @@ impl DatabaseLayer {
     }
 }
 
+/// The method calls of a file that may read or write tables, if their receiver is a handle.
+fn table_calls(lang: extract::SourceLang, path: &str, content: &str) -> Vec<MethodCall> {
+    if is_outside_the_layers(path, content) {
+        return Vec::new();
+    }
+    let lines: Vec<&str> = content.lines().collect();
+    let mut calls = extract::method_calls(lang, content);
+    calls.retain(|call| {
+        let code = lines.get(call.line.saturating_sub(1)).copied();
+        !opens_a_transaction(call) && may_touch_tables(call, code.unwrap_or_default())
+    });
+    calls
+}
+
 fn database_layer(
     cfg: Option<&ArchitectureConfig>,
     files: &[(String, String)],
@@ -258,12 +285,9 @@ fn database_layer(
         let Some(lang) = extract::lang_for_path(path) else {
             continue;
         };
-        if is_test_path(path) {
-            continue;
-        }
         let functions = extract::functions(lang, content);
         let in_layer_file = names_data_layer(path);
-        for call in extract::method_calls(lang, content) {
+        for call in table_calls(lang, path, content) {
             if matching_db_marker(&call.receiver, db_markers).is_none() {
                 continue;
             }
@@ -454,6 +478,11 @@ fn build_violation(
     layer: &DatabaseLayer,
 ) -> ArchViolation {
     let around = layer.sentence();
+    // Too little code, or no statement at all, to tell that the app has a layer.
+    let grade = match layer {
+        DatabaseLayer::Measured { total, .. } if *total >= ENOUGH_CALLS => ViolationGrade::Defect,
+        _ => ViolationGrade::Review,
+    };
     let object = Some(func.name.clone());
     match verdict {
         Verdict::Deterministic => ArchViolation {
@@ -472,7 +501,7 @@ fn build_violation(
             ),
         },
         Verdict::NeedsReviewAttr(attr) => ArchViolation {
-            grade: ViolationGrade::Defect,
+            grade,
             rule_id: RULE_HANDLER_NO_DB.to_string(),
             file: path.to_string(),
             line: call.line,
@@ -489,7 +518,7 @@ fn build_violation(
             ),
         },
         Verdict::NeedsReviewName => ArchViolation {
-            grade: ViolationGrade::Defect,
+            grade: ViolationGrade::Review,
             rule_id: RULE_HANDLER_NO_DB.to_string(),
             file: path.to_string(),
             line: call.line,
@@ -508,6 +537,9 @@ fn build_violation(
         },
     }
 }
+
+#[cfg(test)]
+mod correct_code_tests;
 
 #[cfg(test)]
 mod tests {
@@ -535,7 +567,8 @@ mod tests {
         files(extra)
     }
 
-    const ORGS_REPOSITORY: &str = "export const byId = (id) => db.query('select 1', [id]);\n\
+    const ORGS_REPOSITORY: &str =
+        "export const byId = (id) => db.query('select * from orgs', [id]);\n\
         export const all = () => db.query('select 2');\n\
         export const remove = (id) => db.query('delete 3', [id]);\n";
 
@@ -571,7 +604,7 @@ allowed_in = ["repositories"]
     fn deterministic_rust_handler_direct_db_call_is_flagged_high_severity() {
         let f = with_config(vec![(
             "src/routes/orgs.rs",
-            "async fn list_orgs(db: &Db) -> Result<Vec<Org>> {\n    let rows = db.query(\"select 1\").await?;\n    Ok(rows)\n}\n",
+            "async fn list_orgs(db: &Db) -> Result<Vec<Org>> {\n    let rows = db.query(\"select * from orgs\").await?;\n    Ok(rows)\n}\n",
         )]);
         let vs = HandlerNoDbChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -591,7 +624,7 @@ allowed_in = ["repositories"]
     fn deterministic_ts_handler_direct_db_call_is_flagged() {
         let f = with_config(vec![(
             "src/routes/orders.ts",
-            "export function listOrders(db: Db) {\n  return db.query('select 1');\n}\n",
+            "export function listOrders(db: Db) {\n  return db.query('select * from orgs');\n}\n",
         )]);
         let vs = HandlerNoDbChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -605,7 +638,7 @@ allowed_in = ["repositories"]
         // entirely, never falling back to name/attr guessing.
         let f = with_config(vec![(
             "src/repositories/orgs_repo.rs",
-            "async fn fetch_all_handler(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select 1\").await\n}\n",
+            "async fn fetch_all_handler(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select * from orgs\").await\n}\n",
         )]);
         assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
     }
@@ -625,7 +658,7 @@ allowed_in = ["repositories"]
     fn rust_attribute_marked_handler_without_config_is_needs_review() {
         let f = with_layer(vec![(
             "src/web.rs",
-            "#[get(\"/orgs\")]\nasync fn list_orgs(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select 1\").await\n}\n",
+            "#[get(\"/orgs\")]\nasync fn list_orgs(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select * from orgs\").await\n}\n",
         )]);
         let vs = HandlerNoDbChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -638,7 +671,7 @@ allowed_in = ["repositories"]
     fn python_decorator_marked_handler_without_config_is_needs_review() {
         let f = with_layer(vec![(
             "app/web.py",
-            "class Orgs:\n    @app.route('/orgs')\n    def list_orgs(self):\n        self.db.query('select 1')\n",
+            "class Orgs:\n    @app.route('/orgs')\n    def list_orgs(self):\n        self.db.query('select * from orgs')\n",
         )]);
         let vs = HandlerNoDbChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -650,7 +683,7 @@ allowed_in = ["repositories"]
     fn express_registration_marked_handler_without_config_is_needs_review() {
         let f = with_layer(vec![(
             "src/web.ts",
-            "router.get('/orgs', (req, res) => {\n  db.query('select 1');\n});\n",
+            "router.get('/orgs', (req, res) => {\n  db.query('select * from orgs');\n});\n",
         )]);
         let vs = HandlerNoDbChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -683,7 +716,7 @@ allowed_in = ["repositories"]
     fn name_only_fallback_repository_function_is_not_flagged() {
         let f = files(vec![(
             "src/repo.rs",
-            "async fn fetch_all_orgs(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select 1\").await\n}\n",
+            "async fn fetch_all_orgs(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select * from orgs\").await\n}\n",
         )]);
         assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
     }
@@ -695,7 +728,7 @@ allowed_in = ["repositories"]
         // checker's own "DB call outside any handler body is not flagged" behavior.
         let f = files(vec![(
             "src/top_level.rs",
-            "fn helper_handler() {}\nstatic X: i32 = db.query(\"select 1\");\n",
+            "fn helper_handler() {}\nstatic X: i32 = db.query(\"select * from orgs\");\n",
         )]);
         assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
     }
@@ -716,7 +749,7 @@ allowed_in = ["repositories"]
             ("src/routes/orders.ts", ORDERS_ROUTES),
             (
                 "src/routes/users.ts",
-                "router.get('/me', (req, res) => {\n  db.query('select 1');\n});\n",
+                "router.get('/me', (req, res) => {\n  db.query('select * from orgs');\n});\n",
             ),
         ]);
         assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
@@ -734,7 +767,7 @@ allowed_in = ["repositories"]
             ("src/routes/orgs.ts", ORGS_ROUTES_THROUGH_LAYER),
             (
                 "src/routes/reports.ts",
-                "router.get('/reports', (req, res) => {\n  db.query('select 1');\n});\n",
+                "router.get('/reports', (req, res) => {\n  db.query('select * from orgs');\n});\n",
             ),
         ]);
         let vs = HandlerNoDbChecker.check(&view(&f));
@@ -825,7 +858,7 @@ allowed_in = ["repositories"]
     fn ast_version_does_not_confuse_a_longer_identifier_with_an_exact_db_marker() {
         let f = files(vec![(
             "src/handler.rs",
-            "async fn list_orgs_handler(database: &Database) -> Result<Vec<Org>> {\n    let rows = database.execute(\"select 1\").await?;\n    Ok(rows)\n}\n",
+            "async fn list_orgs_handler(database: &Database) -> Result<Vec<Org>> {\n    let rows = database.execute(\"select * from orgs\").await?;\n    Ok(rows)\n}\n",
         )]);
         assert!(
             HandlerNoDbChecker.check(&view(&f)).is_empty(),
@@ -839,7 +872,7 @@ allowed_in = ["repositories"]
     fn python_name_only_fallback_fires() {
         let f = with_layer(vec![(
             "app/handlers.py",
-            "def list_orgs_handler(db):\n    return db.query('select 1')\n",
+            "def list_orgs_handler(db):\n    return db.query('select * from orgs')\n",
         )]);
         let vs = HandlerNoDbChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -940,7 +973,7 @@ allowed_in = []
             ),
             (
                 "src/shared/x_handler.rs",
-                "fn x_handler(db: &Db) -> Result<()> {\n    db.query(\"select 1\").await\n}\n",
+                "fn x_handler(db: &Db) -> Result<()> {\n    db.query(\"select * from orgs\").await\n}\n",
             ),
         ]);
         // Falls through to the name-only fallback (needs-review), not a panic and not a

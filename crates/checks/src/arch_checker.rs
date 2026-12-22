@@ -559,14 +559,15 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and two
-    /// allowances: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
-    /// #371), and the row level security checker one `NotAssessed` and one `Review` (a Supabase
-    /// settings file that cannot be read, so which schemas are exposed is not known, #1638).
+    /// Every `grade:` a checker constructs is `Defect`, or `Review` where the rule's text answers
+    /// "not determined". `NotAssessed` is left to the Firebase module and two allowances: the AI
+    /// browser rule (a call it cannot place, #371), and the row level security checker, which
+    /// constructs one `NotAssessed` and one `Review` (a Supabase settings file that cannot be
+    /// read, so which schemas are exposed is not known, #1638).
     /// Counts the sites so a refactor that makes the scan see nothing fails instead of passing
     /// vacuously.
     #[test]
-    fn no_pre_existing_checker_constructs_a_non_defect_grade() {
+    fn only_the_allowed_checkers_construct_a_not_assessed_grade() {
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 let path = entry.path();
@@ -601,7 +602,7 @@ mod tests {
                         not_assessed_sites += 1;
                     } else if settings_allowed {
                         settings_sites.push(rest.trim_end_matches(',').to_string());
-                    } else {
+                    } else if !rest.starts_with("Review") {
                         other.push(format!("{}:{}", file.display(), i + 1));
                     }
                 }
@@ -620,7 +621,7 @@ mod tests {
         );
         assert!(
             other.is_empty(),
-            "non-Defect grades outside firebase: {other:?}"
+            "NotAssessed grades outside firebase: {other:?}"
         );
     }
 
@@ -650,18 +651,14 @@ mod tests {
                 "missing {expected} from registry: {ids:?}"
             );
         }
-        // ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 / ARCH-API-DTOS-1 / ARCH-STRICT-LAYERING-1
+        // ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 / ARCH-STRICT-LAYERING-1
         // (`ImportBoundaryChecker` + Pass 4c's `StrictLayeringCallChecker`) and
         // `HandlerNoDbChecker` don't opt into
         // `advisory_coexisting` (they're fully deterministic once configured, per-repo), so
         // this STATIC set — which has no per-repo config awareness — still contains them. The
         // PER-REPO D3 gate lives in `config_unsatisfied_for` / `checker_rule_ids_for_repo`
         // instead (see the tests further below and each checker's own registry test).
-        for gated in [
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-            "ARCH-STRICT-LAYERING-1",
-        ] {
+        for gated in ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", "ARCH-STRICT-LAYERING-1"] {
             assert!(
                 ids.contains(gated),
                 "missing {gated} from the static registry: {ids:?}"
@@ -816,11 +813,7 @@ mod tests {
         };
         let per_repo = checker_rule_ids_for_repo(&repo);
         let static_set = all_checker_rule_ids();
-        for gated in [
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-            "ARCH-STRICT-LAYERING-1",
-        ] {
+        for gated in ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", "ARCH-STRICT-LAYERING-1"] {
             assert!(
                 static_set.contains(gated),
                 "{gated} missing from static set: {static_set:?}"
@@ -886,15 +879,14 @@ allowed_in = ["repositories"]
     // ── `any_registered_checker_answers` / `ledger_detector_rule_ids_for_repo` ──────────
     //
     // The corpus ids a real scan misclassified as "no wired detector" even though each
-    // has a registered checker: `ARCH-API-DTOS-1`,
+    // has a registered checker:
     // `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` (all config-gated — their
     // checkers answer nothing without `.camerata/architecture.toml`) and
     // `ARCH-RESOURCE-LIFECYCLE-1` (not config-gated at all — its checker always runs; it was
     // excluded from ledger credit only because the ledger reused the wrong set).
 
-    const REAL_DETECTOR_RULES: [&str; 4] = [
+    const REAL_DETECTOR_RULES: [&str; 3] = [
         "ARCH-STRICT-LAYERING-1",
-        "ARCH-API-DTOS-1",
         "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
         "ARCH-RESOURCE-LIFECYCLE-1",
     ];
@@ -933,11 +925,7 @@ allowed_in = ["repositories"]
             highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let ledger_ids = ledger_detector_rule_ids_for_repo(&repo);
-        for gated in [
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-            "ARCH-STRICT-LAYERING-1",
-        ] {
+        for gated in ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", "ARCH-STRICT-LAYERING-1"] {
             assert!(
                 !ledger_ids.contains(gated),
                 "{gated} is genuinely config-gated (checker emits nothing without config) — \

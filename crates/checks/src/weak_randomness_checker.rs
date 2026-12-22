@@ -19,25 +19,33 @@
 //! noise. Instead this checker recovers the identifier the PRNG's result is assigned to (an
 //! `=`/`:` target on the same line), the call it's passed into (`generateShareToken(Math.random())`),
 //! or the nearest enclosing function/method declaration (`function createShareToken() { return
-//! Math.random()... }`) and classifies THAT name. Non-security uses (UI jitter, animation
-//! delay, array shuffling, sampling, backoff/retry, test fixtures, color generation) are never
-//! flagged because their names carry none of the security vocabulary — see
-//! [`DISCRIMINATOR_KEYWORDS`] for the belt-and-suspenders suppression on the few WEAK keywords
-//! ambiguous enough to collide with a non-security name.
+//! Math.random()... }`) and classifies THAT name ([`credential`]). Non-security uses (UI jitter,
+//! animation delay, array shuffling, sampling, backoff/retry, color generation) carry none of
+//! the security vocabulary, or name a measure of a credential and not its value (`tokenCount`,
+//! `passwordChangedAt`).
+//!
+//! # Accused or held for a person ([`verdict`])
+//!
+//! The rule text calls a random or time value that opens nothing correct, and a value whose use
+//! the code does not show "not determined". So a name that says what the value is (a token, a
+//! password, a one-time code) is a defect, a name that does not (a session, a nonce, tokens of a
+//! language model) is held, and a time that is only stored, compared or put into a signed token
+//! is correct. A value that also holds secure random data is correct too. A place like that is
+//! still held, with a message that says why the text calls it correct, wherever any name around
+//! the call sounds like access ([`wide`]).
 //!
 //! # Severity
 //!
-//! Medium by default (SEC-NO-WEAK-TOKEN-RANDOMNESS-1's own baseline). Escalates to High when
-//! the identifier reads as an UNAUTHENTICATED access credential on its own — a share-link or
-//! access token/key/id (see [`is_high_severity_identifier`]) — because in that shape the weak
-//! PRNG output alone grants access, with no other check in the path.
+//! Medium by default. High when the identifier reads as an UNAUTHENTICATED access credential on
+//! its own, a share link or access token/key/id, because in that shape the weak output alone
+//! grants access, with no other check in the path.
 //!
 //! # What this deliberately does NOT do
 //!
 //! No string-literal awareness (mirrors [`crate::ui_dates::UtcDatesChecker`]'s documented
 //! discipline) and no cross-file identifier tracking — the context window is the current line,
 //! a bounded lookback within the SAME file for the enclosing function name, and ONE forward hop
-//! through a same-function intermediate local (see [`forward_taint_identifiers`]): `const raw =
+//! through a same-function intermediate local (see [`verdict`]): `const raw =
 //! Math.random(); ...; const shareToken = 'x_' + raw;` still classifies even though neither the
 //! PRNG line's own target nor the enclosing function name names a credential. A PRNG value
 //! whose security-relevant name only surfaces two hops away, several functions away, or in a
@@ -47,6 +55,11 @@
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
+use wide::Correct;
+
+mod credential;
+mod verdict;
+mod wide;
 
 pub const RULE_WEAK_TOKEN_RANDOMNESS: &str = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1";
 
@@ -110,69 +123,6 @@ const PRNG_NEEDLES: &[&str] = &[
     "os.getpid(",
 ];
 
-/// Substrings that, once found inside a NORMALIZED (lowercased, non-alphanumeric stripped)
-/// candidate identifier, mark it as unambiguously security-relevant REGARDLESS of any
-/// discriminator also present — a variable can't simultaneously be "the CSRF token" and "just
-/// UI jitter," so these never get suppressed.
-const STRONG_SECURITY_KEYWORDS: &[&str] = &[
-    "token",
-    "secret",
-    "password",
-    "passwd",
-    "credential",
-    "apikey",
-    "privatekey",
-    "resetcode",
-];
-
-/// Substrings that mark POSSIBLE security relevance, but are common enough in non-security
-/// contexts (a `sessionId` for an analytics ping, a `nonce` in a CSS animation-name generator)
-/// that a [`DISCRIMINATOR_KEYWORDS`] hit on the SAME identifier suppresses the match — the
-/// "prefer false negative on an ambiguous non-security name" instruction.
-const WEAK_SECURITY_KEYWORDS: &[&str] = &[
-    "session",
-    "nonce",
-    "csrf",
-    "otp",
-    "authcode",
-    "accesscode",
-    "verificationcode",
-    "shareid",
-    "accessid",
-    "linkid",
-];
-
-/// Substrings marking a plainly non-security use of randomness. Checked against the SAME
-/// normalized identifier a [`WEAK_SECURITY_KEYWORDS`] hit came from — never against
-/// [`STRONG_SECURITY_KEYWORDS`], which are unambiguous.
-const DISCRIMINATOR_KEYWORDS: &[&str] = &[
-    "jitter",
-    "delay",
-    "backoff",
-    "retry",
-    "throttle",
-    "debounce",
-    "animation",
-    "anim",
-    "shuffle",
-    "sample",
-    "sampling",
-    "color",
-    "colour",
-    "confetti",
-    "particle",
-    "mock",
-    "fixture",
-    "testdata",
-    "placeholder",
-    "avatar",
-    "position",
-    "offset",
-    "interval",
-    "timeout",
-    "noise",
-];
-
 pub struct WeakTokenRandomnessChecker;
 
 impl ArchChecker for WeakTokenRandomnessChecker {
@@ -215,74 +165,67 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         stripped.push(code);
     }
 
-    let mut violations = Vec::new();
-
-    for (idx, code) in stripped.iter().enumerate() {
-        if let Some((needle, match_start)) = find_prng_call(code) {
-            let mut identifiers = candidate_identifiers(&lines, idx, code, match_start);
-            if classify_named(&identifiers).is_none() {
-                // Same-line target, enclosing call, and enclosing function name all came up
-                // empty. One more shot: if the PRNG value was assigned to an INTERMEDIATE local
-                // (e.g. `const raw = Math.random()`), follow that local forward through the rest
-                // of the function for a line that consumes it while building a security-named
-                // value (`const shareToken = 'x_' + raw`).
-                if let Some(intermediate) = assignment_target(&code[..match_start]) {
-                    identifiers.extend(forward_taint_identifiers(&stripped, idx, &intermediate));
+    stripped
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, code)| {
+            let (needle, at) = find_prng_call(code)?;
+            let secure =
+                is_secure_rand(code, at) || draws_from_a_secure_module(&stripped, idx, needle);
+            let judged = if secure {
+                None
+            } else {
+                verdict::judge(&lines, &stripped, idx, needle, at)
+            };
+            let (named, severity, grade, message) = match judged {
+                Some((named, verdict)) => {
+                    let message = if verdict.grade == ViolationGrade::Review {
+                        held_message_for(needle, &named)
+                    } else {
+                        message_for(needle, &named, verdict.severity)
+                    };
+                    (named, verdict.severity, verdict.grade, message)
                 }
-            }
-            if let Some((severity, named)) = classify_named(&identifiers) {
-                violations.push(ArchViolation {
-                    grade: ViolationGrade::Defect,
-                    rule_id: RULE_WEAK_TOKEN_RANDOMNESS.to_string(),
-                    file: path.to_string(),
-                    line: idx + 1,
-                    object: Some(named.clone()),
-                    severity,
-                    message: message_for(needle, &named, severity),
-                });
-            }
-        }
-    }
-
-    violations
+                None => {
+                    let named = wide::sounding_name(&lines, &stripped, idx, at)?;
+                    let message =
+                        correct_message_for(needle, &named, Correct::of(needle, code, at, secure));
+                    (named, SEVERITY_MEDIUM, ViolationGrade::Review, message)
+                }
+            };
+            Some(ArchViolation {
+                grade,
+                rule_id: RULE_WEAK_TOKEN_RANDOMNESS.to_string(),
+                file: path.to_string(),
+                line: idx + 1,
+                object: Some(named),
+                severity,
+                message,
+            })
+        })
+        .collect()
 }
 
-/// One-hop forward taint: given `intermediate` (a local variable the PRNG/weak-entropy value on
-/// line `from_line_idx` was assigned to), scan forward through up to 40 subsequent lines of the
-/// SAME file for a line that both mentions `intermediate` as a whole word and either assigns it
-/// into another identifier (`const shareToken = 'x_' + raw`) or passes it into a call
-/// (`buildAccessToken(raw)`) — recovering that OTHER identifier as an additional classification
-/// candidate. Lexical, not AST: `declaration_name` on a scanned line is treated as "a new
-/// function/method starts here," which stops the scan — the same bounded, no-brace-counting
-/// discipline [`enclosing_function_name`] already uses for its own backward lookback, so this
-/// stays cheap and doesn't chase `intermediate` across an unrelated sibling function that
-/// happens to reuse the same short local name.
-fn forward_taint_identifiers(
-    stripped_lines: &[String],
-    from_line_idx: usize,
-    intermediate: &str,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    if intermediate.is_empty() {
-        return out;
+/// Whether Python's `random` is a secure generator here: the file binds the name to a
+/// `SystemRandom` at module level above the call and never imports the module again after that.
+fn draws_from_a_secure_module(stripped: &[String], idx: usize, needle: &str) -> bool {
+    if !needle.starts_with("random.") {
+        return false;
     }
-    let bound = (from_line_idx + 1 + 40).min(stripped_lines.len());
-    for line in &stripped_lines[from_line_idx + 1..bound] {
-        if declaration_name(line).is_some() {
-            break;
-        }
-        let Some(pos) = find_word(line, intermediate) else {
-            continue;
-        };
-        let before = &line[..pos];
-        if let Some(id) = assignment_target(before) {
-            out.push(id);
-        }
-        if let Some(id) = enclosing_call_name(before) {
-            out.push(id);
-        }
-    }
-    out
+    let is_secure = |line: &str| {
+        line.strip_prefix("random")
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix('='))
+            .is_some_and(|value| value.trim_end().ends_with("SystemRandom()"))
+    };
+    stripped[..idx]
+        .iter()
+        .rposition(|line| is_secure(line))
+        .is_some_and(|at| {
+            !stripped[at + 1..].iter().any(|line| {
+                find_word(line, "import").is_some() && find_word(line, "random").is_some()
+            })
+        })
 }
 
 /// Whether `text` contains `word` as a standalone identifier occurrence — the character
@@ -339,6 +282,29 @@ fn entropy_source_kind(needle: &str) -> &'static str {
     }
 }
 
+fn held_message_for(needle: &str, identifier: &str) -> String {
+    let call = needle.trim_end_matches('(');
+    format!(
+        "`{call}` is used around `{identifier}`, and this file does not show whether the value \
+         grants access. It is correct for anything that opens nothing: a delay, a sample, a \
+         number for tracing or a time that is only stored or compared. If the value alone opens \
+         a session, an account or a link, someone can work it out: make it with a \
+         cryptographically secure random source (crypto.randomBytes or crypto.randomUUID in \
+         Node, Python's `secrets` module, SecureRandom on the JVM)."
+    )
+}
+
+/// For a place the rule text calls correct, though a name near it sounds like access.
+fn correct_message_for(needle: &str, identifier: &str, why: Correct) -> String {
+    let call = needle.trim_end_matches('(');
+    format!(
+        "`{call}` is used near the name `{identifier}`. The rule text calls this correct because \
+         {}. Confirm that nothing a visitor could guess becomes a session id, a token, a password \
+         or a code here; such a value has to come from a secure random source.",
+        why.reason()
+    )
+}
+
 fn message_for(needle: &str, identifier: &str, severity: &'static str) -> String {
     let call = needle.trim_end_matches('(');
     let source_desc = entropy_source_kind(needle);
@@ -366,50 +332,19 @@ fn message_for(needle: &str, identifier: &str, severity: &'static str) -> String
 /// `rand(` is boundary-checked (the char immediately before the match must not be an identifier
 /// character) so it never fires inside a longer identifier like `errand(` or `grandTotal(`; the
 /// other needles are distinctive enough not to need it, but the check is harmless for them too.
+/// Ruby's `SecureRandom.rand(` is returned only when the line holds no weak call.
 fn find_prng_call(code: &str) -> Option<(&'static str, usize)> {
-    let mut best: Option<(&'static str, usize)> = None;
-    for needle in PRNG_NEEDLES {
-        if let Some(pos) = code.find(needle) {
-            let prev = code[..pos].chars().next_back();
-            let boundary_ok = match prev {
-                None => true,
-                Some(c) => !(c.is_alphanumeric() || c == '_' || c == '$'),
-            };
-            if !boundary_ok {
-                continue;
-            }
-            if best.map(|(_, best_pos)| pos < best_pos).unwrap_or(true) {
-                best = Some((needle, pos));
-            }
-        }
-    }
-    best
+    let is_ident_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    PRNG_NEEDLES
+        .iter()
+        .flat_map(|needle| code.match_indices(needle).map(move |(at, _)| (*needle, at)))
+        .filter(|(_, at)| !code[..*at].chars().next_back().is_some_and(is_ident_char))
+        .min_by_key(|(_, at)| (is_secure_rand(code, *at), *at))
 }
 
-/// Every identifier this checker considers relevant context for the PRNG call at
-/// `code[..match_start]` on line `line_idx` (0-based) of `lines`: the same-line assignment
-/// target, the same-line enclosing call's callee name, and the nearest enclosing
-/// function/method declaration found scanning backward through the file. Order matters only
-/// for the `object` field's display name (first non-empty wins); classification considers ALL
-/// of them.
-fn candidate_identifiers(
-    lines: &[&str],
-    line_idx: usize,
-    code: &str,
-    match_start: usize,
-) -> Vec<String> {
-    let before = &code[..match_start];
-    let mut out = Vec::new();
-    if let Some(id) = assignment_target(before) {
-        out.push(id);
-    }
-    if let Some(id) = enclosing_call_name(before) {
-        out.push(id);
-    }
-    if let Some(id) = enclosing_function_name(lines, line_idx) {
-        out.push(id);
-    }
-    out
+/// Whether the call at byte `at` is Ruby's `SecureRandom.rand(`, a secure source.
+fn is_secure_rand(code: &str, at: usize) -> bool {
+    code[..at].ends_with("SecureRandom.")
 }
 
 /// The identifier immediately before the nearest `=` (not `==`/`!=`/`<=`/`>=`/`=>`), compound-
@@ -585,66 +520,6 @@ fn last_identifier(text: &str) -> Option<String> {
     }
 }
 
-/// Lowercase, non-alphanumeric-stripped form of an identifier, so `share_token`, `shareToken`,
-/// and `SHARE_TOKEN` all normalize to `sharetoken` for substring matching.
-fn normalize(ident: &str) -> String {
-    ident
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
-
-/// High-severity shape: the identifier reads as an UNAUTHENTICATED access credential on its
-/// own — a share-link or access value that itself grants entry, with nothing else standing in
-/// the way once it's known.
-fn is_high_severity_identifier(norm: &str) -> bool {
-    let has_share_or_access = norm.contains("share") || norm.contains("access");
-    let names_credential = norm.contains("token")
-        || norm.contains("link")
-        || norm.contains("key")
-        || norm.contains("id");
-    has_share_or_access && names_credential
-}
-
-/// Classify a list of candidate identifiers (already produced by [`candidate_identifiers`],
-/// possibly extended by [`forward_taint_identifiers`]): `None` when no candidate is
-/// security-relevant (the common case — most PRNG calls in a repo are legitimately
-/// non-security), `Some((severity, identifier))` otherwise, naming the SPECIFIC identifier
-/// responsible for the match rather than always the first-computed candidate — once the
-/// forward-taint hop is in play, `identifiers[0]` may be a boring intermediate (`raw`) while a
-/// LATER entry (`shareToken`) is the one that actually earned the finding, and the emitted
-/// message should name that one. Precedence across identifiers, in order: any
-/// [`is_high_severity_identifier`] hit wins outright; otherwise the first
-/// [`STRONG_SECURITY_KEYWORDS`] hit; otherwise the first [`WEAK_SECURITY_KEYWORDS`] hit not
-/// suppressed by a co-occurring [`DISCRIMINATOR_KEYWORDS`] hit on that SAME identifier.
-fn classify_named(identifiers: &[String]) -> Option<(&'static str, String)> {
-    for ident in identifiers {
-        let norm = normalize(ident);
-        if !norm.is_empty() && is_high_severity_identifier(&norm) {
-            return Some((SEVERITY_HIGH, ident.clone()));
-        }
-    }
-    for ident in identifiers {
-        let norm = normalize(ident);
-        if !norm.is_empty() && STRONG_SECURITY_KEYWORDS.iter().any(|k| norm.contains(k)) {
-            return Some((SEVERITY_MEDIUM, ident.clone()));
-        }
-    }
-    for ident in identifiers {
-        let norm = normalize(ident);
-        if norm.is_empty() {
-            continue;
-        }
-        let is_weak = WEAK_SECURITY_KEYWORDS.iter().any(|k| norm.contains(k));
-        let has_discriminator = DISCRIMINATOR_KEYWORDS.iter().any(|k| norm.contains(k));
-        if is_weak && !has_discriminator {
-            return Some((SEVERITY_MEDIUM, ident.clone()));
-        }
-    }
-    None
-}
-
 /// Strip a trailing line comment and any block-comment span from `line`. For `//`/`/* */`
 /// languages (JS/TS, Go, Java, C#) this is byte-for-byte the same discipline as
 /// [`crate::ui_dates::strip_comments`] (duplicated rather than shared — that helper is private
@@ -691,687 +566,6 @@ fn strip_comments(line: &str, mut in_block_comment: bool, hash_comments: bool) -
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn view<'a>(files: &'a [(String, String)]) -> RepoView<'a> {
-        RepoView {
-            spec: "test/repo",
-            files,
-            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
-        }
-    }
-
-    fn files(pairs: Vec<(&str, &str)>) -> Vec<(String, String)> {
-        pairs
-            .into_iter()
-            .map(|(p, c)| (p.to_string(), c.to_string()))
-            .collect()
-    }
-
-    fn rule_hits(vs: &[ArchViolation]) -> Vec<&ArchViolation> {
-        vs.iter()
-            .filter(|v| v.rule_id == RULE_WEAK_TOKEN_RANDOMNESS)
-            .collect()
-    }
-
-    // ── positives ───────────────────────────────────────────────────────────
-
-    #[test]
-    fn flags_math_random_share_token_as_high() {
-        let f = files(vec![(
-            "src/links/shareLink.ts",
-            "export function createShareToken(): string {\n  const shareToken = Math.random().toString(36).slice(2);\n  return shareToken;\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-        assert_eq!(vs[0].line, 2);
-        assert_eq!(vs[0].object.as_deref(), Some("shareToken"));
-    }
-
-    #[test]
-    fn flags_math_random_access_token_as_high() {
-        let f = files(vec![(
-            "src/auth/access.ts",
-            "const accessToken = Math.random().toString(36);\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    #[test]
-    fn flags_math_random_reset_code_as_medium() {
-        let f = files(vec![(
-            "src/auth/reset.ts",
-            "const resetCode = Math.random().toString().slice(2, 8);\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(
-            vs[0].severity, SEVERITY_MEDIUM,
-            "a reset code alone isn't an unauth access grant: {vs:#?}"
-        );
-    }
-
-    #[test]
-    fn flags_python_random_random_password_as_medium() {
-        let f = files(vec![(
-            "app/accounts.py",
-            "temp_password = random.random()\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
-    }
-
-    #[test]
-    fn flags_python_secret_via_random_choice() {
-        let f = files(vec![(
-            "app/tokens.py",
-            "api_secret = random.choice(string.ascii_letters)\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn flags_via_enclosing_function_name_when_no_local_assignment() {
-        // No same-line assignment target and no wrapping call — the ONLY context is the
-        // enclosing function's name declared several lines above.
-        let f = files(vec![(
-            "app/tokens.py",
-            "def generate_share_token():\n    value = 0\n    # build it up\n    return random.random()\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(
-            vs[0].severity, SEVERITY_HIGH,
-            "share + token in the function name: {vs:#?}"
-        );
-    }
-
-    #[test]
-    fn flags_via_enclosing_call_name_when_passed_as_an_argument() {
-        let f = files(vec![(
-            "src/lib.ts",
-            "storeApiKey(Math.random().toString(36));\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn rand_call_is_boundary_checked_not_a_substring_match() {
-        // `errand(` and `grandTotal(` both contain the literal bytes "rand(" — must NOT fire.
-        let f = files(vec![
-            ("a.go", "errand(shareToken)\n"),
-            ("b.go", "grandTotal(shareToken)\n"),
-        ]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn rand_call_alone_fires_when_word_bounded() {
-        let f = files(vec![("a.rb", "share_token = rand(36**16).to_s(36)\n")]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    // ── safe twins: correct CSPRNG usage ───────────────────────────────────────
-
-    #[test]
-    fn crypto_random_uuid_for_a_token_is_never_flagged() {
-        let f = files(vec![(
-            "src/links/shareLink.ts",
-            "const shareToken = crypto.randomUUID();\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn crypto_get_random_values_for_a_token_is_never_flagged() {
-        let f = files(vec![(
-            "src/links/shareLink.ts",
-            "crypto.getRandomValues(shareTokenBuffer);\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn python_secrets_token_urlsafe_is_never_flagged() {
-        let f = files(vec![(
-            "app/tokens.py",
-            "reset_code = secrets.token_urlsafe(16)\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    // ── safe twins: non-security use of a fast PRNG ────────────────────────────
-
-    #[test]
-    fn math_random_for_ui_jitter_is_never_flagged() {
-        let f = files(vec![(
-            "src/ui/toast.ts",
-            "const jitterMs = Math.random() * 150;\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn math_random_for_animation_delay_is_never_flagged() {
-        let f = files(vec![(
-            "src/ui/confetti.tsx",
-            "function nextAnimationDelayMs() {\n  return Math.random() * 400;\n}\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn math_random_for_array_shuffle_is_never_flagged() {
-        let f = files(vec![(
-            "src/lib/shuffle.ts",
-            "function shuffleDisplayOrder(items) {\n  const j = Math.floor(Math.random() * items.length);\n  return j;\n}\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn math_random_for_sampling_is_never_flagged() {
-        let f = files(vec![(
-            "src/analytics/sample.ts",
-            "const sampleRate = Math.random();\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn python_random_for_test_fixture_data_is_never_flagged() {
-        let f = files(vec![(
-            "tests/factories.py",
-            "mock_color = random.choice(['red', 'green', 'blue'])\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn discriminator_suppresses_a_weak_keyword_collision() {
-        // "session" is a WEAK keyword, but "jitter" in the same identifier marks this as UI
-        // timing, not an actual session identifier — must be suppressed (prefer the false
-        // negative over flagging every session-scoped animation helper).
-        let f = files(vec![(
-            "src/ui/presence.ts",
-            "const sessionJitterMs = Math.random() * 50;\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn strong_keyword_is_never_suppressed_by_a_discriminator() {
-        // Contrast the case above: "secret" is STRONG — even an odd co-occurring word must not
-        // suppress it, because there's no safe reading of "the secret is just decorative."
-        let f = files(vec![(
-            "src/ui/theme.ts",
-            "const secretColorSeed = Math.random();\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    // ── scoping / hygiene ───────────────────────────────────────────────────
-
-    #[test]
-    fn non_matching_extension_is_not_scoped_in() {
-        let f = files(vec![("README.md", "shareToken = Math.random()\n")]);
-        assert!(!crate::arch_checker::checker_applies(
-            &WeakTokenRandomnessChecker,
-            &f
-        ));
-    }
-
-    #[test]
-    fn vendor_and_build_output_paths_are_skipped() {
-        let f = files(vec![
-            (
-                "node_modules/pkg/index.js",
-                "const shareToken = Math.random();\n",
-            ),
-            (
-                "apps/ui/dist/bundle.js",
-                "const shareToken = Math.random();\n",
-            ),
-        ]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_line_comment_occurrence() {
-        let f = files(vec![(
-            "a.ts",
-            "// const shareToken = Math.random(); is banned\nconst x = 1;\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_block_comment_occurrence() {
-        let f = files(vec![(
-            "a.ts",
-            "/* const shareToken = Math.random(); */\nconst x = 1;\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_python_hash_comment_occurrence() {
-        let f = files(vec![("app.py", "# share_token = random.random()\nx = 1\n")]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn empty_file_does_not_panic() {
-        let f = files(vec![("a.ts", "")]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn unterminated_block_comment_does_not_panic_and_suppresses_rest_of_file() {
-        let f = files(vec![(
-            "a.ts",
-            "/* unterminated\nconst shareToken = Math.random();\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn non_ascii_content_does_not_panic() {
-        let f = files(vec![(
-            "a.ts",
-            "// 日本語のコメント\nconst shareToken = crypto.randomUUID();\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    // ── widened entropy sources: non-PRNG, low-entropy value builders ─────────
-
-    #[test]
-    fn flags_date_now_based_access_id_as_high() {
-        let f = files(vec![(
-            "src/links/access.ts",
-            "const accessId = Date.now().toString(36);\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    #[test]
-    fn flags_new_date_get_time_based_reset_code() {
-        let f = files(vec![(
-            "src/auth/reset.ts",
-            "const resetCode = new Date().getTime().toString().slice(-6);\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
-    }
-
-    #[test]
-    fn flags_performance_now_based_session_token() {
-        let f = files(vec![(
-            "src/ui/session.ts",
-            "const sessionToken = performance.now().toString(36);\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn flags_python_time_time_based_api_secret() {
-        let f = files(vec![("app/tokens.py", "api_secret = str(time.time())\n")]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn python_datetime_time_constructor_is_not_confused_with_time_time() {
-        // `datetime.time(10, 30)` builds a time-of-day object — it contains the literal bytes
-        // "time.time(" but must NOT be treated as the entropy-source needle: the identifier
-        // boundary check (char before the match can't be an identifier char) rejects it because
-        // the preceding char is the "e" of "datetime".
-        let f = files(vec![(
-            "app/scheduling.py",
-            "share_token = datetime.time(10, 30)\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn flags_os_getpid_based_share_link() {
-        let f = files(vec![(
-            "src/links/pid_link.py",
-            "share_link_id = str(os.getpid())\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(
-            vs[0].severity, SEVERITY_HIGH,
-            "share + link/id credential shape: {vs:#?}"
-        );
-    }
-
-    #[test]
-    fn flags_math_random_to_string_36_share_link_idiom() {
-        // The exact idiom named in the design spec: `Math.random().toString(36)` feeding a
-        // share-link value (as opposed to the existing coverage of the same idiom feeding a
-        // "...Token"-named identifier) — exercises the "link" branch of the credential-name
-        // check, not just "token".
-        let f = files(vec![(
-            "src/links/shareLink.ts",
-            "const shareLink = Math.random().toString(36).slice(2);\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-        assert_eq!(vs[0].object.as_deref(), Some("shareLink"));
-    }
-
-    // ── widened taint window: intermediate variable feeding a token a few lines later ──
-
-    #[test]
-    fn flags_weak_prng_via_intermediate_variable_assigned_to_a_token_later_same_function() {
-        // Neither the PRNG line's own assignment target ("raw") nor the enclosing function name
-        // ("nextId") names a credential — the ONLY way to catch this is following `raw` forward
-        // to the line that folds it into `shareToken` a couple of lines down, still inside the
-        // same function. A sibling function in the SAME file reuses "raw" for a benign
-        // jitter/backoff value and must NOT fire — proving the widened taint window still
-        // discriminates.
-        let f = files(vec![(
-            "src/links/id.ts",
-            "function nextId(): string {\n  const raw = Math.random();\n  // a couple of unrelated lines in between\n  const shareToken = 'tok_' + raw.toString(36);\n  return shareToken;\n}\n\nfunction scheduleBackoff(): number {\n  const raw = Math.random();\n  const sessionJitterMs = raw * 100 + 50;\n  return sessionJitterMs;\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(
-            vs[0].line, 2,
-            "must attribute to the Math.random() call site"
-        );
-        assert_eq!(
-            vs[0].severity, SEVERITY_HIGH,
-            "share+token credential shape reached via the intermediate: {vs:#?}"
-        );
-        assert_eq!(
-            vs[0].object.as_deref(),
-            Some("shareToken"),
-            "must name the credential the taint actually reached, not the boring intermediate: {vs:#?}"
-        );
-    }
-
-    #[test]
-    fn flags_weak_prng_via_intermediate_variable_passed_as_a_call_argument_later() {
-        // Same one-hop taint, but the intermediate is consumed as a CALL ARGUMENT rather than an
-        // assignment RHS (`buildAccessToken(raw)` instead of `const x = ...raw...`).
-        let f = files(vec![(
-            "src/links/id.ts",
-            "function nextValue(): string {\n  const raw = Math.random();\n  return buildAccessToken(raw);\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].line, 2);
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-        assert_eq!(vs[0].object.as_deref(), Some("buildAccessToken"));
-    }
-
-    #[test]
-    fn intermediate_variable_taint_does_not_cross_into_a_later_sibling_function() {
-        // `raw` in `otherHelper` is unrelated to the `raw` declared (and never consumed) inside
-        // `unrelatedNoise` — the scan must stop at the new `function` declaration rather than
-        // reading forward across the function boundary.
-        let f = files(vec![(
-            "src/links/id.ts",
-            "function unrelatedNoise(): number {\n  const raw = Math.random();\n  return raw;\n}\n\nfunction otherHelper(): string {\n  const shareToken = 'tok_' + raw;\n  return shareToken;\n}\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    // ── discrimination preserved: CSPRNG safe twin alongside a positive, one module ────
-
-    #[test]
-    fn crypto_random_bytes_and_secrets_token_hex_twins_do_not_suppress_the_real_positive() {
-        let f = files(vec![(
-            "src/links/mixed.ts",
-            "export function createShareToken(): string {\n  const shareToken = Math.random().toString(36).slice(2);\n  return shareToken;\n}\n\nexport function createShareTokenSecure(): string {\n  return crypto.randomBytes(32).toString('hex');\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].line, 2);
-    }
-
-    #[test]
-    fn python_secrets_token_hex_twin_alongside_a_weak_prng_password() {
-        let f = files(vec![(
-            "app/accounts.py",
-            "def make_temp_password():\n    return random.random()\n\n\ndef make_api_token():\n    return secrets.token_hex(32)\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    // ── loop-accumulate shape: PRNG value built character-by-character ────────
-
-    #[test]
-    fn flags_loop_accumulated_share_token_via_compound_assign_and_fn_name() {
-        // The shape from the design doc: a token built via `token += randomChar()` inside a
-        // `for` loop, where BOTH the compound-assignment target (`token`) and the enclosing
-        // function name (`generateShareToken`) independently reveal the credential — exercises
-        // the fixed `+=` handling in `assignment_target`.
-        let f = files(vec![(
-            "src/links/shareLink.ts",
-            "function generateShareToken() {\n  let token = '';\n  for (let i = 0; i < 32; i++) {\n    token += CHARS[Math.floor(Math.random() * CHARS.length)];\n  }\n  return token;\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH, "{vs:#?}");
-        assert_eq!(
-            vs[0].line, 4,
-            "must attribute to the Math.random() call site: {vs:#?}"
-        );
-    }
-
-    #[test]
-    fn flags_loop_accumulated_token_via_enclosing_fn_name_only_export_declaration() {
-        // Here the LOCAL accumulator is a generic `result` — no security keyword at all. The
-        // ONLY signal is the enclosing function's name, declared with `export function `, which
-        // `declaration_name` did not previously recognize (it only matched a bare `function `
-        // prefix), so an exported token generator with a generic local would have been missed
-        // even after the `+=` fix.
-        let f = files(vec![(
-            "src/links/apiKey.ts",
-            "export function generateApiKey() {\n  let result = '';\n  for (let i = 0; i < 16; i++) {\n    result += CHARS[Math.floor(Math.random() * CHARS.length)];\n  }\n  return result;\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn flags_loop_accumulated_token_via_compound_assign_with_generic_fn_name() {
-        // The mirror image of the two tests above: the enclosing function name (`build`) carries
-        // NO security keyword, so the compound-assignment target (`token`) is the only signal —
-        // proving the `+=` fix alone (independent of enclosing-function-name recognition) closes
-        // the gap.
-        let f = files(vec![(
-            "src/links/build.ts",
-            "function build() {\n  let token = '';\n  for (let i = 0; i < 32; i++) {\n    token += CHARS[Math.floor(Math.random() * CHARS.length)];\n  }\n  return token;\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    #[test]
-    fn loop_accumulated_csprng_twin_does_not_suppress_the_real_loop_accumulate_positive() {
-        // Same module, same loop-accumulate shape: one function builds its token character-by-
-        // character from `Math.random()` (must fire), the sibling builds it from
-        // `crypto.randomBytes` (must NOT fire) — proving the widened accumulation handling still
-        // discriminates CSPRNG usage rather than keying off "a loop that builds a string."
-        let f = files(vec![(
-            "src/links/mixed.ts",
-            "function generateShareToken() {\n  let token = '';\n  for (let i = 0; i < 32; i++) {\n    token += CHARS[Math.floor(Math.random() * CHARS.length)];\n  }\n  return token;\n}\n\nfunction generateShareTokenSecure() {\n  let token = '';\n  const bytes = crypto.randomBytes(32);\n  for (let i = 0; i < bytes.length; i++) {\n    token += CHARS[bytes[i] % CHARS.length];\n  }\n  return token;\n}\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].line, 4, "{vs:#?}");
-    }
-
-    #[test]
-    fn benign_loop_accumulated_shuffle_string_is_never_flagged() {
-        // Same accumulation shape (`+=` inside a `for` loop fed by `Math.random()`), but neither
-        // the local (`label`) nor the enclosing function name (`shuffleDisplayLabel`) carries any
-        // security keyword — must stay silent despite the widened `+=` handling.
-        let f = files(vec![(
-            "src/ui/shuffleLabel.ts",
-            "function shuffleDisplayLabel() {\n  let label = '';\n  for (let i = 0; i < 8; i++) {\n    label += CHARS[Math.floor(Math.random() * CHARS.length)];\n  }\n  return label;\n}\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn benign_loop_accumulated_session_jitter_with_compound_assign_is_never_flagged() {
-        // `sessionJitterMs` carries a WEAK keyword (`session`) co-occurring with a
-        // DISCRIMINATOR_KEYWORDS hit (`jitter`) on the SAME identifier, now reached via `+=`
-        // instead of `=` — must still suppress, mirroring
-        // `discriminator_suppresses_a_weak_keyword_collision` but for the loop-accumulate shape.
-        let f = files(vec![(
-            "src/ui/backoff.ts",
-            "function nextBackoffSchedule() {\n  let sessionJitterMs = 0;\n  for (let i = 0; i < 5; i++) {\n    sessionJitterMs += Math.random() * 50;\n  }\n  return sessionJitterMs;\n}\n",
-        )]);
-        assert!(rule_hits(&WeakTokenRandomnessChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn arrow_function_const_declaration_enclosing_name_is_recognized() {
-        // `const generateShareToken = () => { ... }` is the other extremely common JS/TS
-        // declaration idiom alongside `function NAME()` / `export function NAME()` — confirms
-        // the existing const-arrow branch of `declaration_name` already covers the
-        // loop-accumulate shape too (no local security keyword; function name is the only
-        // signal).
-        let f = files(vec![(
-            "src/links/build.ts",
-            "const generateShareToken = () => {\n  let result = '';\n  for (let i = 0; i < 32; i++) {\n    result += CHARS[Math.floor(Math.random() * CHARS.length)];\n  }\n  return result;\n};\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-    }
-
-    // ── mutation-gap tests (the master sequence plan section 2b) ────────
-
-    /// The scan gates each checker on its interest globs: if they stopped matching, the checker
-    /// would silently never run on any repo.
-    #[test]
-    fn the_checker_applies_to_every_language_it_reads() {
-        for path in [
-            "a.ts", "a.tsx", "a.js", "a.jsx", "a.py", "a.go", "a.rb", "a.java", "a.cs",
-        ] {
-            let f = files(vec![(path, "x\n")]);
-            assert!(
-                crate::arch_checker::checker_applies(&WeakTokenRandomnessChecker, &f),
-                "{path}"
-            );
-        }
-        let f = files(vec![("a.md", "x\n")]);
-        assert!(!crate::arch_checker::checker_applies(
-            &WeakTokenRandomnessChecker,
-            &f
-        ));
-    }
-
-    #[test]
-    fn a_credential_named_sibling_field_does_not_taint_an_unrelated_random_value() {
-        // The random value is `widgetIndex`'s; `sessionToken: raw` on the same line is not its
-        // consumer. Forward taint only follows LATER lines.
-        let f = files(vec![(
-            "src/ui/widget.ts",
-            "const o = { sessionToken: raw, widgetIndex: Math.random() };\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        assert!(rule_hits(&hits).is_empty(), "{hits:#?}");
-    }
-
-    #[test]
-    fn a_later_standalone_use_is_found_past_a_longer_identifier_that_contains_the_name() {
-        let f = files(vec![(
-            "src/links/build.ts",
-            "const raw = Math.random();\nconst rawId = 1, shareToken = 'x_' + raw;\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].object.as_deref(), Some("shareToken"));
-    }
-
-    #[test]
-    fn the_earliest_entropy_source_on_a_line_is_the_one_reported() {
-        let f = files(vec![(
-            "src/auth/token.ts",
-            "const sessionToken = Math.random().toString(36) + Date.now();\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert!(vs[0].message.contains("`Math.random`"), "{}", vs[0].message);
-        assert!(!vs[0].message.contains("`Date.now`"), "{}", vs[0].message);
-    }
-
-    #[test]
-    fn a_line_that_starts_with_an_equals_sign_does_not_panic_or_flag() {
-        let f = files(vec![("a.js", "const token\n=Math.random();\n")]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        assert!(rule_hits(&hits).is_empty(), "{hits:#?}");
-    }
-
-    #[test]
-    fn a_path_separator_before_the_call_does_not_hide_the_assignment_target() {
-        let f = files(vec![("a.rb", "reset_token = Kernel::rand(1000)\n")]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].object.as_deref(), Some("reset_token"));
-    }
-
-    #[test]
-    fn code_after_a_block_comment_that_ends_in_slashes_is_still_scanned() {
-        // The comment is `/* a//*/`: its last two characters before `*/` are `//`, which must not
-        // be re-read as a line comment that swallows the code after it.
-        let f = files(vec![(
-            "a.js",
-            "/* a//*/ const sessionToken = Math.random();\n",
-        )]);
-        let hits = WeakTokenRandomnessChecker.check(&view(&f));
-        assert_eq!(rule_hits(&hits).len(), 1, "{hits:#?}");
-    }
-}
+mod correct_code_tests;
+#[cfg(test)]
+mod tests;

@@ -28,7 +28,6 @@ use camerata_server::ai_audit::ScanMode;
 use camerata_server::onboard::{self, read_local_repo_files, ExtractedRepo, SelectedRule};
 
 const RULE_NO_CROSS_BOUNDARY_IMPORTS: &str = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1";
-const RULE_API_DTOS: &str = "ARCH-API-DTOS-1";
 const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 
 /// Copy `fixture_name` (under `tests/fixtures/`) into `dest`, then turn `dest` into a real
@@ -78,18 +77,14 @@ fn copy_dir_recursive(src: &Path, dest: &Path) {
 }
 
 fn selected_import_boundary_rules() -> Vec<SelectedRule> {
-    [
-        RULE_NO_CROSS_BOUNDARY_IMPORTS,
-        RULE_API_DTOS,
-        RULE_STRICT_LAYERING,
-    ]
-    .into_iter()
-    .map(|id| SelectedRule {
-        id: id.to_string(),
-        directive: format!("import-boundary e2e: {id}"),
-        repos: Vec::new(), // project-level: applies to every scanned repo
-    })
-    .collect()
+    [RULE_NO_CROSS_BOUNDARY_IMPORTS, RULE_STRICT_LAYERING]
+        .into_iter()
+        .map(|id| SelectedRule {
+            id: id.to_string(),
+            directive: format!("import-boundary e2e: {id}"),
+            repos: Vec::new(), // project-level: applies to every scanned repo
+        })
+        .collect()
 }
 
 async fn run_fixture_scan(repo_dir: &Path, repo_spec: &str) -> onboard::ScanReport {
@@ -211,11 +206,7 @@ async fn unconfigured_repo_abstains_entirely_scan_side() {
     let report = run_fixture_scan(repo_dir.path(), &repo_spec).await;
 
     assert!(!report.gated);
-    for rule in [
-        RULE_NO_CROSS_BOUNDARY_IMPORTS,
-        RULE_API_DTOS,
-        RULE_STRICT_LAYERING,
-    ] {
+    for rule in [RULE_NO_CROSS_BOUNDARY_IMPORTS, RULE_STRICT_LAYERING] {
         assert!(
             report.findings.iter().all(|f| f.rule_id != rule),
             "no `.camerata/architecture.toml` -> zero deterministic {rule} findings, even though \
@@ -227,8 +218,8 @@ async fn unconfigured_repo_abstains_entirely_scan_side() {
 
 /// The D3 per-repo proof: build a `RepoView` from each fixture's REAL scan-read files (via
 /// `read_local_repo_files`, the same function `audit_repos` calls internally) and assert
-/// `checker_rule_ids_for_repo` diverges exactly as designed — configured excludes all three
-/// rule ids from the LLM prompt; unconfigured leaves all three eligible. This is the
+/// `checker_rule_ids_for_repo` diverges exactly as designed — configured excludes both
+/// rule ids from the LLM prompt; unconfigured leaves both eligible. This is the
 /// "config-aware, not a static set" contract Pass 4b-1 built and this checker is the first to
 /// exercise for real.
 #[tokio::test]
@@ -270,11 +261,7 @@ async fn checker_rule_ids_for_repo_is_config_aware_per_repo_not_a_static_set() {
     let unconfigured_ids =
         camerata_checks::arch_checker::checker_rule_ids_for_repo(&unconfigured_view);
 
-    for rule in [
-        RULE_NO_CROSS_BOUNDARY_IMPORTS,
-        RULE_API_DTOS,
-        RULE_STRICT_LAYERING,
-    ] {
+    for rule in [RULE_NO_CROSS_BOUNDARY_IMPORTS, RULE_STRICT_LAYERING] {
         assert!(
             configured_ids.contains(rule),
             "{rule} must be excluded from the LLM prompt for the CONFIGURED repo: {configured_ids:?}"

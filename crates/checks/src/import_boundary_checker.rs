@@ -1,52 +1,30 @@
-//! `ImportBoundaryChecker`: Pass 4b-2 — the first config-gated checker on the AST-extractor
-//! layer (`docs/design/2026-07-27_ast-extractor-layer.md` §4 Group C). Builds the intra-repo
-//! import graph ONCE ([`crate::extract::resolver::build_import_graph`]) and answers three
-//! rule ids over it plus the `.camerata/architecture.toml` boundary map (Pass 4b-1):
+//! `ImportBoundaryChecker`: the first config-gated checker on the AST-extractor layer
+//! (`docs/design/2026-07-27_ast-extractor-layer.md` §4 Group C). Builds the intra-repo import
+//! graph ONCE ([`crate::extract::resolver::build_import_graph`]) and answers two rule ids over it
+//! plus the `.camerata/architecture.toml` boundary map:
 //!
-//! - `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` — any import edge whose target layer is not in the
-//!   source layer's `[imports]` allow-list.
-//! - `ARCH-API-DTOS-1` — a `[dtos].controllers` file importing a `[dtos].domain_types` file
-//!   (config-gated on the OPTIONAL `[dtos]` section — the rule TOML's own `default = false`
-//!   means this facet stays silent for any repo that hasn't opted in, config-present or not).
-//! - `ARCH-STRICT-LAYERING-1` (IMPORT FACET ONLY) — a file in a declared layer importing a
-//!   DB-client package (a `[db].handles` token match) outside `[db].allowed_in`. The
-//!   CALL-SITE facet (`db.query(...)` inside a handler body) is Pass 4c, not this checker.
+//! - `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`: an import edge whose target layer is not in the source
+//!   layer's `[imports]` allow-list.
+//! - `ARCH-STRICT-LAYERING-1` (IMPORT FACET ONLY): a file in a declared layer importing a
+//!   DB-client package (a `[db].handles` token match) outside `[db].allowed_in`. The fault of the
+//!   rule is a CALL past the layer, which `strict_layering_call_checker` reports; an import only
+//!   says that one is possible (the file may open a transaction or hand the client on), so it is
+//!   held for a person.
 //!
-//! # D3: config-presence-only gate (this pass's simplification)
+//! `ARCH-API-DTOS-1` is not answered here: its text calls a handler that imports the app's own
+//! types correct in every option.
 //!
-//! [`ArchChecker::config_unsatisfied_for`] answers a SINGLE bool per checker (the trait's
-//! existing shape, Pass 4b-1) — it cannot express "satisfied for rule A, unsatisfied for rule
-//! B" within one repo. This checker resolves that by gating on ONE fact: does
-//! `.camerata/architecture.toml` exist and parse for this repo? If yes, all three rule ids are
-//! excluded from the LLM-advisory prompt for this repo; if no (absent OR malformed — the
-//! config module's own contract says treat `Err` like `Ok(None)`), all three stay advisory.
+//! # Only what the project declares
 //!
-//! This is a KNOWN coarsening for `ARCH-API-DTOS-1` specifically: a repo that configures
-//! `[layers]`/`[imports]` but never opts into `[dtos]` will have `ARCH-API-DTOS-1` excluded
-//! from the LLM prompt even though this checker emits zero verdicts for it (no `[dtos]`
-//! section to check against — see `check_api_dtos` below, which silently no-ops when
-//! `cfg.dtos` is `None`). Flagged in the "Pass 4b-2 landed" design-doc note as a refinement
-//! candidate (per-rule-id `config_unsatisfied_for` granularity) for a later pass — not fixed
-//! here, per this pass's explicit framing as a config presence/absence gate.
+//! The rule applies "only where the repository itself says which modules may import which", and
+//! calls every import correct in a repo that says nothing, however its folders are named. So
+//! without `.camerata/architecture.toml` (or with one that does not parse) this checker stays
+//! silent, and both rule ids stay with the reviewer that reads the code
+//! ([`ArchChecker::config_unsatisfied_for`]). A layer that `[imports]` does not mention while it
+//! mentions others is an unclear statement, so its edges are held and not accused.
 //!
-//! # A4: inference replaces the all-or-nothing config gate (Pass-1 W4)
-//!
-//! The gate above meant `check` returned ZERO findings for any repo without
-//! `.camerata/architecture.toml` — which is every brownfield client repo, since that file is
-//! Camerata's own config format. `check` now falls back to
-//! [`crate::architecture_config::architecture_config_or_inferred`], a layer map derived from
-//! the repo's own directory layout under positive evidence (see that module's inference
-//! section for the three constraints). An inferred map enables exactly ONE facet,
-//! `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`, narrowed to UPWARD edges and softened to `medium` with
-//! the inference stated in the message. `ARCH-API-DTOS-1` (opt-in by its own TOML) and
-//! `ARCH-STRICT-LAYERING-1` (needs `[db].handles`, which could only be inferred by
-//! substring-matching a DB-client keyword list) stay authored-config-only.
-//!
-//! [`ArchChecker::config_unsatisfied_for`] still answers on the AUTHORED config alone, on
-//! purpose: it feeds the ledger's detector-channel credit, and an inferred verdict must not be
-//! recorded as the config-confirmed deterministic check the rule's enforcement tier promises.
-//! The honest outcome for an inferred run is what the ledger already models — a `coverage_note`
-//! plus a semantic read, now with real deterministic findings alongside instead of silence.
+//! Three kinds of import are never judged: one inside a single layer (it crosses no boundary),
+//! one in a test and one in the file that puts the app together, unless the map names that file.
 //!
 //! # Why `[db].tx_flow_control_in` is ALSO exempted from the import facet
 //!
@@ -57,8 +35,7 @@
 //! legitimate service's import even though its call-site is fine, defeating the option's
 //! whole purpose. This checker therefore unions `[db].allowed_in` and
 //! `[db].tx_flow_control_in` for its own (import-only) verdict — a deliberate, documented
-//! widening beyond the design table's literal wording, revisited once Pass 4c's call-site
-//! facet exists and the two can be cross-checked against real fixtures.
+//! widening beyond the design table's literal wording.
 //!
 //! # False-negative discipline
 //!
@@ -70,25 +47,20 @@
 use std::collections::HashSet;
 
 use crate::arch_checker::{
-    matches_any_glob, ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH,
-    SEVERITY_MEDIUM,
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
 use crate::architecture_config::{
-    architecture_config_from_files, architecture_config_or_inferred, inferred_layer_rank,
-    ArchitectureConfig, DbConfig, ARCHITECTURE_CONFIG_PATH,
+    architecture_config_from_files, ArchitectureConfig, DbConfig, ARCHITECTURE_CONFIG_PATH,
 };
+use crate::database_calls::is_outside_the_layers;
 use crate::extract;
+use crate::extract::paths::is_test_path;
 use crate::extract::resolver::{self, ResolvedImport};
 
 pub const RULE_NO_CROSS_BOUNDARY_IMPORTS: &str = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1";
-pub const RULE_API_DTOS: &str = "ARCH-API-DTOS-1";
 pub const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 
-const RULE_IDS: &[&str] = &[
-    RULE_NO_CROSS_BOUNDARY_IMPORTS,
-    RULE_API_DTOS,
-    RULE_STRICT_LAYERING,
-];
+const RULE_IDS: &[&str] = &[RULE_NO_CROSS_BOUNDARY_IMPORTS, RULE_STRICT_LAYERING];
 
 /// The source files the v1 extractor layer supports, plus the config files this checker
 /// needs to READ from disk on the Layer-2 path (`NativeArchCheckRunner::collect_interest_files`
@@ -124,38 +96,19 @@ impl ArchChecker for ImportBoundaryChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        // A4 (Pass-1 W4): fall back to a map INFERRED from the repo's own layout when there is
-        // no authored `.camerata/architecture.toml`. A brownfield client repo will never carry
-        // that file — it is Camerata's own config format — so abstaining on its absence meant
-        // these rules were switched off on literally every repo this product has audited.
-        // Still `None` (and still a full abstain) when the authored config is malformed, or
-        // when the repo shows too little layering evidence to support any verdict.
-        let Some(cfg) = architecture_config_or_inferred(repo.files) else {
+        let Ok(Some(cfg)) = architecture_config_from_files(repo.files) else {
             return Vec::new();
         };
 
         let mut out = Vec::new();
-        let graph = resolver::build_import_graph(repo.files);
-
-        for edge in &graph {
+        for edge in &resolver::build_import_graph(repo.files) {
             check_cross_boundary(&cfg, edge, &mut out);
-            // Both of the other facets are AUTHORED-CONFIG-ONLY by design; see the module
-            // doc's "what inference deliberately does not enable".
-            if !cfg.inferred {
-                check_api_dtos(&cfg, edge, &mut out);
-            }
         }
-
-        if !cfg.inferred {
-            check_strict_layering_import_facet(&cfg, repo.files, &mut out);
-        }
-
+        check_strict_layering_import_facet(&cfg, repo.files, &mut out);
         out
     }
 
-    /// D3: gate on config PRESENCE (parses + exists) only — see the module doc's "config
-    /// presence-only gate" section for why this checker doesn't attempt per-rule-id
-    /// granularity here.
+    /// D3: gate on config PRESENCE (parses + exists) only.
     fn config_unsatisfied_for(&self, repo: &RepoView<'_>) -> bool {
         architecture_config_from_files(repo.files)
             .ok()
@@ -164,18 +117,10 @@ impl ArchChecker for ImportBoundaryChecker {
     }
 }
 
-/// `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`: `edge`'s source and target must both classify into a
-/// declared layer (an unclassified endpoint, or a [`crate::architecture_config::LayerConflict`]
-/// on either side, is dropped — never judged), and the target layer must be in the source
-/// layer's `[imports]` allow-list. A source layer with NO `[imports]` entry at all behaves
-/// exactly like an explicit empty list (`domain = []` in the design's worked example) — the
-/// schema's own semantics are "any edge not explicitly listed is forbidden," so a missing key
-/// denies everything, including same-layer imports, unless the project explicitly lists
-/// itself as its own allowed target.
-///
-/// (A4) Under an INFERRED map the verdict is narrowed to UPWARD edges and softened to
-/// `medium`, and the message says the map was inferred and from what. An authored map keeps
-/// today's behaviour exactly: every edge not in the allow-list, at `high`.
+/// `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`: `edge`'s source and target must classify into two
+/// DIFFERENT declared layers (an unclassified endpoint, or a
+/// [`crate::architecture_config::LayerConflict`] on either side, is dropped — never judged), and
+/// the target layer must be in the source layer's `[imports]` allow-list.
 fn check_cross_boundary(
     cfg: &ArchitectureConfig,
     edge: &ResolvedImport,
@@ -187,117 +132,75 @@ fn check_cross_boundary(
     ) else {
         return;
     };
-    let allowed: &[String] = cfg
-        .imports
-        .get(from_layer)
-        .map(|v| v.as_slice())
-        .unwrap_or(&[]);
-    if allowed.iter().any(|l| l.as_str() == to_layer) {
+    let is_unnamed_test_or_root = (is_test_path(&edge.from_file)
+        || puts_the_app_together(&edge.from_file))
+        && !names_this_kind_of_file(&cfg.layers[from_layer], &edge.from_file);
+    if from_layer == to_layer || cfg.imports.is_empty() || is_unnamed_test_or_root {
         return;
     }
-    if cfg.inferred {
-        // Belt-and-braces: the inferred `[imports]` map is already permissive enough that only
-        // an upward edge can reach here, but this makes the narrowing explicit at the point of
-        // judgement rather than only implied by how the map was built — so a future change to
-        // the inferred map cannot silently widen what an inferred verdict covers.
-        let (Some(from_rank), Some(to_rank)) = (
-            inferred_layer_rank(from_layer),
-            inferred_layer_rank(to_layer),
-        ) else {
-            return;
-        };
-        if to_rank >= from_rank {
-            return;
-        }
-        out.push(ArchViolation {
-            grade: ViolationGrade::Defect,
-            rule_id: RULE_NO_CROSS_BOUNDARY_IMPORTS.to_string(),
-            file: edge.from_file.clone(),
-            line: edge.line,
-            object: Some(edge.specifier.clone()),
-            severity: SEVERITY_MEDIUM,
-            message: format!(
-                "\"{}\" (layer \"{from_layer}\") imports \"{}\" (layer \"{to_layer}\") via `{}` \
-                 — an UPWARD dependency: \"{to_layer}\" sits closer to the transport boundary \
-                 than \"{from_layer}\", so the lower layer depends on the higher one \
-                 (ARCH-NO-CROSS-BOUNDARY-IMPORTS-1). NOTE: this repo has no \
-                 `.camerata/architecture.toml`, so the layer map was INFERRED from its own \
-                 directory layout ({}); only unambiguous upward edges are reported, and an \
-                 authored map would let Camerata check the project's actual allowed edges.",
-                edge.from_file,
-                edge.to_file,
-                edge.specifier,
-                describe_inferred_layers(cfg)
-            ),
-        });
-        return;
-    }
-    let allowed_desc = if allowed.is_empty() {
-        "(nothing)".to_string()
-    } else {
-        allowed.join(", ")
-    };
-    out.push(ArchViolation {
+    let mut violation = ArchViolation {
         grade: ViolationGrade::Defect,
         rule_id: RULE_NO_CROSS_BOUNDARY_IMPORTS.to_string(),
         file: edge.from_file.clone(),
         line: edge.line,
         object: Some(edge.specifier.clone()),
         severity: SEVERITY_HIGH,
-        message: format!(
-            "\"{}\" (layer \"{from_layer}\") imports \"{}\" (layer \"{to_layer}\") via `{}` — \
-             \"{from_layer}\" may import: {allowed_desc} (ARCH-NO-CROSS-BOUNDARY-IMPORTS-1)",
-            edge.from_file, edge.to_file, edge.specifier
-        ),
-    });
-}
-
-/// `handlers -> src/controllers/**, services -> src/services/**` — the evidence an inferred
-/// verdict rests on, named in the finding so a reader can check the inference themselves
-/// instead of taking it on trust.
-fn describe_inferred_layers(cfg: &ArchitectureConfig) -> String {
-    cfg.layers
-        .iter()
-        .map(|(layer, globs)| format!("{layer} -> {}", globs.join(", ")))
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-/// `ARCH-API-DTOS-1`: `edge`'s source file matches `[dtos].controllers` and its target matches
-/// `[dtos].domain_types`. Silently a no-op when `[dtos]` isn't configured — this is the
-/// `default = false` rule; a repo that hasn't opted into a DTO boundary at all gets zero
-/// findings for it, exactly like the design table specifies.
-fn check_api_dtos(cfg: &ArchitectureConfig, edge: &ResolvedImport, out: &mut Vec<ArchViolation>) {
-    let Some(dtos) = &cfg.dtos else {
-        return;
+        message: String::new(),
     };
-    let from_is_controller = matches_any_glob(&glob_refs(&dtos.controllers), &edge.from_file);
-    let to_is_domain = matches_any_glob(&glob_refs(&dtos.domain_types), &edge.to_file);
-    if !(from_is_controller && to_is_domain) {
-        return;
+    let edge_text = format!(
+        "\"{}\" (layer \"{from_layer}\") imports \"{}\" (layer \"{to_layer}\") via `{}`",
+        edge.from_file, edge.to_file, edge.specifier
+    );
+    match cfg.imports.get(from_layer) {
+        Some(allowed) if allowed.iter().any(|l| l.as_str() == to_layer) => return,
+        Some(allowed) => {
+            let allowed = if allowed.is_empty() {
+                "(nothing)".to_string()
+            } else {
+                allowed.join(", ")
+            };
+            violation.message = format!(
+                "{edge_text}, which this repo's own import rules forbid: by \
+                 `{ARCHITECTURE_CONFIG_PATH}`, \"{from_layer}\" may import: {allowed} \
+                 (ARCH-NO-CROSS-BOUNDARY-IMPORTS-1)"
+            );
+        }
+        None => {
+            violation.grade = ViolationGrade::Review;
+            violation.severity = SEVERITY_MEDIUM;
+            violation.message = format!(
+                "{edge_text}. `{ARCHITECTURE_CONFIG_PATH}` says what other layers may import and \
+                 has no entry for \"{from_layer}\", so it is unclear whether this import is \
+                 allowed (ARCH-NO-CROSS-BOUNDARY-IMPORTS-1)"
+            );
+        }
     }
-    out.push(ArchViolation {
-        grade: ViolationGrade::Defect,
-        rule_id: RULE_API_DTOS.to_string(),
-        file: edge.from_file.clone(),
-        line: edge.line,
-        object: Some(edge.specifier.clone()),
-        severity: SEVERITY_HIGH,
-        message: format!(
-            "\"{}\" (a controller, per [dtos].controllers) imports \"{}\" (a domain type, per \
-             [dtos].domain_types) via `{}` — controllers must return dedicated DTOs mapped to and \
-             from domain types, not the domain types directly (ARCH-API-DTOS-1)",
-            edge.from_file, edge.to_file, edge.specifier
-        ),
-    });
+    out.push(violation);
+}
+
+/// Whether `path` is the file that puts the app together: `main`, `app`, `server` or `bootstrap`
+/// at the top of a source tree.
+fn puts_the_app_together(path: &str) -> bool {
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.split('.').next().unwrap_or(file);
+    matches!(stem, "main" | "app" | "server" | "bootstrap")
+        && matches!(folder.rsplit('/').next(), Some("" | "src" | "app"))
+}
+
+/// Whether one of the layer's globs names `path` itself or tests, and not only the folder it
+/// happens to sit in.
+fn names_this_kind_of_file(globs: &[String], path: &str) -> bool {
+    globs
+        .iter()
+        .any(|glob| glob == path || (is_test_path(path) && is_test_path(&glob.replace('*', "x"))))
 }
 
 /// `ARCH-STRICT-LAYERING-1` (import facet only): a raw (unresolved) per-file import scan for a
 /// `[db].handles` marker — a real DB-client package is typically EXTERNAL (an npm package, a
 /// crate), so this deliberately does NOT go through the resolved intra-repo graph the other
-/// two facets use. A file whose declared layer is in `[db].allowed_in` OR
-/// `[db].tx_flow_control_in` (see the module doc's exemption note) is skipped; every other
-/// declared-layer file is scanned for a matching import.
+/// facet uses. A file whose declared layer is in `[db].allowed_in` OR
+/// `[db].tx_flow_control_in` (see the module doc's exemption note) is skipped, and so are type
+/// imports, tests, scripts and browser code. One held row per file.
 fn check_strict_layering_import_facet(
     cfg: &ArchitectureConfig,
     files: &[(String, String)],
@@ -318,28 +221,31 @@ fn check_strict_layering_import_facet(
         let Ok(Some(layer)) = cfg.layer_for_path(path) else {
             continue;
         };
-        if exempt.contains(layer) {
+        if exempt.contains(layer) || is_outside_the_layers(path, content) {
             continue;
         }
         let Some(lang) = extract::lang_for_path(path) else {
             continue;
         };
-        for imp in extract::imports(lang, content) {
-            let Some(marker) = matching_db_marker(&imp.specifier, &markers) else {
-                continue;
-            };
+        let found = extract::imports(lang, content)
+            .into_iter()
+            .filter(|imp| !imp.type_only)
+            .find_map(|imp| Some((matching_db_marker(&imp.specifier, &markers)?, imp)));
+        if let Some((marker, imp)) = found {
             out.push(ArchViolation {
-                grade: ViolationGrade::Defect,
+                grade: ViolationGrade::Review,
                 rule_id: RULE_STRICT_LAYERING.to_string(),
                 file: path.clone(),
                 line: imp.line,
                 object: Some(imp.specifier.clone()),
-                severity: SEVERITY_HIGH,
+                severity: SEVERITY_MEDIUM,
                 message: format!(
-                    "\"{path}\" (layer \"{layer}\") imports `{}` — a DB-client package (matches \
-                     [db].handles marker \"{marker}\") — direct DB-client imports are only allowed \
-                     in layer(s): {} (ARCH-STRICT-LAYERING-1, import facet; the call-site facet is \
-                     a separate check)",
+                    "\"{path}\" (layer \"{layer}\") imports `{}`, a database client (it matches \
+                     [db].handles marker \"{marker}\"), and `{ARCHITECTURE_CONFIG_PATH}` allows \
+                     direct database calls only in: {}. The import alone is no fault: it is correct \
+                     when the file only opens a transaction, hands the client on or uses it for \
+                     sign-in or storage. Check whether it reads or writes tables past the layer \
+                     (ARCH-STRICT-LAYERING-1)",
                     imp.specifier,
                     allowed_join(db)
                 ),
@@ -377,10 +283,8 @@ fn matching_db_marker(specifier: &str, markers: &[String]) -> Option<String> {
         .cloned()
 }
 
-fn glob_refs(globs: &[String]) -> Vec<&str> {
-    globs.iter().map(|s| s.as_str()).collect()
-}
-
+#[cfg(test)]
+mod correct_code_tests;
 #[cfg(test)]
 mod tsconfig_extends_tests;
 
@@ -422,141 +326,6 @@ domain       = []
     fn with_config(mut extra: Vec<(&str, &str)>) -> Vec<(String, String)> {
         extra.push((ARCHITECTURE_CONFIG_PATH, LAYERED_CONFIG));
         files(extra)
-    }
-
-    // ── req_a4: the config-gated checkers work on a repo with no .camerata/architecture.toml ──
-    //
-    // A4 (the audit findings tracker): these rules were gated on the
-    // SCANNED repo carrying `.camerata/architecture.toml`, so `check()` returned
-    // `Vec::new()` on every repo Camerata has ever audited. A brownfield client repo will never
-    // carry that file — it is Camerata's own config format. Every test below returned ZERO
-    // findings before the fix, because the whole function short-circuited on `Ok(None)`.
-
-    /// req_a4: an UPWARD dependency (a repository importing a handler) is reported on a repo
-    /// with NO authored config, from a layer map inferred from the repo's own layout.
-    ///
-    /// FAILS BEFORE THE FIX: `check()` began `let cfg = match architecture_config_from_files(..)
-    /// { Ok(Some(cfg)) => cfg, _ => return Vec::new() }`, so this returned `[]`.
-    #[test]
-    fn req_a4_an_upward_edge_is_reported_with_no_architecture_toml() {
-        let f = files(vec![
-            (
-                "src/repositories/orders_repo.rs",
-                "use crate::controllers::orders::Ctx;\n\npub struct OrdersRepo;\n",
-            ),
-            ("src/controllers/orders.rs", "pub struct Ctx;\n"),
-        ]);
-        let vs = ImportBoundaryChecker.check(&view(&f));
-        let hits: Vec<_> = vs
-            .iter()
-            .filter(|v| v.rule_id == RULE_NO_CROSS_BOUNDARY_IMPORTS)
-            .collect();
-        assert_eq!(hits.len(), 1, "{vs:#?}");
-        assert_eq!(hits[0].file, "src/repositories/orders_repo.rs");
-        // An inferred verdict is deliberately weaker than a config-confirmed one, and says so.
-        assert_eq!(hits[0].severity, SEVERITY_MEDIUM, "{}", hits[0].message);
-        assert!(hits[0].message.contains("INFERRED"), "{}", hits[0].message);
-        assert!(hits[0].message.contains("UPWARD"), "{}", hits[0].message);
-        // The evidence the inference rests on is named in the finding, not taken on trust.
-        assert!(
-            hits[0].message.contains("**/controllers/**"),
-            "{}",
-            hits[0].message
-        );
-    }
-
-    /// req_a4: the inferred map is PERMISSIVE downward. A handler importing a repository
-    /// directly — flagged `high` under the authored `LAYERED_CONFIG`, which does not allow
-    /// that edge — is NOT flagged under inference, because no inferred map can know whether
-    /// this project intends to allow it. Guessing the allow-list would flood a brownfield repo
-    /// with findings against a policy nobody authored.
-    #[test]
-    fn req_a4_a_downward_edge_is_not_reported_under_an_inferred_map() {
-        let f = files(vec![
-            (
-                "src/controllers/orders.rs",
-                "use crate::repositories::orders_repo::OrdersRepo;\n\npub fn f(_r: &OrdersRepo) {}\n",
-            ),
-            ("src/repositories/orders_repo.rs", "pub struct OrdersRepo;\n"),
-        ]);
-        let vs = ImportBoundaryChecker.check(&view(&f));
-        assert!(
-            vs.is_empty(),
-            "an inferred map must not judge downward edges — only unambiguous upward ones: {vs:#?}"
-        );
-    }
-
-    /// req_a4: a repo with no recognisable layering gets no inferred map and the checker
-    /// abstains completely — requirement H1's "a rule that does not run because it is
-    /// irrelevant to the scanned stack is CORRECT". Inference must never manufacture a verdict
-    /// out of thin evidence.
-    #[test]
-    fn req_a4_a_flat_repo_with_no_layering_evidence_yields_nothing() {
-        let f = files(vec![
-            ("src/main.rs", "mod util;\nfn main() {}\n"),
-            ("src/util.rs", "pub fn helper() {}\n"),
-        ]);
-        assert!(ImportBoundaryChecker.check(&view(&f)).is_empty());
-    }
-
-    /// req_a4: the two facets inference deliberately does NOT enable stay authored-config-only.
-    /// `ARCH-API-DTOS-1` is opt-in by its own TOML (`default = false`) and
-    /// `ARCH-STRICT-LAYERING-1` needs `[db].handles`, which could only be inferred by
-    /// substring-matching a DB-client keyword list — the lexical-keyword-list shape the
-    /// 2026-10-09 review explicitly banned.
-    #[test]
-    fn req_a4_dtos_and_strict_layering_facets_stay_authored_config_only() {
-        let f = files(vec![
-            (
-                "src/controllers/orders.ts",
-                "import { Order } from '../domain/order';\nimport { db } from 'prisma';\n\
-                 export const h = () => db.query();\n",
-            ),
-            ("src/domain/order.ts", "export class Order {}\n"),
-            ("src/services/order_service.ts", "export const s = 1;\n"),
-        ]);
-        let vs = ImportBoundaryChecker.check(&view(&f));
-        for v in &vs {
-            assert_ne!(v.rule_id, RULE_API_DTOS, "{v:#?}");
-            assert_ne!(v.rule_id, RULE_STRICT_LAYERING, "{v:#?}");
-        }
-    }
-
-    /// req_a4 (no regression): an AUTHORED config keeps today's behaviour exactly — full
-    /// allow-list semantics and `high` severity, with no "INFERRED" caveat anywhere. The
-    /// inference path must be strictly additive.
-    #[test]
-    fn req_a4_an_authored_config_keeps_high_severity_and_full_allow_list_semantics() {
-        let f = with_config(vec![
-            (
-                "src/routes/orders.rs",
-                "use crate::repositories::orders_repo::OrdersRepo;\n\npub fn f(_r: &OrdersRepo) {}\n",
-            ),
-            ("src/repositories/orders_repo.rs", "pub struct OrdersRepo;\n"),
-        ]);
-        let vs = ImportBoundaryChecker.check(&view(&f));
-        let hits: Vec<_> = vs
-            .iter()
-            .filter(|v| v.rule_id == RULE_NO_CROSS_BOUNDARY_IMPORTS)
-            .collect();
-        assert_eq!(hits.len(), 1, "{vs:#?}");
-        assert_eq!(hits[0].severity, SEVERITY_HIGH);
-        assert!(!hits[0].message.contains("INFERRED"), "{}", hits[0].message);
-    }
-
-    /// req_a4: a MALFORMED authored config never falls through to inference. A broken map the
-    /// operator wrote is a config error to surface, not an invitation to guess at one.
-    #[test]
-    fn req_a4_a_malformed_authored_config_never_falls_through_to_inference() {
-        let f = files(vec![
-            (ARCHITECTURE_CONFIG_PATH, "this is not valid toml ===\n"),
-            (
-                "src/repositories/orders_repo.rs",
-                "use crate::controllers::orders::Ctx;\n\npub struct OrdersRepo;\n",
-            ),
-            ("src/controllers/orders.rs", "pub struct Ctx;\n"),
-        ]);
-        assert!(ImportBoundaryChecker.check(&view(&f)).is_empty());
     }
 
     // ── ARCH-NO-CROSS-BOUNDARY-IMPORTS-1: Rust fixture ─────────────────────────
@@ -797,55 +566,6 @@ services = []
         assert!(ImportBoundaryChecker.check(&view(&f)).is_empty());
     }
 
-    // ── ARCH-API-DTOS-1 ─────────────────────────────────────────────────────────
-
-    const DTOS_CONFIG: &str = r#"
-version = 1
-[layers]
-controllers = ["src/controllers/**"]
-domain      = ["src/domain/**"]
-[imports]
-controllers = ["domain"]
-domain      = []
-[dtos]
-domain_types = ["src/domain/**"]
-controllers  = ["src/controllers/**"]
-"#;
-
-    #[test]
-    fn controller_importing_domain_type_directly_is_flagged_as_api_dtos() {
-        let f = files(vec![
-            (ARCHITECTURE_CONFIG_PATH, DTOS_CONFIG),
-            (
-                "src/controllers/orders.ts",
-                "import { Order } from '../domain/order';\n",
-            ),
-            ("src/domain/order.ts", "export class Order {}\n"),
-        ]);
-        let vs = ImportBoundaryChecker.check(&view(&f));
-        let hits: Vec<_> = vs.iter().filter(|v| v.rule_id == RULE_API_DTOS).collect();
-        assert_eq!(hits.len(), 1, "{vs:#?}");
-        assert_eq!(hits[0].file, "src/controllers/orders.ts");
-    }
-
-    #[test]
-    fn api_dtos_facet_is_silent_when_dtos_section_absent() {
-        // [layers]/[imports] present (so cross-boundary CAN fire), but no [dtos] section —
-        // ARCH-API-DTOS-1 must emit nothing (the default=false, opt-in rule).
-        let f = with_config(vec![
-            (
-                "src/services/order_service.ts",
-                "import { OrdersRepo } from '../repositories/orders_repo';\n",
-            ),
-            (
-                "src/repositories/orders_repo.ts",
-                "export class OrdersRepo {}\n",
-            ),
-        ]);
-        let vs = ImportBoundaryChecker.check(&view(&f));
-        assert!(vs.iter().all(|v| v.rule_id != RULE_API_DTOS), "{vs:#?}");
-    }
-
     // ── ARCH-STRICT-LAYERING-1 (import facet) ───────────────────────────────────
 
     const DB_CONFIG: &str = r#"
@@ -865,7 +585,7 @@ tx_flow_control_in = ["services"]
 "#;
 
     #[test]
-    fn handler_importing_db_client_package_outside_allowed_layers_is_flagged() {
+    fn handler_importing_db_client_package_outside_allowed_layers_is_held() {
         let f = files(vec![
             (ARCHITECTURE_CONFIG_PATH, DB_CONFIG),
             (
@@ -879,6 +599,7 @@ tx_flow_control_in = ["services"]
             .filter(|v| v.rule_id == RULE_STRICT_LAYERING)
             .collect();
         assert_eq!(hits.len(), 1, "{vs:#?}");
+        assert_eq!(hits[0].grade, ViolationGrade::Review);
         assert_eq!(hits[0].file, "src/routes/orders.ts");
         assert!(hits[0].message.contains("prisma"), "{}", hits[0].message);
     }
@@ -973,7 +694,7 @@ tx_flow_control_in = ["services"]
     // ── registry wiring ──────────────────────────────────────────────────────────
 
     #[test]
-    fn checker_is_registered_and_answers_its_three_rule_ids() {
+    fn checker_is_registered_and_answers_its_rule_ids() {
         let ids: HashSet<&str> = crate::arch_checker::all_checkers()
             .iter()
             .flat_map(|c| c.rule_ids().iter().copied())

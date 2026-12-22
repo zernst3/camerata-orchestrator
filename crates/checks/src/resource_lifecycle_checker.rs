@@ -13,7 +13,20 @@
 //! [`crate::extract`] utilities — chain/variable correlation is bespoke to this one rule, so it
 //! lives entirely in this checker, per the design's "no shared enriched model" stance.
 //!
-//! # Model: two call shapes, one verdict
+//! # What is reported
+//!
+//! The rule text calls a call that waits for its child correct, also with no time limit, and
+//! answers "not determined" where the code does not show who ends the child. So, for a
+//! `tokio::process::Command` with no `kill_on_drop(true)`:
+//!
+//! - `.output()` or `.status()` inside `timeout(...)` is a defect: the limit ends the waiting and
+//!   the child goes on, the first fault the text names.
+//! - `.output().await` or `.status().await` on its own waits for the child and is quiet.
+//! - `.output()` or `.status()` that is not awaited where it stands, and every `.spawn()`, is held
+//!   for a person: the child may be waited for, ended or meant to outlive the app elsewhere.
+//! - Tests, `build.rs`, examples, benches and scripts end with their work and are not read.
+//!
+//! # Model: two call shapes
 //!
 //! 1. **Inline chain**: `Command::new("x").arg("y").spawn()` — receiver of a terminal call
 //!    (`.spawn()`/`.output()`/`.status()`) recursively unwraps, through the SAME expression's
@@ -30,7 +43,8 @@
 //! `std::process::Command` (no `kill_on_drop` method at all — this is a `tokio::process`-only
 //! API) is recognized by an explicit `std::` path segment and SKIPPED (false-negative safe):
 //! flagging code for not calling a method that doesn't exist on its own receiver type would be
-//! a fabricated finding, not a real one.
+//! a fabricated finding, not a real one. So is a bare `Command` in a file that imports the
+//! standard library's and never names tokio's.
 //!
 //! # File-wide (not function-scoped) variable tracking — a documented simplification
 //!
@@ -60,6 +74,7 @@ use syn::visit::Visit;
 use syn::Expr;
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
+use crate::extract::rust_syn::is_test_only;
 
 pub const RULE_RESOURCE_LIFECYCLE: &str = "ARCH-RESOURCE-LIFECYCLE-1";
 
@@ -86,6 +101,8 @@ impl ArchChecker for ResourceLifecycleChecker {
         repo.files
             .iter()
             .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
+            .filter(|(path, _)| !ends_with_its_work(path))
+            .filter(|(_, content)| !uses_the_blocking_command(content))
             .flat_map(|(path, content)| spawn_chain_violations(path, content))
             .collect()
     }
@@ -97,6 +114,24 @@ impl ArchChecker for ResourceLifecycleChecker {
     fn advisory_coexisting(&self) -> bool {
         true
     }
+}
+
+/// Whether the file is a test, a build script, an example or a script: it ends with its work.
+fn ends_with_its_work(path: &str) -> bool {
+    crate::extract::paths::is_test_path(path)
+        || path.rsplit('/').next() == Some("build.rs")
+        || path
+            .split('/')
+            .any(|part| matches!(part, "examples" | "benches" | "scripts"))
+}
+
+/// Whether a bare `Command` in the file is `std::process::Command`, which has no `kill_on_drop`.
+fn uses_the_blocking_command(content: &str) -> bool {
+    content
+        .lines()
+        .map(str::trim_start)
+        .any(|line| line.starts_with("use std::process") && line.contains("Command"))
+        && !content.contains("tokio::process")
 }
 
 fn spawn_chain_violations(path: &str, source: &str) -> Vec<ArchViolation> {
@@ -132,6 +167,8 @@ fn spawn_chain_violations(path: &str, source: &str) -> Vec<ArchViolation> {
         path,
         tracked: &tracked,
         protected: &protected,
+        in_time_limit: false,
+        awaited: false,
         out: Vec::new(),
     };
     finder.visit_file(&file);
@@ -271,25 +308,64 @@ struct TerminalCallVisitor<'a> {
     path: &'a str,
     tracked: &'a HashSet<String>,
     protected: &'a HashSet<String>,
+    /// Inside the arguments of a `timeout(...)` call.
+    in_time_limit: bool,
+    /// The expression in hand is awaited right where it stands.
+    awaited: bool,
     out: Vec<ArchViolation>,
 }
 
 impl<'a, 'ast> Visit<'ast> for TerminalCallVisitor<'a> {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if !is_test_only(&node.attrs) {
+            syn::visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        if !is_test_only(&node.attrs) {
+            syn::visit::visit_item_fn(self, node);
+        }
+    }
+
+    fn visit_expr_await(&mut self, node: &'ast syn::ExprAwait) {
+        self.awaited = matches!(node.base.as_ref(), Expr::MethodCall(_));
+        syn::visit::visit_expr_await(self, node);
+        self.awaited = false;
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        let is_time_limit = matches!(node.func.as_ref(), Expr::Path(p) if p
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "timeout" || s.ident == "timeout_at"));
+        let outer = self.in_time_limit;
+        self.in_time_limit |= is_time_limit;
+        syn::visit::visit_expr_call(self, node);
+        self.in_time_limit = outer;
+    }
+
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        let awaited = std::mem::take(&mut self.awaited);
         let method = node.method.to_string();
         if TERMINAL_METHODS.contains(&method.as_str()) {
-            if root_is_command_new(&node.receiver) {
+            let unprotected = if root_is_command_new(&node.receiver) {
                 // Case A: inline chain, no variable — check kill_on_drop within THIS chain.
-                if !chain_contains_kill_on_drop_true(&node.receiver) {
-                    self.push(node, &method);
-                }
-            } else if let Some(name) = bare_ident(&node.receiver) {
-                // Case B: a tracked variable — check the file-wide protected set.
-                if self.tracked.contains(&name) && !self.protected.contains(&name) {
-                    self.push(node, &method);
-                }
-                // Not a tracked variable at all -> unknown receiver type, skip (false-negative
-                // safe: we don't know this is even a `Command`).
+                !chain_contains_kill_on_drop_true(&node.receiver)
+            } else {
+                // Case B: a tracked variable — check the file-wide protected set. Not a tracked
+                // variable at all -> unknown receiver type, skip (false-negative safe: we don't
+                // know this is even a `Command`).
+                bare_ident(&node.receiver).is_some_and(|name| {
+                    self.tracked.contains(&name) && !self.protected.contains(&name)
+                })
+            };
+            let waits = method != "spawn";
+            if unprotected && waits && self.in_time_limit {
+                self.push(node, &method, ViolationGrade::Defect);
+            } else if unprotected && !(waits && awaited) {
+                self.push(node, &method, ViolationGrade::Review);
             }
         }
         syn::visit::visit_expr_method_call(self, node);
@@ -297,26 +373,38 @@ impl<'a, 'ast> Visit<'ast> for TerminalCallVisitor<'a> {
 }
 
 impl<'a> TerminalCallVisitor<'a> {
-    fn push(&mut self, node: &syn::ExprMethodCall, method: &str) {
+    fn push(&mut self, node: &syn::ExprMethodCall, method: &str, grade: ViolationGrade) {
+        let message = if grade == ViolationGrade::Defect {
+            format!(
+                "`Command::{method}()` stands inside a time limit and its builder chain has no \
+                 `.kill_on_drop(true)`. The limit ends only the waiting: the child process goes on \
+                 after the work was given up, and such children pile up. Add `.kill_on_drop(true)` \
+                 to the command. [needs review: this check reads the command only and not a \
+                 clean-up elsewhere]"
+            )
+        } else {
+            format!(
+                "`Command::{method}()` starts a child process with no `.kill_on_drop(true)` in its \
+                 builder chain, and this check does not see who ends it when nobody waits for it \
+                 any more. The rule text calls it correct when the code waits for the child, ends \
+                 it itself or means it to outlive the app. If none of these holds, add \
+                 `.kill_on_drop(true)`. [needs review: this check reads the command only]"
+            )
+        };
         self.out.push(ArchViolation {
-            grade: ViolationGrade::Defect,
+            grade,
             rule_id: RULE_RESOURCE_LIFECYCLE.to_string(),
             file: self.path.to_string(),
             line: node.method.span().start().line,
             object: Some(format!("Command::{method}()")),
             severity: SEVERITY_MEDIUM,
-            message: format!(
-                "a `Command` is spawned via `.{method}()` with no `.kill_on_drop(true)` anywhere in its \
-                 builder chain — a dropped, timed-out, or cancelled future will orphan this child process \
-                 instead of reaping it (ARCH-RESOURCE-LIFECYCLE-1) [needs review: this facet only checks \
-                 the mechanically-greppable spawn-disposition marker; tracked-shutdown for children that \
-                 outlive a single await and temp-file RAII cleanup are verified by review, per the rule's \
-                 own qualifies text]"
-            ),
+            message,
         });
     }
 }
 
+#[cfg(test)]
+mod correct_code_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn output_and_status_terminal_methods_are_also_checked() {
+    fn output_and_status_that_are_not_awaited_are_also_checked() {
         let f = files(vec![
             (
                 "src/a.rs",

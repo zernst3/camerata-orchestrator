@@ -82,7 +82,7 @@ pub mod client_server;
 
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
-/// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`, `ARCH-API-DTOS-1`, and the import facet of
+/// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
 /// `ARCH-STRICT-LAYERING-1` against the `.camerata/architecture.toml` boundary map
 /// ([`architecture_config`]). See `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group C
 /// and the "Pass 4b-2 landed" note.
@@ -128,6 +128,8 @@ pub mod handler_no_db_checker;
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group D.
 pub mod strict_layering_call_checker;
 
+mod database_calls;
+
 /// Pass 4c — the spawn facet of `ARCH-RESOURCE-LIFECYCLE-1`: a `syn`-based scan for a
 /// `tokio::process::Command` builder chain (inline or variable-tracked) that reaches
 /// `.spawn()`/`.output()`/`.status()` with no `.kill_on_drop(true)` anywhere in its chain. See
@@ -166,9 +168,8 @@ pub mod ai_reviewer_injection_checker;
 
 /// D3 (the codebase-inspection hardening notes) — lexical (comment-aware)
 /// detection of `SEC-NO-QUERY-GRAMMAR-INJECTION-1`: user-controlled data concatenated or
-/// interpolated into a query/filter GRAMMAR string — PostgREST `.or()`/`.filter()`, a raw SQL
-/// string issued via `.query()`/`.execute()`/`.raw()`, a MongoDB `$where` clause, or an LDAP
-/// `filter:` value — rather than passed as a bound argument. See
+/// interpolated into a query/filter GRAMMAR string — PostgREST `.or()`/`.filter()`, a MongoDB
+/// `$where` clause, or an LDAP `filter:` value — rather than passed as a bound argument. See
 /// `crates/rules/principles/universal/sec-no-query-grammar-injection-1.toml`.
 pub mod query_grammar_injection_checker;
 

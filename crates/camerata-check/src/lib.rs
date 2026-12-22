@@ -660,14 +660,10 @@ mod tests {
     /// legitimately report on a tiny fixture repo with no entry point.
     fn config_gated_opts(root: &Path) -> Options {
         let mut o = opts(root);
-        o.rule_ids = [
-            "ARCH-STRICT-LAYERING-1",
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
+        o.rule_ids = ["ARCH-STRICT-LAYERING-1", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"]
+            .into_iter()
+            .map(String::from)
+            .collect();
         o
     }
 
