@@ -23,7 +23,7 @@ max_severity = "high"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by the same policy-predicate scan machinery as SUPABASE-RLS-PERMISSIVE-TRUE-1, specialized to storage.objects: a policy on storage.objects with USING (true) / WITH CHECK (true), or with no owner/folder scoping (no predicate comparing auth.uid() or the JWT's sub claim with owner_id or the older owner column, and no bucket_id + folder check on (storage.foldername(name))[1]) targeting anon or public, is flagged, with the finding naming the specific BUCKET (extracted from the policy's bucket_id predicate) rather than a generic table. Write/delete matches are high severity; read-only matches are medium with `needs_review`, mirroring the RLS-permissive-true severity split. Conformance holds when every storage.objects policy scopes write/delete operations to the resource's owner or an equivalent folder/ownership predicate."
+qualifies = "Enforced by the same policy-predicate scan machinery as SUPABASE-RLS-PERMISSIVE-TRUE-1, specialized to storage.objects: a policy on storage.objects with USING (true) / WITH CHECK (true), or with no owner/folder scoping (no predicate comparing auth.uid() or the JWT's sub claim with owner_id or the older owner column, and no bucket_id + folder check that compares (storage.foldername(name))[1] with the caller's id or with a membership looked up for the caller; a fixed folder name does not count) targeting anon or public, is flagged, with the finding naming the specific BUCKET (extracted from the policy's bucket_id predicate) rather than a generic table. Write/delete matches are high severity; read-only matches are medium with `needs_review`, mirroring the RLS-permissive-true severity split. Conformance holds when every storage.objects policy scopes write/delete operations to the resource's owner or an equivalent folder/ownership predicate."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/security/access-control"
@@ -71,12 +71,15 @@ object's owner. For update and delete that is
 the user's id as text and `(select auth.jwt()->>'sub') = owner_id` says the same. For insert it is a
 folder keyed to the user's id:
 `with check (bucket_id = '<bucket>' and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`.
-A policy that compares the older `owner` column with `auth.uid()` scopes to the owner too, but
-Supabase has deprecated that column, so new policies use `owner_id`. They are not `USING (true)` /
-`WITH CHECK (true)`, and they do not grant to `anon` or `public` without an ownership predicate,
-because either shape lets anyone upload into, overwrite or delete from the bucket rather than just
-the person whose file it is. Read access is scoped the same way unless the bucket's contents are
-deliberately public.
+The folder check counts when it compares the folder with the caller: their own id or a membership
+that the policy looks up for them. A fixed folder name for `anon` or `public`, such as
+`(storage.foldername(name))[1] = 'uploads'`, names a place and not a person, so anyone can still
+write there. A policy that compares the older `owner` column with `auth.uid()` scopes to the owner
+too, but Supabase has deprecated that column, so new policies use `owner_id`. They are not
+`USING (true)` / `WITH CHECK (true)`, and they do not grant to `anon` or `public` without an
+ownership predicate, because either shape lets anyone upload into, overwrite or delete from the
+bucket rather than just the person whose file it is. Read access is scoped the same way unless the
+bucket's contents are deliberately public.
 """
 remediation = """
 Rewrite the `storage.objects` policy scoped to the `<bucket>` bucket so writes/deletes require
@@ -92,5 +95,5 @@ why = "Storage authorization is RLS on storage.objects in every respect that mat
 id = "unscoped-storage-write-policy-for-anon-or-public"
 violates = true
 label = "A storage.objects write or delete policy for anon or public is unscoped to the object's owner"
-directive = "A `storage.objects` policy granting INSERT/UPDATE/DELETE to anon or public carries `USING (true)` / `WITH CHECK (true)` with no owner or per-user folder predicate, so anyone can upload into, overwrite or delete from the bucket."
+directive = "A `storage.objects` policy granting INSERT/UPDATE/DELETE to anon or public carries `USING (true)` / `WITH CHECK (true)` with no owner or per-user folder predicate or with only a fixed folder name, so anyone can upload into, overwrite or delete from the bucket."
 why = "Rejected: an unscoped write grant on storage.objects reachable by anon/public is a world-writable bucket. A SELECT-only unscoped policy for deliberately public read data is the default option's reviewed case."

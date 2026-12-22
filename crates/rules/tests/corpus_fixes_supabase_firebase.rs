@@ -114,6 +114,23 @@ async fn storage_object_policy_accepts_the_documented_owner_checks() {
     );
     // The example a client copies names the current column.
     assert_never_says(&fix(&rule), &["owner = auth.uid()"]);
+    // Correct: a folder of a team the caller belongs to.
+    assert_says(
+        &text,
+        &["with the caller: their own id or a membership that the policy looks up for them"],
+    );
+    // Planted case: a policy that uses the accepted function and names nobody.
+    //   create policy "uploads" on storage.objects for insert to anon
+    //     with check (bucket_id = 'files' and (storage.foldername(name))[1] = 'uploads');
+    let planted = "(storage.foldername(name))[1] = 'uploads'";
+    assert_says(
+        &text,
+        &[
+            &format!("A fixed folder name for `anon` or `public`, such as `{planted}`"),
+            "names a place and not a person, so anyone can still write there",
+        ],
+    );
+    assert_says(&fault(&rule), &["or with only a fixed folder name"]);
     // Unsafe: no condition, or no ownership for anon and public.
     assert_says(
         &text,
