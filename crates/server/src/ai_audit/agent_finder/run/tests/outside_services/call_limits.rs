@@ -26,7 +26,10 @@ const RULE: Spec = Spec {
     ],
     says: &[
         "`fetch` in Node.js and `aiohttp` give up after five",
+        "A payment, an email or another service answers in seconds, so a default of minutes doesn't help a person who waits.",
         "Calls through one client are one problem with their places.",
+        "Plain `fetch` in many places with no shared client is one problem for the whole app too, at low.",
+        "or when `fetch` runs outside Node.js (a Supabase edge function, a Cloudflare Worker), where no page names a default",
         "the answer is \"not determined\" and no fault is asserted",
         "A call to an AI model in JavaScript, TypeScript or Python is covered by the convention on limits for calls to a model, not by this one.",
     ],
@@ -85,6 +88,18 @@ async fn a_database_whose_settings_are_not_in_the_code_is_not_settled() {
     let files: Files = vec![("src/db.ts".to_string(), text.to_string())];
     let why = "The database can have a limit of its own, and its settings are not in the code.";
     RULE.holds_what_the_code_does_not_settle(files, 3, why)
+        .await;
+}
+
+#[tokio::test]
+async fn fetch_outside_node_is_not_settled() {
+    let text = "Deno.serve(async () => {\n  const answer = await fetch(\"https://weather.example.com/today\");\n  return Response.json(await answer.json());\n});\n";
+    let files: Files = vec![(
+        "supabase/functions/weather/index.ts".to_string(),
+        text.to_string(),
+    )];
+    let why = "No page names a default time limit for fetch in a Supabase edge function.";
+    RULE.holds_what_the_code_does_not_settle(files, 2, why)
         .await;
 }
 
