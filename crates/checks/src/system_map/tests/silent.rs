@@ -236,6 +236,23 @@ fn an_address_in_a_request_names_the_service_or_its_host() {
 }
 
 #[test]
+fn a_host_that_the_code_goes_on_with_names_no_service() {
+    let js = "fetch('https://region.' + name);\nfetch(\"https://shop\" + region + '.example/x');\n\
+              fetch('https://whole.example/' + id);\nfetch('https://alone.example', {});\n";
+    let py = "requests.get('https://api.' + region)\nrequests.get('https://%s.example/x' % region)\n\
+              requests.get('https://{}.example/x'.format(region))\nrequests.get('https://part'\n  '.example/x')\n";
+    let map = map_of(&[("a.ts", js), ("b.py", py)]);
+    assert_eq!(
+        named(&map, PartKind::OutsideService),
+        ["alone.example @ a.ts:4", "whole.example @ a.ts:3"]
+    );
+    assert_eq!(
+        said(&map, "outside_service"),
+        ["address_built_at_run_time outside_service - @ a.ts:1 x6"]
+    );
+}
+
+#[test]
 fn a_request_in_any_of_its_forms_names_its_host() {
     let js = "axios({ method: 'get', url: 'https://a.example/x' });\nnew WebSocket('wss://b.example');\n\
               xhr.open(\"GET\", 'https://c.example');\nclient.post('https://d.example/x', {});\n\

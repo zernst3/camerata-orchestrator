@@ -214,7 +214,15 @@ fn address(code: &CodeText, at: usize) -> Address {
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     // `https://shop.${region}` goes on after what is shown.
     let is_open = is_formatted && host.contains(['{', '$']);
-    if host.is_empty() || is_open {
+    // So does `"https://shop." + region`, unless the text itself ends the host.
+    let ends_here = host.len() < rest.len() || {
+        let after = code.next(quote + 1 + text.chars().count() + 1);
+        matches!(
+            code.chars.get(after),
+            None | Some(',' | ')' | '}' | ']' | ';')
+        )
+    };
+    if host.is_empty() || is_open || !ends_here {
         return Address::NotShown;
     }
     if is_near(host) {
