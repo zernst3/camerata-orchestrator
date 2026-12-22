@@ -433,7 +433,9 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
             correct_code: &[
                 "one low severity problem for the whole app and not one for each place",
                 "`createClient` from @supabase/supabase-js",
-                "Firebase Authentication (`getAuth`)",
+                "Firebase\nAuthentication (`getAuth`)",
+                "any other auth library whose documentation says so",
+                "a login lasts\nuntil the account is changed, disabled or deleted, and that the server can end it (`revokeRefreshTokens`)",
                 "a script\nthat gets into the page can read the login",
                 "no unsafe HTML and a content security policy",
                 "Sending the token along with a request is not storing it",
@@ -444,6 +446,8 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
                 "document.cookie, which cannot carry HttpOnly",
                 "`supabase.auth.getSession()` or `user.getIdToken()`",
                 "the serious case above",
+                "A setting that moves the login to a less safe place than the library's\ndefault is the app's own choice and is the serious case",
+                "checks the origin or a token on every request that changes something",
                 "No secret key",
                 "usually high severity",
                 "cookies of @supabase/ssr are not HttpOnly either",
@@ -469,6 +473,39 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
 /// Supabase's cookies are not HttpOnly, so no text may sell them as the cure.
 #[tokio::test]
 async fn the_advice_never_says_that_library_cookies_make_the_login_safe() {
+/// The browser attaches a cookie by itself, so whoever follows the fix needs the next step in the
+/// same text (B3 of PR 1708).
+#[tokio::test]
+async fn the_fix_that_sends_to_a_cookie_names_the_step_against_forged_requests() {
+    let corpus = corpus().await;
+    let fix = corpus
+        .get_by_id("UI-AUTH-TOKEN-STORAGE-1")
+        .and_then(|r| r.resolved_option(None))
+        .and_then(|o| o.remediation.clone())
+        .expect("a fix");
+    let cookie = fix.find("Set-Cookie response header").expect("the cookie");
+    let next = fix
+        .find("Then check the origin or a token on\nevery request that changes something.")
+        .expect("the next step");
+    assert!(cookie < next, "{fix}");
+}
+
+/// MITRE deprecated CWE-613 and prohibits it for a finding. The two Supabase rules that still
+/// name it here are corrected on their own branch.
+#[tokio::test]
+async fn the_rotation_rule_cites_the_two_entries_that_replaced_cwe_613() {
+    let corpus = corpus().await;
+    let r = corpus
+        .get_by_id("ARCH-TOKEN-REFRESH-ROTATION-1")
+        .expect("the rule");
+    let urls: Vec<&str> = r.sources.iter().map(|s| s.url.as_str()).collect();
+    for id in ["1463", "1464"] {
+        let url = format!("https://cwe.mitre.org/data/definitions/{id}.html");
+        assert!(urls.contains(&url.as_str()), "{urls:?}");
+    }
+    assert!(!urls.iter().any(|u| u.contains("/613.")), "{urls:?}");
+}
+
     let corpus = corpus().await;
     let r = corpus
         .get_by_id("UI-AUTH-TOKEN-STORAGE-1")
@@ -504,6 +541,19 @@ const PLANTED: &[Planted] = &[
     Planted {
         rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
         right_code: include_str!("fixtures/corpus_fix_architecture/rotation_default_right.toml"),
+    Planted {
+        rule: "UI-AUTH-TOKEN-STORAGE-1",
+        right_code: include_str!(
+            "fixtures/corpus_fix_architecture/login_other_library_default_right.ts"
+        ),
+        unsafe_code: include_str!(
+            "fixtures/corpus_fix_architecture/login_less_safe_setting_unsafe.ts"
+        ),
+        fault: &[(
+            "cacheLocation: \"localstorage\"",
+            "cacheLocation: \"localstorage\"",
+        )],
+    },
         unsafe_code: include_str!("fixtures/corpus_fix_architecture/rotation_off_unsafe.toml"),
         fault: &[(
             "enable_refresh_token_rotation = false",

@@ -8,7 +8,7 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Decided by reading the code that runs in the browser and the code that sets session cookies: is an access token, refresh token, session id or secret key written by the app's own code via localStorage.setItem or sessionStorage.setItem, persisted into IndexedDB or set through document.cookie (which can never carry HttpOnly, because only a Set-Cookie response header can set it)? Conformance holds when the server sets the session in a Set-Cookie header with HttpOnly, Secure and an explicit SameSite value and no code of the app copies a token into a store that scripts can read. It fails for each place where the app's own code writes a token there in any form (a wrapper object included) or puts a secret key there. An auth library that keeps the login in the browser by its documented default (Supabase's browser client, Firebase Authentication) is one low severity problem for the whole app and not one for each place."
+qualifies = "Decided by reading the code that runs in the browser and the code that sets session cookies: is an access token, refresh token, session id or secret key written by the app's own code via localStorage.setItem or sessionStorage.setItem, persisted into IndexedDB or set through document.cookie (which can never carry HttpOnly, because only a Set-Cookie response header can set it)? Conformance holds when the server sets the session in a Set-Cookie header with HttpOnly, Secure and an explicit SameSite value and no code of the app copies a token into a store that scripts can read. It fails for each place where the app's own code writes a token there in any form (a wrapper object included) or puts a secret key there. An auth library that keeps the login in the browser by its documented default (for example Supabase's browser client or Firebase Authentication) is one low severity problem for the whole app and not one for each place. A setting that moves the login to a less safe place than the library's default fails."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/522.html"
@@ -29,6 +29,14 @@ title = "Supabase docs: Advanced guide to server-side auth: local storage is the
 [[sources]]
 url = "https://firebase.google.com/docs/auth/web/auth-state-persistence"
 title = "Firebase docs: Authentication State Persistence: a web session is kept after the browser is closed by default"
+
+[[sources]]
+url = "https://firebase.google.com/docs/auth/admin/manage-sessions"
+title = "Firebase docs: Manage User Sessions: a refresh token expires only when the user is deleted, disabled or changed in a major way, and the server can revoke it"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
+title = "OWASP Cross-Site Request Forgery Prevention Cheat Sheet: SameSite does not replace a proper defense against forged requests in most deployments"
 
 [decision]
 question = "Where does the login live in the browser: in a cookie that the server sets with HttpOnly, in the place an auth library uses by default, or in a store that the app's own code writes and any script can read?"
@@ -51,7 +59,7 @@ Secure (never sent over plaintext HTTP) and an explicit SameSite value (Lax or S
 trade-off a cookie-based approach has to manage that a Bearer-token-in-a-JS-variable approach does not) gives the
 strongest realistic baseline for a browser session credential.
 
-Auth libraries that run in the browser cannot use that barrier. Supabase's browser client keeps the session in
+Auth libraries that run in the browser cannot use that barrier. For example, Supabase's browser client keeps the session in
 localStorage by default and Firebase Authentication keeps it in the browser's own storage; both are documented and
 both need the token in the page. Supabase's cookie package for server rendering (@supabase/ssr) does not change that:
 its cookies are not HttpOnly either, because the browser needs the token. An app that uses such a library as its
@@ -69,22 +77,27 @@ directive = """
 When the app's own server issues the session, it sets access tokens, refresh tokens and session identifiers only through
 a Set-Cookie response header with HttpOnly (so that no script on the page can read the value), Secure (HTTPS only) and an
 explicit SameSite value (Lax for most apps, Strict where the cost for the user is acceptable; a cross-site app uses
-SameSite=None together with a CSRF token). No code of the app calls localStorage.setItem, sessionStorage.setItem or an
+SameSite=None). It then checks the origin or a token on every request that changes something, because the browser
+attaches the cookie by itself. No code of the app calls localStorage.setItem, sessionStorage.setItem or an
 IndexedDB write with a token value or sets one through document.cookie, which cannot carry HttpOnly. No secret key (a
 Supabase secret or service_role key, a payment or email provider's secret key) reaches the browser at all. Breaking
 this is usually high severity, because any script that gets into the page can then use the login or the key elsewhere.
 If the page only needs to know that somebody is signed in, it keeps a plain flag and never the token.
 
-An auth library that keeps the login in the browser by its documented default is a smaller matter: Supabase's browser
-client (`createClient` from @supabase/supabase-js keeps it in localStorage) and Firebase Authentication (`getAuth`).
+An auth library that keeps the login in the browser by its documented default is a smaller matter, for example
+Supabase's browser client (`createClient` from @supabase/supabase-js keeps it in localStorage) or Firebase
+Authentication (`getAuth`). The same holds for any other auth library whose documentation says so.
 That is one low severity problem for the whole app and not one for each place. It says what the default means (a script
 that gets into the page can read the login), what lowers the risk (no unsafe HTML and a content security policy) and
-what a move to cookies changes: the server can then read the login too. Cookies do not take the risk away here. The
+what a move to cookies changes: the server can then read the login too. For Firebase it also says that a login lasts
+until the account is changed, disabled or deleted, and that the server can end it (`revokeRefreshTokens`). Cookies do not take the risk away here. The
 cookies of @supabase/ssr are not HttpOnly either, because the browser needs the token, so an app that uses them as
 documented (`createBrowserClient`, and `createServerClient` with its `setAll` cookie handler) is the same low severity
 case.
 
-This covers only what the library itself does. Code of the app that takes the token out, for example from
+This covers only what the library itself does. A setting that moves the login to a less safe place than the library's
+default is the app's own choice and is the serious case, for example `cacheLocation: "localstorage"` for the browser
+client of Auth0, which keeps the login in memory by default. Code of the app that takes the token out, for example from
 `supabase.auth.getSession()` or `user.getIdToken()`, and writes it to localStorage, sessionStorage or document.cookie is
 the serious case above. Sending the token along with a request is not storing it. The publishable or anon key of
 Supabase and the apiKey of a Firebase web configuration are made for the browser and are not secret keys.
@@ -92,13 +105,16 @@ Supabase and the apiKey of a Firebase web configuration are made for the browser
 remediation = """
 If the app's own code writes a token to localStorage, sessionStorage, IndexedDB or document.cookie, remove that write.
 Where the app's own server issues the session, let the server set it in a Set-Cookie response header with HttpOnly,
-Secure and an explicit SameSite value, and let the browser attach it to requests. Where an auth library holds the login,
-ask the library for the token when a request needs it and store no copy. Move a secret key to the server and replace it
+Secure and an explicit SameSite value, and let the browser attach it to requests. Then check the origin or a token on
+every request that changes something. SameSite alone is not enough for that. Where an auth library holds the login,
+ask the library for the token when a request needs it and store no copy, and remove a setting that moves the login to
+a less safe place than the library's default. Move a secret key to the server and replace it
 with a new one, because the old one has been public.
 
 If the only point is that an auth library keeps the login in the browser by default, keep the library's handling and
 lower the risk around it: render no unsafe HTML, add a content security policy and keep the number of outside scripts
-small. Moving a Supabase app to @supabase/ssr lets the server read the login as well, but its cookies are not HttpOnly,
+small. With Firebase Authentication, end the logins of an account on the server with `revokeRefreshTokens` when a
+device is lost or a login may be stolen. Moving a Supabase app to @supabase/ssr lets the server read the login as well, but its cookies are not HttpOnly,
 so a script that gets into the page can still read them.
 
 Verify by signing in and looking for the token in the browser's storage and in document.cookie: a session that the
