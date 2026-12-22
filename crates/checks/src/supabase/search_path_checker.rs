@@ -1,27 +1,20 @@
-//! `SupabaseFnSearchPathChecker`: "near-free once RLS ships" per the design memo — reuses
-//! the SAME splitter + migration-timeline fold as [`super::rls_checker::SupabaseRlsChecker`],
-//! adding only the query over `Timeline::functions`.
+//! `SupabaseFnSearchPathChecker`: a `SECURITY DEFINER` function without a fixed `search_path` at the
+//! end of the migrations. [`super::function_access`] replays every definition and every `ALTER
+//! FUNCTION`, one database at a time; this only asks for the result.
 //!
-//! Despite the module's name (kept for its shared splitter/timeline heritage and its
-//! corpus-folder home, `supabase/database-functions/`), the vulnerability this answers —
-//! `SECURITY DEFINER` without a pinned `search_path` — is GENERAL Postgres, not
-//! Supabase-specific. A hand-rolled `db/migrations/*.sql` layout with no Supabase project at
-//! all is just as exploitable, so [`INTEREST_GLOBS`] intentionally covers `.sql` anywhere in
-//! the repo (see [`build_timeline_from_globs`](super::timeline::build_timeline_from_globs))
-//! rather than only Supabase's fixed folder convention — see
-//! the cycle-2 queue-hardening notes §W1.
+//! Despite the module's name (kept for its corpus-folder home, `supabase/database-functions/`), the
+//! vulnerability is GENERAL Postgres, not Supabase-specific: a hand-rolled `db/migrations/*.sql`
+//! layout with no Supabase project at all is just as exploitable, so [`INTEREST_GLOBS`] covers
+//! `.sql` anywhere in the repo.
 
-use super::timeline::build_timeline_from_globs;
+use super::caller_check::held;
+use super::function_access::{functions_of, without_repeats, FunctionFacts, Path, UndoFiles};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_FUNC_SEARCH_PATH: &str = "SUPABASE-FUNC-SEARCH-PATH-1";
 
 const RULE_IDS: &[&str] = &[RULE_FUNC_SEARCH_PATH];
-/// `.sql` anywhere in the repo — NOT scoped to `supabase/` (see the module doc). A single
-/// glob is enough: [`build_timeline_from_globs`] folds every match in filename order, and a
-/// real Supabase repo's `supabase/schemas/*.sql` still naturally sorts after its
-/// `supabase/migrations/*.sql` (`'m' < 's'`), so the "declarative snapshot overrides
-/// migration history" shortcut keeps working without a second glob pass.
+/// `.sql` anywhere in the repo, NOT scoped to `supabase/` (see the module doc).
 const INTEREST_GLOBS: &[&str] = &["**/*.sql"];
 
 pub struct SupabaseFnSearchPathChecker;
@@ -36,38 +29,73 @@ impl ArchChecker for SupabaseFnSearchPathChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let timeline = build_timeline_from_globs(repo, INTEREST_GLOBS, &[]);
-        timeline
-            .functions
-            .values()
-            .filter(|f| f.security_definer && !f.has_search_path)
+        let functions = functions_of(repo, |_, _| Some(()), UndoFiles::Read);
+        let found = functions
+            .into_iter()
+            .map(|((), facts)| facts)
+            .filter(|f| {
+                (f.definer || f.invoker_by.is_some())
+                    && (f.path != Path::Fixed || f.path_by.is_some())
+            })
             .map(|f| {
-                let name = if f.schema == "public" {
-                    format!("`{}`", f.name)
+                let (schema, function) = &f.name;
+                let name = if schema == "public" {
+                    format!("`{function}`")
                 } else {
-                    format!("`{}.{}`", f.schema, f.name)
+                    format!("`{schema}.{function}`")
                 };
-                ArchViolation {
-                    grade: ViolationGrade::Defect,
+                let (grade, more) = if let Some(why) = correct_because(&f) {
+                    (ViolationGrade::Review, held(&why))
+                } else if f.path == Path::Unsure {
+                    (
+                        ViolationGrade::Review,
+                        "A `DO` block sets one for functions it picks at run time, so check that this \
+                         function is among them."
+                            .to_string(),
+                    )
+                } else {
+                    (
+                        ViolationGrade::Defect,
+                        "Add one in the definition or with `ALTER FUNCTION`: `SET search_path = ''` or a \
+                         list of schemas you trust."
+                            .to_string(),
+                    )
+                };
+                let v = ArchViolation {
+                    grade,
                     rule_id: RULE_FUNC_SEARCH_PATH.to_string(),
-                    file: f.established_at.file.clone(),
-                    line: f.established_at.line,
-                    object: Some(format!("{}.{}", f.schema, f.name)),
+                    file: f.file.clone(),
+                    line: f.line,
+                    object: Some(format!("{schema}.{function}")),
                     severity: SEVERITY_HIGH,
                     message: format!(
-                        "One of your database functions ({name}) runs with elevated power (SECURITY DEFINER) but \
-                         resolves object names loosely — a known Postgres attack lets someone swap in their own \
-                         object underneath it by manipulating the search_path. Defined at {}:{} with no `SET \
-                         search_path` clause. Prefer SECURITY INVOKER unless elevated privileges are genuinely \
-                         required; when DEFINER is required, add `SET search_path = <trusted_schema>, pg_temp`. \
-                         This reflects the migration history in this repo only — confirm the deployed \
-                         function definition matches before treating this as settled.",
-                        f.established_at.file, f.established_at.line
+                        "One of your database functions ({name}) runs with its owner's rights (SECURITY \
+                         DEFINER) but finds tables and functions through the path of whoever calls it: \
+                         someone who can create an object in a schema on that path can have it used \
+                         instead of the real one. Defined at {}:{} without a fixed `search_path` in the \
+                         definition itself. {more} This reflects the migration history in this repo \
+                         only — confirm the deployed function definition matches before treating this as \
+                         settled.",
+                        f.file, f.line
                     ),
-                }
-            })
-            .collect()
+                };
+                (f.side.is_some(), v)
+            });
+        without_repeats(found.collect())
     }
+}
+
+/// Why the rule's text calls the function correct although its definition fixes no path. A reviewer
+/// sees it all the same.
+fn correct_because(f: &FunctionFacts) -> Option<String> {
+    let invoker = f.invoker_by.as_ref().map(|place| {
+        format!("the statement at {place} switches the function to `SECURITY INVOKER`")
+    });
+    let fixed = f
+        .path_by
+        .as_ref()
+        .map(|place| format!("the statement at {place} fixes the function's `search_path`"));
+    f.side.clone().or(invoker).or(fixed)
 }
 
 #[cfg(test)]

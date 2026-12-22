@@ -11,11 +11,15 @@
 //!   and quoted values alone. One is as safe to concatenate as the pieces it was built from,
 //!   which is how a statement assembled over several lines is written.
 //!
+//! What stays unquoted is told apart by where it comes from ([`Origin`]): a parameter, a new row or
+//! the request is a fault, for anything else a reader has to look.
+//!
 //! A third set comes before both: [`Names::harmless`], the parameters and local variables whose
 //! type can't carry SQL ([`super::harmless_types`]). Nothing that is assigned to one changes that.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::fixed_values::{fixed_names, may_be_listed, Reason};
 use super::function_access::Parameter;
 use super::harmless_types::is_harmless;
 use super::sql_quotes::{closing_paren, code_chars, quoted_end};
@@ -34,18 +38,59 @@ pub(super) struct Names {
     caller_sql: BTreeSet<String>,
     quoted: BTreeSet<String>,
     harmless: BTreeSet<String>,
+    /// Names that hold only text nobody outside chose, and why ([`super::fixed_values`]).
+    fixed: BTreeMap<String, Reason>,
+    /// Names that carry text of the caller's, a new row's or the request's.
+    outside: BTreeSet<String>,
+    /// The local variables, whose fields (`r.name`) are no names of their own.
+    locals: BTreeSet<String>,
+}
+
+/// Where the unquoted values of an expression come from. A later one is the graver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Origin {
+    /// Nobody outside chose them, for this reason.
+    Fixed(Reason),
+    /// The code does not show it: a table, a function without arguments of the caller's.
+    Unknown,
+    /// The caller, a new row or the request.
+    Outside,
 }
 
 /// Whether every declaration of a variable has a type that can't carry SQL, by its name.
 type Declared = BTreeMap<String, bool>;
 
-/// Every value a variable is given: the expression, or `None` when it comes from a query or loop.
-type Assignments = BTreeMap<String, Vec<Option<String>>>;
+/// Every value a variable is given.
+pub(super) type Assignments = BTreeMap<String, Vec<Value>>;
+
+#[derive(Debug, Clone)]
+pub(super) enum Value {
+    /// The expression it is set to.
+    Is(String),
+    /// The query or list that `INTO` or `FOR` fills it from, up to its `WHERE`.
+    FilledBy(String),
+}
+
+impl Value {
+    fn expression(&self) -> Option<&str> {
+        match self {
+            Self::Is(value) => Some(value),
+            Self::FilledBy(_) => None,
+        }
+    }
+}
+
+/// Words that name what a request or a new row carries.
+const FROM_OUTSIDE: &[&str] = &["new", "old", "current_setting", "jwt"];
 
 impl Names {
     /// `params` are the input parameters in order.
     pub(super) fn read(body: &str, params: &[Parameter]) -> Self {
         let (assignments, mut declared) = assignments(body);
+        let own: Vec<String> = params.iter().filter_map(|p| p.name.clone()).collect();
+        let fixed = fixed_names(body, &assignments, &own, |name| declared.contains_key(name));
+        let locals = declared.keys().chain(assignments.keys());
+        let locals: BTreeSet<String> = locals.filter(|n| !own.contains(n)).cloned().collect();
         for param in params {
             if let Some(name) = &param.name {
                 // A variable of the same name hides the parameter: both have to be harmless.
@@ -57,6 +102,8 @@ impl Names {
                 .into_iter()
                 .filter_map(|(name, harmless)| harmless.then_some(name))
                 .collect(),
+            fixed,
+            locals,
             ..Self::default()
         };
         for (index, param) in params.iter().enumerate() {
@@ -79,7 +126,7 @@ impl Names {
                     && !names.harmless.contains(*name)
                     && values
                         .iter()
-                        .all(|v| v.as_deref().is_some_and(|v| names.is_caller_sql(v)))
+                        .all(|v| v.expression().is_some_and(|v| names.is_caller_sql(v)))
             });
             let Some((name, _)) = next else { break };
             names.caller_sql.insert(name.clone());
@@ -97,13 +144,101 @@ impl Names {
                 .find(|name| {
                     !assignments[*name]
                         .iter()
-                        .all(|v| v.as_deref().is_some_and(|v| names.is_quoted(v)))
+                        .all(|v| v.expression().is_some_and(|v| names.is_quoted(v)))
                 })
                 .cloned();
             let Some(name) = unsafe_name else { break };
             names.quoted.remove(&name);
         }
+        names.pass_on(body, &assignments, &own);
         names
+    }
+
+    /// Follow the values through the local variables: what is built from fixed names alone is
+    /// fixed, and what something from outside gets into without quotes is from outside.
+    fn pass_on(&mut self, body: &str, assignments: &Assignments, params: &[String]) {
+        let open: Vec<&String> = assignments
+            .keys()
+            .filter(|name| !self.harmless.contains(*name) && !self.quoted.contains(*name))
+            .collect();
+        loop {
+            let next = open.iter().find_map(|name| {
+                let values = &assignments[*name];
+                let reasons = values.iter().map(|value| {
+                    let value = value.expression()?;
+                    if self.is_quoted(value) {
+                        return Some(None);
+                    }
+                    match self.origin(value) {
+                        Origin::Fixed(reason) => Some(Some(reason)),
+                        _ => None,
+                    }
+                });
+                let reasons: Option<Vec<Option<Reason>>> = reasons.collect();
+                let reason = reasons?.into_iter().flatten().next()?;
+                let new = !self.fixed.contains_key(*name) && !params.contains(name);
+                new.then(|| ((*name).clone(), reason))
+            });
+            let Some((name, reason)) = next else { break };
+            self.fixed.insert(name, reason);
+        }
+        let counts = |name: &String| {
+            !self.harmless.contains(name)
+                && !self.fixed.contains_key(name)
+                && !may_be_listed(body, name, assignments)
+        };
+        self.outside = params.iter().filter(|p| counts(p)).cloned().collect();
+        let open: Vec<&String> = open.into_iter().filter(|name| counts(name)).collect();
+        loop {
+            let next = open.iter().find(|name| {
+                !self.outside.contains(**name)
+                    && assignments[**name].iter().any(|value| match value {
+                        Value::Is(value) => self.origin(value) == Origin::Outside,
+                        Value::FilledBy(source) => self.mentions_outside(source),
+                    })
+            });
+            let Some(name) = next else { break };
+            self.outside.insert((*name).clone());
+        }
+    }
+
+    /// Where the values come from that `expr` puts in without quotes, the gravest of them.
+    pub(super) fn origin(&self, expr: &str) -> Origin {
+        let pieces = self.unquoted_pieces(expr);
+        let of = |piece: &&str| {
+            if let Some(reason) = self.fixed.get(&piece.to_lowercase()) {
+                Origin::Fixed(reason)
+            } else if self.mentions_outside(piece) {
+                Origin::Outside
+            } else {
+                Origin::Unknown
+            }
+        };
+        pieces.iter().map(of).max().unwrap_or(Origin::Unknown)
+    }
+
+    fn mentions_outside(&self, text: &str) -> bool {
+        let mut found = false;
+        walk(text, |at, _, word| {
+            let word = word.to_lowercase();
+            let before = &text[..at];
+            let field_of = before.strip_suffix('.').map(|rest| {
+                let start = rest.rfind(|c: char| !(c.is_alphanumeric() || c == '_'));
+                rest[start.map_or(0, |i| i + 1)..].to_lowercase()
+            });
+            found |= if before.ends_with('$') {
+                self.caller_sql.contains(&format!("${word}"))
+            } else if field_of.is_some_and(|owner| self.locals.contains(&owner)) {
+                false
+            } else {
+                self.outside.contains(&word) || FROM_OUTSIDE.contains(&word.as_str())
+            };
+            !found
+        });
+        // A name in double quotes is stepped over by the walk.
+        let lower = text.to_lowercase();
+        let quoted = |name: &String| lower.contains(&format!("\"{name}\""));
+        found || self.outside.iter().any(quoted)
     }
 
     /// Whether `expr` is nothing but the SQL a caller sends: a name of [`Names::caller_sql`],
@@ -120,40 +255,52 @@ impl Names {
     /// Whether everything `expr` puts into a query string is fixed text, quoted or of a type that
     /// can't carry SQL.
     pub(super) fn is_quoted(&self, expr: &str) -> bool {
-        let segments = split_top_level(expr, "||");
+        self.unquoted_pieces(expr).is_empty()
+    }
+
+    /// The parts of `expr` that are none of these.
+    fn unquoted_pieces<'a>(&self, expr: &'a str) -> Vec<&'a str> {
+        let all = |parts: Vec<&'a str>| -> Vec<&'a str> {
+            let pieces = parts.into_iter().map(|part| self.unquoted_pieces(part));
+            pieces.flatten().collect()
+        };
+        let segments = joined_parts(expr);
         if segments.len() > 1 {
-            return segments.iter().all(|s| self.is_quoted(s));
+            return all(segments);
         }
         if is_cast_to_harmless(expr) {
-            return true;
+            return Vec::new();
         }
         let inner = unwrap(expr);
         if inner != expr.trim() {
-            return self.is_quoted(inner);
+            return self.unquoted_pieces(inner);
+        }
+        if let Some(results) = case_results(inner) {
+            return all(results);
         }
         let name = inner.to_lowercase();
         if is_literal(inner) || self.quoted.contains(&name) || self.harmless.contains(&name) {
-            return true;
+            return Vec::new();
         }
         let Some((name, args)) = whole_call(inner) else {
-            return false;
+            return vec![inner];
         };
         let name = name.to_lowercase();
-        let name = name.strip_prefix("pg_catalog.").unwrap_or(&name);
-        match name {
-            "format" => !self.format_is_unsafe(args),
+        match name.strip_prefix("pg_catalog.").unwrap_or(&name) {
+            "format" => all(put_in_as_text(args)),
             // It hands back one of its arguments as it is.
-            "coalesce" => split_top_level(args, ",").iter().all(|a| self.is_quoted(a)),
-            _ => QUOTING_FUNCTIONS.contains(&name),
+            "coalesce" => all(split_top_level(args, ",")),
+            name if QUOTING_FUNCTIONS.contains(&name) => Vec::new(),
+            _ => vec![inner],
         }
     }
 
     /// Whether `expr` joins pieces with `||` of which at least one is neither fixed nor quoted.
     pub(super) fn concatenates_unquoted(&self, expr: &str) -> bool {
         // Split first: a cast at the end belongs to the last piece, not to the whole.
-        let mut segments = split_top_level(expr, "||");
+        let mut segments = joined_parts(expr);
         if segments.len() == 1 {
-            segments = split_top_level(unwrap(expr), "||");
+            segments = joined_parts(unwrap(expr));
         }
         segments.len() > 1 && !segments.iter().all(|s| self.is_quoted(s))
     }
@@ -165,21 +312,130 @@ impl Names {
             let after = at + word.len();
             let open = after + (expr.len() - after - expr[after..].trim_start().len());
             if word.eq_ignore_ascii_case("format") {
-                found |= closing(expr, open)
-                    .is_some_and(|close| self.format_is_unsafe(&expr[open + 1..close]));
+                found |= closing(expr, open).is_some_and(|close| {
+                    let values = put_in_as_text(&expr[open + 1..close]);
+                    !values.iter().all(|value| self.is_quoted(value))
+                });
             }
             !found
         });
         found
     }
+}
 
-    /// Whether `format()` arguments put an unquoted value through `%s`. The placeholders are not
-    /// matched to the arguments one by one: any unquoted argument beside any `%s` counts.
-    fn format_is_unsafe(&self, args: &str) -> bool {
-        let args = split_top_level(args, ",");
-        args.first().is_some_and(|template| template.contains("%s"))
-            && !args[1..].iter().all(|a| self.is_quoted(a))
+/// The arguments that `format()` puts in as they are, through `%s`. When the placeholders can't be
+/// matched to the arguments (a template that is no plain text, a width from an argument, a
+/// `VARIADIC` list), one `%s` stands for all of them.
+fn put_in_as_text(args: &str) -> Vec<&str> {
+    let args = split_top_level(args, ",");
+    let (template, values) = args.split_first().map_or(("", &args[..]), |(t, v)| (*t, v));
+    let variadic = |value: &&str| value.to_lowercase().starts_with("variadic");
+    let positions =
+        text_positions(template).filter(|_| is_text(template) && !values.iter().any(variadic));
+    match positions {
+        Some(at) => at.iter().filter_map(|&i| values.get(i).copied()).collect(),
+        None if template.contains("%s") || template.contains('*') => values.to_vec(),
+        None => Vec::new(),
     }
+}
+
+/// Which arguments the `%s` placeholders of a `format()` template take, counted from zero. `None`
+/// when an argument sets a width.
+fn text_positions(template: &str) -> Option<Vec<usize>> {
+    let mut found = Vec::new();
+    let mut next = 0;
+    let mut chars = template.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            continue;
+        }
+        let mut number = String::new();
+        loop {
+            match chars.next()? {
+                '*' => return None,
+                '$' => {
+                    next = number.parse::<usize>().ok()?.checked_sub(1)?;
+                    number.clear();
+                }
+                '%' => break,
+                '-' => {}
+                digit if digit.is_ascii_digit() => number.push(digit),
+                kind => {
+                    if kind == 's' {
+                        found.push(next);
+                    }
+                    next += 1;
+                    break;
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+/// The parts of `expr` between its `||`. One inside a `CASE` joins only what that branch gives.
+fn joined_parts(expr: &str) -> Vec<&str> {
+    let mut cases: Vec<(usize, usize)> = Vec::new();
+    let mut open = Vec::new();
+    walk(expr, |at, _, word| {
+        if word.eq_ignore_ascii_case("case") {
+            open.push(at);
+        } else if word.eq_ignore_ascii_case("end") {
+            cases.extend(open.pop().map(|start| (start, at)));
+        }
+        true
+    });
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0i32;
+    for (i, c) in code_chars(expr) {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '|' if depth == 0
+                && i >= start
+                && expr[i..].starts_with("||")
+                && !cases.iter().any(|(from, to)| (*from..*to).contains(&i)) =>
+            {
+                parts.push(expr[start..i].trim());
+                start = i + 2;
+            }
+            _ => {}
+        }
+    }
+    parts.push(expr[start..].trim());
+    parts
+}
+
+/// What `case when ... then a else b end` can give, when that is all of `expr`.
+fn case_results(expr: &str) -> Option<Vec<&str>> {
+    let mut depth = 0;
+    let mut start = None;
+    let mut results = Vec::new();
+    let mut whole = false;
+    walk(expr, |at, brackets, word| {
+        let word = word.to_lowercase();
+        if at == 0 && word != "case" {
+            return false;
+        }
+        match word.as_str() {
+            "case" => depth += 1,
+            "end" => depth -= 1,
+            _ => {}
+        }
+        let own = brackets == 0 && depth == i32::from(word != "end");
+        if own && matches!(word.as_str(), "when" | "else" | "end") {
+            if let Some(from) = start.take() {
+                results.push(expr[from..at].trim());
+            }
+        }
+        if own && matches!(word.as_str(), "then" | "else") {
+            start = Some(at + word.len());
+        }
+        whole = own && word == "end" && at + word.len() == expr.len();
+        depth > 0
+    });
+    whole.then_some(results)
 }
 
 /// The query expression at the start of `text` (what follows `EXECUTE`), without the `INTO`,
@@ -197,7 +453,7 @@ pub(super) fn query_expression(text: &str) -> &str {
 }
 
 /// A quoted text, `NULL` or a number.
-fn is_literal(s: &str) -> bool {
+pub(super) fn is_literal(s: &str) -> bool {
     let s = s.trim();
     if s.is_empty() {
         return false;
@@ -216,7 +472,7 @@ const TEXT_PREFIXES: &[&str] = &["u&", "e", "b", "x", "n"];
 
 /// Whether `s` is fixed text and nothing else: `'...'`, `E'...'` or `$tag$...$tag$`, or several
 /// of them in a row, which PostgreSQL reads as one text.
-fn is_text(s: &str) -> bool {
+pub(super) fn is_text(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -240,7 +496,7 @@ fn is_text(s: &str) -> bool {
 }
 
 /// `expr` without the parentheses around all of it and without casts (`::text`) after it.
-fn unwrap(expr: &str) -> &str {
+pub(super) fn unwrap(expr: &str) -> &str {
     let mut expr = expr.trim();
     loop {
         let before = expr;
@@ -277,7 +533,7 @@ fn is_cast_to_harmless(expr: &str) -> bool {
 }
 
 /// `name(args)` when that is all of `expr`.
-fn whole_call(expr: &str) -> Option<(&str, &str)> {
+pub(super) fn whole_call(expr: &str) -> Option<(&str, &str)> {
     let open = expr.find('(')?;
     let name = expr[..open].trim();
     let is_function = name.split('.').all(is_name);
@@ -285,7 +541,7 @@ fn whole_call(expr: &str) -> Option<(&str, &str)> {
         .then(|| (name, &expr[open + 1..expr.len() - 1]))
 }
 
-fn is_name(s: &str) -> bool {
+pub(super) fn is_name(s: &str) -> bool {
     s.chars()
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_')
@@ -293,12 +549,12 @@ fn is_name(s: &str) -> bool {
 }
 
 /// The byte index of the `)` that closes the `(` at byte `open`.
-fn closing(text: &str, open: usize) -> Option<usize> {
+pub(super) fn closing(text: &str, open: usize) -> Option<usize> {
     closing_paren(text.as_bytes(), open)
 }
 
 /// Split at every `separator` outside quotes and parentheses.
-fn split_top_level<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+pub(super) fn split_top_level<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -319,7 +575,7 @@ fn split_top_level<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
 
 /// Call `visit` with the byte index, the parenthesis depth and the text of every word outside
 /// quotes, until it returns `false`.
-fn walk(text: &str, mut visit: impl FnMut(usize, i32, &str) -> bool) {
+pub(super) fn walk(text: &str, mut visit: impl FnMut(usize, i32, &str) -> bool) {
     let mut depth = 0i32;
     let mut word: Option<usize> = None;
     for (i, c) in code_chars(text).chain([(text.len(), ';')]) {
@@ -343,7 +599,7 @@ fn walk(text: &str, mut visit: impl FnMut(usize, i32, &str) -> bool) {
 /// Every assignment of a plpgsql body, by lower-cased variable name: `:=`, the bare `=` at the
 /// start of a statement, the initial value of a declaration, and what `INTO` and `FOR` fill. With
 /// them, what the declarations say of the types.
-fn assignments(body: &str) -> (Assignments, Declared) {
+pub(super) fn assignments(body: &str) -> (Assignments, Declared) {
     let mut found = Assignments::new();
     let mut declared = Declared::new();
     let mut declaring = false;
@@ -387,13 +643,21 @@ fn assignments(body: &str) -> (Assignments, Declared) {
                 found
                     .entry(name.clone())
                     .or_default()
-                    .push(Some(statement[value..].trim().to_string()));
+                    .push(Value::Is(statement[value..].trim().to_string()));
             }
         }
         for (index, (at, word)) in words.iter().enumerate() {
-            let targets = match word.as_str() {
-                "into" => &statement[at + word.len()..],
-                "for" | "foreach" => words.get(index + 1).map_or("", |(_, w)| w.as_str()),
+            let (targets, source) = match word.as_str() {
+                "into" => {
+                    let start = words.get(first).map_or(0, |(at, _)| *at);
+                    (&statement[at + word.len()..], source(&statement[start..]))
+                }
+                "for" | "foreach" => (
+                    words.get(index + 1).map_or("", |(_, w)| w.as_str()),
+                    words
+                        .get(index + 2)
+                        .map_or("", |(at, w)| source(&statement[at + w.len()..])),
+                ),
                 _ => continue,
             };
             for target in targets.split(',') {
@@ -404,7 +668,8 @@ fn assignments(body: &str) -> (Assignments, Declared) {
                 };
                 match name {
                     Some(name) if is_name(name) => {
-                        found.entry(name.to_lowercase()).or_default().push(None);
+                        let filled = Value::FilledBy(source.to_string());
+                        found.entry(name.to_lowercase()).or_default().push(filled);
                     }
                     _ => break,
                 }
@@ -418,6 +683,20 @@ fn assignments(body: &str) -> (Assignments, Declared) {
     (found, declared)
 }
 
+/// The start of a query or list, up to what only picks rows or passes values.
+fn source(text: &str) -> &str {
+    let mut end = text.len();
+    walk(text, |at, depth, word| {
+        let word = word.to_lowercase();
+        let ends = depth == 0 && ["where", "using", "loop"].contains(&word.as_str());
+        if ends {
+            end = at;
+        }
+        !ends
+    });
+    text[..end].trim()
+}
+
 /// The body cut at every `;` outside quotes and parentheses.
 fn statements(body: &str) -> Vec<&str> {
     split_top_level(body, ";")
@@ -425,7 +704,7 @@ fn statements(body: &str) -> Vec<&str> {
 
 /// The first `:=` outside quotes and parentheses, or a bare `=` when there is none: where it
 /// stands and where the value starts.
-fn assignment_sign(statement: &str) -> Option<(usize, usize)> {
+pub(super) fn assignment_sign(statement: &str) -> Option<(usize, usize)> {
     let mut depth = 0i32;
     let mut bare = None;
     let mut previous = ' ';

@@ -23,6 +23,8 @@ pub enum RulesKind {
 /// review-graded (held, not asserted) and carry the reason (owner call, 2026-10-25).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Doubt {
+    /// Only a `firebase.json` in a folder for tests or the emulator names it.
+    TestConfig,
     /// It sits under an `examples`, `samples` or `docs` folder.
     ExamplePath,
     /// No `firebase.json` is in the repository to say what deploys.
@@ -35,6 +37,7 @@ impl Doubt {
     /// The sentence a finding about such a file ends with.
     pub fn sentence(self) -> &'static str {
         match self {
+            Doubt::TestConfig => "The rule text calls this correct because only a `firebase.json` in a folder for tests or the emulator names this file, so nothing deploys it. Check that this is so.",
             Doubt::ExamplePath => "This file is under an examples, samples or docs folder, so it may be illustrative rather than the ruleset that deploys.",
             Doubt::NoFirebaseJson => "No `firebase.json` in this repo names this file, so it may not be the ruleset that deploys.",
             Doubt::NotReferenced => "The `firebase.json` beside it does not reference this file, so it may not be the ruleset that deploys.",
@@ -169,7 +172,8 @@ pub fn resolve(files: &[(String, String)]) -> FileSet {
         .map(|(p, _)| p.as_str())
         .filter(|p| basename(p) == "firebase.json")
         .collect();
-    configs.sort_unstable();
+    // A file that the project's own configuration names too is judged by that one.
+    configs.sort_unstable_by_key(|path| (is_test_rules_path(path), *path));
     set.has_firebase_json = !configs.is_empty();
 
     for config_path in configs {
@@ -227,7 +231,13 @@ pub fn resolve(files: &[(String, String)]) -> FileSet {
             for (rules, label) in named_rules {
                 let path = join(&dir, &rules);
                 if contents.contains_key(path.as_str()) {
-                    // Named by firebase.json: what deploys, whatever its folder.
+                    // Named by firebase.json: what deploys, whatever its folder. The one of the
+                    // tests deploys nothing.
+                    let doubts = if is_test_rules_path(config_path) {
+                        vec![Doubt::TestConfig]
+                    } else {
+                        Vec::new()
+                    };
                     push_unique(
                         &mut set.assessed,
                         AssessedFile {
@@ -236,7 +246,7 @@ pub fn resolve(files: &[(String, String)]) -> FileSet {
                             label,
                             firebase_json: Some(config_path.to_string()),
                             config_unreadable: false,
-                            doubts: Vec::new(),
+                            doubts,
                         },
                     );
                 } else {

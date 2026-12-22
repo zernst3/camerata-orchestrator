@@ -25,13 +25,13 @@
 //!
 //! A repository can hold more than one Supabase project, and each has its own database: a revoke
 //! in one says nothing about the other. The folder that holds the `supabase` folder is the border
-//! ([`databases`]), and each project follows its own `config.toml`.
+//! ([`databases`]), and each project follows its own settings file.
 //!
 //! # When a function counts as reachable from outside
 //!
 //! - A trigger function is never reachable: PostgreSQL refuses to call it directly.
 //! - A function in a schema that the Data API does not expose is not reachable. Only the list in
-//!   `supabase/config.toml` shows that. Without one nobody can tell, so a default alone counts in
+//!   the Supabase settings file shows that. Without one nobody can tell, so a default alone counts in
 //!   the schema `public` and nowhere else, while a named grant keeps counting everywhere
 //!   ([`Reach::GrantedSchemaUnknown`]).
 //! - A broad role ([`BROAD_ROLES`]) that holds the right makes it reachable
@@ -47,27 +47,39 @@
 //!
 //! - `FOR ROLE` of `ALTER DEFAULT PRIVILEGES` is not matched against the role that runs the
 //!   migrations, which no file names: the revoke is taken to apply.
-//! - Statements inside a `DO` block are not read. Overloads are told apart by the number of
+//! - A loop in a `DO` block that takes the right away from functions it finds at run time is not
+//!   run: [`FunctionFacts::reach_unsure`] says so. Plain statements in a block count. Overloads are told apart by the number of
 //!   their input parameters, not by the types.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::named_exposed_schemas;
+use super::config::read_settings_in;
+use super::do_block::{is_conditional, quoted_texts, runs_text, DoBlock};
 use super::harmless_types::is_harmless;
+use super::replay_files::{describes_the_database, run_order, undo_starts_at};
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
     skip_ws,
 };
-use super::sql_quotes::{closing_paren, code_chars};
-use crate::arch_checker::{matches_any_glob, RepoView};
+use super::sql_quotes::{closing_paren, code_chars, quoted_end};
+use crate::arch_checker::{matches_any_glob, ArchViolation, RepoView};
 
 /// The files the three function rules read: every `.sql` file, and the Supabase configuration
 /// that names the exposed schemas.
-pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &["**/*.sql", CONFIG_GLOB];
+pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &[
+    "**/*.sql",
+    CONFIG_GLOBS[0],
+    CONFIG_GLOBS[1],
+    CONFIG_GLOBS[2],
+];
 
 const SQL_GLOBS: &[&str] = &["**/*.sql"];
-const CONFIG_GLOB: &str = "**/supabase/config.toml";
+const CONFIG_GLOBS: &[&str] = &[
+    "**/supabase/config.toml",
+    "**/supabase/config.jsonc",
+    "**/supabase/config.json",
+];
 const SUPABASE_FOLDER: &str = "supabase";
 
 /// Roles that stand for an anonymous or any signed-in API caller. `anon` and `authenticated` are
@@ -134,12 +146,44 @@ impl Reach {
     }
 }
 
-/// What the replay knows about one function.
+/// Whether a function has a `search_path` of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Path {
+    Fixed,
+    /// A block sets one for functions it picks at run time.
+    Unsure,
+    Open,
+}
+
+/// What the replay knows about one function.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FunctionFacts {
     pub(super) reach: Reach,
+    /// A block takes rights away from functions it picks at run time, so `reach` may be too wide.
+    pub(super) reach_unsure: bool,
+    /// The files show an API on top of the database.
+    pub(super) data_api: bool,
+    /// Declared or altered to `SECURITY DEFINER`, and not back.
+    pub(super) definer: bool,
+    /// The statement that made a `SECURITY DEFINER` function run as its caller.
+    pub(super) invoker_by: Option<Place>,
+    /// Why nobody outside can call it, when that is not a plain `REVOKE` or the list of schemas in
+    /// `config.toml`. `reach` is [`Reach::No`] then.
+    pub(super) closed_by: Option<String>,
+    /// Why this version of the function is not the one in production: see [`side_versions`].
+    pub(super) side: Option<String>,
+    pub(super) path: Path,
+    /// The statement after the definition that fixed the path.
+    pub(super) path_by: Option<Place>,
+    /// Its present name, after any `SET SCHEMA` or `RENAME TO`.
+    pub(super) name: Name,
+    /// Where its present definition stands.
+    pub(super) file: String,
+    pub(super) line: usize,
     /// Declared `RETURNS boolean`: it answers yes or no and hands back no rows.
     pub(super) returns_boolean: bool,
+    /// Declared `RETURNS void`.
+    pub(super) returns_nothing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +194,9 @@ enum Kind {
 }
 
 type Name = (String, String);
+
+/// A statement, for a finding's text: `file:line`.
+pub(super) type Place = String;
 
 /// A path and its content.
 type File = (String, String);
@@ -164,6 +211,14 @@ struct Function {
     arity: usize,
     kind: Kind,
     returns_boolean: bool,
+    returns_nothing: bool,
+    definer: bool,
+    invoker_by: Option<Place>,
+    path: Path,
+    path_by: Option<Place>,
+    /// A plain statement in a `DO` block took the last right away.
+    closed_by: Option<Place>,
+    rights_unsure: bool,
     dropped: bool,
     /// Broad roles a statement gave the right to.
     granted: BTreeSet<String>,
@@ -187,6 +242,8 @@ struct Defaults {
     platform: BTreeSet<String>,
     everywhere: BTreeSet<String>,
     by_schema: BTreeMap<String, BTreeSet<String>>,
+    /// The block that changed them last.
+    in_block: Option<Place>,
 }
 
 /// The replayed rights of every function in the SQL of one database.
@@ -196,9 +253,17 @@ struct FunctionAccess {
     defaults: Defaults,
     /// Changes that name a function not created yet.
     held: BTreeMap<Name, Vec<(Option<usize>, RightsChange)>>,
-    /// The schemas the API exposes, `None` when no configuration names them.
-    exposed: Option<BTreeSet<String>>,
+    exposed: Exposed,
     data_api: bool,
+}
+
+/// The schemas the API exposes, `None` when no configuration names them.
+#[derive(Debug, Clone, Default)]
+struct Exposed {
+    schemas: Option<BTreeSet<String>>,
+    /// What the lists of `config.toml` alone say, without the switch that turns the API off and
+    /// without settings in JSON.
+    listed: Option<BTreeSet<String>>,
 }
 
 /// Every function in the SQL of `repo` as its last definition leaves it, read by `parse`, one
@@ -207,29 +272,87 @@ struct FunctionAccess {
 pub(super) fn functions_of<T>(
     repo: &RepoView<'_>,
     parse: impl Fn(&SqlStatement, &str) -> Option<T>,
+    undo: UndoFiles,
 ) -> Vec<(T, FunctionFacts)> {
-    let mut files: Vec<&File> = repo
+    let mut all: Vec<&File> = repo
         .files
         .iter()
         .filter(|(path, _)| matches_any_glob(SQL_GLOBS, path))
         .collect();
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    let data_api = files.iter().any(|(path, content)| {
-        path.split('/').any(|segment| segment == SUPABASE_FOLDER)
-            // The whole text first: only a file that has the words is worth splitting, which
-            // leaves its comments out.
-            || (names_the_data_api(content)
-                && split_statements(content)
-                    .iter()
-                    .any(|stmt| names_the_data_api(&stmt.text)))
-    });
-    databases(&files)
-        .into_iter()
-        .flat_map(|(project, files)| {
+    let runs = all.iter().filter(|(path, _)| describes_the_database(path));
+    let mut files: Vec<&File> = runs.copied().collect();
+    files.sort_by(|a, b| run_order(&a.0, &b.0));
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    let data_api = has_data_api(repo.files);
+    let replayed = |files: &[&File], cut: &dyn Fn(&File) -> Option<usize>| {
+        let mut found = Vec::new();
+        for (project, files) in databases(files) {
             let exposed = exposed_schemas(repo, project.as_deref());
-            FunctionAccess::replay(&files, exposed, data_api).functions(&parse)
-        })
-        .collect()
+            let access = FunctionAccess::replay(&files, exposed, data_api, cut);
+            found.extend(access.functions(&parse));
+        }
+        found
+    };
+    let mut found = replayed(&files, &|(path, content)| undo_starts_at(path, content));
+    let side = all
+        .iter()
+        .any(|(path, content)| undo_starts_at(path, content).is_some())
+        || all.iter().map(|f| &f.0).ne(files.iter().map(|f| &f.0));
+    if side {
+        let versions = replayed(&all, &|(path, content)| undo.starts_at(path, content));
+        found.extend(versions.into_iter().map(|(parsed, mut facts)| {
+            facts.side = Some(side_reason(repo.files, &facts.file, facts.line));
+            (parsed, facts)
+        }));
+    }
+    found
+}
+
+/// Whether the versions of a function that only an undo file holds are read for
+/// [`FunctionFacts::side`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UndoFiles {
+    Read,
+    /// The two usual marks of an undo file or half take it out.
+    Skip,
+}
+
+impl UndoFiles {
+    fn starts_at(self, path: &str, content: &str) -> Option<usize> {
+        let other_ending = [".rollback.sql", ".undo.sql"]
+            .iter()
+            .any(|end| path.to_ascii_lowercase().ends_with(end));
+        let skips = self == Self::Skip && !other_ending;
+        undo_starts_at(path, content).filter(|_| skips)
+    }
+}
+
+/// Why a statement at `line` of `file` says nothing about production, or, when it runs there, why
+/// what it leaves behind is not the last word. The rules call such a place correct, and a reviewer
+/// sees it all the same.
+pub(super) fn side_reason(files: &[File], file: &str, line: usize) -> String {
+    let content = files.iter().find(|(path, _)| path == file);
+    let undone = content
+        .and_then(|(path, content)| undo_starts_at(path, content))
+        .is_some_and(|start| line >= start);
+    if undone || !describes_the_database(file) {
+        "production does not run this statement: it undoes a migration, fills or tests a database or \
+         is meant for a local one"
+            .to_string()
+    } else {
+        "only a file that production does not run, or another order of the numbered migrations, \
+         leaves it like this"
+            .to_string()
+    }
+}
+
+/// `found` without the findings about a side version of a function that has one of its own.
+pub(super) fn without_repeats(found: Vec<(bool, ArchViolation)>) -> Vec<ArchViolation> {
+    let key = |v: &ArchViolation| (v.object.clone(), project_folder(&v.file));
+    let own = found.iter().filter(|(side, _)| !side);
+    let own: BTreeSet<_> = own.map(|(_, v)| key(v)).collect();
+    let keeps = |(side, v): &(bool, ArchViolation)| !side || !own.contains(&key(v));
+    found.into_iter().filter(keeps).map(|(_, v)| v).collect()
 }
 
 /// The SQL files of each database, with the folder of the project it belongs to.
@@ -261,7 +384,12 @@ fn project_folder(path: &str) -> Option<String> {
 }
 
 impl FunctionAccess {
-    fn replay(files: &[&File], exposed: Option<BTreeSet<String>>, data_api: bool) -> Self {
+    fn replay(
+        files: &[&File],
+        exposed: Exposed,
+        data_api: bool,
+        undo_from: &dyn Fn(&File) -> Option<usize>,
+    ) -> Self {
         let mut access = Self {
             functions: Vec::new(),
             defaults: Defaults {
@@ -269,13 +397,15 @@ impl FunctionAccess {
                 platform: PLATFORM_ROLES.iter().map(ToString::to_string).collect(),
                 everywhere: BTreeSet::new(),
                 by_schema: BTreeMap::new(),
+                in_block: None,
             },
             held: BTreeMap::new(),
             exposed,
             data_api,
         };
-        for (path, content) in files {
-            let undo_from = undo_starts_at(path, content);
+        for file in files {
+            let undo_from = undo_from(file);
+            let (path, content) = file;
             for stmt in split_statements(content) {
                 if undo_from.is_none_or(|line| stmt.line < line) {
                     access.apply(&stmt, path);
@@ -294,18 +424,40 @@ impl FunctionAccess {
         living
             .into_iter()
             .filter_map(|f| {
+                let reach = self.reach_of(f, self.exposed.schemas.as_ref());
+                let by_settings = self.reach_of(f, self.exposed.listed.as_ref()) != Reach::No;
+                let closed_by = if reach != Reach::No {
+                    None
+                } else if by_settings {
+                    Some("the Supabase settings say that the API does not serve it".to_string())
+                } else {
+                    let by = f.closed_by.as_ref();
+                    by.map(|place| format!("the block at {place} takes the right to call it away"))
+                };
                 let facts = FunctionFacts {
-                    reach: self.reach_of(f),
+                    reach,
+                    invoker_by: f.invoker_by.clone(),
+                    closed_by,
+                    side: None,
+                    path_by: f.path_by.clone(),
+                    reach_unsure: f.rights_unsure,
+                    data_api: self.data_api,
+                    definer: f.definer,
+                    path: f.path,
+                    name: f.name.clone(),
+                    file: f.file.clone(),
+                    line: f.definition.line,
                     returns_boolean: f.returns_boolean,
+                    returns_nothing: f.returns_nothing,
                 };
                 parse(&f.definition, &f.file).map(|parsed| (parsed, facts))
             })
             .collect()
     }
 
-    fn reach_of(&self, f: &Function) -> Reach {
+    fn reach_of(&self, f: &Function, exposed: Option<&BTreeSet<String>>) -> Reach {
         let schema = &f.name.0;
-        let exposed = self.exposed.as_ref().map(|names| names.contains(schema));
+        let exposed = exposed.map(|names| names.contains(schema));
         let unknown = exposed.is_none() && schema != PLATFORM_SCHEMA;
         if f.kind == Kind::Trigger || exposed == Some(false) {
             Reach::No
@@ -341,9 +493,82 @@ impl FunctionAccess {
         } else if let Some(i) = stmt.words(start, &["ALTER", "DEFAULT", "PRIVILEGES"]) {
             self.alter_defaults(&stmt, i);
         } else if let Some(i) = stmt.words(start, &["ALTER"]) {
-            self.alter_function(&stmt, i);
+            self.alter_function(&stmt, i, &format!("{file}:{}", definition.line));
+        } else if stmt.words(start, &["DO"]).is_some() {
+            self.run_block(definition, file);
         } else {
             self.change_rights(&stmt, start);
+        }
+    }
+
+    /// The statements of a `DO` block that change a function, and the loops that may change it.
+    fn run_block(&mut self, definition: &SqlStatement, file: &str) {
+        const STARTS: &[&[&str]] = &[
+            &["ALTER", "FUNCTION"],
+            &["DROP", "FUNCTION"],
+            &["GRANT"],
+            &["REVOKE"],
+            &["ALTER", "DEFAULT", "PRIVILEGES"],
+        ];
+        // A condition on what exists decides nothing here: without the function or the role there
+        // is nothing to change.
+        const ASKS: &[&str] = &["pg_proc", "pg_roles", "information_schema", "to_regproc"];
+        let Some(block) = DoBlock::read(&definition.text) else {
+            return;
+        };
+        let sure = !is_conditional(&block.code, &block.text, ASKS);
+        for piece in &block.pieces {
+            if let Some(text) = DoBlock::statement_in(&piece.text, STARTS) {
+                // Under any other condition only a grant is taken to have run.
+                if sure || text.to_ascii_lowercase().starts_with("grant") {
+                    let line = definition.line + piece.line - 1;
+                    let end_line = line;
+                    let statement = SqlStatement {
+                        text,
+                        line,
+                        end_line,
+                    };
+                    let open = |access: &Self, f: &Function| {
+                        access.reach_of(f, access.exposed.listed.as_ref()) != Reach::No
+                    };
+                    let before: Vec<bool> = self.functions.iter().map(|f| open(self, f)).collect();
+                    self.apply(&statement, file);
+                    let closed: Vec<usize> = (0..self.functions.len())
+                        .filter(|&i| {
+                            before.get(i) == Some(&true) && !open(self, &self.functions[i])
+                        })
+                        .collect();
+                    if statement
+                        .text
+                        .to_ascii_lowercase()
+                        .starts_with("alter default")
+                    {
+                        self.defaults.in_block = Some(format!("{file}:{line}"));
+                    }
+                    for i in closed {
+                        self.functions[i].closed_by = Some(format!("{file}:{line}"));
+                    }
+                }
+                continue;
+            }
+            if !runs_text(&piece.text) {
+                continue;
+            }
+            let texts = quoted_texts(&piece.text).join(" ").to_lowercase();
+            let sets_path = texts.contains("alter ") && texts.contains("search_path");
+            let revokes = texts.contains("revoke ")
+                && ["function", "routine"]
+                    .iter()
+                    .any(|kind| texts.contains(kind));
+            for f in self.functions.iter_mut().filter(|f| !f.dropped) {
+                if !block.may_pick_from(&f.name.0) {
+                    continue;
+                }
+                if sets_path && f.path == Path::Open {
+                    f.path = Path::Unsure;
+                }
+                f.rights_unsure |= revokes;
+            }
         }
     }
 
@@ -365,6 +590,10 @@ impl FunctionAccess {
             kind = Kind::Trigger;
         }
         let returns_boolean = matches!(returned.as_deref(), Some("boolean" | "bool"));
+        let returns_nothing = returned.as_deref() == Some("void");
+        let options = Options::read(&stmt.raw[after..]);
+        let definer = options.definer == Some(true);
+        let path = options.path.unwrap_or(Path::Open);
         let arity = arity.unwrap_or(0);
 
         if let Some(known) = self
@@ -377,6 +606,11 @@ impl FunctionAccess {
             known.definition = definition.clone();
             known.kind = kind;
             known.returns_boolean = returns_boolean;
+            known.returns_nothing = returns_nothing;
+            known.definer = definer;
+            known.invoker_by = None;
+            known.path = path;
+            known.path_by = None;
         } else {
             let mut granted = self.defaults.everywhere.clone();
             granted.extend(
@@ -399,6 +633,13 @@ impl FunctionAccess {
                 arity,
                 kind,
                 returns_boolean,
+                returns_nothing,
+                definer,
+                invoker_by: None,
+                path,
+                path_by: None,
+                closed_by: self.defaults.in_block.clone(),
+                rights_unsure: false,
                 dropped: false,
                 granted,
                 default_right: self.defaults.public,
@@ -416,13 +657,26 @@ impl FunctionAccess {
         };
         let i = stmt.words(i, &["IF", "EXISTS"]).unwrap_or(i);
         for (name, arity) in stmt.routines(i).0 {
-            for f in self.named(&name, arity) {
+            for f in self.exactly(&name, arity) {
                 f.dropped = true;
             }
         }
     }
 
-    fn alter_function(&mut self, stmt: &Stmt<'_>, i: usize) {
+    /// The living functions of that name, and with that number of input parameters when the
+    /// statement lists them. An `IF EXISTS` for an overload that is gone means no other one.
+    fn exactly(
+        &mut self,
+        name: &Name,
+        arity: Option<usize>,
+    ) -> impl Iterator<Item = &mut Function> {
+        let name = name.clone();
+        self.functions.iter_mut().filter(move |f| {
+            !f.dropped && f.name == name && arity.is_none_or(|count| count == f.arity)
+        })
+    }
+
+    fn alter_function(&mut self, stmt: &Stmt<'_>, i: usize, place: &str) {
         let Some((name, arity, after)) = stmt.routine_word(i).and_then(|i| stmt.routine(i)) else {
             return;
         };
@@ -436,6 +690,23 @@ impl FunctionAccess {
         if let Some(renamed) = renamed {
             for f in self.named(&name, arity) {
                 f.name = renamed.clone();
+            }
+            return;
+        }
+        let options = Options::read(&stmt.raw[after..]);
+        for f in self.exactly(&name, arity) {
+            match options.definer {
+                Some(false) if f.definer => f.invoker_by = Some(place.to_string()),
+                Some(true) => f.invoker_by = None,
+                _ => {}
+            }
+            f.definer = options.definer.unwrap_or(f.definer);
+            if let Some(path) = options.path {
+                let fixes = path == Path::Fixed;
+                let first = f.path_by.take().filter(|_| fixes && f.path == Path::Fixed);
+                f.path_by =
+                    first.or_else(|| (fixes && f.path != Path::Fixed).then(|| place.to_string()));
+                f.path = path;
             }
         }
     }
@@ -565,15 +836,76 @@ impl Function {
     }
 }
 
+/// The options in `CREATE FUNCTION` and `ALTER FUNCTION` that the rules ask about, `None` for one
+/// that isn't written.
+#[derive(Debug, Default)]
+struct Options {
+    definer: Option<bool>,
+    path: Option<Path>,
+}
+
+impl Options {
+    /// Reads what follows the parameters. The body and every other quoted text say nothing, but a
+    /// quoted name does: a dump writes `SET "search_path" TO 'public'`.
+    fn read(after_parameters: &[char]) -> Self {
+        let mut code: Vec<char> = Vec::with_capacity(after_parameters.len());
+        let mut i = 0;
+        while i < after_parameters.len() {
+            let c = after_parameters[i];
+            match quoted_end(after_parameters, i) {
+                Some(end) if c == '"' => {
+                    let name = &after_parameters[i + 1..end.saturating_sub(1).max(i + 1)];
+                    code.push(' ');
+                    code.extend(name.iter().map(char::to_ascii_uppercase));
+                    code.push(' ');
+                    i = end;
+                }
+                Some(end) => {
+                    code.push(' ');
+                    i = end;
+                }
+                None => {
+                    code.push(c.to_ascii_uppercase());
+                    i += 1;
+                }
+            }
+        }
+        let mut found = Self::default();
+        for i in 0..code.len() {
+            let words = |words: &[&str]| match_kw_seq(&code, i, words);
+            if words(&["SECURITY", "DEFINER"]).is_some() {
+                found.definer = Some(true);
+            } else if words(&["SECURITY", "INVOKER"]).is_some() {
+                found.definer = Some(false);
+            } else if let Some(end) = words(&["SET", "SEARCH_PATH"]) {
+                let end = skip_ws(&code, end);
+                let end =
+                    match_kw_seq(&code, end, &["TO"]).unwrap_or(if code.get(end) == Some(&'=') {
+                        end + 1
+                    } else {
+                        end
+                    });
+                let default = match_kw_seq(&code, skip_ws(&code, end), &["DEFAULT"]).is_some();
+                found.path = Some(if default { Path::Open } else { Path::Fixed });
+            } else if words(&["RESET", "SEARCH_PATH"]).is_some()
+                || words(&["RESET", "ALL"]).is_some()
+            {
+                found.path = Some(Path::Open);
+            }
+        }
+        found
+    }
+}
+
 /// One statement, as written and upper-cased for keywords.
-struct Stmt<'a> {
-    raw: &'a [char],
-    upper: &'a [char],
+pub(super) struct Stmt<'a> {
+    pub(super) raw: &'a [char],
+    pub(super) upper: &'a [char],
 }
 
 impl Stmt<'_> {
     /// The index of the next token after `words`, when they stand at `i`.
-    fn words(&self, i: usize, words: &[&str]) -> Option<usize> {
+    pub(super) fn words(&self, i: usize, words: &[&str]) -> Option<usize> {
         match_kw_seq(self.upper, skip_ws(self.upper, i), words).map(|j| skip_ws(self.upper, j))
     }
 
@@ -610,7 +942,7 @@ impl Stmt<'_> {
     }
 
     /// A comma-separated list of plain names.
-    fn names(&self, mut i: usize) -> (Vec<String>, usize) {
+    pub(super) fn names(&self, mut i: usize) -> (Vec<String>, usize) {
         let mut names = Vec::new();
         while let Some((name, after)) = parse_ident(self.raw, i) {
             names.push(name);
@@ -673,9 +1005,8 @@ pub(super) struct Parameter {
     pub(super) harmless: bool,
 }
 
-/// The input parameters of a function's parameter list, in order. `OUT` parameters carry nothing
-/// from the caller and are left out.
-pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
+/// The parts of a list between its commas. A comma in a quoted text or in brackets parts nothing.
+pub(super) fn split_at_commas(list: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -692,6 +1023,12 @@ pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
     }
     parts.push(&list[start..]);
     parts
+}
+
+/// The input parameters of a function's parameter list, in order. `OUT` parameters carry nothing
+/// from the caller and are left out.
+pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
+    split_at_commas(list)
         .iter()
         .filter(|part| !part.trim().is_empty())
         .filter_map(|part| input_parameter(part))
@@ -741,20 +1078,54 @@ fn input_parameter(part: &str) -> Option<Parameter> {
     })
 }
 
-/// The schemas that the configuration of `project` names, or that all of them together name when
-/// no project is given. `None` when none does.
-fn exposed_schemas(repo: &RepoView<'_>, project: Option<&str>) -> Option<BTreeSet<String>> {
-    repo.files
-        .iter()
-        .filter(|(path, _)| match project {
-            Some(folder) => *path == format!("{folder}{SUPABASE_FOLDER}/config.toml"),
-            None => matches_any_glob(&[CONFIG_GLOB], path),
-        })
-        .filter_map(|(_, content)| named_exposed_schemas(content))
-        .reduce(|mut all, more| {
-            all.extend(more);
-            all
-        })
+/// The schemas that the settings of `project` name, or that all of them together name when no
+/// project is given. `None` when none does, and none at all when the API is switched off.
+fn exposed_schemas(repo: &RepoView<'_>, project: Option<&str>) -> Exposed {
+    let folders: BTreeSet<String> = match project {
+        Some(folder) => [format!("{folder}{SUPABASE_FOLDER}/")].into(),
+        None => repo
+            .files
+            .iter()
+            .filter(|(path, _)| matches_any_glob(CONFIG_GLOBS, path))
+            .filter_map(|(path, _)| path.rfind('/').map(|at| path[..=at].to_string()))
+            .collect(),
+    };
+    let mut found = Exposed::default();
+    for folder in &folders {
+        let settings = read_settings_in(repo.files, folder);
+        let in_toml = settings.file.as_ref().is_some_and(|f| f.ends_with(".toml"));
+        let listed = in_toml && settings.lists_schemas;
+        if listed {
+            let names = settings.exposed_schemas.iter().cloned();
+            found.listed.get_or_insert_default().extend(names);
+        }
+        if let Some(names) = settings.named_schemas() {
+            found.schemas.get_or_insert_default().extend(names);
+        }
+    }
+    found
+}
+
+/// Whether the files show an API on top of the database: a `supabase` folder with SQL, SQL that names
+/// what only such a database has, or a service that runs PostgREST or Hasura.
+pub(super) fn has_data_api(files: &[File]) -> bool {
+    files.iter().any(|(path, content)| {
+        if path.ends_with(".yml") || path.ends_with(".yaml") {
+            let mut lines = content.lines().map(str::trim);
+            return lines.any(|line| {
+                let image = line.strip_prefix("image:").unwrap_or_default();
+                image.contains("postgrest/postgrest") || image.contains("hasura/graphql-engine")
+            });
+        }
+        path.ends_with(".sql")
+            && (path.split('/').any(|segment| segment == SUPABASE_FOLDER)
+                // The whole text first: only a file that has the words is worth splitting, which
+                // leaves its comments out.
+                || (names_the_data_api(content)
+                    && split_statements(content)
+                        .iter()
+                        .any(|stmt| names_the_data_api(&stmt.text))))
+    })
 }
 
 /// Whether a statement uses what only a Supabase or PostgREST database has.
@@ -764,23 +1135,4 @@ fn names_the_data_api(text: &str) -> bool {
         || lower
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .any(|word| matches!(word, "anon" | "service_role"))
-}
-
-/// The line from which a file only undoes a migration: line 1 of a `*.down.sql` file, the marker
-/// line of a file that holds both directions, `None` when it undoes nothing. What stands there
-/// does not describe the database, so its drops and grants are not replayed.
-fn undo_starts_at(path: &str, content: &str) -> Option<usize> {
-    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    if file.ends_with(".down.sql") || file == "down.sql" {
-        return Some(1);
-    }
-    content
-        .lines()
-        .position(|line| {
-            let line = line.trim().to_ascii_lowercase();
-            ["-- migrate:down", "-- +goose down", "-- +migrate down"]
-                .iter()
-                .any(|marker| line.starts_with(marker))
-        })
-        .map(|index| index + 1)
 }
