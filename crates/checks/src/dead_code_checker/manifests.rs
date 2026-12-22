@@ -132,7 +132,7 @@ impl Package {
         self.json.contains_key("exports")
     }
 
-    pub(super) fn depends_on(&self, matches: impl Fn(&str) -> bool) -> bool {
+    pub(crate) fn depends_on(&self, matches: impl Fn(&str) -> bool) -> bool {
         [
             "dependencies",
             "devDependencies",
