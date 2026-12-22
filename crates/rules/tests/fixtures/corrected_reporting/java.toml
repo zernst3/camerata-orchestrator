@@ -47,3 +47,11 @@ unsafe = "@RestController class OrderController { @Transactional @PostMapping(\"
 unsafe_text = "@Transactional is applied on @RequestMapping methods in @RestController classes."
 unsafe_in = "transactional-on-controller"
 gone = ["@RestController and @Repository classes do not carry", "remove it from the controller and repository", "send a welcome email", "repositories do not own transactions"]
+
+[[case]]
+rule = "JAVA-TESTING-DETERMINISTIC-1"
+correct = "class CartTest { private final Cart cart = new Cart(); @Test void addsItem() { cart.add(item); assertThat(cart.size()).isEqualTo(1); } }"
+correct_text = "An ordinary instance field shares nothing, because JUnit creates a new instance of the class for each test method"
+unsafe = "static List<Order> orders; @Test void creates() { orders.add(order); } @Test void lists() { assertThat(orders).hasSize(1); }"
+unsafe_text = "it must not read state written by another @Test method."
+gone = ["static fields or instance fields that are not reset", "does not guarantee @Test execution order", "injected Clock mock"]
