@@ -1,0 +1,55 @@
+# Corpus review, Q1 2027, issue #1221. Domain: integration. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 2 rules. CURRENT 1, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1):
+# - INTEGRATION-API-CONTRACT-1 [Fact, medium] was UNCERTAIN, source not reached
+#   Accept. No extractor collects status codes yet, so nothing is reported for it today.
+#
+# CURRENT: INTEGRATION-AUTH-SEAM-1.
+
+[[entry]]
+rule = "INTEGRATION-API-CONTRACT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is SHIFTED here. The article opens. It wants consumers to be liberal and to look only at what they need, so that a provider can change the rest. It never mentions status codes. The rule forbids a consumer to handle a status code that the producer does not return, which goes against that spirit and has no source."
+since = "unknown"
+should_say = "In the directive delete \"and handles no status code it never returns\" and drop the same comparison from the check."
+seriousness = "medium"
+recommend = "Fact. Accept. No extractor collects status codes yet, so nothing is reported for it today."
+
+[[entry.sources]]
+title = "martinfowler.com: Consumer-Driven Contracts: A Service Evolution"
+address = "https://martinfowler.com/articles/consumerDrivenContracts.html"
+version = "2006-06-12"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry]]
+rule = "INTEGRATION-AUTH-SEAM-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. OWASP says that access control works only in trusted server-side code, where the attacker cannot change the check. Broken Access Control is A01 in the edition of 2025 too. The address moved to top10.owasp.org."
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A01 Broken Access Control"
+address = "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html"
+cited = "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2025: A01 Broken Access Control"
+address = "https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
