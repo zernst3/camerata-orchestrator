@@ -770,8 +770,9 @@ enum CorpusAction {
         #[arg(long)]
         no_save: bool,
         /// Exit 1 after the report when any cited source did not check out: a dead link, a link
-        /// that lands on a home page, a missing repo document or a link with no verdict
-        /// (unreachable or refused).
+        /// that lands on a home page, a cited section that is not on its page or could not be
+        /// checked, a missing repo document (looked up in the checkout this program was built
+        /// from) or a link with no verdict (unreachable or refused).
         #[arg(long, conflicts_with_all = ["accept", "accept_all"])]
         strict: bool,
         /// Pause between two requests to the same host, in milliseconds.

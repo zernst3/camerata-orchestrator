@@ -3777,11 +3777,15 @@ top add up: unchanged, changed, unreviewed from earlier runs and not re-read, ne
 found, and not verified together equal the cited sections.
 
 **The link check (`--strict`).** The run prints the same report, then exits 1 if any cited source did not
-check out: a dead link, a link that lands on a site's home page, a repo document that does not exist or a
-link with no verdict (unreachable or refused). The last kind is why the flag exists: a run from a machine
-whose network blocks most hosts reports "dead 0" and would otherwise look like a pass. A plain redirect
+check out: a dead link, a link that lands on a site's home page, a cited section that is not on its page, a
+cited section that was not checked because its page is over the size limit, a repo document that does not
+exist or a link with no verdict (unreachable or refused). The last kind is why the flag exists: a run from
+a machine whose network blocks most hosts reports "dead 0" and would otherwise look like a pass. A missing
+section can be a false alarm on a page that builds its content with JavaScript: open the page, and if the
+section is there, cite the page without the anchor or cite a page that can be checked. A plain redirect
 does not fail the check, but the report lists the new address. Read the new page before you change a
-rule's source, then bump the rule's `version` and run `camerata corpus lock`.
+rule's source, then bump the rule's `version` and run `camerata corpus lock`. Repo documents are looked up
+in the checkout the program was built from, so run it from there.
 
 Known limit: a "soft 404" that answers 200 with a "not found" body looks like a healthy page here. A
 redirect to the site's home page is flagged, a redirect to any other page is not. A moved or emptied section still shows up as a

@@ -124,7 +124,8 @@ pub struct Counts {
     pub ok: usize,
     /// URLs that answered after a redirect.
     pub redirected: usize,
-    /// The redirected URLs that land on a site's home page: probably gone, never a moved page.
+    /// The redirected URLs that land on a site's home page: the cited page is probably gone. A
+    /// project that moved to a site of its own lands here too; cite its new address.
     #[serde(default)]
     pub redirected_to_home: usize,
     /// URLs the server says are gone.
@@ -189,9 +190,16 @@ impl SourceCheckReport {
     /// What keeps this run from showing that every cited source works, one phrase per kind; empty
     /// when every one answered. A link with no verdict counts, so a run that reached nothing can
     /// never pass for a corpus with no dead links. A plain redirect does not count: the page
-    /// answered, and the report lists its new address.
+    /// answered, and the report lists its new address. Sections are counted from the list, not from
+    /// `sections_anchor_missing`, which leaves out a missing section with an unreviewed change.
     pub fn unresolved(&self) -> Vec<String> {
         let c = &self.counts;
+        let sections = |reason: AnchorProblem| {
+            self.anchor_missing
+                .iter()
+                .filter(|m| m.reason == reason)
+                .count()
+        };
         [
             (c.dead, "dead link", "dead links"),
             (
@@ -203,6 +211,16 @@ impl SourceCheckReport {
                 c.internal_sources_missing,
                 "cited repository document that does not exist",
                 "cited repository documents that do not exist",
+            ),
+            (
+                sections(AnchorProblem::NotFound),
+                "cited section not found on its page",
+                "cited sections not found on their page",
+            ),
+            (
+                sections(AnchorProblem::PageTruncated),
+                "cited section not checked (its page is over the size limit)",
+                "cited sections not checked (their page is over the size limit)",
             ),
             (
                 c.unreachable + c.refused,
