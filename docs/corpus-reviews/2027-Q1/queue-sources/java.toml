@@ -1,0 +1,707 @@
+# Corpus review, Q1 2027, issue #1221. Domain: java. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 25 rules. CURRENT 2, SHIFTED 23, UNCERTAIN 0.
+#
+# SHIFTED (23):
+# - JAVA-EXCEPTION-HANDLING-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Java project.
+# - JAVA-IMMUTABILITY-FINAL-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Java project.
+# - JAVA-RESOURCE-MANAGEMENT-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Java project.
+# - JAVA-SPRING-CONSTRUCTOR-INJECTION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Spring project.
+# - JAVA-SPRING-METHOD-SECURITY-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Spring project, because a client may rely on the
+#   promise.
+# - JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Spring project.
+# - JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Spring project.
+# - JAVA-SPRING-VALID-REQUEST-VALIDATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Spring project.
+# - JAVA-TESTING-DETERMINISTIC-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Java project.
+# - JAVA-TESTING-UNIT-TEST-LOCATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Java project.
+# - JAVA-LOGGING-STRUCTURED-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-NO-HARDCODED-SECRETS-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-SPRING-CONFIGURATION-PROPERTIES-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-TESTING-AAA-STRUCTURE-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-TESTING-INTEGRATION-TEST-LOCATION-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-TESTING-MOCK-BOUNDARIES-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-SMALL-INTERFACES-1 [Choice, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Java project.
+# - JAVA-SPRING-LAYERED-ARCHITECTURE-1 [Choice, high, changes what is reported] was SHIFTED
+#   Accept. Report a controller that makes one repository call as low.
+# - JAVA-SPRING-THIN-CONTROLLERS-1 [Choice, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-OPTIONAL-OVER-NULL-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-SPRING-DTO-BOUNDARY-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-SQL-PARAMETERIZED-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - JAVA-TESTING-ASSERTIONS-ASSERTJ-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+#
+# Where the first verdict or its advice is wrong:
+# - JAVA-PACKAGE-BY-FEATURE-1: Sweep 3 left it UNCERTAIN only for the page, which now opens and
+#   fits.
+#
+# CURRENT: JAVA-PACKAGE-BY-FEATURE-1, JAVA-TESTING-NAMING-1.
+
+[[entry]]
+rule = "JAVA-EXCEPTION-HANDLING-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed twice. Checkstyle's page says that by default the check allows an empty catch block with any comment inside. Google's guide says that when no action is right, a comment explains why and shows such a block. The rule cites both and reports it."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Java project."
+
+[[entry.sources]]
+title = "Bug descriptions: spotbugs 4.10.5 documentation"
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#de-method-might-ignore-exception-de-might-ignore"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "EmptyCatchBlock: checkstyle"
+address = "https://checkstyle.org/checks/blocks/emptycatchblock.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Google Java Style Guide, section 6.2"
+address = "https://google.github.io/styleguide/javaguide.html#s6.2-caught-exceptions"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-IMMUTABILITY-FINAL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The FinalClass page says that the check finds classes that can effectively be declared final. It does not ask it of every class. That JPA entities and Spring configuration classes must stay open is what sweep 3 read in the released packages."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Java project."
+
+[[entry.sources]]
+title = "FinalClass: checkstyle"
+address = "https://checkstyle.org/checks/design/finalclass.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "VisibilityModifier: checkstyle"
+address = "https://checkstyle.org/checks/design/visibilitymodifier.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-LOGGING-STRUCTURED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. PMD's text is about print calls that stay in production code and advises a logger. It does not speak of formats. Spring Boot's page confirms structured output through logging.structured.format.console with ECS, GELF and Logstash."
+since = "Spring Boot 3.4"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Best Practices: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#systemprintln"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Logging :: Spring Boot"
+address = "https://docs.spring.io/spring-boot/reference/features/logging.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-NO-HARDCODED-SECRETS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The pattern page says to keep passwords and keys out of the source. OWASP says that environment variables are not recommended unless the other methods are not possible, because they show up in process lists, child processes, dumps and logs."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Bug Patterns: Find Security Bugs"
+address = "https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_PASSWORD"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Bug Patterns: Find Security Bugs"
+address = "https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_KEY"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Secrets Management: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-OPTIONAL-OVER-NULL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The Java page supports the advice: Optional is primarily intended as a return type where there is a clear need to represent no result. SpotBugs lists only a check for a method that is declared to return Optional and returns null."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Java SE 21 API: Optional"
+address = "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html"
+version = "21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVA-PACKAGE-BY-FEATURE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. PMD's page describes LoosePackageCoupling as sweep 3 read it: it reports use of a configured package hierarchy from outside. The rule presumes no answer. The question on the word layers in `qualifies` stays a useful edit."
+
+[[entry.sources]]
+title = "Design: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_design.html#loosepackagecoupling"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVA-RESOURCE-MANAGEMENT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. SpotBugs reports a stream only when the method does not store it in a field, pass it on or return it. Error Prone's check is about streams from java.nio.file.Files. The rule asks for try-with-resources on every AutoCloseable."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Java project."
+
+[[entry.sources]]
+title = "Bug descriptions: spotbugs 4.10.5 documentation"
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#os-method-may-fail-to-close-stream-on-exception-os-open-stream"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Bug descriptions: spotbugs 4.10.5 documentation"
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#odr-method-may-fail-to-close-database-resource-on-exception-odr-open-database-resource"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "StreamResourceLeak"
+address = "https://errorprone.info/bugpattern/StreamResourceLeak"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SMALL-INTERFACES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The PMD check counts public methods and attributes and reports from 45 on. It says nothing about a class that has no interface, which the rule calls a fault."
+since = "Mockito 5.0.0 for final classes"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Choice. Accept before the first inspection of a Java project."
+
+[[entry.sources]]
+title = "Design: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_design.html#excessivepubliccount"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SPRING-CONFIGURATION-PROPERTIES-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide says that a single constructor with parameters means constructor binding and that this works with records. Such a class is found by scanning or by @EnableConfigurationProperties."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Externalized Configuration :: Spring Boot"
+address = "https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SPRING-CONSTRUCTOR-INJECTION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The core is confirmed: use constructors for mandatory dependencies and setters for optional ones. That second half contradicts the rule, which reports every setter. The page also says that Spring detects circular references when it loads the container. It has no line that calls field injection not recommended and a sister page shows @Autowired on fields as a normal form."
+since = "Spring Boot 2.6.0 for circular references"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Spring project."
+
+[[entry.sources]]
+title = "Dependency Injection :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Using @Autowired :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SPRING-DTO-BOUNDARY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The cited page is about validation of controller parameters. It neither asks for DTOs nor speaks of entities, so it is the wrong source for this rule."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Validation :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SPRING-LAYERED-ARCHITECTURE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The page calls the three annotations specializations of @Component for the persistence, service and presentation layers, useful for tools and aspects. It gives no rule on which layer may call which. So the dependency rule is ours."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Choice. Accept. Report a controller that makes one repository call as low."
+
+[[entry.sources]]
+title = "Classpath Scanning and Managed Components :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Using @Transactional :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SPRING-METHOD-SECURITY-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The page explains that Spring AOP invokes a proxy, which runs the check before the method. A call inside the same class does not pass that proxy, as Spring's page on transactions states for the same mechanism. The rule promises protection however the method is called."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Spring project, because a client may rely on the promise."
+
+[[entry.sources]]
+title = "Method Security :: Spring Security"
+address = "https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Using @Transactional :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The cited page supports @EntityGraph. Hibernate's guide has sections on batch fetching and on subselect fetching next to joins, so there are more answers than the two that the rule accepts."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Spring project."
+
+[[entry.sources]]
+title = "JPA Query Methods :: Spring Data JPA"
+address = "https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.entity-graph"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Hibernate ORM User Guide"
+address = "https://docs.hibernate.org/orm/7.1/userguide/html_single/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-SPRING-THIN-CONTROLLERS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The cited page is about stereotype annotations and says nothing on thin controllers or on tests. The corrected reasons rest on the released code that sweep 3 read."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Choice. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Classpath Scanning and Managed Components :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page says that a method that calls another method of the same object starts no transaction and that since 6.2 one setting makes all exceptions roll back. Spring Data says that repository methods carry transactions by default. The rule forbids the annotation on a repository."
+since = "Spring Framework 6.2 for the setting"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Spring project."
+
+[[entry.sources]]
+title = "Using @Transactional :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Transactionality :: Spring Data JPA"
+address = "https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-SPRING-VALID-REQUEST-VALIDATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in the page's words: applications should handle both MethodArgumentNotValidException and HandlerMethodValidationException, @Valid is not a constraint and by itself does not lead to method validation. The rule asks for @Valid on request parameters and names only the first exception."
+since = "Spring Framework 6.1"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Spring project."
+
+[[entry.sources]]
+title = "Validation :: Spring Framework"
+address = "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-SQL-PARAMETERIZED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The pattern page supports bound variables in prepared statements and says nothing on JPA placeholders. The wrong example is a fact of JPA's syntax that sweep 3 read in released code."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Bug Patterns: Find Security Bugs"
+address = "https://find-sec-bugs.github.io/bugs.htm#SQL_INJECTION_JDBC"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVA-TESTING-AAA-STRUCTURE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. PMD's page gives maximumAsserts a default of 1 and calls many asserts a sign of a complex test. The rule allows several asserts on one outcome, so its own tool reports them."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Best Practices: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldincludeassert"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Best Practices: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestcontainstoomanyasserts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Annotations :: JUnit User Guide"
+address = "https://docs.junit.org/5.14.1/writing-tests/annotations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-TESTING-ASSERTIONS-ASSERTJ-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The cited address now only says that the documentation has moved to docs.assertj.dev. The new start page links to the guides and does not show failure messages, so the wrong claim rests on the released code that sweep 3 read."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. Replace the address with https://docs.assertj.dev/."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "AssertJ documentation, new home"
+address = "https://docs.assertj.dev/"
+cited = "https://assertj.github.io/doc/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Best Practices: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldincludeassert"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVA-TESTING-DETERMINISTIC-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. JUnit creates a new instance of the class for each test method, so instance fields do not leak. The order is deterministic but intentionally nonobvious and @TestMethodOrder exists to set it. The rule reports instance fields and speaks of no guaranteed order."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Java project."
+
+[[entry.sources]]
+title = "Bug descriptions: spotbugs 4.10.5 documentation"
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#iju-assert-method-invoked-from-run-method"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Annotations :: JUnit User Guide"
+address = "https://docs.junit.org/5.14.1/writing-tests/annotations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "martinfowler.com: Eradicating Non-Determinism in Tests"
+address = "https://martinfowler.com/articles/nonDeterminism.html"
+version = "2011-04-14"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "Test Instance Lifecycle :: JUnit User Guide"
+address = "https://docs.junit.org/5.14.1/writing-tests/test-instance-lifecycle.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Test Execution Order :: JUnit User Guide"
+address = "https://docs.junit.org/5.14.1/writing-tests/test-execution-order.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-TESTING-INTEGRATION-TEST-LOCATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The page lists the names that Failsafe runs by default: IT*, *IT and *ITCase. Surefire's page lists four other patterns, so *IT classes are not among them and need no exclusion."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Inclusions and Exclusions of Tests: Maven Failsafe Plugin"
+address = "https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Annotations :: JUnit User Guide"
+address = "https://docs.junit.org/5.14.1/writing-tests/annotations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Inclusions and Exclusions of Tests: Maven Surefire Plugin"
+address = "https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVA-TESTING-MOCK-BOUNDARIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. Mockito's page says that you can mock concrete classes and not just interfaces. It asks not to mock a List and calls mocking a value object an anti-pattern. The rule says that it warns against concrete classes."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Mockito (Mockito 2.2.7 API)"
+address = "https://site.mockito.org/javadoc/current/org/mockito/Mockito.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "mockito-core 5.25.0 javadoc (org.mockito)"
+address = "https://javadoc.io/doc/org.mockito/mockito-core/5.25.0/index.html"
+cited = "https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/Mockito.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVA-TESTING-NAMING-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. JUnit's page shows @DisplayName with free text and a generator that replaces underscores with spaces. PMD still has its check for a test method without an annotation. The page points to 6.1.3 as the current release, so the text should say JUnit 5 and later."
+
+[[entry.sources]]
+title = "Display Names :: JUnit User Guide"
+address = "https://docs.junit.org/6.0.2/writing-tests/display-names.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Best Practices: PMD Source Code Analyzer"
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldusetestannotation"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVA-TESTING-UNIT-TEST-LOCATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. Maven's layout page names src/test/java and no package rule. Surefire finds Test*, *Test, *Tests and *TestCase in all subdirectories. The rule reports another package and another ending."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Java project."
+
+[[entry.sources]]
+title = "Introduction to the Standard Directory Layout: Maven"
+address = "https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Inclusions and Exclusions of Tests: Maven Surefire Plugin"
+address = "https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
