@@ -72,3 +72,11 @@ correct_text = "Tracing may be registered as a stats handler, which is the form 
 unsafe = "each RPC method reads metadata and checks the token itself"
 unsafe_text = "Authentication, logging, error recovery, rate limiting and other concerns that apply across all or many RPCs are implemented as interceptors"
 gone = ["Interceptors are also harder to test", "authentication and error handling are implemented"]
+
+[[case]]
+rule = "GO-GRPC-STREAMING-CLEANUP-1"
+correct = "in, err := stream.Recv(); if err == io.EOF { return nil }; if err != nil { return err }"
+correct_text = "if err == io.EOF { return nil }; if err != nil { return err }"
+unsafe = "go func() { for { stream.Send(next()) } }(); return nil"
+unsafe_text = "Handlers do not spawn goroutines that outlive the stream"
+gone = ["if err != nil { return } ... }", "context.DeadlineExceeded / Canceled", "without checking context.Done()"]
