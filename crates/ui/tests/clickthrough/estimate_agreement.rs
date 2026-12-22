@@ -221,3 +221,51 @@ fn every_screen_shows_the_preflight_number_for_one_project() {
     assert_eq!(screen, projected, "{stages}\n{printed}");
     assert_eq!(screen, command_line, "{stages}\n{printed}");
 }
+
+/// The fix model changed in the Inspection settings on the same screen: the estimate line and the
+/// sum follow without a reload, to the model the run would call.
+#[test]
+#[serial_test::serial(process_env)]
+fn changing_the_fix_model_reprices_the_estimate_on_the_same_screen() {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
+    let stack = Stack::open_app(Seed::EstimateAgreement);
+    stack.open_project("Acme Portal", &INSPECTION);
+    save_the_draft(&stack);
+    stack.reload();
+    let before_reload = stack.mark();
+    stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
+    stack.click(
+        "[data-test='continue-onboarding']",
+        "Continue where you left off",
+    );
+    stack.wait_for_screen(&INSPECTION);
+    stack.settle(before_reload, INSPECTION.boot_reads);
+    stack.wait_text("#inspection-estimate", "Fix stage on Claude Opus 5.5.");
+    let before: f64 = figure(
+        &stack.text("#inspection-estimate .audit-cost-val"),
+        "about $",
+    )
+    .parse()
+    .expect("a figure");
+
+    stack.wait_for(
+        "the Fix model row",
+        "!!document.querySelector('#is-model-fix option[value=\"claude-haiku-5-5\"]')",
+    );
+    stack.js(
+        "(() => { const s = document.querySelector('#is-model-fix'); \
+         s.value = 'claude-haiku-5-5'; \
+         s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()",
+    );
+    stack.wait_text("#inspection-estimate", "Fix stage on Claude Haiku 5.5.");
+    let after: f64 = figure(
+        &stack.text("#inspection-estimate .audit-cost-val"),
+        "about $",
+    )
+    .parse()
+    .expect("a figure");
+    assert!(
+        after < before,
+        "the fixes are priced on the cheaper model: {after} was {before}"
+    );
+}

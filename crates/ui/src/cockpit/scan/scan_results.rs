@@ -34,8 +34,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut auditing = use_signal(|| false);
     // The model registry: prices for the Engine finder's estimate. The inspection's models are
     // the PROJECT's (Inspection settings); this screen picks none of them.
-    let models_res = use_resource(fetch_audit_models);
-    let models = models_res.read().clone().flatten();
     // The open project. The Inspection settings on this screen tell it when something changes
     // (a finder or a backend pick), so the run block and the estimate follow without a remount.
     let active_project_res = use_resource(fetch_active_project);
@@ -43,6 +41,24 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let active_project: Option<ProjectView> = live_project
         .and_then(|l| l.0.read().clone())
         .or_else(|| active_project_res.read().clone().flatten());
+    // The list also carries the fix stage's model, which the server resolves from the open
+    // project, so it is fetched again when the project's models change.
+    let model_picks = use_memo(move || {
+        live_project.and_then(|l| l.0.read().as_ref().map(|p| p.step_models.clone()))
+    });
+    let models_res = use_resource(move || {
+        let picks = model_picks();
+        async move { (picks, fetch_audit_models().await) }
+    });
+    // While the list for the new picks is under way, the fix model in hand is the old one: it is
+    // left out, so no figure is shown for the fixes.
+    let models = models_res.read().clone().and_then(|(picks, list)| {
+        let mut list = list?;
+        if picks != model_picks() {
+            list.fix_model = None;
+        }
+        Some(list)
+    });
     // The finder in effect. A screen with no project runs as a new project does, on the Agent
     // finder (the server resolves a run with no project the same way).
     let finder_now = use_memo(move || {
