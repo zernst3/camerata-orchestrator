@@ -1,0 +1,285 @@
+# Corpus review, Q1 2027, issue #1221. Domain: testing. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 7 rules. CURRENT 3, SHIFTED 3, UNCERTAIN 1.
+#
+# SHIFTED (3):
+# - TESTING-DETERMINISTIC-1 [Fact, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept. A client who quarantines a flaky test and tracks it does what the cited source does.
+# - TESTING-PYRAMID-1 [Choice, medium, changes what is reported] was UNCERTAIN, inconclusive
+#   Accept. The fault that the sources describe is a suite that rests on end-to-end tests.
+# - TESTING-FAST-UNIT-TESTS-1 [Wording or source, low] was UNCERTAIN, source not reached
+#   Accept: one sentence credits Google with a number that is ours. The findings stay the same.
+#
+# UNCERTAIN (1):
+# - TESTING-ARRANGE-ACT-ASSERT-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Limit the rule to unit tests, change the kind to default_with_exceptions and delete "following
+#   Google's Testing on the Toilet 'DAMP over DRY' guidance", because that article argues the other
+#   way.
+#
+# Where the first verdict or its advice is wrong:
+# - TESTING-FAST-UNIT-TESTS-1: Sweep 1 advised to confirm it as current. The limit it asked to check
+#   is wrong.
+#
+# CURRENT: TESTING-AS-DOCUMENTATION-1, TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1,
+# TESTING-ONE-ASSERTION-PER-TEST-1.
+
+[[entry]]
+rule = "TESTING-ARRANGE-ACT-ASSERT-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. The three pages describe the pattern and one of them, Meszaros, calls interleaved phases a sign of a test that checks more than one condition. None calls it a fault. His page on principles adds that one condition per test may not be practical for customer tests. The text also credits Google with shared setup of an authenticated user, but the example in that article moves the users out of setUp and into the test."
+seriousness = "medium"
+recommend = "Choice. Limit the rule to unit tests, change the kind to default_with_exceptions and delete \"following Google's Testing on the Toilet 'DAMP over DRY' guidance\", because that article argues the other way."
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Four Phase Test (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20250119232240/https://xunitpatterns.com/Four%20Phase%20Test.html"
+cited = "http://xunitpatterns.com/Four%20Phase%20Test.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Google Testing Blog: Testing on the Toilet: Tests Too DRY? Make Them DAMP!"
+address = "https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html"
+version = "2019-12-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "martinfowler.com: Given When Then"
+address = "https://martinfowler.com/bliki/GivenWhenThen.html"
+version = "2013-08-21"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Principles of Test Automation (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20241112021622/http://xunitpatterns.com/Principles%20of%20Test%20Automation.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "TESTING-AS-DOCUMENTATION-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Google asks that a test name holds both the scenario and the expected outcome. Meszaros lists tests as documentation as a goal of its own. Google also says that the method name alone can be enough for a simple method, which fits a rule that is a decision."
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Goals of Test Automation (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20240731022906/https://xunitpatterns.com/Goals%20of%20Test%20Automation.html"
+cited = "http://xunitpatterns.com/Goals%20of%20Test%20Automation.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Google Testing Blog: Testing on the Toilet: Writing Descriptive Test Names"
+address = "https://testing.googleblog.com/2014/10/testing-on-toilet-writing-descriptive.html"
+version = "2014-10-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "martinfowler.com: Given When Then"
+address = "https://martinfowler.com/bliki/GivenWhenThen.html"
+version = "2013-08-21"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry]]
+rule = "TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Google says tests should focus on the public API and that testing implementation details is right in fewer cases. Meszaros names the overspecified test as a cause of fragile tests. The anchor in the first link does not matter to the point."
+
+[[entry.sources]]
+title = "martinfowler.com: The Practical Test Pyramid"
+address = "https://martinfowler.com/articles/practical-test-pyramid.html#TheImportanceOfDecoupling"
+version = "2018-02-26"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Fragile Test (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20241116062816/https://xunitpatterns.com/Fragile%20Test.html"
+cited = "http://xunitpatterns.com/Fragile%20Test.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Google Testing Blog: Testing on the Toilet: Test Behavior, Not Implementation"
+address = "https://testing.googleblog.com/2013/08/testing-on-toilet-test-behavior-not.html"
+version = "2013-08-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "TESTING-DETERMINISTIC-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. The rule marks both re-running and quarantine as faults. The Google article that it cites describes both as Google's own mitigation: a tool that quarantines a test and files a bug and an option to re-run failing tests. It also names their price, since a quarantine can hide a real race. Microsoft documents the same feature."
+since = "unknown, the cited Google article is from 2016-05-27"
+should_say = "In the third option replace \"rather than fixing them\" in the label with \"with no owner and no date for the fix\". In the directive of the first option replace \"Never merge a test that is known to be flaky; fix the root cause before committing.\" with \"A test found to be flaky is either fixed or taken out of the blocking suite with a bug that names an owner and a date.\""
+seriousness = "medium"
+recommend = "Fact. Accept. A client who quarantines a flaky test and tracks it does what the cited source does."
+
+[[entry.sources]]
+title = "martinfowler.com: The Practical Test Pyramid"
+address = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
+version = "2018-02-26"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Erratic Test (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20241110150046/https://xunitpatterns.com/Erratic%20Test.html"
+cited = "http://xunitpatterns.com/Erratic%20Test.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Google Testing Blog: Flaky Tests at Google and How We Mitigate Them"
+address = "https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html"
+version = "2016-05-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Manage flaky tests: Azure Pipelines: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops"
+version = "2020-08-31"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "TESTING-FAST-UNIT-TESTS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. The advice holds: Google's small tests use no network, database or file system and Microsoft speaks of milliseconds. One claim is false. The rule says that Google's small test completes in under one second, while the table on the cited page gives small tests a limit of 60 seconds."
+since = "unknown, the cited page is from 2010-12-13"
+should_say = "In `why` replace \"has no sleep/wait, and completes in under one second\" with \"and has no sleep or wait. The limit of one second is our own target, Google's table allows 60 seconds\"."
+seriousness = "low"
+recommend = "Wording or source. Accept: one sentence credits Google with a number that is ours. The findings stay the same."
+
+[[entry.sources]]
+title = "martinfowler.com: The Practical Test Pyramid"
+address = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
+version = "2018-02-26"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Slow Tests (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20240113223203/https://xunitpatterns.com/Slow%20Tests.html"
+cited = "http://xunitpatterns.com/Slow%20Tests.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Google Testing Blog: Test Sizes"
+address = "https://testing.googleblog.com/2010/12/test-sizes.html"
+version = "2010-12-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Best practices for writing unit tests: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "TESTING-ONE-ASSERTION-PER-TEST-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Meszaros has the principle under the name Verify One Condition per Test and says that it may not suit customer tests, which matches the word guideline in the title. The test pyramid article says \"Test one condition per test\". The Google article is about readable tests and only fits loosely."
+
+[[entry.sources]]
+title = "xUnit Test Patterns: Principles of Test Automation (archived copy, the site itself answers only on http)"
+address = "https://web.archive.org/web/20241112021622/https://xunitpatterns.com/Principles%20of%20Test%20Automation.html"
+cited = "http://xunitpatterns.com/Principles%20of%20Test%20Automation.html"
+version = "archived copy, page generated 2011-02-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Google Testing Blog: Testing on the Toilet: Tests Too DRY? Make Them DAMP!"
+address = "https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html"
+version = "2019-12-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "martinfowler.com: The Practical Test Pyramid"
+address = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
+version = "2018-02-26"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry]]
+rule = "TESTING-PYRAMID-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, inconclusive in sweep 1, is SHIFTED here. All three pages support the pyramid. Fowler's page also records that some writers prefer more integration tests and thinks the difference is mostly one of definitions. The rule has an option that allows such a suite and another that calls it a fault, so the same project can get either answer. No page calls a missing written policy a fault."
+since = "unknown, a contradiction inside the rule"
+should_say = "Change the label of the second option from \"Heavy E2E / integration bias (inverted pyramid)\" to \"Most tests run end to end through the user interface\" and take `violates` off the option \"No explicit distribution policy\"."
+seriousness = "medium"
+recommend = "Choice. Accept. The fault that the sources describe is a suite that rests on end-to-end tests."
+
+[[entry.sources]]
+title = "martinfowler.com: The Practical Test Pyramid"
+address = "https://martinfowler.com/articles/practical-test-pyramid.html"
+version = "2018-02-26"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "Martin Fowler: TestPyramid"
+address = "https://martinfowler.com/bliki/TestPyramid.html"
+version = "2012-05-01"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "The Forgotten Layer of the Test Automation Pyramid: Mountain Goat Software"
+address = "https://www.mountaingoatsoftware.com/agile/the-forgotten-layer-of-the-test-automation-pyramid"
+cited = "https://www.mountaingoatsoftware.com/blog/the-forgotten-layer-of-the-test-automation-pyramid"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
