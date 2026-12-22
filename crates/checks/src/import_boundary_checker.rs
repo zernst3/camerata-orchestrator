@@ -196,6 +196,9 @@ fn is_db_call(call: &extract::MethodCall) -> bool {
     })
 }
 
+/// The place of the data layer in [`crate::architecture_config::INFERRED_LAYER_TOKENS`].
+const DATA_LAYER_RANK: usize = 2;
+
 /// Where the app's database calls stand, by inferred layer. Tests are left out, because they
 /// reach past the layers by design.
 #[derive(Default)]
@@ -232,8 +235,10 @@ impl DbCalls {
     /// The calls that go through the layer at `rank` or a deeper one. The domain makes no database
     /// calls of its own, so its border is measured by the data layer above it.
     fn through(&self, rank: usize) -> usize {
-        let data = inferred_layer_rank("repositories").unwrap_or(rank);
-        self.by_rank.range(rank.min(data)..).map(|(_, n)| n).sum()
+        self.by_rank
+            .range(rank.min(DATA_LAYER_RANK)..)
+            .map(|(_, n)| n)
+            .sum()
     }
 
     /// Whether the app has the layer at `rank`: at least two thirds of the calls go through it.
@@ -614,6 +619,11 @@ domain       = []
             let f = app(file);
             assert_eq!(ImportBoundaryChecker.check(&view(&f)).len(), 1, "{file}");
         }
+    }
+
+    #[test]
+    fn the_data_layer_rank_is_the_one_of_the_layer_list() {
+        assert_eq!(inferred_layer_rank("repositories"), Some(DATA_LAYER_RANK));
     }
 
     #[test]
