@@ -147,13 +147,11 @@ async def list_prices():
     for shop in SHOPS:
         prices.append(await fetch_price(shop))
     return prices
-//// app/transfer.py | parallel | clean | same transaction | await tx.debit(body.source, body.amount)
-@router.post("/transfer")
-async def transfer(body: TransferIn):
-    async with db.transaction() as tx:
-        await tx.debit(body.source, body.amount)
-        await tx.credit(body.target, body.amount)
-    return {"ok": True}
+//// app/ledger.py | parallel | clean | same transaction | await tx.debit(source, amount)
+async def transfer(ledger: Ledger, source: int, target: int, amount: int) -> None:
+    async with ledger.transaction() as tx:
+        await tx.debit(source, amount)
+        await tx.credit(target, amount)
 //// app/notes.py | parallel | clean | whose order matters | await storage.put("notes/today.txt", body.text)
 @router.post("/notes")
 async def save_note(body: NoteIn):
