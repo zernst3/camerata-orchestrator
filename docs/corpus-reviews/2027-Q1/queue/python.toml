@@ -1,0 +1,1276 @@
+# Corpus review, Q1 2027 sweep, issue #1221 part C, second group. Domain: python.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 32 rules. CURRENT 10, SHIFTED 19, UNCERTAIN 3.
+#
+# SHIFTED (19), most serious first; the exact text proposed is in should_say of each entry:
+# - PYTHON-DJANGO-CSRF-AUTH-1 [high]
+#   Accept: today a project with the middleware gets false findings and one that has the middleware and open
+#   REST Framework views can be told it is safe.
+# - PYTHON-DJANGO-SELECT-RELATED-1 [high]
+#   Accept: on Django 6.1 code that follows the publisher's first advice would be reported as N+1. Calling
+#   select_related() with no argument is also deprecated in 6.1.
+# - PYTHON-FASTAPI-PYDANTIC-MODELS-1 [high]
+#   Accept: an endpoint written as `-> Item` is safe and is the first form in the documentation, yet the
+#   rule reports it as a defect.
+# - PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1 [high]
+#   Accept: an app wide hook is a stronger gate than a decorator and today it would be reported as many open
+#   routes. Flask-JWT-Extended is named without a source: add one or drop the name.
+# - PYTHON-FLASK-ERROR-HANDLERS-1 [high]
+#   Accept: a client who follows the rule today turns wrong method and bad request answers into server
+#   errors.
+# - PYTHON-FLASK-REQUEST-VALIDATION-1 [high]
+#   Accept: a Flask site with HTML forms that follows the publisher's pattern would be reported as
+#   unvalidated.
+# - PYTHON-TESTING-FILE-NAMING-1 [high]
+#   Accept: on a Django client the message "SILENTLY SKIPS this file" can be false. The two Ruff issue
+#   numbers in the text were not opened today.
+# - PYTHON-TESTING-MOCK-BOUNDARIES-1 [high]
+#   Accept: patch('requests.get') after `import requests` is correct and very common and the rule reports
+#   it. Say also that the boundary part is our own advice.
+# - PYTHON-DJANGO-ORM-PARAMETERIZED-1 [medium]
+#   Accept: a project can pass the named gate and still format values into extra().
+# - PYTHON-ORM-EAGER-LOAD-1 [medium]
+#   Accept: the test the rule asks for would fail on correct code with more than 500 parents.
+# - PYTHON-SERVICE-LAYER-1 [medium]
+#   Accept: as written a FastAPI or Flask project with a rich domain model breaks this rule and follows both
+#   of its sources. It also reads against PYTHON-DJANGO-FAT-MODEL-SERVICE-1, although `why` defers to that
+#   rule.
+# - PYTHON-TESTING-FIXTURES-CONFTEST-1 [medium]
+#   Accept: otherwise every Django project with standard tests gets a defect for the style its framework
+#   teaches.
+# - PYTHON-TESTING-NO-FLAKY-1 [medium]
+#   Accept: a test that writes to tmp_path or to a test database is deterministic and today it fails the
+#   rule.
+# - PYTHON-TESTING-PARAMETRIZE-1 [medium]
+#   Accept: a client who follows the rule and turns on the check it names gets a new error. The word
+#   "quadratically" is wrong too: one function per case grows in a straight line.
+# - PYTHON-TESTING-UNIT-LAYOUT-1 [medium]
+#   Accept: a client who restructures the tests as told can end with a suite that no longer collects. The
+#   split into unit and integration is our own advice.
+# - PYTHON-TYPE-HINTS-1 [medium]
+#   Accept: calling untyped code a defect contradicts the first source of the rule.
+# - PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1 [low]
+#   Accept: a wrong version number in a client report is easy to disprove.
+# - PYTHON-FLASK-CONFIG-FROM-ENV-1 [low]
+#   Accept: a client who follows the remediation as written puts a file path where the secret should be.
+# - PYTHON-FLASK-PARAMETERIZED-SQL-1 [low]
+#   Accept: the advice stays right and the text gains the one form that looks like an f-string and is safe.
+#
+# UNCERTAIN (3), most serious first; the question for the owner is in recommend of each entry:
+# - PYTHON-DJANGO-FAT-MODEL-SERVICE-1 [low]
+#   Question: keep this as our own architecture advice? Suggested: yes, change the source title to "Django
+#   Design Philosophies: models include all relevant domain logic" and replace in `why` "The Django
+#   community convention is the 'fat model / thin view' pattern" with "Django asks for domain logic in the
+#   model and we add a service layer for logic that spans models".
+# - PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1 [low]
+#   Open the REST Framework serializer page and add it as a source. Nothing seen today speaks against the
+#   rule, so confirm it if that page agrees.
+# - PYTHON-FLASK-SERVICE-LAYER-1 [low]
+#   Question: keep it as our own architecture advice? Suggested: yes, replace the source with chapter 4 of
+#   Cosmic Python, which the general rule PYTHON-SERVICE-LAYER-1 already cites and say in `why` that Flask
+#   itself takes no position.
+#
+# Across this domain:
+# - Versions today: Django 6.1.4 (6.1 since 2026-08-05, eight rules cite the 6.0 pages, which still open),
+# Flask 3.1.3, FastAPI 0.168.4, SQLAlchemy 2.1.10 (the 2.0 page is now marked "legacy version"), pytest
+# 9.2.0, Ruff 0.17.8, Bandit 1.9.4, Python 3.15.3.
+# - Ruff renamed six of the cited checks. The codes stay the same and the old addresses forward to the new
+# ones, so the rules hold: BLE001, S107, S608, ANN201, ANN001 and F403. The source titles should follow.
+# Dead addresses: /ruff/rules/blind-exception/ and fastapi.tiangolo.com/tutorial/request-body/.
+# - Ruff has a default rule set that does not contain S105, S107, S608, F403, ANN001 or ANN201. A client who
+# says "we run Ruff" is not covered for secrets or SQL unless those codes are selected. The inspection
+# should read the selection and not only the presence of Ruff.
+# - Bandit reports a hardcoded password with severity low and confidence low and a hardcoded SQL expression
+# with severity medium and confidence low. No rule here states a severity, so nothing contradicts it, but a
+# report that cites Bandit for a high grade would.
+# - Contradictions between rules: PYTHON-TESTING-NO-FLAKY-1 against PYTHON-TESTING-UNIT-LAYOUT-1 (real
+# external systems in tests). PYTHON-SERVICE-LAYER-1 against PYTHON-DJANGO-FAT-MODEL-SERVICE-1 (rules of one
+# object), softened only by a sentence in `why`.
+# - www.django-rest-framework.org and flask-jwt-extended.readthedocs.io are blocked from this session. No
+# rule cites them. For the first the published package on PyPI was read in its place, as stated in the two
+# entries.
+
+[[entry]]
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "The CSRF part and the two decorators are confirmed. Two parts are not: the first option calls every view without a decorator a missing gate, although Django has a middleware that protects all views and the fourth option says that this middleware covers every view. The published Django REST Framework 3.18.3 package exempts all its views from it (rest_framework/views.py sets `view.login_required = False`)."
+since = "Django 5.1, 2024-08-07"
+should_say = "In the first directive replace \"Any view that neither declares `@login_required` / `LoginRequiredMixin` nor is explicitly intended to be public\" with \"Any view that neither declares `@login_required` / `LoginRequiredMixin`, nor is covered by `LoginRequiredMiddleware` or by a Django REST Framework permission class, nor is explicitly intended to be public\". In the fourth directive replace \"which requires an authenticated session for every view by default\" with \"which requires an authenticated session for every Django view by default. Django REST Framework exempts its own views from it, so those still need `IsAuthenticated` in `DEFAULT_PERMISSION_CLASSES`\"."
+seriousness = "high"
+recommend = "Accept: today a project with the middleware gets false findings and one that has the middleware and open REST Framework views can be told it is safe."
+
+[[entry.sources]]
+title = "Cross Site Request Forgery protection | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/ref/csrf/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Using the Django authentication system | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/auth/default/#limiting-access-to-logged-in-users"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Using the Django authentication system | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/auth/default/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Middleware | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/ref/middleware/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Django 5.1 release notes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/releases/5.1/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "PyPI: djangorestframework"
+address = "https://pypi.org/project/djangorestframework/"
+version = "3.18.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.django-rest-framework.org/api-guide/permissions/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "PYTHON-DJANGO-FAT-MODEL-SERVICE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The page confirms the model half: models should hold the domain logic of an object. On views it only says that writing one should be as simple as writing a Python function. It names no service layer, no rule on where logic for several models goes and nothing about views without business logic."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: keep this as our own architecture advice? Suggested: yes, change the source title to \"Django Design Philosophies: models include all relevant domain logic\" and replace in `why` \"The Django community convention is the 'fat model / thin view' pattern\" with \"Django asks for domain logic in the model and we add a service layer for logic that spans models\"."
+
+[[entry.sources]]
+title = "Design philosophies | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/misc/design-philosophies/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Design philosophies | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/misc/design-philosophies/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Django confirms the form half (is_valid, cleaned_data) and that full_clean is not called by save. The serializer half could only be checked in the published package 3.18.3, where is_valid(raise_exception=True) and validated_data still exist. Its documentation could not be opened and the rule cites nothing for it."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Open the REST Framework serializer page and add it as a source. Nothing seen today speaks against the rule, so confirm it if that page agrees."
+
+[[entry.sources]]
+title = "Working with forms | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/forms/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Working with forms | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/forms/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Model instance reference | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/ref/models/instances/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PyPI: djangorestframework"
+address = "https://pypi.org/project/djangorestframework/"
+version = "3.18.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.django-rest-framework.org/api-guide/serializers/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The practice is confirmed. The version in the text is wrong: `makemigrations --check` came with Django 1.10. What 3.1 added is `migrate --check`, a different command. Since 4.2 `--check` writes no files, so `--dry-run` is implied."
+since = "Django 1.10 for the option, Django 4.2 for the implied dry run"
+should_say = "In the directive replace \"`python manage.py makemigrations --check --dry-run` (available since Django 3.1)\" with \"`python manage.py makemigrations --check` (add `--dry-run` before Django 4.2, where `--check` alone still wrote the files)\"."
+seriousness = "low"
+recommend = "Accept: a wrong version number in a client report is easy to disprove."
+
+[[entry.sources]]
+title = "Migrations | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/migrations/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Migrations | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/migrations/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "django-admin and manage.py | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/ref/django-admin/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Django 1.10 release notes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/releases/1.10/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Django 3.1 release notes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/releases/3.1/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Django 4.2 release notes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/releases/4.2/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-DJANGO-ORM-PARAMETERIZED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Parameters over string formatting and the advice against extra() are confirmed. The gate named in `qualifies` does not cover what it lists: S608 looks for strings that resemble a whole SQL statement, so a fragment passed to extra(where=...) is the job of S610 and B610 and RawSQL of S611. S608 also has a new name and is not in the default rule set of Ruff."
+since = "unknown for the coverage; Ruff 0.17 pages opened today show the new name"
+should_say = "In `qualifies` replace \"Enforced by Bandit (B608), Semgrep or Ruff (S608)\" with \"Enforced by Bandit (B608, B610, B611), Semgrep or Ruff (S608, S610, S611, which must be selected because they are not on by default)\". Add the Ruff pages for S610 and S611 and the Bandit page for B610 as sources."
+seriousness = "medium"
+recommend = "Accept: a project can pass the named gate and still format values into extra()."
+
+[[entry.sources]]
+title = "Performing raw SQL queries | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/db/sql/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "suspicious-sql-string-construction (S608) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/"
+cited = "https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "B608: hardcoded_sql_expressions: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Performing raw SQL queries | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/db/sql/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "QuerySet API reference | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/ref/models/querysets/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "django-extra (S610) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/django-extra/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "django-raw-sql (S611) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/django-raw-sql/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Default Rules | Ruff"
+address = "https://docs.astral.sh/ruff/default-rules/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "B610: django_extra_used: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b610_django_extra_used.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-DJANGO-SELECT-RELATED-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Django 6.1 added fetch modes. The current optimization page puts FETCH_PEERS first, because it is easier than declaring fields and keeps select_related and prefetch_related for where it is \"not appropriate or efficient enough\". The rule calls any loop without those two calls the antipattern."
+since = "Django 6.1, 2026-08-05"
+should_say = "Add to the end of the first directive: \"From Django 6.1 a queryset or manager with `fetch_mode(models.FETCH_PEERS)` also meets this rule, because it loads the relation for all rows in one extra query. Use `select_related` or `prefetch_related` where one query less matters.\" Replace \"Accessing a related object attribute on each item in a queryset loop without a corresponding `select_related` or `prefetch_related` is the antipattern.\" with \"Accessing a related object attribute on each item in a queryset loop without any of the three is the antipattern.\""
+seriousness = "high"
+recommend = "Accept: on Django 6.1 code that follows the publisher's first advice would be reported as N+1. Calling select_related() with no argument is also deprecated in 6.1."
+
+[[entry.sources]]
+title = "Database access optimization | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/db/optimization/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Database access optimization | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/db/optimization/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Fetch modes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Django 6.1 release notes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/releases/6.1/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-DJANGO-SETTINGS-FROM-ENV-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The settings page still says to keep the key secret and the deployment checklist advises loading it from an environment variable and keeping it out of source control. The checklist also accepts a file outside the repository, which the rule does not report because only literals and committed files count as violations."
+
+[[entry.sources]]
+title = "Settings | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/ref/settings/#secret-key"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "B105: hardcoded_password_string: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b105_hardcoded_password_string.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "hardcoded-password-string (S105) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/hardcoded-password-string/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Settings | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/ref/settings/#secret-key"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Deployment checklist | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-EXPLICIT-IMPORTS-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "PEP 8 still says that wildcard imports should be avoided and Ruff still checks it as F403, now under the name star-import. PEP 8 keeps one defensible case, republishing an internal interface, which the word \"avoided\" in the directive leaves open."
+
+[[entry.sources]]
+title = "PEP 8: Style Guide for Python Code | peps.python.org"
+address = "https://peps.python.org/pep-0008/#imports"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "star-import (F403) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/star-import/"
+cited = "https://docs.astral.sh/ruff/rules/undefined-local-with-import-star/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "The dependencies page still names security, authentication and role requirements as a use for dependencies, the security chapter builds on them and the page on bigger applications shows a dependency applied to a whole router. That checks in the body are a defect is our reading: the page does not forbid them."
+
+[[entry.sources]]
+title = "Dependencies - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/dependencies/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/security/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Bigger Applications - Multiple Files - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/bigger-applications/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-FASTAPI-DI-SESSION-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "The SQL tutorial still builds the session with a dependency that yields it and says this gives each request a single session. The testing page confirms app.dependency_overrides."
+
+[[entry.sources]]
+title = "SQL (Relational) Databases - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/sql-databases/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Testing Dependencies with Overrides - FastAPI"
+address = "https://fastapi.tiangolo.com/advanced/testing-dependencies/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Dependencies with yield - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Request models and output filtering are confirmed. The rule requires a declared `response_model`, but since 0.89.0 the return type annotation does the same work and is the form the page shows first. The parameter is now for the case where the returned type differs from the declared one. The address /tutorial/request-body/ is dead."
+since = "FastAPI 0.89.0, 2023-01-07"
+should_say = "In the directive replace \"every endpoint that returns data declares a `response_model` Pydantic schema that filters the output\" with \"every endpoint that returns data declares its response schema, as the return type annotation or as `response_model`, so that FastAPI filters the output\". In the label of the violating option replace \"with no response_model\" with \"with no return type annotation and no response_model\". Delete the source https://fastapi.tiangolo.com/tutorial/request-body/ and the second copy of the response model page."
+seriousness = "high"
+recommend = "Accept: an endpoint written as `-> Item` is safe and is the first form in the documentation, yet the rule reports it as a defect."
+
+[[entry.sources]]
+title = "Request Body - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/body/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Response Model - Return Type - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/response-model/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Request Body - FastAPI"
+address = "https://fastapi.tiangolo.com/tutorial/body/"
+cited = "https://fastapi.tiangolo.com/tutorial/request-body/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Release Notes - FastAPI"
+address = "https://fastapi.tiangolo.com/release-notes/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-FLASK-APP-FACTORY-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The factory page still gives testing and several instances as the reasons and shows extensions created without an app and bound with init_app. A module level app remains valid for a small project and the rule is a decision with that option left open."
+
+[[entry.sources]]
+title = "Application Factories: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/patterns/appfactories/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Modular Applications with Blueprints: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/blueprints/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The decorator and the blueprint hook are confirmed. The rule calls every route without one of the two unintentionally public, but Flask's before_request also exists on the app, where it runs before every request and can stop it. Flask-Login itself prints a check in the function body as \"essentially the code that this function adds\"."
+since = "unknown (not new in Flask 3.1)"
+should_say = "In the directive replace \"A route that lacks an auth decorator and is not registered under a Blueprint with a before_request auth hook\" with \"A route that lacks an auth decorator and is covered by no before_request auth hook, on its Blueprint or on the app,\". Replace \"Authentication checks inside the route body (after business logic begins) are not sufficient.\" with \"A check in the route body counts only as its first statement, which Flask-Login documents for routes that need it only sometimes.\""
+seriousness = "high"
+recommend = "Accept: an app wide hook is a stronger gate than a decorator and today it would be reported as many open routes. Flask-JWT-Extended is named without a source: add one or drop the name."
+
+[[entry.sources]]
+title = "Flask-Login 0.7.0 documentation"
+address = "https://flask-login.readthedocs.io/en/latest/"
+version = "Flask-Login 0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "API: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/api/#flask.Flask.before_request"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-FLASK-CONFIG-FROM-ENV-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Keeping secrets out of source is confirmed. The text uses from_envvar() as the way to read a secret from an environment variable, but that call reads a configuration file whose path is in the variable. The call that loads values is from_prefixed_env()."
+since = "unknown (both calls are on the 3.1 page)"
+should_say = "In the directive replace \"a config object (class-based config pattern) or `app.config.from_envvar()`\" with \"a config object (class-based config pattern), `app.config.from_prefixed_env()` or `app.config.from_envvar()` with a file that is not committed\". In the remediation replace \"(os.environ.get or app.config.from_envvar())\" with \"(os.environ.get or app.config.from_prefixed_env())\"."
+seriousness = "low"
+recommend = "Accept: a client who follows the remediation as written puts a file path where the secret should be."
+
+[[entry.sources]]
+title = "Configuration Handling: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/config/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "B105: hardcoded_password_string: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b105_hardcoded_password_string.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "hardcoded-password-string (S105) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/hardcoded-password-string/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-FLASK-ERROR-HANDLERS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Registered handlers are confirmed. The catch all is not: the page warns that a handler for Exception captures \"all otherwise unhandled errors, including all HTTP status codes\" and that specific handlers are safer in most cases. With the rule as written a 405, a 400 or a 415 raised by Flask becomes a 500, because only 404 and 500 have a handler of their own."
+since = "unknown (the page for Flask 3.1 says so)"
+should_say = "In the directive replace \"A catch-all `@app.errorhandler(Exception)` handler is registered as the backstop, logs the exception and returns a 500 JSON envelope.\" with \"One `@app.errorhandler(HTTPException)` handler turns every HTTP error into the JSON envelope and keeps its status code. A handler for `InternalServerError` is the backstop: it receives any uncaught exception, logs `e.original_exception` and returns a 500 JSON envelope.\" In `why` replace \"The `@app.errorhandler(Exception)` catch-all is the backstop.\" with \"The handler for `InternalServerError` is the backstop.\""
+seriousness = "high"
+recommend = "Accept: a client who follows the rule today turns wrong method and bad request answers into server errors."
+
+[[entry.sources]]
+title = "Handling Application Errors: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/errorhandling/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-FLASK-PARAMETERIZED-SQL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Bound parameters are confirmed and S608 still exists under a new name. The gate text names `db.engine.execute()`, a method SQLAlchemy removed in 2.0. SQLAlchemy 2.1 also added tstring(), which binds the values of a Python 3.14 template string, a second safe form the rule does not know."
+since = "SQLAlchemy 2.0 for the removed method, 2.1 for tstring()"
+should_say = "In `qualifies` replace \", `cursor.execute()` or `db.engine.execute()`\" with \" or `cursor.execute()` (and `db.engine.execute()` before SQLAlchemy 2.0)\". In the directive add after the sentence on `sqlalchemy.text`: \"From SQLAlchemy 2.1 `tstring(t'...')` with a Python 3.14 template string binds its values too and is allowed.\" Add the SQLAlchemy migration pages as sources."
+seriousness = "low"
+recommend = "Accept: the advice stays right and the text gains the one form that looks like an f-string and is safe."
+
+[[entry.sources]]
+title = "suspicious-sql-string-construction (S608) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/"
+cited = "https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "B608: hardcoded_sql_expressions: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "SQLAlchemy 2.0 - Major Migration Guide: SQLAlchemy 2.1 Documentation"
+address = "https://docs.sqlalchemy.org/en/21/changelog/migration_20.html"
+version = "SQLAlchemy 2.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "What’s New in SQLAlchemy 2.1?: SQLAlchemy 2.1 Documentation"
+address = "https://docs.sqlalchemy.org/en/21/changelog/migration_21.html"
+version = "SQLAlchemy 2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-FLASK-REQUEST-VALIDATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The cited entry only describes Request.json as the parsed JSON data. It does not call the data untrusted and names no validation library. Flask's own documentation has a pattern page that validates request.form with WTForms, a form the rule reports because it accepts only marshmallow and pydantic. OWASP asks for the validators of the framework or a schema."
+since = "unknown (the WTForms page is part of the Flask 3.1 documentation)"
+should_say = "In the title replace \"marshmallow or pydantic schemas\" with \"a declared schema (marshmallow, pydantic or WTForms)\". In the directive replace \"against a marshmallow Schema or a pydantic model\" with \"against a marshmallow Schema, a pydantic model or, for HTML forms, a WTForms form\". Change the title of the cited source to \"Flask docs: Request.json (the parsed JSON body)\" and add the Flask WTForms page and the OWASP Input Validation Cheat Sheet."
+seriousness = "high"
+recommend = "Accept: a Flask site with HTML forms that follows the publisher's pattern would be reported as unvalidated."
+
+[[entry.sources]]
+title = "API: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/api/#flask.Request.json"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Form Validation with WTForms: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/patterns/wtforms/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Input Validation - OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-FLASK-SERVICE-LAYER-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The cited Flask page is about creating the app in a function. It says nothing about thin routes or services and no Flask page opened today does. The one text that supports the rule is a book chapter with a Flask example, which is not Flask's own page."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: keep it as our own architecture advice? Suggested: yes, replace the source with chapter 4 of Cosmic Python, which the general rule PYTHON-SERVICE-LAYER-1 already cites and say in `why` that Flask itself takes no position."
+
+[[entry.sources]]
+title = "Application Factories: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/patterns/appfactories/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Our First Use Case: Flask API and Service Layer"
+address = "https://www.cosmicpython.com/book/chapter_04_service_layer"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-NO-BARE-EXCEPT-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "E722 and BLE001 are both in the default rule set of Ruff today, BLE001 under the new name catch-exception-or-base-exception. PEP 8 still advises naming the exception and allows a broad handler that logs or that cleans up and re-raises, close to the exception in the directive. One of the two BLE001 addresses is dead and the anchor #exception-handling no longer exists on the PEP page."
+
+[[entry.sources]]
+title = "catch-exception-or-base-exception (BLE001) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/catch-exception-or-base-exception/"
+cited = "https://docs.astral.sh/ruff/rules/blind-except/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PEP 8: Style Guide for Python Code | peps.python.org"
+address = "https://peps.python.org/pep-0008/#programming-recommendations"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "bare-except (E722) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/bare-except/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "catch-exception-or-base-exception (BLE001) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/catch-exception-or-base-exception/"
+cited = "https://docs.astral.sh/ruff/rules/blind-exception/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PEP 8: Style Guide for Python Code | peps.python.org"
+address = "https://peps.python.org/pep-0008/#exception-handling"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Default Rules | Ruff"
+address = "https://docs.astral.sh/ruff/default-rules/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The three Ruff checks still exist, are on by default and give the same reason and the Python documentation confirms both run_in_executor and to_thread for blocking calls. No lint covers blocking database drivers, so that part rests on review, as the rule already implies by being structured."
+
+[[entry.sources]]
+title = "Event loop: Python 3.15.3 documentation"
+address = "https://docs.python.org/3/library/asyncio-eventloop.html#asyncio.loop.run_in_executor"
+version = "Python 3.15.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "blocking-sleep-in-async-function (ASYNC251) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/blocking-sleep-in-async-function/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "blocking-open-call-in-async-function (ASYNC230) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/blocking-open-call-in-async-function/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "blocking-http-call-in-async-function (ASYNC210) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/blocking-http-call-in-async-function/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Coroutines and tasks: Python 3.15.3 documentation"
+address = "https://docs.python.org/3/library/asyncio-task.html#asyncio.to_thread"
+version = "Python 3.15.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Default Rules | Ruff"
+address = "https://docs.astral.sh/ruff/default-rules/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-ORM-EAGER-LOAD-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Eager loading is confirmed for SQLAlchemy 2.0 and 2.1. The promise of \"one or two queries regardless of result-set size\" is not: selectinload sends one SELECT for up to 500 parent keys at a time, so the count grows slowly with the result. For Django the rule bans lazy access in a loop, which the FETCH_PEERS mode of 6.1 makes safe."
+since = "Django 6.1, 2026-08-05, for fetch modes; unknown for the batches of 500"
+should_say = "In the directive replace \"so the related rows arrive in one or two queries regardless of result-set size. Iterating a list and touching a lazy relationship per item is banned.\" with \"so the related rows arrive in a few batched queries (`selectinload` sends one per 500 parents) and not in one per row. Iterating a list and touching a lazy relationship per item is banned, unless a Django 6.1 queryset uses the `FETCH_PEERS` fetch mode.\" In `qualifies` replace \"fails when round-trips grow with result-set size\" with \"fails when round-trips grow with each added row\". Cite the 2.1 page."
+seriousness = "medium"
+recommend = "Accept: the test the rule asks for would fail on correct code with more than 500 parents."
+
+[[entry.sources]]
+title = "Relationship Loading Techniques: SQLAlchemy 2.0 Documentation"
+address = "https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html"
+version = "SQLAlchemy 2.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Relationship Loading Techniques: SQLAlchemy 2.1 Documentation"
+address = "https://docs.sqlalchemy.org/en/21/orm/queryguide/relationships.html"
+version = "SQLAlchemy 2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Fetch modes | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-PARAMETERIZED-SQL-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Both linters still have the check, S608 under the new name suspicious-sql-string-construction and the Ruff page still says that placing user input in SQL should always be avoided. S608 is not in the default set of Ruff, which fits the text because it asks for a gate that runs and fails the build. Python 3.14 template strings are not named in the ban, so the safe use of them is not reported."
+
+[[entry.sources]]
+title = "suspicious-sql-string-construction (S608) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/"
+cited = "https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "B608: hardcoded_sql_expressions: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Default Rules | Ruff"
+address = "https://docs.astral.sh/ruff/default-rules/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-SERVICE-LAYER-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Thin handlers and a service layer are confirmed by the book. Its split is different: orchestration goes to the service layer and \"the domain logic stays in the domain\" and it warns of an antipattern when the service layer takes too much. Django too puts domain logic in the model. The directive sends all business rules to services."
+since = "unknown (the book and the Django page both say so today)"
+should_say = "In the directive replace \"All business rules, multi-step workflows and persistence orchestration live in service functions or classes\" with \"Multi-step workflows and persistence orchestration live in service functions or classes and rules about one object may live on that domain object, never in the handler. Services\". Keep the rest of the sentence from \"that take plain arguments\" as \"take plain arguments\". Change the Django source title to \"Django Design Philosophies: models include all relevant domain logic\"."
+seriousness = "medium"
+recommend = "Accept: as written a FastAPI or Flask project with a rich domain model breaks this rule and follows both of its sources. It also reads against PYTHON-DJANGO-FAT-MODEL-SERVICE-1, although `why` defers to that rule."
+
+[[entry.sources]]
+title = "Our First Use Case: Flask API and Service Layer"
+address = "https://www.cosmicpython.com/book/chapter_04_service_layer"
+cited = "https://www.cosmicpython.com/book/chapter_04_service_layer.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.sources]]
+title = "Design philosophies | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.0/misc/design-philosophies/"
+version = "Django 6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Design philosophies | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/misc/design-philosophies/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-SETTINGS-FROM-ENV-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Both linters still report hardcoded passwords, S107 under the new name hardcoded-password-parameter-default. The typed settings object is not on either page, but the FastAPI guide on settings confirms it with a Pydantic BaseSettings class that reads and validates environment variables and a .env file. Reading os.environ at each call site is not marked as a violation, which is right because no source forbids it."
+
+[[entry.sources]]
+title = "B105: hardcoded_password_string: Bandit documentation"
+address = "https://bandit.readthedocs.io/en/latest/plugins/b105_hardcoded_password_string.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "hardcoded-password-parameter-default (S107) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/hardcoded-password-parameter-default/"
+cited = "https://docs.astral.sh/ruff/rules/hardcoded-password-default/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Settings and Environment Variables - FastAPI"
+address = "https://fastapi.tiangolo.com/advanced/settings/"
+version = "FastAPI 0.168"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-TESTING-AAA-STRUCTURE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The page still names Arrange, Act, Assert and Cleanup, calls the act the \"singular, state-changing action\" and PT018 still reports combined assertions for the reason the rule gives. The rule is a decision and allows several assertions on one behaviour, so it asks no more than the page."
+
+[[entry.sources]]
+title = "Anatomy of a test - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/anatomy.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pytest-composite-assertion (PT018) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/pytest-composite-assertion/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PYTHON-TESTING-FILE-NAMING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The pytest patterns are confirmed, with one detail wrong: the default prefix for functions is `test`, not `test_`. The larger gap is Django. Its own runner collects any file named test*.py and its app template creates tests.py, so a file such as tests/testmodels.py does run there. The checker (crates/checks/src/python_testing.rs) reports it as a defect that is silently skipped."
+since = "unknown (Django 6.1 testing page and pytest 9.2 reference)"
+should_say = "In `qualifies` replace \"collects test_-prefixed functions\" with \"collects test-prefixed functions\". Add to the directive: \"A project that runs its tests with Django's own runner is exempt from the file pattern, because that runner collects `test*.py`.\" Apply the same exemption in the checker when the repository has a manage.py and no pytest configuration."
+seriousness = "high"
+recommend = "Accept: on a Django client the message \"SILENTLY SKIPS this file\" can be false. The two Ruff issue numbers in the text were not opened today."
+
+[[entry.sources]]
+title = "Good Integration Practices - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/goodpractices.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "API Reference - pytest documentation"
+address = "https://docs.pytest.org/en/stable/reference/reference.html#confval-python_functions"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Writing and running tests | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-TESTING-FIXTURES-CONFTEST-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Fixtures, conftest.py and teardown after yield are confirmed as the recommended form. The grade is not: the rule is a defect and marks setUp and tearDown as a violation, while pytest says that it \"continues to support\" that style and documents running unittest classes. Django's own tests are written as TestCase classes."
+since = "unknown (pytest 9.2 and Django 6.1 pages say so)"
+should_say = "Replace `kind = \"defect\"` with `kind = \"decision\"` and remove `violates` from the option on setUp and tearDown. Add to the directive: \"A suite built on unittest or on Django's TestCase keeps setUp and tearDown, which pytest supports.\""
+seriousness = "medium"
+recommend = "Accept: otherwise every Django project with standard tests gets a defect for the style its framework teaches."
+
+[[entry.sources]]
+title = "How to use fixtures - pytest documentation"
+address = "https://docs.pytest.org/en/stable/how-to/fixtures.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "About fixtures - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/fixtures.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "How to use unittest-based tests with pytest - pytest documentation"
+address = "https://docs.pytest.org/en/stable/how-to/unittest.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Writing and running tests | Django documentation | Django"
+address = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
+version = "Django 6.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-TESTING-MOCK-BOUNDARIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The principle is confirmed. The word \"never\" is wrong: the Python page has a second case, where the module does `import a` and uses a.SomeClass and there it says to patch a.SomeClass, which is the path of the definition. The rule's own example, `import requests`, is that case. Mocking only at outer boundaries is on neither page."
+since = "unknown (the Python 3.15 page says so)"
+should_say = "In `qualifies` replace \"never the canonical definition path of the object\" with \"which is the definition path only when the module imports the package and looks the name up through it (after `import requests` both patch('requests.get') and patch('mymodule.requests.get') work)\". Add to the directive after the example: \"If it contains `import lib` and calls `lib.helper()`, patch `lib.helper`.\""
+seriousness = "high"
+recommend = "Accept: patch('requests.get') after `import requests` is correct and very common and the rule reports it. Say also that the boundary part is our own advice."
+
+[[entry.sources]]
+title = "unittest.mock: mock object library: Python 3.15.3 documentation"
+address = "https://docs.python.org/3/library/unittest.mock.html"
+version = "Python 3.15.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "How to monkeypatch/mock modules and environments - pytest documentation"
+address = "https://docs.pytest.org/en/stable/how-to/monkeypatch.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-TESTING-NO-FLAKY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The page supports isolation from system state and independence of test order. It does not ask to mock every source: it names no clock, random value, network or file call and puts tests that need more state in a separate suite. The rule wants every test to replace network and files, against PYTHON-TESTING-UNIT-LAYOUT-1, which has a folder for integration tests that touch external systems."
+since = "unknown (pytest 9.2 page)"
+should_say = "In `qualifies` replace \"every test either (a) mocks or overrides all sources of non-determinism (datetime.now, random, uuid4, network, filesystem) before acting\" with \"every unit test either (a) controls the sources of non-determinism its assertions depend on (datetime.now, random, uuid4, network, files outside `tmp_path`) before acting\". Add to the directive: \"Integration tests may use real files, databases and services that a fixture creates and removes.\""
+seriousness = "medium"
+recommend = "Accept: a test that writes to tmp_path or to a test database is deterministic and today it fails the rule."
+
+[[entry.sources]]
+title = "Flaky tests - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/flaky.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-TESTING-PARAMETRIZE-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Parametrizing is confirmed. The form in the directive, one string with commas, is the form that PT006 reports: its page lists `\"param1,param2\"` under what to replace and expects a tuple by default. The pytest page still uses the string, so both work and only the linter the rule cites objects."
+since = "unknown (Ruff 0.17 page)"
+should_say = "In the directive replace \"@pytest.mark.parametrize('arg1,arg2,...', [...])\" with \"@pytest.mark.parametrize(('arg1', 'arg2'), [...])\". In `why` replace \"scales quadratically with case count\" with \"grows with every case\"."
+seriousness = "medium"
+recommend = "Accept: a client who follows the rule and turns on the check it names gets a new error. The word \"quadratically\" is wrong too: one function per case grows in a straight line."
+
+[[entry.sources]]
+title = "How to parametrize fixtures and test functions - pytest documentation"
+address = "https://docs.pytest.org/en/stable/how-to/parametrize.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pytest-parametrize-names-wrong-type (PT006) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/pytest-parametrize-names-wrong-type/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "pytest-parametrize-values-wrong-type (PT007) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/pytest-parametrize-values-wrong-type/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Settings | Ruff"
+address = "https://docs.astral.sh/ruff/settings/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-TESTING-UNIT-LAYOUT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The page confirms a separate tests folder and calls the inline layout the second of \"two recommended file system layouts\". It does not ask for a mirrored tree or for unit and integration folders. A mirrored tree also needs a setting the rule omits: with the default import mode \"your test files must have unique names\", so two folders with a test_utils.py fail to load."
+since = "unknown (pytest 9.2 page)"
+should_say = "Add to the directive: \"Set `--import-mode=importlib`, which pytest recommends for new projects or add `__init__.py` files under tests/, because a mirrored tree repeats file names.\" In `why` replace \"(strongly recommended for new projects using the src/ layout)\" with \"(pytest strongly suggests the src/ layout and accepts both)\". In `qualifies` delete \" or when the project has no clear unit/integration split\"."
+seriousness = "medium"
+recommend = "Accept: a client who restructures the tests as told can end with a suite that no longer collects. The split into unit and integration is our own advice."
+
+[[entry.sources]]
+title = "Good Integration Practices - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/goodpractices.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pytest import mechanisms and sys.path/PYTHONPATH - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/pythonpath.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PYTHON-TYPE-HINTS-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "The two Ruff checks still exist under new names, both in the category \"restriction\" and not on by default. The grade is the problem: the rule is a defect, but PEP 484 says its authors have \"no desire to ever make type hints mandatory, even by convention\"."
+since = "unknown (PEP 484 has said so since 2014)"
+should_say = "Replace `kind = \"defect\"` with `kind = \"decision\"` and add to `why`: \"PEP 484 keeps hints optional, so this is a choice for the project and not a fault in code that has none.\""
+seriousness = "medium"
+recommend = "Accept: calling untyped code a defect contradicts the first source of the rule."
+
+[[entry.sources]]
+title = "PEP 484: Type Hints | peps.python.org"
+address = "https://peps.python.org/pep-0484/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "unannotated-parameter (ANN001) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/unannotated-parameter/"
+cited = "https://docs.astral.sh/ruff/rules/missing-type-function-argument/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "missing-return-annotation-for-public-function (ANN201) | Ruff"
+address = "https://docs.astral.sh/ruff/rules/missing-return-annotation-for-public-function/"
+cited = "https://docs.astral.sh/ruff/rules/missing-return-type-undocumented-public-function/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Default Rules | Ruff"
+address = "https://docs.astral.sh/ruff/default-rules/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
