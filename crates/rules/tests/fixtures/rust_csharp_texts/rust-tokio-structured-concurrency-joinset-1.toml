@@ -1,0 +1,13 @@
+rule = "RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1"
+gone = [
+    "tokio::task::TaskTracker",
+    "the panic is silently lost",
+]
+
+[[silent]]
+code = "let jobs: Vec<_> = urls.into_iter().map(|u| tokio::spawn(fetch(u))).collect(); for j in jobs { results.push(j.await?); }"
+because = "A JoinHandle that is kept and awaited, or aborted, is fine too"
+
+[[reported]]
+code = "tokio::spawn(async move { send_mail(order).await }); // handle dropped"
+because = "the JoinHandle is dropped, so nothing awaits, aborts or tracks them"
