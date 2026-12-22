@@ -1,19 +1,20 @@
 # Corpus review Q1 2027: testing. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
-# COUNTS: 8 rules. CURRENT 5, SHIFTED 0, UNCERTAIN 3
-# (of the UNCERTAIN: 3 need a decision and 0 only wait for a source not reachable from here).
-# CURRENT rules with a side remark: 5.
+# COUNTS: 8 rules. CURRENT 1, SHIFTED 0, UNCERTAIN 7
+# UNCERTAIN only because a page could not be opened, with no sign of a change: 4.
+# SHIFTED by seriousness: high 0 medium 0 low 0. UNCERTAIN by seriousness: high 0 medium 3 low 4.
+# CURRENT rules with a side remark: 1.
 #
 # ===== SHIFTED (0) =====
 # none
 #
 # ===== UNCERTAIN: a decision for the owner (3) =====
 #
-# TESTING-ARRANGE-ACT-ASSERT-1 (v5)
-#   Microsoft still recommends Arrange, Act, Assert, but as "a common approach for writing unit
-#   tests". The rule turns it into a defect for every test. An end-to-end test or a state
-#   machine test with several steps and checks would be reported.
-#   Question: Change the kind to default_with_exceptions and limit it to unit tests?
+# TESTING-ARRANGE-ACT-ASSERT-1 (v5), medium
+#   Changes what is reported. Microsoft calls Arrange, Act, Assert "a common approach for
+#   writing unit tests", while the rule turns it into a defect for every test. An end-to-end
+#   test with several steps would be reported.
+#   Recommended: Limit the rule to unit tests and change the kind to default_with_exceptions.
 #   Proposed change, kind:
 #     - defect
 #     + default_with_exceptions
@@ -23,12 +24,12 @@
 #   Also: The option text allows shared setup hooks. Microsoft prefers helper methods to setup
 #   and teardown attributes when the tests need different setups.
 #
-# TESTING-DETERMINISTIC-1 (v5)
-#   The aim is confirmed: Microsoft asks for tests that run reliably in any order. The faults
-#   are too broad. Azure Pipelines offers reruns to detect flaky tests and a setting that keeps
-#   marked tests from failing the build while they are fixed. The rule reports every quarantine.
-#   Question: Accept a quarantine with an owner and an end date? And limit the ban on real
-#   databases to unit tests? Microsoft's advice for EF Core is to consider the real database.
+# TESTING-DETERMINISTIC-1 (v5), medium
+#   Changes what is reported. Microsoft asks for reliable tests, but it also offers a quarantine
+#   for flaky tests while they are fixed and advises to consider the real database for EF Core
+#   tests. The rule reports both as faults.
+#   Recommended: Accept a quarantine with an owner and an end date and limit the ban on real
+#   databases to unit tests.
 #   Proposed change, option quarantine, label:
 #     - Quarantine known-flaky tests outside the main suite rather than fixing them
 #     + Quarantine known-flaky tests outside the main suite with no owner and no date for the
@@ -39,12 +40,11 @@
 #     + (2) using in-process fakes or stubs in unit tests and a controlled, isolated instance of
 #     + each real dependency in integration tests;
 #
-# TESTING-PYRAMID-1 (v5)
-#   Microsoft still recommends the pyramid "as a guide". The rule contradicts itself: "Heavy E2E
-#   / integration bias" is a fault while the honeycomb option with mostly integration tests is
-#   allowed. The same test suite can match both.
-#   Question: Limit the fault to a suite that rests mainly on end-to-end tests? And drop the
-#   fault "no explicit distribution policy", which is no defect in code?
+# TESTING-PYRAMID-1 (v5), medium
+#   Changes what is reported. Microsoft still recommends the pyramid "as a guide", but the rule
+#   contradicts itself: a suite of mostly integration tests is a fault in one option and allowed
+#   in another.
+#   Recommended: Limit the fault to a suite that rests mainly on end-to-end tests.
 #   Proposed change, option inverted pyramid, label:
 #     - Heavy E2E / integration bias (inverted pyramid)
 #     + Heavy end-to-end bias (inverted pyramid)
@@ -52,49 +52,68 @@
 #     - Rely primarily on end-to-end and integration tests
 #     + Rely primarily on end-to-end tests
 #
-# ===== UNCERTAIN: source not reachable from here (0) =====
-# none
+# ===== UNCERTAIN: only a page that could not be opened (4) =====
 #
-# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (5) =====
+# TESTING-AS-DOCUMENTATION-1 (v3), low
+#   Microsoft's guide still asks for test names that tell the behavior and the scenario. The
+#   three cited pages could not be opened.
+#   Recommended: Confirm as current and cite Microsoft's guide.
+#   Also: The same guide puts the name of the method first in the test name. The words "not the
+#   method being called" are stricter than that, so a name such as
+#   Add_SingleNumber_ReturnsSameNumber must not be reported.
 #
-# TESTING-AS-DOCUMENTATION-1 (v3)
-#   The same guide puts the name of the method first in the test name. The words "not the method
-#   being called" are stricter than that, so a name such as Add_SingleNumber_ReturnsSameNumber
-#   must not be reported.
+# TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1 (v4), low
+#   Microsoft's guide still says to test private methods through the public one. The three cited
+#   pages could not be opened, so the part about counting internal calls is unconfirmed.
+#   Recommended: Confirm as current once the Fowler article opens.
+#   Also: The three cited sources could not be opened. The confirmed part is private methods.
+#   Counts of internal calls are not named in the guide.
 #
-# TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1 (v4)
-#   The three cited sources could not be opened. The confirmed part is private methods. Counts
-#   of internal calls are not named in the guide.
+# TESTING-FAST-UNIT-TESTS-1 (v3), low
+#   Microsoft still says that unit tests take milliseconds and use no file system or database.
+#   The cited pages could not be opened, so the limit of one second that the text ascribes to
+#   Google is unconfirmed.
+#   Recommended: Confirm as current and check the limit of one second at Google.
+#   Also: The text ascribes a limit of one second to Google. That page could not be opened.
 #
-# TESTING-FAST-UNIT-TESTS-1 (v3)
-#   The text ascribes a limit of one second to Google. That page could not be opened.
+# TESTING-ONE-ASSERTION-PER-TEST-1 (v4), low
+#   Microsoft still asks for one action per test, which matches one behavior per test with
+#   several assert lines allowed. The three cited pages could not be opened.
+#   Recommended: Confirm as current and report only a test that covers several unrelated
+#   behaviors.
+#   Also: The guide limits the number of actions and not of assertions. The fault "no constraint
+#   on assertion count" cannot be seen in code. Report only a test that covers several unrelated
+#   behaviors.
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (1) =====
 #
 # TESTING-MEANINGFUL-ASSERTION-1 (v2)
 #   The sources cover tests with no assertion. That a test which checks only its own stub is no
 #   test is our own judgement. The linter accepts helper functions as assertions, so the scan
-#   must look into helpers before it reports. Sonar's page could not be opened.
-#
-# TESTING-ONE-ASSERTION-PER-TEST-1 (v4)
-#   The guide limits the number of actions and not of assertions. The fault "no constraint on
-#   assertion count" cannot be seen in code. Report only a test that covers several unrelated
-#   behaviors.
+#   must look into helpers before it reports. Sonar's page for Java could not be opened, the
+#   same rule was read in its JavaScript package.
 #
 
 [[entry]]
 rule = "TESTING-ARRANGE-ACT-ASSERT-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "Microsoft still recommends Arrange, Act, Assert, but as \"a common approach for writing unit tests\". The rule turns it into a defect for every test. An end-to-end test or a state machine test with several steps and checks would be reported."
+reason = "Changes what is reported. Microsoft calls Arrange, Act, Assert \"a common approach for writing unit tests\", while the rule turns it into a defect for every test. An end-to-end test with several steps would be reported."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Limit the rule to unit tests and change the kind to default_with_exceptions."
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for writing unit tests"
 address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
 version = "2026-12-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "http://xunitpatterns.com/Four%20Phase%20Test.html"
-why = "host not allowed by the session's network settings"
+why = "the host name did not resolve"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html"
@@ -107,18 +126,23 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "TESTING-AS-DOCUMENTATION-1"
 rule_version = 3
-verdict = "CURRENT"
-reason = "Microsoft's guide still asks for names that tell the behavior and the scenario, so that a reader understands the suite \"without inspecting the code under test\"."
+verdict = "UNCERTAIN"
+reason = "Microsoft's guide still asks for test names that tell the behavior and the scenario. The three cited pages could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current and cite Microsoft's guide."
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for writing unit tests"
 address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
 version = "2026-12-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "http://xunitpatterns.com/Goals%20of%20Test%20Automation.html"
-why = "host not allowed by the session's network settings"
+why = "the host name did not resolve"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2014/10/testing-on-toilet-writing-descriptive.html"
@@ -131,14 +155,19 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "Microsoft's guide still calls private methods \"an implementation detail\" and says to test them through the public method."
+verdict = "UNCERTAIN"
+reason = "Microsoft's guide still says to test private methods through the public one. The three cited pages could not be opened, so the part about counting internal calls is unconfirmed."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the Fowler article opens."
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for writing unit tests"
 address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
 version = "2026-12-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://martinfowler.com/articles/practical-test-pyramid.html#TheImportanceOfDecoupling"
@@ -146,7 +175,7 @@ why = "host not allowed by the session's network settings"
 
 [[entry.not_opened]]
 address = "http://xunitpatterns.com/Fragile%20Test.html"
-why = "host not allowed by the session's network settings"
+why = "the host name did not resolve"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2013/08/testing-on-toilet-test-behavior-not.html"
@@ -156,25 +185,34 @@ why = "host not allowed by the session's network settings"
 rule = "TESTING-DETERMINISTIC-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "The aim is confirmed: Microsoft asks for tests that run reliably in any order. The faults are too broad. Azure Pipelines offers reruns to detect flaky tests and a setting that keeps marked tests from failing the build while they are fixed. The rule reports every quarantine."
+reason = "Changes what is reported. Microsoft asks for reliable tests, but it also offers a quarantine for flaky tests while they are fixed and advises to consider the real database for EF Core tests. The rule reports both as faults."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Accept a quarantine with an owner and an end date and limit the ban on real databases to unit tests."
 
 [[entry.sources]]
 title = "Microsoft Learn: Shift testing left with unit tests"
 address = "https://learn.microsoft.com/en-us/devops/develop/shift-left-make-testing-fast-reliable"
 version = "2026-09-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Manage flaky tests"
 address = "https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops"
 version = "2026-05-07"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
 title = "Microsoft Learn: Choosing a testing strategy"
 address = "https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy"
 version = "2026-06-26"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.not_opened]]
 address = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
@@ -182,7 +220,7 @@ why = "host not allowed by the session's network settings"
 
 [[entry.not_opened]]
 address = "http://xunitpatterns.com/Erratic%20Test.html"
-why = "host not allowed by the session's network settings"
+why = "the host name did not resolve"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html"
@@ -191,20 +229,27 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "TESTING-FAST-UNIT-TESTS-1"
 rule_version = 3
-verdict = "CURRENT"
-reason = "Microsoft still says unit tests take milliseconds and depend on no file system or database. Its DevOps guide sets under 60 milliseconds on average for the fastest group and never more than two seconds."
+verdict = "UNCERTAIN"
+reason = "Microsoft still says that unit tests take milliseconds and use no file system or database. The cited pages could not be opened, so the limit of one second that the text ascribes to Google is unconfirmed."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current and check the limit of one second at Google."
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for writing unit tests"
 address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
 version = "2026-12-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Shift testing left with unit tests"
 address = "https://learn.microsoft.com/en-us/devops/develop/shift-left-make-testing-fast-reliable"
 version = "2026-09-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
@@ -212,7 +257,7 @@ why = "host not allowed by the session's network settings"
 
 [[entry.not_opened]]
 address = "http://xunitpatterns.com/Slow%20Tests.html"
-why = "host not allowed by the session's network settings"
+why = "the host name did not resolve"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2010/12/test-sizes.html"
@@ -222,37 +267,46 @@ why = "host not allowed by the session's network settings"
 rule = "TESTING-MEANINGFUL-ASSERTION-1"
 rule_version = 2
 verdict = "CURRENT"
-reason = "The Jest rule expect-expect is still in the recommended set and exists \"to prevent users from forgetting to add assertions\". A maximum of medium is in line with a rule that only warns there."
+reason = "The documentation that Sonar and the Jest plugin ship with their current releases still asks for an assertion in every test. A maximum of medium is in line with a rule that only warns there."
+
+[[entry.sources]]
+title = "npm package eslint-plugin-sonarjs, published by Sonar: docs/assertions-in-tests.md (rule S2699)"
+address = "https://registry.npmjs.org/eslint-plugin-sonarjs/-/eslint-plugin-sonarjs-4.2.3.tgz"
+version = "4.2.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://rules.sonarsource.com/java/RSPEC-2699/"
 
 [[entry.sources]]
 title = "npm package eslint-plugin-jest: docs/rules/expect-expect.md"
 address = "https://registry.npmjs.org/eslint-plugin-jest/-/eslint-plugin-jest-29.18.3.tgz"
 version = "29.18.3"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://rules.sonarsource.com/java/RSPEC-2699/"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/expect-expect.md"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "yes"
+cited = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/expect-expect.md"
 
 [[entry]]
 rule = "TESTING-ONE-ASSERTION-PER-TEST-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "Microsoft still asks for one Act per test so that a test \"is focused on just a single case\". That matches one behavior per test with several assert lines allowed."
+verdict = "UNCERTAIN"
+reason = "Microsoft still asks for one action per test, which matches one behavior per test with several assert lines allowed. The three cited pages could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current and report only a test that covers several unrelated behaviors."
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for writing unit tests"
 address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
 version = "2026-12-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "http://xunitpatterns.com/Principles%20of%20Test%20Automation.html"
-why = "host not allowed by the session's network settings"
+why = "the host name did not resolve"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html"
@@ -266,31 +320,42 @@ why = "host not allowed by the session's network settings"
 rule = "TESTING-PYRAMID-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "Microsoft still recommends the pyramid \"as a guide\". The rule contradicts itself: \"Heavy E2E / integration bias\" is a fault while the honeycomb option with mostly integration tests is allowed. The same test suite can match both."
+reason = "Changes what is reported. Microsoft still recommends the pyramid \"as a guide\", but the rule contradicts itself: a suite of mostly integration tests is a fault in one option and allowed in another."
+cause = "inconclusive"
+seriousness = "medium"
+recommend = "Limit the fault to a suite that rests mainly on end-to-end tests."
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture strategies for testing - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/testing"
 version = "2026-11-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Shift testing left with unit tests"
 address = "https://learn.microsoft.com/en-us/devops/develop/shift-left-make-testing-fast-reliable"
 version = "2026-09-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Integration tests in ASP.NET Core"
 address = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests?view=aspnetcore-11.0"
 version = "2026-12-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Choosing a testing strategy"
 address = "https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy"
 version = "2026-06-26"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://martinfowler.com/articles/practical-test-pyramid.html"
