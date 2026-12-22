@@ -26,19 +26,20 @@ Ordered by the number, then by how common the code is in small web apps.
 | JAVASCRIPT-VUE-SCOPED-STYLES-1 | 4 to 5 | Every style block has the `scoped` attribute. | CSS modules, a class convention or a library scope too. App and layout styles may be global. | https://vuejs.org/style-guide/rules-essential#use-component-scoped-styling | 2026-12-22 | 1 |
 | JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1 | 4 to 5 | A method never derives a value. | A method conforms for a value with an argument or one that must not be cached. | https://vuejs.org/guide/essentials/computed.html<br>https://vuejs.org/guide/essentials/list.html | 2026-12-22 | 1 |
 | JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1 | 3 to 4 | Calling a method of a child is forbidden. | `defineModel()` conforms, and so does a call of an exposed method that props and events cannot express. | https://vuejs.org/guide/components/v-model.html<br>https://vuejs.org/guide/essentials/template-refs.html<br>https://vuejs.org/guide/components/props.html | 2026-12-22 | 1 |
-| JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 | 5 to 6 | Unsubscribing by hand in `ngOnDestroy` is the fault. | Unsubscribing by hand and `toSignal()` conform. A subscription nothing ends is the fault. | https://angular.dev/ecosystem/rxjs-interop<br>https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed<br>https://angular.dev/guide/http/making-requests | 2026-12-22 | 1 |
+| JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 | 5 to 6 | Unsubscribing by hand in `ngOnDestroy` is the fault. | `toSignal()` conforms, and so does unsubscribing by hand, which the text names as our own reading. A subscription nothing ends is the fault. | https://angular.dev/ecosystem/rxjs-interop<br>https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed<br>https://angular.dev/guide/http/making-requests | 2026-12-22 | 1 |
 | JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1 | 4 to 5 | Every component sets `OnPush`. | From Angular 22 a component without the line conforms. `Eager` is still reported. | https://angular.dev/best-practices/skipping-subtrees<br>https://angular.dev/api/core/ChangeDetectionStrategy | 2026-12-22 | 1 |
 | JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1 | 3 to 4 | A standalone component sets `standalone: true`. | From Angular 19 a component without the line conforms. `standalone: false` is still reported. | https://angular.dev/guide/components<br>https://angular.dev/guide/ngmodules/overview | 2026-12-22 | 1 |
 | JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 | 5 to 6 | No comparison and no ternary in a template, and `*ngIf` is the only form. | Short expressions conform, and `@if` and `@for` are the current forms. | https://angular.dev/style-guide<br>https://angular.dev/api/common/NgIf<br>https://angular.dev/guide/templates/control-flow | 2026-12-22 | 1 |
 | JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 | 5 to 6 | No action carries another value, with no exception. | An action a middleware stops may. A named exception keeps the check on. | https://redux.js.org/style-guide/#do-not-put-non-serializable-values-in-state-or-actions<br>https://redux.js.org/toolkit/api/serializabilityMiddleware | 2026-12-22 | 1 |
 | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | 3 to 4 | The guard in the browser is the sole authorization boundary. | The guard only controls navigation. The server authorizes every request. | https://angular.dev/guide/routing/route-guards | 2026-12-22 | 2 |
 
-### First wave, continued: wording
+### First wave, continued: one fact and the wording
 
-These need only the gates of the library.
+Nothing changes in what these report. They need only the gates of the library.
 
 | Rule | Version | Before | After | Source | Opened | Changes |
 |---|---|---|---|---|---|---|
+| JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 | 4 to 5 | A check in `middleware.ts` alone is enough. | The check belongs in the data access layer or in the page. A `proxy.ts` (`middleware.ts` before Next.js 16) may redirect early and never replaces it. **The rule does not report today**, see below. | https://nextjs.org/docs/app/guides/authentication<br>https://nextjs.org/docs/app/guides/upgrading/version-16 | 2026-12-22 | 3 |
 | JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1 | 5 to 6 | Type information comes from `parserOptions.project`. | It comes from `parserOptions.projectService`. | https://typescript-eslint.io/rules/no-floating-promises | 2026-12-22 | 3 |
 | JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 | 5 to 6 | An unprefixed variable reads as undefined. | It reads as undefined or, in Next.js, as an empty string. | https://nextjs.org/docs/app/getting-started/server-and-client-components<br>https://react.dev/blog/2025/02/14/sunsetting-create-react-app | 2026-12-22 | 3 |
 | JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 | 3 to 4 | An archived page is the source, and boundaries only catch errors while rendering. | The current page is the source, and a transition is named. | https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary | 2026-12-22 | 3 |
@@ -56,14 +57,14 @@ These need only the gates of the library.
 | JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1 | 4 to 5 | Angular has two form APIs. | It has a third, Signal Forms, which this rule does not compare. | https://angular.dev/guide/forms/signals/overview | 2026-12-22 | 3 |
 | JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1 | 5 to 6 | Only `@Input()` and `@Output()`. | `input()` and `output()` too, and the split is named as our own recommendation. | https://angular.dev/guide/components/inputs<br>https://angular.dev/guide/components/outputs<br>https://angular.dev/style-guide | 2026-12-22 | 3 |
 
-**The first wave ends here: 31 rules, 15 of them change what is reported.**
+**The first wave ends here: 32 rules, 15 of them change what is reported.**
 
 ### Second wave: two more that change what is reported
 
 | Rule | Version | Before | After | Source | Opened | Changes |
 |---|---|---|---|---|---|---|
 | JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | 5 to 6 | `new` on a service is forbidden everywhere. | A provider factory may call `new`. | https://angular.dev/guide/di<br>https://angular.dev/style-guide | 2026-12-22 | 1 |
-| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | 5 to 6 | A service exposes Observables only. | For a read it may expose an `httpResource`. | https://angular.dev/guide/http/http-resource<br>https://angular.dev/guide/http/making-requests | 2026-12-22 | 1 |
+| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | 5 to 6 | A service exposes Observables only. | For a read it may expose an `httpResource`, stable from Angular 22. | https://angular.dev/guide/http/http-resource<br>https://raw.githubusercontent.com/angular/angular/main/packages/common/http/src/resource.ts<br>https://angular.dev/guide/http/making-requests | 2026-12-22 | 1 |
 
 **The second wave ends here: 2 rules, both change what is reported.**
 
@@ -99,10 +100,23 @@ what a model reports with the new text has not been measured.
   version of the library and the titles of the sources. With the old rules it passes on this branch,
   and its first check, that no count moved, passes with the new ones.
 
+### JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 does not report today
+
+The corrected text closes no hole by itself. The rule is offered by hand only (`opt_in_only`) and has
+the kind `decision`, so an app that checks access only in the proxy gets no finding. Both stay as they
+are here. Changing them is a choice, see the next table.
+
+### The ruling
+
+The Product Owner approved both waves on 2026-12-22 in the comments of #1221, with two changes of text
+(JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 and JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1) and with
+JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 added to the first wave as a fact. All three are in this file.
+
 ## Choices for the owner (not built)
 
 | Question | Recommendation | Why |
 |---|---|---|
+| JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1: report an app that checks access only in the proxy, by a changed `kind` and default? | Yes. | Next.js says that the proxy "should not be your only line of defense". The rule never reports today. Its two options also mix how routes are grouped with where access is checked, so they need to be separated first. |
 | JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1: does a hand-written check conform? The Express page on security shows one. | Yes, when it checks type, length and format and answers 400. | The rule asks for a schema library. This is an always-on security rule and the change would report less, so it is not ours to make. |
 | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1: does a guard on the parent route, `canActivateChild` or `canMatch` count? | Yes, all three. | Angular documents them. The rule asks for `canActivate` on each route, and the change would report less. |
 | JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1: accept `StandardSchemaValidationPipe` (Nest 12) as a second way, and demand `whitelist: true`? | Accept the second way. Keep `whitelist` as advice. | Both are on the page. The first is a second good way, the second a new demand. |
@@ -123,7 +137,6 @@ what a model reports with the new text has not been measured.
 
 | Rule | Why | What was found, so that nothing is lost |
 |---|---|---|
-| JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 | Named as part of #1666. That story says to leave it to #1221 and its table does not have it. **Nobody owns it today.** | Next.js 16 renamed `middleware.ts` to `proxy.ts` and deprecated the old name. The authentication guide says of the proxy: "it should not be your only line of defense in protecting your data. The majority of security checks should be performed as close as possible to your data source". The rule accepts the middleware alone. Proposed for the directive: "actual authorization is enforced independently of file placement: by a session and permission check in the data access layer or in the page's server component. A proxy.ts (middleware.ts before Next.js 16) that matches the route patterns may redirect early and never replaces that check." The title, the remediation and `why` need the same change. Changes: 2. Sources: https://nextjs.org/docs/app/guides/authentication, https://nextjs.org/docs/app/guides/upgrading/version-16 |
 | JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1 | #1666 changes it. | `afterRender` is called `afterEveryRender` since Angular 20. Outside style encapsulation and animations "there is no difference between using Renderer2 and native DOM APIs". Focus, measuring and reading with native methods inside a render callback are documented. Changes: 1. Source: https://angular.dev/guide/components/dom-apis |
 | JAVASCRIPT-VUE-NO-DIRECT-DOM-1 | #1666 changes it. | Vue documents template refs (`useTemplateRef` from 3.5) for focus and for a third party library. The rule allows no element access. Changes: 1. Source: https://vuejs.org/guide/essentials/template-refs.html |
 | JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1 | #1666 changes it. | The package `@nestjs/authentication` registers the global guard itself and exports `@Public()`, so a project may hold no `APP_GUARD` line. `Reflector.createDecorator()` comes before `SetMetadata`. Changes: 1. Source: https://docs.nestjs.com/security/authentication |
@@ -395,7 +408,7 @@ tools is unchanged and was not checked. Pages at `github.com` were opened as the
 **Directive of option 1**
 
 - Said: "Observable subscriptions are terminated automatically using one of two patterns: (1) the takeUntilDestroyed() operator, which pipes into an Observable chain and terminates the subscription when the component is destroyed or (2) the async pipe in the template, which subscribes and unsubscribes automatically." "Manual .subscribe() without cleanup in ngOnDestroy is forbidden." "If a subscription must be handled manually (rare cases), ngOnDestroy must unsubscribe from every subscription created in the component."
-- Says: "Observable subscriptions are terminated automatically using one of three patterns: (1) the takeUntilDestroyed() operator, which pipes into an Observable chain and terminates the subscription when the component is destroyed, (2) the async pipe in the template, which subscribes and unsubscribes automatically or (3) toSignal(), which unsubscribes when the component or service that called it is destroyed." "A subscription that is handled manually conforms when ngOnDestroy (or DestroyRef.onDestroy) unsubscribes from it." "A manual .subscribe() that nothing ends is forbidden." "An HttpClient request usually completes by itself, so a missing cleanup there is a low risk, although ending it is still recommended."
+- Says: "Observable subscriptions are terminated automatically using one of three patterns: (1) the takeUntilDestroyed() operator, which pipes into an Observable chain and terminates the subscription when the component is destroyed, (2) the async pipe in the template, which subscribes and unsubscribes automatically or (3) toSignal(), which unsubscribes when the component or service that called it is destroyed." "A subscription that is handled manually conforms when ngOnDestroy (or DestroyRef.onDestroy) unsubscribes from it." "Angular's pages show only the automatic ways: that cleaning up by hand is enough is this library's own reading." "A manual .subscribe() that nothing ends is forbidden." "An HttpClient request usually completes by itself, so a missing cleanup there is a low risk, although ending it is still recommended."
 
 **Why of option 1**
 
@@ -604,17 +617,64 @@ tools is unchanged and was not checked. Pages at `github.com` were opened as the
 **Directive of option 1**
 
 - Said: "Services inject HttpClient, define methods that call it (with proper return types and error handling) and expose Observables of typed domain objects to components." "A component that needs to fetch data injects a data service and subscribes to its Observable, or uses the async pipe."
-- Says: "Services inject HttpClient, define methods that call it (with proper return types and error handling) and expose typed domain objects to components, as Observables or, for reads, as an httpResource." "The type argument of a request is an assertion that nothing checks at runtime." "A component that needs to fetch data injects a data service and reads its httpResource, uses the async pipe or subscribes to its Observable."
+- Says: "Services inject HttpClient, define methods that call it (with proper return types and error handling) and expose typed domain objects to components, as Observables or, for reads, as an httpResource (stable from Angular 22)." "The type argument of a request is an assertion that nothing checks at runtime." "A component that needs to fetch data injects a data service and reads its httpResource, uses the async pipe or subscribes to its Observable."
 
 **Remediation of option 1**
 
 - Said: "Move the direct HttpClient call out of the component and into a typed service method that returns an Observable of a typed domain object, and have the component call the service instead."
-- Says: "Move the direct HttpClient call out of the component and into a typed service that returns an Observable or, for a read, an httpResource of a typed domain object, and have the component call the service instead."
+- Says: "Move the direct HttpClient call out of the component and into a typed service that returns an Observable or, for a read, an httpResource (stable from Angular 22) of a typed domain object, and have the component call the service instead."
 
 **Sources**
 
 - Said: nothing on this.
 - Says: "Angular: Reactive data fetching with httpResource (for reads, not for mutations) <https://angular.dev/guide/http/http-resource>"
+
+### JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1
+
+**Title**
+
+- Said: "App Router pages are organized into route groups by access tier, but auth is enforced in middleware/data layer, not by folder placement"
+- Says: "App Router pages are organized into route groups by access tier, but auth is enforced in the data layer, not by folder placement"
+
+**Why**
+
+- Said: "The structural guarantee has to come from enforcement that runs on every matching request regardless of file placement: middleware.ts matching the relevant path patterns, and/or an explicit session/auth check in the page's data-fetching layer (the server component or loader itself)." "Route groups organize; middleware and data-layer checks enforce."
+- Says: "The guarantee has to come from a session and permission check close to the data, in the data access layer or in the page's server component, which runs wherever the file sits." "A proxy.ts (middleware.ts before Next.js 16) can redirect early, but Next.js says that it should not be the only line of defense." "Route groups organize; checks in the data layer enforce."
+
+**Label of option 1**
+
+- Said: "App Router pages are grouped by access tier, with auth enforced in middleware/data layer"
+- Says: "App Router pages are grouped by access tier, with auth enforced in the data layer"
+
+**Directive of option 1**
+
+- Said: "Whatever the grouping, actual authorization is enforced independently of file placement: via middleware.ts matching the relevant route patterns, and/or an explicit session/auth check inside the page's server component or data-loading function."
+- Says: "Whatever the grouping, actual authorization is enforced independently of file placement: by a session and permission check in the data access layer or in the page's server component." "A proxy.ts (middleware.ts before Next.js 16) that matches the route patterns may redirect early and never replaces that check."
+
+**Why of option 1**
+
+- Said: "Route groups in App Router are how layout composition is opt-in, but only middleware and explicit data-layer checks that run on every matching request give an actual authorization guarantee; folder placement alone is bypassable and gives no compile-time or runtime signal that a page is protected."
+- Says: "Route groups in App Router are how layout composition is opt-in, but only an explicit check close to the data gives an actual authorization guarantee: a proxy may redirect early and is not enough alone, and folder placement alone is bypassable and gives no compile-time or runtime signal that a page is protected."
+
+**Remediation of option 1**
+
+- Said: "Move this page under the route group matching its access tier (for example app/(authenticated)/... for pages that require a logged-in user), and add or confirm an explicit auth check in middleware or the data layer rather than relying on folder placement alone to keep it protected." "Verify by requesting the page's URL directly as an unauthenticated user and confirming middleware or the data layer rejects it, not just the route group's naming convention."
+- Says: "Move this page under the route group matching its access tier (for example app/(authenticated)/... for pages that require a logged-in user), and add or confirm an explicit auth check in the data layer rather than relying on folder placement alone to keep it protected." "Verify by requesting the page's URL directly as an unauthenticated user and confirming that the check in the data layer rejects it, not only a redirect in the proxy or the route group's naming convention."
+
+**Directive of option 2**
+
+- Said: "pages live anywhere under app/ that is convenient at the time, with no route-group convention signaling access tier and with folder placement (rather than middleware or an explicit data-layer check) treated as the mechanism that keeps a page from rendering unauthenticated"
+- Says: "pages live anywhere under app/ that is convenient at the time, with no route-group convention signaling access tier and with folder placement (rather than an explicit check in the data layer) treated as the mechanism that keeps a page from rendering unauthenticated"
+
+**Why of option 2**
+
+- Said: "Without middleware or an explicit session check in the data-fetching layer, a misplaced or bypassed page renders unauthenticated with no error, and the bug surfaces in production on whichever page slipped through rather than at compile time or in code review."
+- Says: "Without an explicit session check in the data-fetching layer, a misplaced or bypassed page renders unauthenticated with no error, and the bug surfaces in production on whichever page slipped through rather than at compile time or in code review."
+
+**Sources**
+
+- Said: nothing on this.
+- Says: "Next.js: Authentication (the proxy is not the only line of defense, most checks belong close to the data source) <https://nextjs.org/docs/app/guides/authentication>" "Next.js: Upgrading to version 16 (middleware is renamed to proxy) <https://nextjs.org/docs/app/guides/upgrading/version-16>"
 
 ### JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1
 
