@@ -388,6 +388,13 @@ pub const H_PLACES_COVERED: &str = "Places covered";
 pub const H_INHERITED_FROM: &str = "Inherited from";
 pub const H_REASON_RECORDED: &str = "Reason recorded";
 pub const H_REVOKED: &str = "Revoked";
+pub const H_RULING_SCOPE: &str = "Ruling scope";
+pub const H_CARRIER: &str = "Carrier";
+
+/// What a closing ruling's scope reads in the workbook: only the rule it names.
+pub const RULING_SCOPE_THIS_RULE: &str = "This rule";
+/// What a closing ruling's scope reads in the workbook: nothing is wrong at the place.
+pub const RULING_SCOPE_WHOLE_PLACE: &str = "Whole place";
 pub const H_GROUP: &str = "Group";
 pub const H_WITHIN: &str = "Within";
 pub const H_UNDER: &str = "Under";
@@ -1834,6 +1841,16 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Revoked",
         "Yes when the decision was later undone. It stays in the record.",
+        "Reviewer decisions",
+    ),
+    e(
+        "Ruling scope",
+        "What a decision that rules a problem out or ignores it was about: This rule (only the rule it names, so other rules at the place stay open) or Whole place (nothing is wrong at the place, for any rule). Blank on any other decision and on one written before this column was filled.",
+        "Reviewer decisions",
+    ),
+    e(
+        "Carrier",
+        "A decision on a place that rules the place out or ignores it: the Row id of the row that headed the place when the decision was made. Blank on any other decision.",
         "Reviewer decisions",
     ),
     e(

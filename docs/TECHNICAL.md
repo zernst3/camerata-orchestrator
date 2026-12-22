@@ -9126,7 +9126,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   recorded none. A legacy record unfolds one row per rule as before.
 - **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
   closing place record prints `carrier`, the site id of the row that headed the place when the ruling
-  was made (above). The workbook's Reviewer decisions sheet does not print them yet.
+  was made (above). The workbook's Reviewer decisions sheet prints them in its own words: Ruling
+  scope as This rule or Whole place and Carrier as the Row id.
 - **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
   record that covers more than one row, and a `whole_place` place record that covers a High or
   Critical row or names such a `carrier`, are problems. Severities are read from
