@@ -1,5 +1,5 @@
 id = "FIREBASE-ADMIN-SDK-CLIENT-1"
-version = 3
+version = 4
 title = "The Firebase Admin SDK is imported only by server code, never by code that ships to a browser"
 domain = "firebase"
 layer = "platform"
@@ -24,13 +24,13 @@ title = "Learn about using and managing API keys for Firebase"
 [decision]
 question = "Is the Admin SDK imported by any code that ships to a browser?"
 default = "admin-sdk-stays-in-server-code"
-why = "The Admin SDK is for privileged server environments and is initialized with a service account that has full access to the project. Code that ships to a browser is public, so an Admin SDK import there either fails to build or ships the credentials. Firebase's setup guide asks for extremely high security awareness around the service account key."
+why = "The Admin SDK is for privileged server environments and is initialized with a service account that has full access to the project. Code that ships to a browser is public, so an Admin SDK import there either fails to build or ships the credentials. Firebase's setup guide warns against exported service account keys and says that a leaked one lets anyone sign tokens for any user of the project."
 
 [[option]]
 id = "admin-sdk-stays-in-server-code"
 label = "The Admin SDK is imported only by server code"
 directive = "The firebase-admin package is imported only by code that runs on a server, such as Cloud Functions or a backend API. Code that ships to a browser calls a function or an endpoint for privileged work instead of importing the Admin SDK."
-remediation = "Remove the `firebase-admin` import from the browser code and call a Cloud Function or your own server endpoint for privileged work instead; if the file is really server code, move it out of the browser bundle. If a build ever shipped the service account credentials, rotate the key, then rebuild and confirm the bundle no longer contains the Admin SDK."
+remediation = "Remove the `firebase-admin` import from the browser code and call a Cloud Function or your own server endpoint for privileged work instead; if the file is really server code, move it out of the browser bundle. If a build ever shipped the service account credentials, delete the key, use Application Default Credentials instead of a key file where the server allows it, then rebuild and confirm the bundle no longer contains the Admin SDK."
 effort = "medium"
 why = "Privileged credentials stay on the server, where the client cannot read them."
 
