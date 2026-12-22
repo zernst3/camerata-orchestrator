@@ -290,7 +290,7 @@ fn unsure(line: usize) -> FindingView {
 #[test]
 fn a_bulk_action_leaves_critical_and_unsure_rows_for_a_decision_of_their_own() {
     let mut m = TriageModel::new();
-    let plain = f("r", 1, "high", "active");
+    let plain = f("r", 1, "medium", "active");
     let critical = f("r", 2, "critical", "active");
     let unsure = unsure(3);
     let rows = [plain.clone(), critical.clone(), unsure.clone()];
@@ -302,7 +302,7 @@ fn a_bulk_action_leaves_critical_and_unsure_rows_for_a_decision_of_their_own() {
     assert_eq!(m.state_of(&unsure), TriageState::Unresolved);
     assert_eq!(
         undo.message(),
-        "Confirmed 1 finding. 2 critical or unsure findings were left for a decision of their own."
+        "Confirmed 1 finding. 2 major or unsure findings were left for a decision of their own."
     );
 }
 
@@ -332,7 +332,7 @@ fn a_group_action_keeps_the_same_rows_out_whatever_the_count() {
         )
         .is_none());
     assert!(m.dispositions.is_empty());
-    let plain = f("r", 1, "high", "active");
+    let plain = f("r", 1, "medium", "active");
     let undo = m
         .dispose_group_with_undo(
             std::slice::from_ref(&plain),
@@ -369,7 +369,7 @@ fn a_single_critical_row_is_still_decided_as_asked() {
 #[test]
 fn a_bulk_action_leaves_a_row_the_gate_holds_for_its_own_decision() {
     let mut m = TriageModel::new();
-    let plain = f("r", 1, "high", "active");
+    let plain = f("r", 1, "medium", "active");
     let raised_at_export = f("r", 2, "medium", "active");
     let held = HashSet::from([finding_key(&raised_at_export)]);
     let undo = m
@@ -386,7 +386,7 @@ fn a_bulk_action_leaves_a_row_the_gate_holds_for_its_own_decision() {
     assert_eq!(m.state_of(&raised_at_export), TriageState::Unresolved);
     assert!(undo
         .message()
-        .contains("1 critical or unsure finding was left"));
+        .contains("1 major or unsure finding was left"));
 }
 
 #[test]

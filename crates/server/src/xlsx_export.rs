@@ -2523,7 +2523,7 @@ fn coverage_summary_line(
     };
     if not_assessed > 0 {
         line.push_str(&format!(
-            " A further {not_assessed} could not be evaluated this scan and {} named on the Not checked sheet, \
+            " A further {not_assessed} could not be evaluated in this inspection and {} named on the Not checked sheet, \
              with the reason.",
             if not_assessed == 1 { "is" } else { "are" }
         ));
@@ -2917,44 +2917,51 @@ pub struct FindingsExport {
     pub tasks: Vec<tasks::TaskJson>,
 }
 
-/// The Row ids of the rows shown at critical severity once the rule corpus's own bounds are
-/// applied to each row (`corpus`; none loaded applies the bounds that need no rule). The release
-/// gate holds each of these to a decision ([`crate::release_gate::needs_decision`]); a review
-/// screen lists them too. The same bound function the exporters partition with
-/// ([`crate::severity_bounds::bounded_severity`]), applied row by row, so the screen does not
-/// build the whole findings export.
-pub(crate) fn shown_critical_site_ids_of(
+/// The Row ids of the rows shown as major problems (at critical or high severity, #1133) once the
+/// rule corpus's own bounds are applied to each row (`corpus`; none loaded applies the bounds that
+/// need no rule), each with its tier. The release gate holds each of these to a decision
+/// ([`crate::release_gate::needs_decision`]); a review screen lists them too. The same bound
+/// function the exporters partition with ([`crate::severity_bounds::bounded_severity`]), applied
+/// row by row, so the screen does not build the whole findings export.
+pub(crate) fn shown_major_site_ids_of(
     reviewed: &ReviewedReport,
     corpus: Option<&camerata_rules::RuleSet>,
-) -> ShownCritical {
-    let mut shown = ShownCritical::default();
+) -> ShownMajor {
+    let mut shown = ShownMajor::default();
     for f in &reviewed.report().findings {
-        if crate::severity_bounds::bounded_severity(f, corpus) == "critical" {
-            shown.ids.insert(crate::report_export::site_id(&f.site_key));
+        let severity = crate::severity_bounds::bounded_severity(f, corpus);
+        if let Some(why) = crate::release_gate::needs_decision::Why::of_severity(&severity) {
+            shown
+                .ids
+                .insert(crate::report_export::site_id(&f.site_key), why);
             shown.keys.insert(f.site_key.clone());
         }
     }
     shown
 }
 
-/// The rows shown at critical severity, by Row id (what the gate reads) and by site key (what a
-/// review screen reads).
+/// The rows shown as major problems, by Row id with their tier (what the gate reads) and by site
+/// key (what a review screen reads).
 #[derive(Debug, Default)]
-pub(crate) struct ShownCritical {
-    pub ids: std::collections::HashSet<String>,
+pub(crate) struct ShownMajor {
+    pub ids: std::collections::HashMap<String, crate::release_gate::needs_decision::Why>,
     pub keys: std::collections::HashSet<String>,
 }
 
 impl FindingsExport {
-    /// The Row ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown at critical
-    /// severity: the severity the PDF and the workbook print, with every bound applied. The release
-    /// gate holds each of these to a reviewer's decision
-    /// ([`crate::release_gate::needs_decision`]).
-    pub(crate) fn shown_critical_site_ids(&self) -> std::collections::HashSet<&str> {
+    /// The Row ids ([`crate::report_export::RowFacts::site_id`]) of the rows shown as major
+    /// problems (at critical or high severity), each with its tier: the severity the PDF and the
+    /// workbook print, with every bound applied. The release gate holds each of these to a
+    /// reviewer's decision ([`crate::release_gate::needs_decision`]).
+    pub(crate) fn shown_major_site_ids(
+        &self,
+    ) -> std::collections::HashMap<&str, crate::release_gate::needs_decision::Why> {
         self.findings
             .iter()
-            .filter(|r| r.severity == "critical")
-            .map(|r| r.facts.site_id.as_str())
+            .filter_map(|r| {
+                crate::release_gate::needs_decision::Why::of_severity(&r.severity)
+                    .map(|why| (r.facts.site_id.as_str(), why))
+            })
             .collect()
     }
 }
@@ -6524,7 +6531,8 @@ mod tests {
             "Not checked must carry the tool-coverage rows"
         );
         assert!(
-            shared.contains("The eslint static-analysis checks did not fully run this scan"),
+            shared
+                .contains("The eslint static-analysis checks did not fully run in this inspection"),
             "the disclosure must name the tool in client language"
         );
         assert!(
@@ -6569,11 +6577,11 @@ mod tests {
             read_zip_entry(&bytes, "xl/sharedStrings.xml")
         };
         assert!(
-            !workbook_text(true).contains("no scan-time preview tool"),
+            !workbook_text(true).contains("no preview tool available in this inspection"),
             "the ledger shows the rule ran"
         );
         assert!(
-            workbook_text(false).contains("no scan-time preview tool"),
+            workbook_text(false).contains("no preview tool available in this inspection"),
             "the ledger does not show the rule as run"
         );
     }
@@ -7675,15 +7683,15 @@ mod tests {
         let one = coverage_summary_line(&[row(1)], 1, false);
         assert!(
             one.starts_with("We checked 1 rule against this codebase")
-                && one.contains("A further 1 could not be evaluated this scan and is named on the Not checked sheet"),
+                && one.contains("A further 1 could not be evaluated in this inspection and is named on the Not checked sheet"),
             "{one:?}"
         );
         let mixed = coverage_summary_line(&[row(1), row(0), row(0)], 2, false);
         assert_eq!(
             mixed,
             "We checked 3 rules against this codebase. 1 found something to look at; the other \
-             2 were checked and found clean. A further 2 could not be evaluated this scan and \
-             are named on the Not checked sheet, with the reason."
+             2 were checked and found clean. A further 2 could not be evaluated in this inspection \
+             and are named on the Not checked sheet, with the reason."
         );
     }
 

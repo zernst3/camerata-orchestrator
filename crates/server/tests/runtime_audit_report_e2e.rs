@@ -353,7 +353,7 @@ async fn a_feed_that_could_not_be_fetched_is_disclosed_and_never_reads_as_clean(
     let data = squeezed(&render_data_json(&report_json).unwrap());
     assert!(
         data.contains(&squeezed(
-            "Runtime end-of-life data unavailable in this scan"
+            "Runtime end-of-life data unavailable in this inspection"
         )),
         "the Coverage disclosure is in the report"
     );
