@@ -1,0 +1,13 @@
+rule = "RUST-SEAORM-RAW-SQL-ESCAPE-1"
+
+[[silent]]
+code = "Statement::from_sql_and_values(DbBackend::Postgres, \"SELECT id, rank() OVER (ORDER BY total) AS pos FROM orders WHERE shop = $1\", [shop.into()]) // into a FromQueryResult struct"
+because = "raw SQL for them is no fault"
+
+[[reported]]
+code = "Statement::from_string(DbBackend::Postgres, format!(\"SELECT id FROM orders WHERE shop = '{shop}'\"))"
+because = "never format one into the text"
+
+[[reported]]
+code = "trait OrderRepo { async fn totals(&self) -> Result<Vec<QueryResult>, DbErr>; }"
+because = "do not appear in the repository trait surface"
