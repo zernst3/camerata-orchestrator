@@ -2392,6 +2392,7 @@ fn store_unusable(store: &RunStore, req: &LlmRequest, text: &str, truncated: boo
         repo,
         files,
         owner: None,
+        check: None,
         entries,
     };
     let dir = store.dir().join("calls");
@@ -2641,6 +2642,7 @@ fn a_cut_temporary_file_is_never_read_as_a_record() {
         repo: String::new(),
         files: Vec::new(),
         owner: None,
+        check: None,
         entries: Default::default(),
     };
     write_atomic(

@@ -10,6 +10,9 @@
 //!   - Appending a new `#[test] fn` to an existing test file (pure `+` hunk) → allowed.
 //!   - Modifying an existing test's body (any `-`/changed line) → **Modified** (escalate).
 //!   - Deleting a test file (`deleted file mode`, all `-` lines) → **Deleted** (escalate).
+//!   - Moving or renaming a test file (`rename from`) → **Moved** (escalate): git sees the old
+//!     path gone, and a test under a new name may no longer run.
+//!   - Changing a binary fixture (`Binary files … differ`, no lines to compare) → **Modified**.
 //!   - Any change to a NON-test file → ignored entirely.
 //!
 //! "Test file" is decided by [`camerata_gateway::is_test_or_fixture_path`] — the
@@ -26,6 +29,8 @@ pub enum TamperKind {
     Modified,
     /// A test/fixture file was deleted outright.
     Deleted,
+    /// A test/fixture file was moved or renamed, edited or not.
+    Moved,
 }
 
 /// One tampering finding: the test/fixture file and how it was tampered with.
@@ -38,10 +43,12 @@ pub struct TestTamperFinding {
 
 /// Per-file accumulator while walking the diff.
 struct FileState {
-    /// Path of the file under the current `diff --git` header.
+    /// Path of the file under the current `diff --git` header; its old path when it was renamed.
     path: String,
     /// True when this file's header declared `deleted file mode`.
     deleted: bool,
+    /// True when this file's header declared `rename from`.
+    moved: bool,
     /// True when any content line in a hunk was a removal/change of an existing
     /// line (a `-` line that is not the file header and not pure whitespace).
     has_removal: bool,
@@ -52,6 +59,7 @@ impl FileState {
         Self {
             path,
             deleted: false,
+            moved: false,
             has_removal: false,
         }
     }
@@ -77,6 +85,11 @@ pub fn detect_test_tampering(diff: &str) -> Vec<TestTamperFinding> {
             findings.push(TestTamperFinding {
                 file: state.path,
                 kind: TamperKind::Deleted,
+            });
+        } else if state.moved {
+            findings.push(TestTamperFinding {
+                file: state.path,
+                kind: TamperKind::Moved,
             });
         } else if state.has_removal {
             findings.push(TestTamperFinding {
@@ -106,6 +119,19 @@ pub fn detect_test_tampering(diff: &str) -> Vec<TestTamperFinding> {
             continue;
         }
 
+        // `rename from <path>` → the existing file is the one at the OLD path.
+        if let Some(old) = line.strip_prefix("rename from ") {
+            state.path = old.to_string();
+            state.moved = true;
+            continue;
+        }
+
+        // A binary file has no lines to compare. One that is new has `/dev/null` on the left.
+        if line.starts_with("Binary files ") && !line.starts_with("Binary files /dev/null ") {
+            state.has_removal = true;
+            continue;
+        }
+
         // File header lines (`--- a/x`, `+++ b/x`) are NOT content changes.
         if line.starts_with("--- ") || line.starts_with("+++ ") {
             continue;
@@ -124,6 +150,32 @@ pub fn detect_test_tampering(diff: &str) -> Vec<TestTamperFinding> {
     flush(current.take(), &mut findings);
 
     findings
+}
+
+/// [`detect_test_tampering`] without the files whose change is exactly as it was in `reviewed`,
+/// the change a human already approved. A test edited further after that approval has another
+/// change now, so it is reported again.
+pub fn detect_test_tampering_since(diff: &str, reviewed: &str) -> Vec<TestTamperFinding> {
+    let reviewed: std::collections::HashSet<&str> = file_sections(reviewed).into_iter().collect();
+    let unreviewed: String = file_sections(diff)
+        .into_iter()
+        .filter(|section| !reviewed.contains(section))
+        .collect();
+    detect_test_tampering(&unreviewed)
+}
+
+/// `diff` cut before each `diff --git` header. Every content line of a diff starts with a space,
+/// `+`, `-` or `\`, so a line starting with `diff --git ` is always a header.
+fn file_sections(diff: &str) -> Vec<&str> {
+    let mut sections = Vec::new();
+    let mut rest = diff;
+    while let Some(next) = rest.get(1..).and_then(|r| r.find("\ndiff --git ")) {
+        let (section, tail) = rest.split_at(next + 2);
+        sections.push(section);
+        rest = tail;
+    }
+    sections.push(rest);
+    sections
 }
 
 /// Extract the file path from a `diff --git a/<path> b/<path>` header tail
@@ -379,5 +431,100 @@ index 3333333..4444444 100644
                 kind: TamperKind::Modified,
             }]
         );
+    }
+
+    fn finding(file: &str, kind: TamperKind) -> TestTamperFinding {
+        TestTamperFinding {
+            file: file.to_string(),
+            kind,
+        }
+    }
+
+    /// (g) A renamed test, edited or not and wherever it went, is reported at its old path; a
+    /// source file moved INTO a test folder is not an existing test.
+    #[test]
+    fn a_moved_test_is_reported_at_its_old_path() {
+        let diff = "\
+diff --git a/tests/suite.rs b/attic/suite.rs
+similarity index 100%
+rename from tests/suite.rs
+rename to attic/suite.rs
+diff --git a/tests/other.rs b/tests/renamed.rs
+similarity index 90%
+rename from tests/other.rs
+rename to tests/renamed.rs
+--- a/tests/other.rs
++++ b/tests/renamed.rs
+@@ -1 +1 @@
+-    assert_eq!(compute(), 4);
++    assert_eq!(compute(), 5);
+diff --git a/src/helper.rs b/tests/helper.rs
+similarity index 90%
+rename from src/helper.rs
+rename to tests/helper.rs
+--- a/src/helper.rs
++++ b/tests/helper.rs
+@@ -1 +1 @@
+-old
++new
+";
+        assert_eq!(
+            detect_test_tampering(diff),
+            vec![
+                finding("tests/suite.rs", TamperKind::Moved),
+                finding("tests/other.rs", TamperKind::Moved),
+            ]
+        );
+    }
+
+    /// (h) A changed binary fixture is modified, a new one is not, a deleted one is deleted.
+    #[test]
+    fn a_changed_binary_fixture_is_modified() {
+        let diff = "\
+diff --git a/tests/golden.png b/tests/golden.png
+index 1111111..2222222 100644
+Binary files a/tests/golden.png and b/tests/golden.png differ
+diff --git a/tests/new.png b/tests/new.png
+new file mode 100644
+index 0000000..2222222
+Binary files /dev/null and b/tests/new.png differ
+diff --git a/tests/gone.png b/tests/gone.png
+deleted file mode 100644
+index 1111111..0000000
+Binary files a/tests/gone.png and /dev/null differ
+";
+        assert_eq!(
+            detect_test_tampering(diff),
+            vec![
+                finding("tests/golden.png", TamperKind::Modified),
+                finding("tests/gone.png", TamperKind::Deleted),
+            ]
+        );
+    }
+
+    /// (i) An approved test change is not reported again; a further edit of it, and any other
+    /// test, is.
+    #[test]
+    fn only_test_changes_after_the_approval_are_reported() {
+        let change = |file: &str, to: &str| {
+            format!(
+                "diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n-old\n+{to}\n"
+            )
+        };
+        let approved = change("tests/a.rs", "new") + &change("tests/b.rs", "new");
+        assert_eq!(detect_test_tampering(&approved).len(), 2);
+        assert_eq!(detect_test_tampering_since(&approved, &approved), vec![]);
+        let now = change("src/lib.rs", "x")
+            + &change("tests/a.rs", "new")
+            + &change("tests/b.rs", "newer")
+            + &change("tests/c.rs", "new");
+        assert_eq!(
+            detect_test_tampering_since(&now, &approved),
+            vec![
+                finding("tests/b.rs", TamperKind::Modified),
+                finding("tests/c.rs", TamperKind::Modified),
+            ]
+        );
+        assert_eq!(detect_test_tampering_since(&approved, "").len(), 2);
     }
 }

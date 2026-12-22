@@ -56,6 +56,7 @@ pub mod enums {
         "not_inspected_type",
         "not_inspected_versions_only",
         "symlink",
+        "submodule",
         "name_not_text",
         "smart_contract",
         "unrecognized_type",

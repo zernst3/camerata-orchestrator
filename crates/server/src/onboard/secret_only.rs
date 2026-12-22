@@ -159,6 +159,8 @@ pub struct SecretOnlyResult {
     /// Files met and files searched, per class (the unnamed files past the list limit included
     /// in `files`).
     pub totals: SecretOnlyTotals,
+    /// The paths whose text was searched, in search order: the files a value can have come from.
+    pub searched: Vec<String>,
 }
 
 /// Search `named` (path order) under `root` for secrets: each file is opened one at a time, and
@@ -211,6 +213,7 @@ pub fn search_recording(
         match files::read_for_secret_search(root, &f.path) {
             SecretRead::Text(text) => {
                 slot.searched += 1;
+                out.searched.push(f.path.clone());
                 if let Some(values) = values.as_deref_mut() {
                     values.record_file(&f.path, &text, &format!("{repo}: {}", f.path));
                 }
@@ -257,7 +260,8 @@ pub fn settle_join(
             SecretOnlyResult::default(),
             spent_before,
             Some(format!(
-                "the secret search over build output, vendored code and lockfiles stopped before it finished ({e}); these files were not searched in this repo"
+                "the secret search over build output, vendored code and lockfiles stopped before it finished ({}); these files were not searched in this repo",
+                crate::crash_text::of_join(&e)
             )),
         ),
     }

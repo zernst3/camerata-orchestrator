@@ -2250,7 +2250,7 @@ html, body {
 .chat-model { font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); flex: 1 1 auto; min-width: 0; }
 .chat-backend { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; }
 .chat-disclaimer { font-size: 10.5px; color: var(--ink-faint); margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); }
-.chat-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.chat-log { flex: 1; min-height: 60px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .chat-empty { font-size: 12.5px; color: var(--ink-faint); margin: auto; text-align: center; }
 .chat-turn { display: flex; flex-direction: column; gap: 3px; max-width: 92%; }
 .chat-turn.you { align-self: flex-end; align-items: flex-end; }
@@ -2587,6 +2587,9 @@ html, body {
 .onboard-actionbar .btn-run { margin-bottom: 0; }
 .onboard-saved {
   font-size: 12px; font-weight: 600; color: #2f8f5b;
+}
+.onboard-save-error {
+  font-size: 12px; font-weight: 600; color: #b42318;
 }
 .onboard-step-eyebrow {
   display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .06em;
@@ -3288,6 +3291,9 @@ html, body {
 .ws-repo-source.mismatch { color: var(--warning-color); }
 .ws-repo-source-summary { font-size: 12px; color: var(--ink-faint); margin: 0 0 10px; }
 .ws-source-actions { margin-bottom: 10px; }
+.rescan-rules-answer { flex: 1 0 100%; min-width: 0; font-size: 13px; margin: 8px 0; overflow-wrap: anywhere; }
+.rescan-rules-answer p { margin: 0 0 6px; }
+.rescan-rules-list { margin: 0 0 8px; padding-left: 18px; }
 .ws-danger { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
 .ws-danger-summary { font-size: 12px; color: var(--ink-faint); cursor: pointer; }
 .ws-danger-text { font-size: 12px; color: var(--ink-faint); margin: 8px 0; }
@@ -6763,12 +6769,31 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .chat-md pre code { background: none; padding: 0; }
 
 /* ── Part 2: scan coverage notes (scan.rs) — a card matching .scan-stacks. ── */
-.scan-coverage-notes { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.scan-coverage-notes-title { font-size: 12px; font-weight: 700; color: var(--ink); margin: 0 0 2px; }
-.scan-coverage-note { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+.scan-coverage-notes { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.scan-coverage-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.scan-coverage-notes-title { font-size: 12px; font-weight: 700; color: var(--ink); }
+.scan-coverage-count { font-size: 11px; font-weight: 600; color: var(--ink-soft); border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
+/* The open body scrolls inside itself so the page never grows by hundreds of lines. Every row is a
+   grid with the same fixed columns (tool, repo, message) and a vertical divider between them, so
+   every message starts at the same x. */
+.scan-coverage-grid { display: flex; flex-direction: column; margin-top: 8px; max-height: 320px; overflow-y: auto; border-top: 1px solid var(--line); }
+.scan-coverage-note, .scan-coverage-group-head { display: grid; grid-template-columns: 110px 230px minmax(0, 1fr); align-items: start; font-size: 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.scan-coverage-group-head { cursor: pointer; list-style-position: inside; }
+.scan-coverage-note > span, .scan-coverage-group-head > span { padding: 3px 8px; min-width: 0; }
+.scan-coverage-note > span + span, .scan-coverage-group-head > span + span { border-left: 1px solid var(--line); }
+.scan-coverage-note-tool, .scan-coverage-note-repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scan-coverage-note-tool { font-weight: 700; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .scan-coverage-note-repo { font-weight: 600; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.scan-coverage-note-msg { color: var(--ink-soft); }
+.scan-coverage-note-msg { color: var(--ink-soft); overflow-wrap: anywhere; }
+.scan-coverage-group-repos { margin: 0; padding: 2px 0 4px 118px; list-style: none; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid var(--line); }
+.scan-coverage-group-repos li { padding: 1px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+/* The pre-start check's not-read files: a collapsed container whose open body scrolls. */
+.not-read-groups { margin: 8px 0; }
+.not-read-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 12px; }
+.not-read-count { font-size: 11px; font-weight: 600; border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
+.not-read-rows-body { max-height: 320px; overflow-y: auto; margin-top: 6px; border-top: 1px solid var(--line); text-align: left; }
+.not-read-row { border-bottom: 1px solid var(--line); }
+.not-read-row-toggle { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* `.test-flag` was the "Test" chip the removed "Needs review" cell renderer drew for an
    `in_test` row (design §9.3). The Confidence column keeps that state — `confidence_tag`
@@ -6778,14 +6803,19 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* ── Part 1.5: research chat context-visibility strip (ChatBubble "what this
    assistant can see" panel) + the small "New chat" affordance — new since the
    panel had no dark-themed precedent to reuse verbatim. ── */
-.chat-context { padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 11px; }
-.chat-context-title { font-weight: 700; color: var(--ink-soft); margin-bottom: 4px; }
-.chat-context-project { color: var(--ink); font-weight: 600; margin-bottom: 4px; }
+.chat-context {
+  padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 11px;
+  /* Bounded inside the panel (#1558): the list scrolls, the toggle and the input stay on screen. */
+  display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 45%;
+}
+.chat-head, .chat-compose, .chat-disclaimer { flex-shrink: 0; }
+.chat-context-title { font-weight: 700; color: var(--ink-soft); margin-bottom: 4px; flex-shrink: 0; }
+.chat-context-project { color: var(--ink); font-weight: 600; margin-bottom: 4px; flex-shrink: 0; }
 .chat-context-blocked {
   margin-top: 6px; padding: 4px 8px; border-radius: 6px; color: var(--ink);
   background: var(--accent-wash); border: 1px solid rgba(202,138,4,0.35);
 }
-.chat-context-list { display: flex; flex-direction: column; gap: 2px; }
+.chat-context-list { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .chat-context-row { display: flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .chat-context-dot { color: var(--ink-faint); }
 .chat-context-dot.on { color: #4ade80; }
@@ -6796,7 +6826,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .chat-context-finding-icon { color: #fbbf24; }
 .chat-context-toggle {
-  align-self: flex-start; margin-top: 4px; background: none; border: none;
+  align-self: flex-start; margin-top: 4px; flex-shrink: 0; background: none; border: none;
   color: var(--accent-ink); font-size: 11px; font-weight: 600; cursor: pointer;
   padding: 0; text-decoration: underline;
 }

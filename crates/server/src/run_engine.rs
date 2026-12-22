@@ -274,7 +274,41 @@ impl PrepareError {
 /// The prepare step every governed run kind shares: find the gateway binary, build the governed
 /// role, prepare the gated session jailed to `ctx.scope` and wire the run's heartbeat.
 pub(crate) async fn prepare(ctx: &RunContext, runs: &RunStore) -> Result<Prepared, PrepareError> {
+    #[cfg(test)]
+    if let Some(gateway) = test_gateway::get() {
+        return prepare_with_gateway(ctx, runs, Ok(gateway)).await;
+    }
     prepare_with_gateway(ctx, runs, locate_gateway_bin()).await
+}
+
+/// Test seam of [`prepare`]: a whole run driven by a scripted agent never starts the gateway, so
+/// it needs a path and not the built binary. Thread-local, like `workspace::test_seams`.
+#[cfg(test)]
+pub(crate) mod test_gateway {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static GATEWAY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn get() -> Option<PathBuf> {
+        GATEWAY.with(|g| g.borrow().clone())
+    }
+
+    /// Hand this thread's runs `path` as the gateway binary until the guard drops.
+    pub(crate) fn use_path(path: PathBuf) -> Guard {
+        GATEWAY.with(|g| *g.borrow_mut() = Some(path));
+        Guard
+    }
+
+    pub(crate) struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            GATEWAY.with(|g| *g.borrow_mut() = None);
+        }
+    }
 }
 
 /// [`prepare`] with the gateway binary already located, so a test can hand it a path.

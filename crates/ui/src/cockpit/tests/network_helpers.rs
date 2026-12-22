@@ -865,7 +865,7 @@ async fn save_app_chat_model_posts_model() {
     assert!(ok);
 }
 
-/// `fetch_reconcile` GETs /api/projects/:id/reconcile and reads `applied` when `ok`.
+/// `fetch_reconcile` POSTs to /api/projects/:id/reconcile and reads `applied` when `ok`.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn fetch_reconcile_reads_applied_when_ok() {
@@ -873,7 +873,7 @@ async fn fetch_reconcile_reads_applied_when_ok() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path("/api/projects/p-1/reconcile"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "ok": true,
@@ -901,7 +901,7 @@ async fn fetch_reconcile_none_when_not_ok() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path("/api/projects/p-1/reconcile"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": false })))
         .mount(&server)

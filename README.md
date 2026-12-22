@@ -104,7 +104,7 @@ The discipline matters more than the numbers. A finding a client cannot verify i
 Camerata is not distributed; these are the maintainer's commands, listed to show how the pieces fit.
 
 ```
-cargo run -p camerata-ui                    # the cockpit (a Dioxus desktop app): Onboard repos, then Governed Development
+cargo run -p camerata-ui                    # the cockpit (a Dioxus desktop app): Inspection, then Governed Development
 cargo run -p camerata -- acceptance         # the gate denies planted violations, no network and no model
 cargo run -p camerata -- count <PATH>       # size a repository the way an inspection counts it, no model
 ```

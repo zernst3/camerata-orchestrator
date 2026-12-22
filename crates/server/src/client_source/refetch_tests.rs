@@ -410,7 +410,9 @@ async fn a_remote_that_cannot_be_reached_is_reported_plainly_and_leaves_no_clone
 #[tokio::test]
 async fn the_remote_probe_over_http_reports_default_branch_and_head() {
     let fx = fixture();
-    let (status, json) = call(&fx, "GET", "remote", None).await;
+    let (status, _) = call(&fx, "GET", "remote", None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, json) = call(&fx, "POST", "remote", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["ok"], true);
     assert_eq!(json["default_branch"], "main");

@@ -1,14 +1,16 @@
 //! Real-click tests for the Rules delivery controls on a client engagement: Open governance PR
 //! (#785, round 3), Add rules to repo(s) and Emit rules locally (#814). The real proposed-rules
-//! table or the real Emit control is mounted over a stub server whose active project is a client
-//! engagement, the control is clicked (it stays enabled there, so it can explain itself) and the
-//! assertions read the notice under the control, its link button and the requests that went out.
+//! table with the Start panel below it (#1591), or the real Emit control, is mounted over a stub
+//! server whose active project is a client engagement, the control is clicked (it stays enabled
+//! there, so it can explain itself) and the assertions read the notice under the control, its link
+//! button and the requests that went out.
 
 use dioxus::prelude::*;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::cockpit::scan::StartPanel;
 use crate::delivery_notice::click_support::{
     assert_notice_under, escaped, posts, refusal_body, Mounted, ToastList,
 };
@@ -23,10 +25,17 @@ fn RulesPage() -> Element {
     use_context_provider(|| Signal::new(true));
     use_context_provider(|| Signal::new(Option::<ProposedRuleView>::None));
     use_context_provider(|| Signal::new(0usize));
+    let repo_selection = use_signal(std::collections::HashMap::<String, Vec<String>>::new);
     rsx! {
         ProposedRulesTable {
             rules: Vec::<ProposedRuleView>::new(),
             view_repo: "me/api".to_string(),
+            repo_selection,
+        }
+        StartPanel {
+            rules: Vec::<ProposedRuleView>::new(),
+            view_repo: "me/api".to_string(),
+            repo_selection,
             findings: Vec::<FindingView>::new(),
             on_audit: move |_| {},
             auditing: false,
@@ -154,9 +163,12 @@ fn ApplyPage() -> Element {
     use_context_provider(|| Signal::new(true));
     use_context_provider(|| Signal::new(Option::<ProposedRuleView>::None));
     use_context_provider(|| Signal::new(0usize));
+    let repo_selection = use_signal(std::collections::HashMap::<String, Vec<String>>::new);
     rsx! {
-        ProposedRulesTable {
+        ProposedRulesTable { rules: one_rule(), repo_selection }
+        StartPanel {
             rules: one_rule(),
+            repo_selection,
             findings: Vec::<FindingView>::new(),
             on_audit: move |_| {},
             auditing: false,

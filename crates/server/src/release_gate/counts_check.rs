@@ -392,6 +392,9 @@ pub(super) fn recount(
     c.other.rules_checked = report.counts.other.rules_checked;
     // Found in the client's repository at scan time; no row in the package can recount it.
     c.other.client_suppressions_found = report.counts.other.client_suppressions_found;
+    c.other.client_suppression_places = report.counts.other.client_suppression_places.clone();
+    c.other.client_suppression_places_not_listed =
+        report.counts.other.client_suppression_places_not_listed;
     // The review budget is a setting of the run and whether every major and unsure row was
     // decided is the gate's own check ([`super::needs_decision`]): neither can be recounted from
     // the archive, so the recount takes the object's figures and the check compares the rest.

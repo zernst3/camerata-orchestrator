@@ -240,8 +240,12 @@ fn guard_report() -> ScanReport {
         [camerata_checks::supabase::rls_checker::RULE_RLS_POLICY_DISABLED]
             .into_iter()
             .collect();
-    let detector_rows =
-        crate::onboard::architectural::audit_architectural(REPO, &migrations, &armed);
+    let detector_rows = crate::onboard::architectural::audit_architectural(
+        REPO,
+        &migrations,
+        &armed,
+        camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+    );
     assert!(
         detector_rows.iter().any(|f| f.rule_id
             == camerata_checks::supabase::rls_checker::RULE_RLS_POLICY_DISABLED

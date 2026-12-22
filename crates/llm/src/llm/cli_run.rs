@@ -187,6 +187,8 @@ fn harden_completion(cmd: &mut tokio::process::Command, req: &LlmRequest) {
                 cmd.arg(room_output_rule(&room.room_dir));
             } else {
                 cmd.arg("--allowedTools").arg(READ_ONLY_TOOLS.join(" "));
+                // The read tools are the only ones the session has, whatever the CLI ships.
+                cmd.arg("--tools").arg(READ_ONLY_TOOLS.join(","));
             }
             cmd.arg("--add-dir").arg(dir);
             if req.room_output.is_some() {

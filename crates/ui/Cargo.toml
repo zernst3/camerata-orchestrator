@@ -61,6 +61,13 @@ name = "clickthrough_rule_library"
 path = "tests/clickthrough_rule_library.rs"
 required-features = ["liveview-review"]
 
+# #1635: Rescan changes after a rule was corrected. Its own binary, because the library is read from
+# the process environment, which this test points at a corrected copy.
+[[test]]
+name = "clickthrough_rescan_rules"
+path = "tests/clickthrough_rescan_rules.rs"
+required-features = ["liveview-review"]
+
 # #889: "Delete source" on the row of a saved run no project owns. Its own binary, because the
 # server in this process is given a Claude Code session folder through the environment.
 [[test]]
@@ -123,8 +130,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # data genuinely scales — the brownfield audit-findings + proposed-rules tables —
 # with the small fixed lists riding the same primitive for consistency (see
 # docs/UI_BACKLOG.md for the right-sizing decision).
-chorale-core = "0.3.0"
-chorale-dioxus = "0.3.0"
+chorale-core = "0.3.1"
+chorale-dioxus = "0.3.1"
 
 # Framework-agnostic UI logic + state (RUST-HEADLESS-CORE-1). This crate is the thin Dioxus ADAPTER;
 # pure logic, data shapes, and state transitions live in camerata-ui-core (no dioxus dep), unit-tested

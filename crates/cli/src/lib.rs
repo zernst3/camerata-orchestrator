@@ -5,6 +5,7 @@
 //! in-process, no-network planted-violation scenario.
 
 pub mod acceptance;
+pub mod arch_proof;
 pub mod build_demo;
 pub mod corpus_cmd;
 pub mod corpus_sources_cmd;

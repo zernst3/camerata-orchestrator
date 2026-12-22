@@ -145,7 +145,8 @@ fn tool_command(tool: ScanTool) -> &'static str {
     }
 }
 
-/// The `cargo clippy` argument vector: the selected lints as warnings, and every lint capped at
+/// The `cargo clippy` argument vector: the selected lints as warnings that no `allow` in the
+/// repository turns off (`--force-warn`, see [`ruff_args`]), and every lint capped at
 /// `warn` so the repository's own `#![deny(warnings)]` or `[lints]` deny settings cannot turn a
 /// lint into a build error. Without the cap such a repository would fail the run and every
 /// finding would be lost, while every lint still reports as a warning with it.
@@ -166,10 +167,32 @@ pub(super) fn clippy_args(selectors: &[String]) -> Vec<String> {
         } else {
             format!("clippy::{sel}")
         };
-        args.push("-W".into());
+        args.push("--force-warn".into());
         args.push(lint);
     }
     args
+}
+
+/// What `cargo clippy` gets on top of [`clippy_args`], so that no file of the repository quiets
+/// it: `RUSTFLAGS` set, and empty, wins over the `rustflags` of every `.cargo/config.toml`, and
+/// `CLIPPY_CONF_DIR` names the folder clippy reads its settings from in place of the package's.
+/// `settings` is a folder [`clippy_settings_folder`] made.
+pub(super) fn clippy_env(settings: &Path) -> Vec<(&'static str, &Path)> {
+    vec![
+        ("CARGO_ENCODED_RUSTFLAGS", Path::new("")),
+        ("RUSTFLAGS", Path::new("")),
+        ("CLIPPY_CONF_DIR", settings),
+    ]
+}
+
+/// A folder of our own for clippy's settings, removed when the value is dropped. It holds an
+/// empty `clippy.toml`, because clippy goes on to the folders above when it finds none.
+pub(super) fn clippy_settings_folder() -> std::io::Result<tempfile::TempDir> {
+    let folder = tempfile::Builder::new()
+        .prefix("camerata-clippy-")
+        .tempdir()?;
+    std::fs::write(folder.path().join("clippy.toml"), "")?;
+    Ok(folder)
 }
 
 /// `cargo clippy` builds the package in its working directory, so a repository with no
@@ -285,10 +308,14 @@ pub(super) fn clippy_killed() -> anyhow::Error {
 /// `--isolated`: ruff otherwise reads the client's own `pyproject.toml` / `ruff.toml`, which can
 /// change what the preview checks and which files it skips. Camerata's rule selection is the only
 /// configuration it should see.
+///
+/// `--ignore-noqa`: a `noqa` comment in the client's code hides nothing from an inspection. It is
+/// counted and named instead ([`crate::client_suppressions`]), as is every tool's own comment.
 pub(super) fn ruff_args(select: &str) -> Vec<String> {
     [
         "check",
         "--isolated",
+        "--ignore-noqa",
         "--no-respect-gitignore",
         "--no-cache",
         "--output-format",
@@ -307,10 +334,13 @@ pub(super) fn ruff_args(select: &str) -> Vec<String> {
 ///
 /// `--metrics=off`: semgrep's default sends anonymous usage metrics (rule ids and hashes, no
 /// code) to its vendor, which a client engagement must not do (D2).
+///
+/// `--disable-nosem`: a `nosemgrep` comment in the client's code hides nothing (see [`ruff_args`]).
 pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
     [
         "--sarif",
         "--metrics=off",
+        "--disable-nosem",
         "--no-git-ignore",
         "--config",
         rules_dir,
@@ -341,6 +371,7 @@ pub(super) fn tool_process_env(
 ) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args).current_dir(dir);
+    camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
     for (key, value) in envs {
         cmd.env(key, value);
     }
@@ -566,13 +597,7 @@ pub(super) async fn run_one_tool<'r>(
     let selectors: Vec<String> = rules
         .iter()
         .filter_map(|sr| lookup(&sr.id))
-        .flat_map(|rule| {
-            rule.sources
-                .iter()
-                .filter_map(|s| s.linter.as_deref())
-                .filter_map(selector_for_linter)
-                .collect::<Vec<_>>()
-        })
+        .flat_map(rule_tool_selectors)
         .collect();
 
     match tool {
@@ -657,10 +682,9 @@ pub(super) async fn run_one_tool<'r>(
             // On a scan mirror, cargo builds into the run's own folder (removed with the
             // mirror), never into a `target/` beside the checkout.
             let target = crate::scan_mirror::cargo_target_dir_for(dir);
-            let envs: Vec<(&str, &Path)> = target
-                .iter()
-                .map(|t| ("CARGO_TARGET_DIR", t.as_path()))
-                .collect();
+            let settings = clippy_settings_folder()?;
+            let mut envs = clippy_env(settings.path());
+            envs.extend(target.iter().map(|t| ("CARGO_TARGET_DIR", t.as_path())));
             let (stdout, status, stderr) =
                 run_capture_status_env(dir, "cargo", &arg_refs, &envs, on_progress.as_ref())
                     .await?;
@@ -724,17 +748,7 @@ pub(super) async fn run_one_tool<'r>(
             let (runnable, unresolvable) = partition_eslint_selectors(&selectors, &workspace);
             let mut gaps: Vec<CoverageNote> = unresolvable
                 .iter()
-                .map(|(sel, pkg)| CoverageNote {
-                    tool_failed: false,
-                    repo: None,
-                    tool: ScanTool::Eslint.name().to_string(),
-                    message: format!(
-                        "Could not preview the eslint rule `{sel}`: its plugin package \
-                         `{pkg}` is not installed in Camerata's eslint workspace, so eslint \
-                         cannot resolve the rule. Every OTHER selected eslint rule was still \
-                         previewed. It enforces once wired into CI."
-                    ),
-                })
+                .map(|(sel, pkg)| eslint_unresolvable_note(sel, pkg))
                 .collect();
             if runnable.is_empty() {
                 return Err(tool_not_run(format!(

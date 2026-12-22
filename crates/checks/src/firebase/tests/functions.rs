@@ -23,6 +23,7 @@ fn run_functions(f: &[(String, String)]) -> Vec<ArchViolation> {
     FirebaseFunctionsChecker.check(&RepoView {
         spec: "t/r",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 
@@ -333,6 +334,7 @@ fn a_python_functions_package_is_not_assessed_rather_than_clean() {
     assert!(!FirebaseFunctionsChecker.config_unsatisfied_for(&RepoView {
         spec: "t/r",
         files: &f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     }));
 }
 

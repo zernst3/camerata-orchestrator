@@ -723,6 +723,12 @@ pub fn judge_reply(req: &LlmRequest) -> String {
 impl Model {
     /// The model's answer to a request, as a pure function of the request.
     pub fn answer(&self, req: &LlmRequest, micro: u64) -> LlmResponse {
+        // The rule fit judge (#616) is answered "no listed rule fits" on the batch path too: a
+        // finder that names a rule the library lacks (the proof apps of #1663 do) sends it there.
+        if let Some(mut reply) = camerata_server::rule_fit::judge::stand_in_response(req) {
+            reply.cost_usd = Some(micro as f64 / 1_000_000.0);
+            return reply;
+        }
         let (kind, _repo, _files) = classify(req);
         self.calls.fetch_add(1, Ordering::SeqCst);
         let text = match kind {

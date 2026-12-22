@@ -34,8 +34,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut auditing = use_signal(|| false);
     // The model registry: prices for the Engine finder's estimate. The inspection's models are
     // the PROJECT's (Inspection settings); this screen picks none of them.
-    let models_res = use_resource(fetch_audit_models);
-    let models = models_res.read().clone().flatten();
     // The open project. The Inspection settings on this screen tell it when something changes
     // (a finder or a backend pick), so the run block and the estimate follow without a remount.
     let active_project_res = use_resource(fetch_active_project);
@@ -43,6 +41,24 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let active_project: Option<ProjectView> = live_project
         .and_then(|l| l.0.read().clone())
         .or_else(|| active_project_res.read().clone().flatten());
+    // The list also carries the fix stage's model, which the server resolves from the open
+    // project, so it is fetched again when the project's models change.
+    let model_picks = use_memo(move || {
+        live_project.and_then(|l| l.0.read().as_ref().map(|p| p.step_models.clone()))
+    });
+    let models_res = use_resource(move || {
+        let picks = model_picks();
+        async move { (picks, fetch_audit_models().await) }
+    });
+    // While the list for the new picks is under way, the fix model in hand is the old one: it is
+    // left out, so no figure is shown for the fixes.
+    let models = models_res.read().clone().and_then(|(picks, list)| {
+        let mut list = list?;
+        if picks != model_picks() {
+            list.fix_model = None;
+        }
+        Some(list)
+    });
     // The finder in effect. A screen with no project runs as a new project does, on the Agent
     // finder (the server resolves a run with no project the same way).
     let finder_now = use_memo(move || {
@@ -415,6 +431,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // When the draft last auto-saved (shown with a check), the two-click "start over"
     // arm, and the in-flight "complete onboarding" flag.
     let mut last_saved = use_signal(|| Option::<String>::None);
+    // Why the last draft save failed (#1579): shown in one line in place of the check, so a draft
+    // the server refused (one over its body limit) is never lost silently.
+    let mut save_error = use_signal(|| Option::<String>::None);
     let mut restart_arm = use_signal(|| false);
     let mut finishing = use_signal(|| false);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
@@ -592,7 +611,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         project_id: bridge_pid,
         sites: site_labels,
     });
-    use_context_provider(|| draft_loaded);
+    // Set once the saved draft's ticks are in `repo_selection`, for the rules table to show them.
+    // Separate from `draft_loaded`: the decisions are read in between, and the table, the map and
+    // the Start panel must not disagree meanwhile.
+    let mut saved_ticks_in = use_signal(|| false);
+    use_context_provider(|| saved_ticks_in);
+    use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
         let report_repos = report.repos.clone();
         let review_restore = review.clone();
@@ -649,7 +673,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             audit_w.set(d.audit);
                         }
                         if !d.repo_selection.is_empty() {
-                            repo_selection_w.set(d.repo_selection);
+                            // The saved ticks win over any made before the draft was read. A
+                            // repository the draft has no ticks for keeps its own.
+                            repo_selection_w.write().extend(d.repo_selection);
+                            saved_ticks_in.set(true);
                         }
                         if !d.chosen.is_empty() {
                             chosen_w.set(d.chosen);
@@ -768,11 +795,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             if save_draft {
                 let queue = save_queue.clone();
                 spawn(async move {
-                    save_onboarding_draft_ordered(&queue, draft, || {
-                        // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
-                        last_saved.set(Some(
-                            chrono::Local::now().format("%-I:%M:%S %p").to_string(),
-                        ));
+                    save_onboarding_draft_ordered(&queue, draft, |outcome| match outcome {
+                        Ok(()) => {
+                            // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
+                            last_saved.set(Some(
+                                chrono::Local::now().format("%-I:%M:%S %p").to_string(),
+                            ));
+                            save_error.set(None);
+                        }
+                        Err(reason) => {
+                            // Not saved: no check, and the reason on screen.
+                            last_saved.set(None);
+                            save_error.set(Some(reason));
+                        }
                     })
                     .await;
                 });
@@ -1290,17 +1325,44 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
             }
             if !report.coverage_notes.is_empty() {
-                div { class: "scan-coverage-notes",
-                    p { class: "scan-coverage-notes-title", "Scan coverage" }
-                    for note in report.coverage_notes.iter() {
-                        div { class: "scan-coverage-note",
-                            span { class: "scan-coverage-note-tool", "{note.tool}" }
-                            // #894: the repository the note is about, so a scan of several says
-                            // which one.
-                            if let Some(repo) = note.named_repo() {
-                                span { class: "scan-coverage-note-repo", "{repo}" }
+                // The notes can run to hundreds of lines on a many-repo scan, so they sit in a
+                // collapsed container whose open body scrolls inside itself. The header counts
+                // every note; a note repeated across repos is one group line (#1583). Every row
+                // uses the same fixed columns (tool | repo | message) so each message starts at
+                // one x.
+                details { class: "scan-coverage-notes",
+                    summary { class: "scan-coverage-summary",
+                        span { class: "scan-coverage-notes-title", "Scan coverage" }
+                        span { class: "scan-coverage-count", "{report.coverage_notes.len()}" }
+                    }
+                    div { class: "scan-coverage-grid",
+                        for group in super::coverage_groups::group_coverage_notes(&report.coverage_notes) {
+                            if group.repos.len() > 1 {
+                                details { class: "scan-coverage-group",
+                                    summary { class: "scan-coverage-group-head",
+                                        span { class: "scan-coverage-note-tool", title: "{group.tool}", "{group.tool}" }
+                                        span { class: "scan-coverage-note-repo", "{group.repos.len()} repos" }
+                                        span { class: "scan-coverage-note-msg", "{group.message}" }
+                                    }
+                                    ul { class: "scan-coverage-group-repos",
+                                        for repo in group.repos.iter() {
+                                            li { key: "{repo}", title: "{repo}", "{repo}" }
+                                        }
+                                    }
+                                }
+                            } else {
+                                div { class: "scan-coverage-note",
+                                    span { class: "scan-coverage-note-tool", title: "{group.tool}", "{group.tool}" }
+                                    // #894: the repository the note is about. A note about the
+                                    // whole scan leaves the cell empty so columns stay aligned.
+                                    if let Some(repo) = group.repos.first() {
+                                        span { class: "scan-coverage-note-repo", title: "{repo}", "{repo}" }
+                                    } else {
+                                        span { class: "scan-coverage-note-norepo" }
+                                    }
+                                    span { class: "scan-coverage-note-msg", "{group.message}" }
+                                }
                             }
-                            span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
                 }
@@ -1309,7 +1371,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             // Onboarding status + lifecycle actions. The post-scan steps (audit, triage,
             // apply, wire-CI) are all optional, so "Complete onboarding" is available here.
             div { class: "onboard-actionbar",
-                if let Some(ts) = last_saved() {
+                if let Some(reason) = save_error() {
+                    span { class: "onboard-save-error", role: "alert", "Draft not saved: {reason}" }
+                } else if let Some(ts) = last_saved() {
                     span { class: "onboard-saved", "✓ Auto-saved at {ts}" }
                 }
                 div { class: "onboard-actionbar-spacer" }
@@ -1415,10 +1479,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 rsx! {
                     ProposedRulesTable {
                         // Key on the viewed repo + custom signature so switching repos OR adding/
-                        // editing/deleting a custom rule remounts the table with the change.
+                        // editing/deleting a custom rule remounts the table with the change. The
+                        // key is the whole block's: the Start panel below remounts with the table.
                         key: "{view_repo}\u{1f}{custom_sig}",
+                        rules: visible_rules.clone(),
+                        view_repo: view_repo.clone(),
+                        repo_selection,
+                    }
+                    StartPanel {
                         rules: visible_rules,
-                        all_rules,
+                        all_rules: all_rules.clone(),
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
@@ -1519,12 +1589,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 }
                             });
                         },
+                        ExportProposedRulesCsv { rules: all_rules }
                     }
                 }
             }
 
             // ── 2. Inspect: the run block, the estimate, the progress and the cost ──────────
-            // The Inspect button is the rules table's (above); it acts on the ticked rules and on
+            // The Inspect button is the Start panel's (above); it acts on the ticked rules and on
             // the choices here. The explanations live behind the "?" buttons.
             div { class: "audit-cta",
                 p { class: "scan-section-h", "2. Inspect" }
@@ -2327,6 +2398,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         AuditReportExportPanel {
                             project_id: pid_report,
                             dispositions,
+                            no_project: project_id.is_empty()
+                                && active_project_res.read().is_some(),
                         }
                         super::remediation::RemediationPlanPanel { project_id: pid_remediation, dispositions }
                     }

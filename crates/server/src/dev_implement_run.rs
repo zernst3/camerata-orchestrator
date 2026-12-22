@@ -376,6 +376,9 @@ pub(crate) enum L3Outcome {
     Bounce(Vec<String>),
     /// The reviewer could not run and the project requires a review before a run passes.
     ReviewerRequiredButUnavailable(String),
+    /// No review was made because there was nothing to show the reviewer: the run changed nothing
+    /// or its change could not be read. Never a pass (#1628): the run stops with this message.
+    NothingToReview(String),
 }
 
 /// The failure text of a run stopped because a required reviewer could not run.
@@ -468,38 +471,167 @@ pub struct RepoWorktree {
     pub branch: String,
     /// Resolved worktree dir on disk (from `resolve_uow_worktree`).
     pub dir: std::path::PathBuf,
-    /// The commit SHA at the branch point (HEAD before any agent work). Used as
-    /// the base for `worktree_diff_from_base` to collect the per-repo diff after
-    /// the agent commits.
+    /// The commit SHA at the branch point (HEAD before any agent work; the run's first base when
+    /// it was resumed). `worktree_diff_from_base` compares with it.
     pub base_commit: String,
 }
 
-/// Run `git diff <base_commit>..HEAD` in `dir` and return the output (all changes
-/// introduced on this branch since `base_commit`, including committed changes).
+/// What a run that ended without any change says (#1628). Never `AwaitingQa`: there is nothing to
+/// test.
+pub(crate) const CHANGED_NOTHING: &str =
+    "The agent changed nothing: the repository is as it was when the run started (a file git \
+     ignores does not count). There is nothing to commit and nothing to test.";
+
+/// Where a RESUMED run picks up (#1628).
+#[derive(Debug, Clone)]
+pub struct ResumedFrom {
+    /// The commit the run was first compared with (`Checkpoint::base_commit`). Work saved in a
+    /// snapshot commit before the pause stays inside the compared change.
+    pub base_commit: String,
+    /// A human approved the test changes the test-change guard paused for. The guard stops again
+    /// only for a test changed since then; without this every approval would pause once more.
+    pub test_changes_approved: bool,
+}
+
+/// The full id of the commit `rev` names in `dir`.
+async fn commit_at(dir: &std::path::Path, rev: &str) -> anyhow::Result<String> {
+    let mut cmd = crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
+    cmd.args(["rev-parse", "--verify", &format!("{rev}^{{commit}}")]);
+    Ok(git_text(cmd).await?.trim().to_string())
+}
+
+/// Run a built `git` command and return what it printed; anything but success is an error.
+async fn git_text(mut cmd: tokio::process::Command) -> anyhow::Result<String> {
+    let out = cmd.output_tree().await?;
+    if !out.status.success() {
+        anyhow::bail!("git: {}", crate::workspace::stderr_of(&out));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Everything changed in `dir` since `base_commit`, as one unified diff: commits, staged and
+/// unstaged edits, deletions, renames and new files (#1628). It is what the server's `commit_all`
+/// would leave on the branch, so a file git ignores is not in it. An empty string means that
+/// nothing changed; a comparison that could not be made is an error, never an empty change.
 ///
-/// Using `<base>..HEAD` (two dots) shows exactly what commits were added after the
-/// branch point — even after the server's `commit_all` call, this correctly captures
-/// the agent's changes. Returns empty string on failure or when base_commit is empty.
-async fn worktree_diff_from_base(dir: &std::path::Path, base_commit: &str) -> String {
+/// The working tree is staged the way `commit_all` stages it, in a COPY of the index and with an
+/// object folder of its own, both deleted at the end: the repository's index, objects and files
+/// stay as they are.
+///
+/// Nothing the repository names is run: `git_command` switches `core.fsmonitor` off, hooks are
+/// looked for in a folder that does not exist (writing an index runs `post-index-change`), every
+/// configured clean filter is emptied and the diff uses no external program and no textconv. A
+/// file under a filter (Git LFS) that the agent touched is therefore compared as it is on disk.
+async fn worktree_diff_from_base(
+    dir: &std::path::Path,
+    base_commit: &str,
+) -> anyhow::Result<String> {
     if base_commit.is_empty() {
-        return String::new();
+        anyhow::bail!("the commit the run started from is not known");
     }
-    match crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated)
-        .args(["diff", &format!("{base_commit}..HEAD")])
+    let git = || crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
+
+    // The index and the objects of this worktree (a linked worktree has its own index).
+    let mut cmd = git();
+    cmd.args(["rev-parse", "--git-path", "index", "--git-path", "objects"]);
+    let paths = git_text(cmd).await?;
+    let mut paths = paths.lines().map(|p| dir.join(p));
+    let (Some(index), Some(objects)) = (paths.next(), paths.next()) else {
+        anyhow::bail!("git named no index and object folder");
+    };
+    let scratch = tempfile::tempdir()?;
+    let scratch_index = scratch.path().join("index");
+    let scratch_objects = scratch.path().join("objects");
+    // The copy keeps the original's time: git trusts an unchanged file size and time only when
+    // the index is newer, so a later time would hide an edit made in the same instant. (On macOS
+    // `copy` keeps the time by itself, on Linux it does not.)
+    match std::fs::metadata(&index).and_then(|m| m.modified()) {
+        Ok(written) => {
+            std::fs::copy(&index, &scratch_index)?;
+            std::fs::File::options()
+                .write(true)
+                .open(&scratch_index)?
+                .set_modified(written)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    std::fs::create_dir_all(scratch_objects.join("info"))?;
+    std::fs::write(
+        scratch_objects.join("info/alternates"),
+        format!("{}\n", objects.canonicalize()?.display()),
+    )?;
+
+    // Settings of these commands only. `config` exits with 1 when no filter is configured.
+    let mut settings = vec![
+        (
+            "core.hooksPath".to_string(),
+            scratch.path().join("no-hooks").display().to_string(),
+        ),
+        ("core.splitIndex".to_string(), "false".to_string()),
+        ("core.quotePath".to_string(), "false".to_string()),
+    ];
+    let filters = git()
+        .args(["config", "-z", "--name-only", "--get-regexp", r"^filter\."])
         .output_tree()
-        .await
-    {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
-        _ => String::new(),
+        .await?;
+    if !filters.status.success() && filters.status.code() != Some(1) {
+        anyhow::bail!("git config: {}", crate::workspace::stderr_of(&filters));
     }
+    for name in String::from_utf8_lossy(&filters.stdout).split('\0') {
+        if name.ends_with(".clean") || name.ends_with(".process") {
+            settings.push((name.to_string(), String::new()));
+        } else if name.ends_with(".required") {
+            settings.push((name.to_string(), "false".to_string()));
+        }
+    }
+    let isolated = |args: &[&str]| {
+        let mut cmd = git();
+        cmd.args(args)
+            .env("GIT_INDEX_FILE", &scratch_index)
+            .env("GIT_OBJECT_DIRECTORY", &scratch_objects)
+            .env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for (i, (key, value)) in settings.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{i}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{i}"), value);
+        }
+        cmd
+    };
+    git_text(isolated(&["add", "-A"])).await?;
+    // `diff-index`, not `diff`: an operator's display settings (prefixes, colors) do not apply.
+    git_text(isolated(&[
+        "diff-index",
+        "--cached",
+        "--patch",
+        "--find-renames",
+        "--full-index",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--ignore-submodules=none",
+        base_commit,
+        "--",
+    ]))
+    .await
+}
+
+/// The failure text of a run whose change could not be compared with its starting commit.
+fn unread_change(error: &anyhow::Error) -> String {
+    format!("The run's change could not be read, so it cannot be checked: {error}")
+}
+
+/// One repository's change as the integration gate's model reads it: a change that could not be
+/// read is said, so it is not taken for a repository without changes.
+fn change_for_gate(change: anyhow::Result<String>) -> String {
+    change.unwrap_or_else(|e| format!("(the change in this repository could not be read: {e})"))
 }
 
 /// Run the L3 review if the bundle is present and enabled.
 ///
 /// Returns:
 /// - `None` when L3 is disabled or the bundle is absent (no action).
-/// - `Some(L3Outcome)` when L3 ran: a pass, a bounce with the ranked reasons, or (only when the
-///   project fails closed) a reviewer that could not run.
+/// - `Some(L3Outcome)` when L3 ran: a pass, a bounce with the ranked reasons, no change to show the
+///   reviewer or (only when the project fails closed) a reviewer that could not run.
 ///
 /// Every finding the review reports is recorded on the unit (`uow.review_findings`), so none is
 /// dropped silently. The `next_seq` closure is taken as a reference to the caller's counter so
@@ -534,21 +666,27 @@ async fn run_l3_if_enabled(
             content_hash: None,
         },
     );
-    let diff = worktree_diff_from_base(dir, base_commit).await;
-    if diff.trim().is_empty() {
-        runs.push_event(
-            run_id,
-            GateEvent {
-                seq: next_seq(),
-                layer: "layer-3".to_string(),
-                verdict: "info".to_string(),
-                rule: None,
-                detail: "Layer-3 skipped: no diff to review (empty worktree diff).".to_string(),
-                content_hash: None,
-            },
-        );
-        return Some(L3Outcome::Pass);
-    }
+    let diff = match worktree_diff_from_base(dir, base_commit).await {
+        Ok(diff) if !diff.trim().is_empty() => diff,
+        nothing => {
+            let message = match nothing {
+                Ok(_) => CHANGED_NOTHING.to_string(),
+                Err(e) => unread_change(&e),
+            };
+            runs.push_event(
+                run_id,
+                GateEvent {
+                    seq: next_seq(),
+                    layer: "layer-3".to_string(),
+                    verdict: "error".to_string(),
+                    rule: None,
+                    detail: format!("No Layer-3 review was made. {message}"),
+                    content_hash: None,
+                },
+            );
+            return Some(L3Outcome::NothingToReview(message));
+        }
+    };
     // The unit's still-open findings go to the reviewer to re-check; only ones it confirms gone
     // (a `[FIXED]` line) are closed. Capped so a long-lived unit cannot bloat the prompt.
     let earlier: Vec<String> = uow
@@ -689,7 +827,7 @@ async fn run_integration_gate_if_needed(
             content_hash: None,
         },
     );
-    let diff = worktree_diff_from_base(dir, base_commit).await;
+    let diff = change_for_gate(worktree_diff_from_base(dir, base_commit).await);
     // TODO(#105-followup): for true multi-repo fan-out, collect assembled diffs from
     // all repos in the fan_out result and pass each as a separate entry here.
     // For now use the single available worktree diff.
@@ -927,7 +1065,7 @@ pub async fn run_multi_repo_integration_gate(
     for rw in repo_worktrees {
         let dir = rw.dir.clone();
         let base = rw.base_commit.clone();
-        diff_futs.push(async move { worktree_diff_from_base(&dir, &base).await });
+        diff_futs.push(async move { change_for_gate(worktree_diff_from_base(&dir, &base).await) });
     }
     // Run all diffs concurrently.
     let diffs: Vec<String> = futures::future::join_all(diff_futs).await;
@@ -1326,6 +1464,8 @@ pub async fn execute_dev_implement_run(
     // recorded per tool call) AND used directly here for `escalation_raised` and the
     // Layer-2 `check_failed`/`layer2_bounce` events.
     governance_log: Option<Arc<camerata_persistence::GovernanceLog>>,
+    // `Some` when this run continues a paused one: the first base and what was approved (#1628).
+    resumed: Option<ResumedFrom>,
 ) {
     runs.set_status(&run_id, RunStatus::Executing, false);
     let seq = AtomicUsize::new(0);
@@ -1458,17 +1598,34 @@ pub async fn execute_dev_implement_run(
         return;
     }
 
-    // Capture the branch-point commit (HEAD before any agent work). This is the
-    // base for `worktree_diff_from_base` — even after `commit_all`, we can diff
-    // against this ref to see all changes introduced by the run.
-    let base_commit = crate::workspace::git_command(Some(&dir), crate::workspace::GitEnv::Isolated)
-        .args(["rev-parse", "HEAD"])
-        .output_tree()
-        .await
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
+    // The commit the run's change is compared with, whatever is committed later: HEAD before any
+    // agent work, or the first base of the run this one resumes. Without it no check could tell
+    // what the agent changed, so the run does not start.
+    let first_base = resumed.as_ref().map(|r| r.base_commit.as_str());
+    let base_commit = match commit_at(&dir, first_base.unwrap_or("HEAD")).await {
+        Ok(commit) => commit,
+        Err(e) => {
+            fail(
+                &runs,
+                &uow,
+                format!("could not read the commit the run starts from: {e}"),
+            );
+            return;
+        }
+    };
+    // The change a human approved, when the paused run waited on the test-change guard.
+    let approved_change = match &resumed {
+        Some(r) if r.test_changes_approved => {
+            match worktree_diff_from_base(&dir, &base_commit).await {
+                Ok(change) => change,
+                Err(e) => {
+                    fail(&runs, &uow, unread_change(&e));
+                    return;
+                }
+            }
+        }
+        _ => String::new(),
+    };
 
     // ── Spawn ONE gated implementation agent through the shared prepare step (#658), the
     //    same step pr_resolve_run, update_branch_run and investigation_run use ─────────────
@@ -1810,6 +1967,20 @@ pub async fn execute_dev_implement_run(
             }
         }
 
+        // Nothing changed since the run's start: no check, review or commit has anything to work
+        // on, and the run is not finished work (#1628).
+        let nothing_done = match worktree_diff_from_base(&dir, &base_commit).await {
+            Ok(change) => change
+                .trim()
+                .is_empty()
+                .then(|| CHANGED_NOTHING.to_string()),
+            Err(e) => Some(unread_change(&e)),
+        };
+        if let Some(why) = nothing_done {
+            fail(&runs, &uow, why);
+            return;
+        }
+
         // Layer-2: real toolchain checks (skip when bootstrap-escaping).
         if skip_layer2 {
             event(
@@ -1834,7 +2005,10 @@ pub async fn execute_dev_implement_run(
             )
             .await
             {
-                Some(L3Outcome::ReviewerRequiredButUnavailable(message)) => break Err(message),
+                Some(
+                    L3Outcome::ReviewerRequiredButUnavailable(message)
+                    | L3Outcome::NothingToReview(message),
+                ) => break Err(message),
                 Some(L3Outcome::Bounce(l3_bounce_reasons)) => {
                     // L3 bounced: send back to the agent for a revise pass.
                     iteration += 1;
@@ -1961,7 +2135,10 @@ pub async fn execute_dev_implement_run(
                 )
                 .await
                 {
-                    Some(L3Outcome::ReviewerRequiredButUnavailable(message)) => break Err(message),
+                    Some(
+                        L3Outcome::ReviewerRequiredButUnavailable(message)
+                        | L3Outcome::NothingToReview(message),
+                    ) => break Err(message),
                     Some(L3Outcome::Bounce(l3_bounce_reasons)) => {
                         iteration += 1;
                         let fix_rounds = l3.as_ref().map_or(0, |b| b.fix_rounds);
@@ -2199,8 +2376,15 @@ pub async fn execute_dev_implement_run(
     // An "allow" selection is `None` and skips the backstop entirely. The spec's `severity` decides
     // hard-pause (stop for review) vs soft-flag (log + continue), and its `condition` is the message.
     if let Some(esc_spec) = &test_tamper_escalation {
-        let guard_diff = worktree_diff_from_base(&dir, &base_commit).await;
-        let tamper_findings = crate::test_tamper::detect_test_tampering(&guard_diff);
+        let guard_diff = match worktree_diff_from_base(&dir, &base_commit).await {
+            Ok(change) => change,
+            Err(e) => {
+                fail(&runs, &uow, unread_change(&e));
+                return;
+            }
+        };
+        let tamper_findings =
+            crate::test_tamper::detect_test_tampering_since(&guard_diff, &approved_change);
 
         // Render the findings as a human-readable list, e.g. "tests/a.rs (modified)".
         let listed = tamper_findings
@@ -2209,6 +2393,7 @@ pub async fn execute_dev_implement_run(
                 let kind = match f.kind {
                     crate::test_tamper::TamperKind::Modified => "modified",
                     crate::test_tamper::TamperKind::Deleted => "deleted",
+                    crate::test_tamper::TamperKind::Moved => "moved",
                 };
                 format!("{} ({kind})", f.file)
             })
@@ -2221,7 +2406,11 @@ pub async fn execute_dev_implement_run(
         } else {
             "fail"
         };
-        let guard_detail = if tamper_findings.is_empty() {
+        let guard_detail = if tamper_findings.is_empty() && !approved_change.is_empty() {
+            "AGENTIC-NO-TEST-TAMPER-1: no existing tests modified or deleted since a human \
+             approved the test changes."
+                .to_string()
+        } else if tamper_findings.is_empty() {
             "AGENTIC-NO-TEST-TAMPER-1: no existing tests modified or deleted.".to_string()
         } else {
             format!(
@@ -2391,6 +2580,17 @@ pub async fn execute_dev_implement_run(
     }
 
     match crate::workspace::commit_all(&dir, &commit_msg).await {
+        // Nothing to commit is fine after a send-back (its snapshots hold the work). On an
+        // unmoved branch it means git kept nothing of what was on disk (a clean filter).
+        Ok(out)
+            if out == crate::workspace::NOTHING_TO_COMMIT
+                && commit_at(&dir, "HEAD")
+                    .await
+                    .is_ok_and(|head| head == base_commit) =>
+        {
+            fail(&runs, &uow, CHANGED_NOTHING.to_string());
+            return;
+        }
         Ok(out) => {
             event(
                 &runs,
@@ -3386,6 +3586,7 @@ mod tests {
             crate::project::ProjectStore::new(),
             None, // no project to capture memory into in this test
             None, // governance_log — not exercised in this unit test
+            None, // not a resumed run
         )
         .await;
 
@@ -3553,14 +3754,17 @@ mod tests {
 
     // ── 6. worktree_diff_from_base ────────────────────────────────────────────────
 
-    /// When `base_commit` is empty, worktree_diff_from_base returns empty string
-    /// (cannot compute a meaningful diff without a base).
+    /// When `base_commit` is empty there is nothing to compare with: an error, never an empty
+    /// change, which would read as "the agent changed nothing" (#1628).
     #[tokio::test]
-    async fn worktree_diff_empty_base_returns_empty() {
+    async fn worktree_diff_empty_base_is_an_error() {
         let dir = std::env::temp_dir().join(format!("cam-diff-empty-base-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let diff = worktree_diff_from_base(&dir, "").await;
-        assert!(diff.is_empty(), "empty base_commit must return empty diff");
+        let error = worktree_diff_from_base(&dir, "").await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the commit the run started from is not known"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3591,7 +3795,7 @@ mod tests {
             &["config", "core.fsmonitor", &hook.display().to_string()],
         );
 
-        let diff = worktree_diff_from_base(&dir, &base).await;
+        let diff = worktree_diff_from_base(&dir, &base).await.unwrap();
         assert!(diff.contains("b.txt"), "the diff still ran: {diff}");
         assert!(
             !marker.exists(),
@@ -3659,7 +3863,7 @@ mod tests {
             .await
             .unwrap();
         let head_sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
-        let diff = worktree_diff_from_base(&dir, &head_sha).await;
+        let diff = worktree_diff_from_base(&dir, &head_sha).await.unwrap();
         assert!(
             diff.is_empty(),
             "diff from HEAD to HEAD must be empty, got: {diff}"
@@ -3726,7 +3930,7 @@ mod tests {
             .current_dir(&dir)
             .output()
             .await;
-        let diff = worktree_diff_from_base(&dir, &base_sha).await;
+        let diff = worktree_diff_from_base(&dir, &base_sha).await.unwrap();
         assert!(
             !diff.is_empty(),
             "diff from base to HEAD+1 must be non-empty"
@@ -3867,7 +4071,7 @@ mod tests {
     }
 
     /// Multi-repo integration gate with PASS verdict → Some(Ok(())).
-    /// Uses empty base_commits (worktree_diff_from_base returns "" for empty base)
+    /// Uses empty base_commits (the gate says so in that repo's entry)
     /// so the gate receives empty diffs; the stub LLM returns PASS regardless.
     #[tokio::test]
     async fn multi_repo_integration_gate_pass_returns_ok() {
@@ -3884,13 +4088,13 @@ mod tests {
             model: "claude-sonnet-5".to_string(),
             llm: Some(llm),
         });
-        // Two repos; empty base_commits mean diff returns "" (short-circuit in worktree_diff_from_base).
+        // Two repos; empty base_commits mean each entry says its change could not be read.
         let worktrees = vec![
             RepoWorktree {
                 repo: "acme/api".to_string(),
                 branch: "camerata/story-42".to_string(),
                 dir: std::path::PathBuf::from("/tmp/api"),
-                base_commit: String::new(), // empty → diff returns ""
+                base_commit: String::new(), // no base: said in the entry
             },
             RepoWorktree {
                 repo: "acme/frontend".to_string(),
@@ -4120,14 +4324,14 @@ mod tests {
 
     /// A stub reviewer that returns its scripted replies in order (an `Err` entry is a reviewer
     /// outage). The last reply repeats once the script runs out.
-    struct ScriptedReviewer {
+    pub(super) struct ScriptedReviewer {
         replies: std::sync::Mutex<std::collections::VecDeque<Result<String, String>>>,
         /// Every user prompt the reviewer was sent, in order.
         prompts: std::sync::Mutex<Vec<String>>,
     }
 
     impl ScriptedReviewer {
-        fn new(replies: Vec<Result<&str, &str>>) -> Arc<Self> {
+        pub(super) fn new(replies: Vec<Result<&str, &str>>) -> Arc<Self> {
             Arc::new(Self {
                 replies: std::sync::Mutex::new(
                     replies
@@ -4139,7 +4343,7 @@ mod tests {
             })
         }
 
-        fn prompts(&self) -> Vec<String> {
+        pub(super) fn prompts(&self) -> Vec<String> {
             self.prompts.lock().unwrap().clone()
         }
     }
@@ -4220,7 +4424,7 @@ mod tests {
         (dir, base)
     }
 
-    fn bundle(
+    pub(super) fn bundle(
         reviewer: Arc<ScriptedReviewer>,
         on_error: ReviewOnError,
         fix_rounds: u8,
@@ -4475,3 +4679,7 @@ mod tests {
 #[cfg(test)]
 #[path = "dev_implement_run_limits_tests.rs"]
 mod limits_tests;
+
+#[cfg(test)]
+#[path = "dev_implement_run_change_tests.rs"]
+mod change_tests;

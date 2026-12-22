@@ -24,16 +24,7 @@ mod rehearsal;
 
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
-
-use support::{get_json, Screen, Seed, Stack};
-
-/// The Inspection tab, where the seeded project lands (`full_app.rs` holds the same screen).
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{get_json, InspectionPlace, Seed, Stack, INSPECTION, PREFLIGHT_START};
 
 const REFUSAL: &str = "Not started: the rule library could not be fully loaded.";
 
@@ -89,14 +80,8 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
 
     // Ask for an inspection as a person does: browse to the seeded repository, propose rules and
     // inspect. The pre-flight opens.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
+    stack.propose_rules();
+    stack.press_inspect_button();
 
     // The pre-flight says why nothing can start, with the same sentence the server refuses with,
     // and Show.
@@ -120,38 +105,41 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
     // the refusal sentence. Pressing it sends nothing.
     stack.wait_for(
         "Start to be disabled",
-        "!!document.querySelector('#preflight-start[aria-disabled=\"true\"]')",
+        &format!("!!document.querySelector('{PREFLIGHT_START}[aria-disabled=\"true\"]')"),
     );
     // It looks switched off: the same computed look as a real `disabled` run button, and the
     // not-allowed cursor.
     assert_eq!(
         stack.js_string(
-            "(() => { const look = (e) => { const s = getComputedStyle(e); \
+            &"(() => { const look = (e) => { const s = getComputedStyle(e); \
              return [s.cursor, s.backgroundColor, s.backgroundImage, s.color].join('|'); }; \
              const off = document.createElement('button'); off.className = 'btn-run'; \
              off.disabled = true; document.body.appendChild(off); \
              const want = look(off); off.remove(); \
-             const got = look(document.querySelector('#preflight-start')); \
+             const got = look(document.querySelector('<start>')); \
              return got === want && got.startsWith('not-allowed|') ? 'same' : got + ' vs ' + want; })()"
+                .replace("<start>", PREFLIGHT_START)
         ),
         "same",
         "the switched-off Start looks like a disabled run button"
     );
     assert_eq!(
-        stack.js_string("document.querySelector('#preflight-start').title"),
+        stack.js_string(&format!(
+            "document.querySelector('{PREFLIGHT_START}').title"
+        )),
         said,
         "the hover text is the refusal"
     );
     assert_eq!(
-        stack.js_string(
-            "document.getElementById(document.querySelector('#preflight-start')\
+        stack.js_string(&format!(
+            "document.getElementById(document.querySelector('{PREFLIGHT_START}')\
              .getAttribute('aria-describedby')).innerText.trim()"
-        ),
+        )),
         said,
         "the focus description is the refusal"
     );
     let before_start = stack.mark();
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
     assert!(
         stack
             .requests_since(before_start)
@@ -170,16 +158,9 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
     // Fix the file, go back and ask again: the pre-flight lets Start on and the Rules screen's
     // band for the old problem is gone.
     std::fs::write(&broken, &good_text).unwrap();
-    stack.click(".cockpit-nav-tab", "Inspection");
-    stack.wait_text(".onboard-title", "Inspection");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([aria-disabled]):not([disabled])')",
-    );
+    stack.open_inspection(InspectionPlace::Main);
+    stack.press_inspect_button();
+    stack.wait_for_start_on();
     stack.click(".cockpit-nav-tab", "Rules");
     stack.wait_text(".h1", "Rules");
     assert!(

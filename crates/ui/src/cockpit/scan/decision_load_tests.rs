@@ -387,3 +387,82 @@ async fn after_a_failed_gate_read_trying_again_works() {
     page.pump(1000).await;
     assert_eq!(stub.stored(), keys(&LINES), "every decision is stored");
 }
+
+const OPEN_ANOTHER: &str = "open-another";
+
+/// A rule's header over the export panel's gate, with a control that opens another inspection.
+fn header_over_the_gate() -> Element {
+    use_context_provider(crate::cockpit::export_gate::HeldRows::new);
+    let mut opened = use_signal(|| Option::<String>::None);
+    rsx! {
+        button {
+            "data-control": OPEN_ANOTHER,
+            onclick: move |_| opened.set(Some("insp-2".to_string())),
+            "Open another inspection"
+        }
+        QueueRuleHeader {
+            info: RuleHeaderInfo {
+                rule_id: "API-1".to_string(),
+                sentence: String::new(),
+                bulk: Some((0, 3)),
+            },
+            group_slug: "api-1".to_string(),
+            row_count: 3,
+            on_open_hub: |()| {},
+        }
+        crate::cockpit::export_gate::ExportGateHost {
+            project_id: "p1",
+            inspection: opened(),
+            p { "the export button" }
+        }
+    }
+}
+
+/// Another inspection is opened: until ITS gate has answered, the gate of the one before does not
+/// vouch for a group decision.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn opening_another_inspection_waits_for_that_inspections_gate() {
+    let stub = Stub::start(Duration::ZERO).await;
+    Mock::given(method("GET"))
+        .and(path(GATE))
+        .respond_with(gate())
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&stub.server)
+        .await;
+    answer(&stub.server, "GET", GATE, gate().set_delay(HELD)).await;
+    let mut page = Mounted::mount_app(header_over_the_gate);
+    page.until("the first gate's answer", can_confirm).await;
+    page.click(OPEN_ANOTHER);
+    page.pump(300).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    let tag = confirm_tag(&html).expect("the header is drawn");
+    assert!(tag.contains("disabled"), "{tag}");
+    assert!(tag.contains("Waiting for the release gate"), "{tag}");
+    page.until("the second gate's answer", can_confirm).await;
+    assert_eq!(stub.gate_reads().await.len(), 2);
+}
+
+/// With no open project no gate answer is on its way, so the header does not say it waits for one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn with_no_open_project_the_group_decisions_say_so() {
+    let stub = Stub::start(Duration::ZERO).await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::Value::Null))
+        .with_priority(1)
+        .mount(&stub.server)
+        .await;
+    let mut page = Mounted::mount_app(screen);
+    page.until("the rule's header", |html| confirm_tag(html).is_some())
+        .await;
+    page.pump(HELD.as_millis() as u64).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    let tag = confirm_tag(&html).expect("the header is drawn");
+    assert!(tag.contains("disabled"), "{tag}");
+    assert!(!tag.contains("Waiting for the release gate"), "{tag}");
+    assert!(tag.contains("No open project"), "{tag}");
+    assert!(stub.stored().is_empty() && stub.gate_reads().await.is_empty());
+}

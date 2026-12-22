@@ -974,10 +974,25 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
 pub(crate) async fn onboard_draft_save(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
     let pid = active_project_id(&state);
-    state.draft.save(&pid, body);
-    Json(serde_json::json!({ "ok": true }))
+    // A draft that did not reach the disk is gone once the app closes, so it is never answered as
+    // saved: the screen shows the reason in place of "Auto-saved at".
+    match state.draft.save_checked(&pid, body) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "ok": false,
+                "code": "draft_not_written",
+                "message": format!(
+                    "The review draft could not be written to disk ({e}). It is kept while \
+                     Camerata is open and is lost when Camerata closes."
+                ),
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// Drop the active project's onboarding draft (completed, or starting fresh).
@@ -2150,7 +2165,7 @@ pub(crate) async fn onboard_greenfield(
         }
         Err(e) => {
             return Json(
-                serde_json::json!({ "ok": false, "message": format!("scaffold task: {e}") }),
+                serde_json::json!({ "ok": false, "message": format!("scaffold task: {}", crate::crash_text::of_join(&e)) }),
             );
         }
     };

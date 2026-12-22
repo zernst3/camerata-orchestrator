@@ -358,7 +358,7 @@ record: <existing> }` without a new record.
 `GET /api/projects/:id/source/records/:record_id/text` returns the 2.3.1 rendering as
 `text/plain` for "Save record".
 
-### 3.5 `GET /api/projects/:id/repos/:repo/source/remote`
+### 3.5 `POST /api/projects/:id/repos/:repo/source/remote`
 
 Probes the remote for the re-fetch dialog. Runs `git ls-remote --symref <authed_url> HEAD`
 (no GitHub API needed): the `ref: refs/heads/<name> HEAD` line gives the default branch, the

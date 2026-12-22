@@ -1,0 +1,10 @@
+{
+  "name": "acme-root",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "devDependencies": {
+    "chalk": "4.1.2",
+    "ms": "2.0.0"
+  }
+}

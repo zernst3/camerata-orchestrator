@@ -50,7 +50,7 @@ use serde_json::{json, Value};
 use super::script::{PullRequestEnd, Script};
 use super::seed::shop_project;
 use super::shop_planted::{self, PROJECT, REPOSITORIES};
-use super::support::{get_json, js_str, Screen, Seed, Stack};
+use super::support::{get_json, js_str, Screen, Seed, Stack, INSPECTION};
 
 /// How long a step waits for what the flow says it shows: the harness's own patience with a page.
 const STEP_PATIENCE: Duration = Duration::from_secs(30);
@@ -60,11 +60,7 @@ const BUDGET: &str = "50";
 
 /// Where the shop project lands when it is opened: its Inspection tab, on the results of the
 /// sealed inspection (the seed saved them as the project's onboarding draft).
-const LANDING: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+const LANDING: Screen = INSPECTION;
 
 // ── The steps and who builds them ─────────────────────────────────────────────────────────
 
@@ -766,6 +762,9 @@ fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_nam
     let stack = Stack::open_app(Seed::ShopPlanted);
     open_the_sealed_results(&stack);
     let walk = Walk { stack: &stack };
+    // The filter is the findings table's own, so it is there once the table has drawn, which can
+    // be after the screen and its boot reads.
+    stack.wait_text("label", "2 high");
     let first_holding = stack.js_string("T.find('label', 'high').textContent.trim()");
     assert_eq!(
         first_holding, "2 high",

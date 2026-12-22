@@ -11,6 +11,7 @@ fn config_unsatisfied(f: &[(String, String)]) -> bool {
     .config_unsatisfied_for(&RepoView {
         spec: "t/r",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

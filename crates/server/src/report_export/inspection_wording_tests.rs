@@ -89,8 +89,8 @@ fn both_disclaimers_speak_of_the_time_of_the_inspection() {
 fn the_no_preview_tool_line_says_inspection() {
     assert_eq!(
         NO_PREVIEW_TOOL_LINE,
-        "Some selected checks had no preview tool available in this inspection; they are not \
-         reflected in this report and enforce once wired into CI."
+        "Some selected checks were not checked in this inspection: no tool here checks them and \
+         the AI review did not run on them."
     );
 }
 

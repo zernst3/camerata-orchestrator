@@ -625,6 +625,11 @@ impl ClaudeLeadEngineer {
         cmd.arg("-p")
             .arg("--model")
             .arg(&self.model)
+            // The closed list: with permissions skipped, `--allowedTools` alone leaves every
+            // other built-in in the session. No MCP server is loaded either.
+            .arg("--tools")
+            .arg(READ_ONLY_TOOLS.join(","))
+            .arg("--strict-mcp-config")
             .arg("--allowedTools")
             .arg(READ_ONLY_TOOLS.join(" "))
             .arg("--dangerously-skip-permissions")
@@ -1018,6 +1023,30 @@ mod tests {
             "a secret value reached the claude stdin"
         );
         assert!(prompt.starts_with("Review this."), "{prompt:?}");
+    }
+
+    /// The session has the read-only built-ins and no other tool, whatever the CLI ships.
+    #[test]
+    fn the_tools_of_the_call_are_a_closed_read_only_list() {
+        for cmd in [
+            ClaudeLeadEngineer::new().build_command(),
+            ClaudeLeadEngineer::new()
+                .with_repo_dir("/tmp/repo")
+                .build_command(),
+        ] {
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let at = args.iter().position(|a| a == "--tools");
+            assert_eq!(
+                at.map(|i| args[i + 1].as_str()),
+                Some("Read,Glob,Grep,LS"),
+                "{args:?}"
+            );
+            assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+        }
     }
 
     /// The planning call is isolated from the launcher: with no repo it runs in the engine's

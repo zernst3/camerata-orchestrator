@@ -1908,6 +1908,7 @@ fn cap_meter() -> UsageMeter {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 
@@ -2255,6 +2256,7 @@ async fn a_window_of_large_requests_is_refused_at_admission_though_the_old_const
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let mut c = ctx(&api.realtime, Some(&api));
     c.meter = Some(&meter);
@@ -2310,6 +2312,7 @@ async fn a_window_of_small_requests_under_the_limit_is_still_admitted() {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let mut c = ctx(&api.realtime, Some(&api));
     c.meter = Some(&meter);

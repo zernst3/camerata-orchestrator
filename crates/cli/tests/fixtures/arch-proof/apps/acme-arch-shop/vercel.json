@@ -1,0 +1,8 @@
+{
+  "crons": [
+    { "path": "/api/cron/abandoned-carts", "schedule": "0 * * * *" },
+    { "path": "/api/cron/outbox", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/expired-carts", "schedule": "30 3 * * *" },
+    { "path": "/api/cron/bestsellers", "schedule": "15 2 * * *" }
+  ]
+}

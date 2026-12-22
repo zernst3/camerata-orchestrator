@@ -27,7 +27,9 @@ mod chat_ask_finding;
 mod chat_router_lock;
 mod credentials_engagement;
 mod exports_context;
+mod governance_write;
 mod lint_merge_severity;
+mod network_steps;
 mod old_project_defaults;
 mod other_check_row_text;
 mod other_check_row_text_final;
@@ -41,6 +43,9 @@ mod runs_feedback;
 mod scan_dedup_ci;
 mod settings_projects;
 mod uow_design_drift;
+mod withheld_rule_coverage;
+mod withheld_rule_coverage_eslint;
+mod withheld_rule_coverage_repos;
 mod workitems_chat;
 
 fn arm_rule(id: &str, scope: &str, repos: &[&str]) -> crate::arm::ArmRule {
@@ -68,6 +73,8 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],
         stacks: Vec::new(),
@@ -129,5 +136,6 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }

@@ -798,6 +798,20 @@ specifically "a human decides."
    Each planted case takes exactly one row of its rule, and a key file whose `rule_id` is not an
    AI rule in the build (a typo, or a rule not landed yet) fails the run, naming the case.
 
+7c. **An architecture rule (an `ARCH-` id, or one of the `UI-` ids of #1669) is proven on the proof
+   apps (#1663).** Plant six cases of it in the proof apps the way an AI tool would write them, one in
+   each shape (`plain`, `behind a helper`, `split over files`, `across parts`, `other names`,
+   `long file`), with no comment or name that gives one away; payments, sign in and the app against
+   its server need twelve. Fix each in the app's twin and add the rule, each case with its `shape`
+   and its twin place to the app's key (`crates/cli/tests/fixtures/arch-proof/keys/`); add a trap
+   where code that looks like the case is right. Take the rule off `unproven.txt` when it was on it,
+   and update `shapes-to-plant.txt` to the shapes it still lacks.
+   `cargo test -p camerata --test arch_proof_apps` fails while an architecture rule of the library is
+   neither proven by a key nor on that list, and the list may only shrink. The rule lands only when
+   `camerata arch-proof compare` finds its planted cases in three real runs out of three with its twin
+   silent and the bar table of #1663 holds (docs/TECHNICAL.md, section 6z2a, says how to start the
+   runs).
+
 8. **Lock:** run `camerata corpus lock` and commit `crates/rules/CORPUS_LOCK.toml` with the
    rule. Without it the lock gate fails (a new rule is not in the lock; an edited one has a
    stale entry).
@@ -811,6 +825,7 @@ specifically "a human decides."
 | Rule struct / loader / `selected_escalation` | `crates/rules/src/lib.rs` |
 | Layer-1 gate (deny) detectors | `crates/gateway/src/` |
 | Layer-2 checks | `crates/checks/` (`runner_for_worktree`) |
+| Architecture rule proof apps (#1663) | `crates/cli/src/arch_proof/`, `crates/cli/tests/fixtures/arch-proof/`, `crates/cli/tests/arch_proof_apps.rs`, `crates/cli/tests/arch_proof_playback_e2e.rs` |
 | AI rules calibration run (#754) | `crates/checks/tests/ai_rules_calibration.rs`, `crates/checks/tests/ai_calibration/`, `crates/checks/tests/fixtures/ai-calibration/expected.json` |
 | `raise_escalation` tool (agent-driven) | `crates/gateway/src/main.rs`, `crates/agent/src/lib.rs` |
 | Escalation grounding + sink read + handler | `crates/server/src/dev_implement_run.rs` |
