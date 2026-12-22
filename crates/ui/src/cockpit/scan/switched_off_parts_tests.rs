@@ -175,3 +175,63 @@ fn an_onboarded_repository_is_not_sent_to_a_part_that_is_off() {
     let on = super::repo_picker::already_onboarded_sentence("me/api", "Acme", true);
     assert!(on.contains("add it to your workspace"), "{on}");
 }
+
+fn wire_ci_step(on: &[Feature]) -> Element {
+    provide_only(on);
+    let rule = CiRuleItem {
+        id: "RUST-1".to_string(),
+        title: "t".to_string(),
+        enforcement: "mechanical".to_string(),
+        linter: None,
+    };
+    rsx! {
+        super::scan_results::WireCiStep {
+            repos: vec!["me/api".to_string()],
+            rules: vec![rule],
+            hint: "a hint",
+        }
+    }
+}
+
+#[test]
+fn the_step_that_wires_rules_into_ci_is_gone_while_ci_gate_setup_is_off() {
+    let every_other: fn() -> Element = || {
+        let others: Vec<Feature> = Feature::ALL
+            .into_iter()
+            .filter(|f| *f != Feature::CiGateSetup)
+            .collect();
+        wire_ci_step(&others)
+    };
+    let off = render(every_other);
+    assert!(!off.contains("into CI") && !off.contains("a hint"), "{off}");
+    let on = render(|| wire_ci_step(&[Feature::CiGateSetup]));
+    assert!(
+        on.contains("Optional: wire CI rules into CI") && on.contains("a hint"),
+        "{on}"
+    );
+    // The screen draws the step in two places, and never the panel by itself.
+    let source = include_str!("scan_results.rs");
+    let screen = &source[source.find("fn ScanResults(").expect("the screen")..];
+    let screen = &screen[..screen.find("fn WireCiStep(").expect("the step")];
+    assert_eq!(screen.matches("WireCiStep {").count(), 2);
+    assert!(!screen.contains("CiRulesPanel {"));
+}
+
+fn choose_rules(on: &[Feature]) -> Element {
+    provide_only(on);
+    rsx! { super::scan_results::ChooseRulesIntro {} }
+}
+
+#[test]
+fn choosing_rules_names_the_governance_pr_only_when_rules_can_be_written() {
+    let off = render(|| choose_rules(&[]));
+    assert!(off.contains("you own the final set."), "{off}");
+    let on = render(|| choose_rules(&[Feature::EmitRulesToRepos]));
+    assert!(
+        on.contains("the final set (arming generates the governance PR)."),
+        "{on}"
+    );
+    let source = include_str!("scan_results.rs");
+    assert_eq!(source.matches("arming generates").count(), 1);
+    assert!(source.contains("ChooseRulesIntro {}"));
+}

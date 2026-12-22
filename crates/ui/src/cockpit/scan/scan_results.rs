@@ -1463,7 +1463,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 "data-tour": camerata_ui_core::walkthrough::target::RULES,
                 "1. Choose rules"
             }
-            p { class: "scan-section-sub", "Camerata mapped the stack and proposes these rules. Pick the ones to enforce and choose alternatives; you own the final set (arming generates the governance PR)." }
+            ChooseRulesIntro {}
             p { class: "scan-section-sub", "Click a rule row to read its full context and choose its alternative." }
             // Per-repo view switch (multi-repo only): pick which repo's recommended-rule
             // table to view + select. Each repo keeps its own selection; the audit runs every
@@ -1755,13 +1755,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // and the post-inspection section below (which hosts the CI-wiring story) never
                 // renders while `code_chars == 0`. So offer it here too.
                 if report.code_chars == 0 {
-                    div { class: "onboard-final-step",
-                        span { class: "onboard-step-eyebrow", "Optional: wire CI rules into CI" }
-                        CiRulesPanel {
-                            repos: report.repos.clone(),
-                            rules: ci_rule_items_from_proposed(&report.proposed_rules),
-                        }
-                        p { class: "section-hint", "You can file the CI-wiring stories (GitHub issues) from your selected rules without running the inspection. Optional, and not required to finish onboarding." }
+                    WireCiStep {
+                        repos: report.repos.clone(),
+                        rules: ci_rule_items_from_proposed(&report.proposed_rules),
+                        hint: "You can file the CI-wiring stories (GitHub issues) from your selected rules without running the inspection. Optional, and not required to finish onboarding.",
                     }
                 }
                 // Cost: the ESTIMATE for this run, and once the inspection has run the ACTUAL billed
@@ -2565,17 +2562,44 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // onboarding" above to finish at any point; the dev layer picks up each CI
                 // story independently.
                 if triage_counts.outstanding() == 0 {
-                    div { class: "onboard-final-step",
-                        span { class: "onboard-step-eyebrow", "Optional: wire CI rules into CI" }
-                        CiRulesPanel {
-                            repos: report.repos.clone(),
-                            rules: ci_rule_items_from_proposed(&report.proposed_rules),
-                        }
-                        p { class: "section-hint", "Optional, and independent of the tech-debt work above. This files per-tier CI-wiring stories (GitHub issues — one mechanical, one architectural); neither is required to finish onboarding — use \u{201c}Complete onboarding\u{201d} whenever you're ready." }
+                    WireCiStep {
+                        repos: report.repos.clone(),
+                        rules: ci_rule_items_from_proposed(&report.proposed_rules),
+                        hint: "Optional, and independent of the tech-debt work above. This files per-tier CI-wiring stories (GitHub issues — one mechanical, one architectural); neither is required to finish onboarding — use \u{201c}Complete onboarding\u{201d} whenever you're ready.",
                     }
                 }
             }
         }
+    }
+}
+
+/// The optional step that files the stories for wiring the selected rules into CI. Nothing of it is
+/// drawn while `ci_gate_setup` is off.
+#[component]
+pub(super) fn WireCiStep(repos: Vec<String>, rules: Vec<CiRuleItem>, hint: String) -> Element {
+    if !crate::features::on(crate::features::Feature::CiGateSetup) {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "onboard-final-step",
+            span { class: "onboard-step-eyebrow", "Optional: wire CI rules into CI" }
+            CiRulesPanel { repos, rules }
+            p { class: "section-hint", {hint} }
+        }
+    }
+}
+
+/// The first paragraph under "1. Choose rules". It names arming only while rules can be written
+/// into repositories.
+#[component]
+pub(super) fn ChooseRulesIntro() -> Element {
+    let arming = if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+        " (arming generates the governance PR)"
+    } else {
+        ""
+    };
+    rsx! {
+        p { class: "scan-section-sub", "Camerata mapped the stack and proposes these rules. Pick the ones to enforce and choose alternatives; you own the final set{arming}." }
     }
 }
 
