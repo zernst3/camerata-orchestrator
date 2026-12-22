@@ -1,8 +1,12 @@
 //! Reading a released package back: the zip's members and the workbook's cells and strings.
 //! The gate and the export tests both read through these, so there is one reader.
 
-use std::collections::BTreeMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
+use std::rc::Rc;
+
+use sha2::{Digest, Sha256};
 
 /// Every member of a zip archive, by name.
 pub fn read_zip_entries(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -41,6 +45,61 @@ pub struct XlsxCell {
     /// Zero-based.
     pub col: usize,
     pub text: String,
+}
+
+/// What the readers below made of one workbook.
+#[derive(Default)]
+struct Workbook {
+    cells: OnceCell<Result<Rc<Vec<XlsxCell>>, String>>,
+    strings: OnceCell<Result<Rc<Vec<String>>, String>>,
+}
+
+thread_local! {
+    /// The workbooks read since a [`WorkbookReadOnce`] began on this thread, by the SHA-256 of
+    /// their bytes. `None` outside one: every call then reads the workbook it is given.
+    static WORKBOOKS: RefCell<Option<HashMap<[u8; 32], Rc<Workbook>>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read a workbook's cells out of its bytes.
+    pub(super) static CELL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// While this lives, [`xlsx_cells`], [`xlsx_strings`] and [`xlsx_sheet_grid`] read each workbook
+/// once (#1715): a pass of the gate asks them for the same one about twenty times. The answer is
+/// kept for the exact bytes, an unreadable workbook's error included, so another workbook is
+/// always read. Dropped at the end of the pass.
+#[must_use]
+pub(super) struct WorkbookReadOnce {
+    outermost: bool,
+}
+
+impl WorkbookReadOnce {
+    pub fn begin() -> Self {
+        let outermost = WORKBOOKS.with_borrow_mut(|w| {
+            let first = w.is_none();
+            w.get_or_insert_default();
+            first
+        });
+        Self { outermost }
+    }
+}
+
+impl Drop for WorkbookReadOnce {
+    fn drop(&mut self) {
+        if self.outermost {
+            WORKBOOKS.with_borrow_mut(|w| *w = None);
+        }
+    }
+}
+
+/// The kept reading of the workbook `xlsx`, or an empty one that nothing keeps.
+fn workbook(xlsx: &[u8]) -> Rc<Workbook> {
+    WORKBOOKS.with_borrow_mut(|w| match w {
+        Some(kept) => Rc::clone(kept.entry(Sha256::digest(xlsx).into()).or_default()),
+        None => Rc::default(),
+    })
 }
 
 fn part_text(xlsx: &[u8], name: &str) -> Result<String, String> {
@@ -163,6 +222,16 @@ pub fn xlsx_extra_texts(xlsx: &[u8]) -> Result<Vec<(String, String, String)>, St
 /// concatenated. `rust_xlsxwriter` writes every string cell as plain runs, so this is
 /// exhaustive for our workbook.
 pub fn xlsx_strings(xlsx: &[u8]) -> Result<Vec<String>, String> {
+    strings_of(&workbook(xlsx), xlsx).map(|s| s.to_vec())
+}
+
+fn strings_of(kept: &Workbook, xlsx: &[u8]) -> Result<Rc<Vec<String>>, String> {
+    kept.strings
+        .get_or_init(|| read_strings(xlsx).map(Rc::new))
+        .clone()
+}
+
+fn read_strings(xlsx: &[u8]) -> Result<Vec<String>, String> {
     let xml = part_text(xlsx, "xl/sharedStrings.xml")?;
     Ok(xml
         .split("<si>")
@@ -216,8 +285,21 @@ fn sheet_names(workbook_xml: &str) -> Vec<String> {
 /// Every non-empty cell of every worksheet, with its sheet and A1 reference. Numbers are their
 /// literal XML value; shared and inline strings are resolved to text.
 pub fn xlsx_cells(xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
+    cells_of(xlsx).map(|c| c.to_vec())
+}
+
+fn cells_of(xlsx: &[u8]) -> Result<Rc<Vec<XlsxCell>>, String> {
+    let kept = workbook(xlsx);
+    kept.cells
+        .get_or_init(|| read_cells(&kept, xlsx).map(Rc::new))
+        .clone()
+}
+
+fn read_cells(kept: &Workbook, xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
+    #[cfg(test)]
+    CELL_READS.set(CELL_READS.get() + 1);
     let names = sheet_names(&part_text(xlsx, "xl/workbook.xml")?);
-    let strings = xlsx_strings(xlsx).unwrap_or_default();
+    let strings = strings_of(kept, xlsx).unwrap_or_default();
     let mut cells = Vec::new();
     for (idx, sheet) in names.iter().enumerate() {
         let xml = part_text(xlsx, &format!("xl/worksheets/sheet{}.xml", idx + 1))?;
@@ -274,21 +356,49 @@ pub fn xlsx_cells(xlsx: &[u8]) -> Result<Vec<XlsxCell>, String> {
     Ok(cells)
 }
 
-/// A worksheet as a dense grid of cell text (`grid[row][col]`, blank cells as `""`).
+/// A worksheet as a dense grid of cell text (`grid[row][col]`, blank cells as `""`), from its
+/// header down: the fixed notes above a table's header ([`is_note_row`]) are left out, so every
+/// check reads the header as the first row whether or not the sheet carries a note. The checks
+/// that read the notes themselves use [`xlsx_sheet_grid_with_notes`].
 pub fn xlsx_sheet_grid(xlsx: &[u8], sheet_name: &str) -> Result<Vec<Vec<String>>, String> {
+    let mut grid = xlsx_sheet_grid_with_notes(xlsx, sheet_name)?;
+    let notes = grid.iter().take_while(|row| is_note_row(row)).count();
+    grid.drain(..notes);
+    Ok(grid)
+}
+
+/// The fixed sentences a table may carry in rows above its header (#488, #490): the framework
+/// references disclaimer and the limits note of #487, exactly as written. Any other text there is
+/// read as the header, so an edited note shows up as a sheet with no header.
+pub const SHEET_NOTES: [&str; 2] = [
+    camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+    camerata_rules::FRAMEWORK_LIMITS_NOTE,
+];
+
+/// Whether `row` is one of [`SHEET_NOTES`] alone in its first cell.
+pub fn is_note_row(row: &[String]) -> bool {
+    row.first()
+        .is_some_and(|first| SHEET_NOTES.contains(&first.as_str()))
+        && row.iter().skip(1).all(String::is_empty)
+}
+
+/// [`xlsx_sheet_grid`] with the rows above the header kept (only the internal incomplete marking
+/// is left out).
+pub fn xlsx_sheet_grid_with_notes(
+    xlsx: &[u8],
+    sheet_name: &str,
+) -> Result<Vec<Vec<String>>, String> {
     let names = sheet_names(&part_text(xlsx, "xl/workbook.xml")?);
     if !names.iter().any(|n| n == sheet_name) {
         return Err(format!("no worksheet {sheet_name:?}; have {names:?}"));
     }
-    let cells: Vec<XlsxCell> = xlsx_cells(xlsx)?
-        .into_iter()
-        .filter(|c| c.sheet == sheet_name)
-        .collect();
+    let all = cells_of(xlsx)?;
+    let cells: Vec<&XlsxCell> = all.iter().filter(|c| c.sheet == sheet_name).collect();
     let rows = cells.iter().map(|c| c.row).max().map_or(0, |m| m + 1);
     let cols = cells.iter().map(|c| c.col).max().map_or(0, |m| m + 1);
     let mut grid = vec![vec![String::new(); cols]; rows];
     for cell in cells {
-        grid[cell.row][cell.col] = cell.text;
+        grid[cell.row][cell.col].clone_from(&cell.text);
     }
     // The INTERNAL INCOMPLETE marking an internal export of an incomplete run prints above each
     // sheet (PO ruling on #582) is the operator's warning, not the sheet's content: every check

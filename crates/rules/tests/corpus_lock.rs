@@ -15,10 +15,10 @@
 //! 3. **The real lock** matches the real corpus, and is in the exact form the CLI writes.
 
 use camerata_rules::{
-    bare_rule, check_lock, corpus_lock_path, corpus_version, load_corpus, CorpusLock,
-    EnforcementKind, EscalationSeverity, EscalationSpec, LockEntry, LockError, LockProblem, Rule,
-    RuleKind, RuleOption, RuleSet, RuleSource, StackException, Verification, VerifiedProvenance,
-    DEFAULT_CORPUS_PATH, RULE_HASH_PREFIX,
+    bare_rule, bundled_rule_ids, check_lock, corpus_lock_path, corpus_version, load_corpus,
+    CorpusLock, EnforcementKind, EscalationSeverity, EscalationSpec, LockEntry, LockError,
+    LockProblem, Rule, RuleKind, RuleOption, RuleSet, RuleSource, StackException, Verification,
+    VerifiedProvenance, DEFAULT_CORPUS_PATH, RULE_HASH_PREFIX,
 };
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -895,6 +895,22 @@ async fn req_the_bundled_lock_matches_the_bundled_corpus() {
             .collect::<Vec<_>>()
             .join("\n  ")
     );
+}
+
+/// The ids compiled into the crate (`bundled_rule_ids`, which the release gate's claim words
+/// check excuses as identifiers) are exactly the bundled corpus's ids.
+#[tokio::test]
+async fn the_compiled_in_rule_ids_are_the_bundled_corpus_ids() {
+    let set = load_corpus(std::path::Path::new(DEFAULT_CORPUS_PATH))
+        .await
+        .expect("corpus loads");
+    let mut ids: Vec<String> = set.iter().map(|r| r.id.0.clone()).collect();
+    ids.sort();
+    assert_eq!(
+        bundled_rule_ids().expect("the compiled-in lock parses"),
+        ids
+    );
+    assert!(ids.iter().any(|id| id == "ORCH-CONFORMANCE-1"));
 }
 
 /// The checked-in file is byte-identical to what `camerata corpus lock` would write, so a

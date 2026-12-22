@@ -60,6 +60,17 @@ fn ids_of(cell: &str) -> Vec<String> {
         .collect()
 }
 
+/// The tickets' Fix ids in the form the Tasks sheet's cell holds them, which is cut when long.
+fn as_the_sheet_prints(tickets: &Listed) -> Listed {
+    tickets
+        .iter()
+        .map(|(id, fixes)| {
+            let cell = crate::xlsx_export::listed_cell(fixes, "\n", "Fix ids");
+            (id.clone(), ids_of(&cell))
+        })
+        .collect()
+}
+
 /// The severity names by rank, and the Priority a ticket prints for each.
 const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 const PRIORITIES: [&str; 4] = ["Highest", "High", "Medium", "Low"];
@@ -389,7 +400,7 @@ pub(super) fn problems(
                         .into_iter()
                         .map(|(id, fixes)| (id, ids_of(&fixes)))
                         .collect();
-                    if sheet != tickets {
+                    if sheet != as_the_sheet_prints(&tickets) {
                         out.push(problem(
                             &xlsx_name,
                             &format!("sheet \"{}\"", v::TASKS),

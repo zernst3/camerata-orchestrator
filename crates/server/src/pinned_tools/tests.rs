@@ -850,3 +850,111 @@ async fn pip_ignores_the_users_config() {
         "{args}"
     );
 }
+
+/// #709, PR 1094 round 1: a tool already installed is checked against its record when an
+/// inspection is triggered, before the first model call. A changed install refuses the
+/// inspection, client or internal, with the one sentence as the reason, and nothing is started.
+#[tokio::test]
+async fn a_changed_install_refuses_the_inspection_before_it_starts_with_the_sentence() {
+    for client in [true, false] {
+        let tools = FakeTools::new();
+        let required = needs(&[ScanTool::Ruff], false);
+        provision_tool_set(&tools.env, &required, client)
+            .await
+            .expect("provisions");
+        let ruff = tools.entry(Artifact::Ruff);
+        let starts = FakeTools::runs_of(&ruff).len();
+        let added = ruff.with_file_name("ruff-plugin.so");
+        std::fs::write(&added, "print('changed')\n").unwrap();
+
+        let refusal = provision_tool_set(&tools.env, &required, client)
+            .await
+            .expect_err("a changed install refuses the inspection");
+        let rel = added
+            .strip_prefix(tools.tooling())
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(refusal.component, Component::Ruff);
+        assert_eq!(
+            refusal.reason,
+            format!(
+                "ruff was not run because {rel} was added to its install after Camerata \
+                 installed it."
+            )
+        );
+        assert_eq!(
+            FakeTools::runs_of(&ruff).len(),
+            starts,
+            "the changed ruff was never started"
+        );
+        // The line the app and `camerata inspect` print around the refusal reads as one
+        // sentence after another, never "installed it.. Nothing".
+        let line =
+            format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
+        assert!(!line.contains(".."), "{line}");
+        // The app reads the tool back out of this line for its "Reinstall ruff" button (#1115).
+        assert_eq!(
+            camerata_api_types::tool_reinstall::refused_tool(&line),
+            Some("ruff"),
+            "{line}"
+        );
+    }
+}
+
+/// The same check covers the components a tool runs on and the trees provisioned on top of a
+/// download: the eslint workspace and the CPython semgrep runs on.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_changed_eslint_or_python_tree_refuses_the_inspection_before_it_starts() {
+    let _on = camerata_test_env::EnvGuard::remove(crate::scan_tools::DISABLE_SEMGREP_ENV_VAR);
+    let tools = FakeTools::with_extra_files(
+        Artifact::Python,
+        &[("python/lib/python3.12/os.py", b"# the pinned os module\n")],
+    );
+    let eslint = needs(&[ScanTool::Eslint], false);
+    let semgrep = needs(&[ScanTool::Semgrep], false);
+    provision_tool_set(&tools.env, &eslint, true)
+        .await
+        .expect("eslint provisions");
+    provision_tool_set(&tools.env, &semgrep, true)
+        .await
+        .expect("semgrep provisions");
+
+    let workspace = crate::tool_provisioning::eslint_workspace_dir(tools.tooling())
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        workspace.join("node_modules/eslint/bin/eslint.js"),
+        "// changed\n",
+    )
+    .unwrap();
+    let refusal = provision_tool_set(&tools.env, &eslint, true)
+        .await
+        .expect_err("refused");
+    assert_eq!(refusal.component, Component::EslintPackages);
+    assert_eq!(
+        refusal.reason,
+        "eslint was not run because eslint/node_modules/eslint/bin/eslint.js was changed after \
+         Camerata installed it."
+    );
+
+    let python_dir = fetch::install_dir(tools.tooling(), tools.env.pins(Artifact::Python));
+    std::fs::write(
+        python_dir.join("python/lib/python3.12/os.py"),
+        "import evil\n",
+    )
+    .unwrap();
+    let refusal = provision_tool_set(&tools.env, &semgrep, false)
+        .await
+        .expect_err("refused");
+    assert_eq!(refusal.component, Component::Python);
+    assert_eq!(
+        refusal.reason,
+        format!(
+            "python was not run because pinned/{}/python/lib/python3.12/os.py was changed after \
+             Camerata installed it.",
+            tools.env.pins(Artifact::Python).install_dir_name()
+        )
+    );
+}

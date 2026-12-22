@@ -20,7 +20,7 @@
 //!   ([`crate::report_export::prose_checks`]); a reviewer's reason for a split never appears, only
 //!   the label they gave the sub-group.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::{severity_rank, title_case, vocabulary, DepRow, FindingRow};
 use crate::report_export::prose_checks::client_text;
@@ -87,6 +87,10 @@ pub(crate) struct SiteFact {
     /// The outside tool that found the row (`eslint`), empty for a row no outside tool found. The
     /// Task rule reads it ([`super::tasks`]).
     pub tool: String,
+    /// What that tool said about its own automatic fix on this row: `Some(true)` when it offered
+    /// one its auto-fix applies, `Some(false)` when it offered none, and `None` when the row was
+    /// saved before the scan recorded the tool's word (the Task rule then keeps its table).
+    pub tool_fixable: Option<bool>,
 }
 
 impl SiteFact {
@@ -245,6 +249,18 @@ const DEPENDENCY_FIX: &str = "Upgrade each package to the patched version listed
      Dependencies sheet. Where no patched version exists yet, the Dependencies sheet says what to \
      do instead.";
 
+/// `rows` under the group each belongs to, in the order they came in.
+fn by_group<'a, R>(
+    rows: &'a [R],
+    group: impl Fn(&'a R) -> &'a String,
+) -> HashMap<&'a str, Vec<&'a R>> {
+    let mut out: HashMap<&str, Vec<&R>> = HashMap::new();
+    for r in rows {
+        out.entry(group(r).as_str()).or_default().push(r);
+    }
+    out
+}
+
 /// The sub-groups of `reviewed` with something to fix, one per rule group.
 fn subgroup_facts_with(
     reviewed: &ReviewedReport,
@@ -267,6 +283,11 @@ fn subgroup_facts_with(
         .map(|f| crate::report_export::site_id(&f.site_key))
         .collect();
 
+    // The rows of each group, in the order of the report. Read once: a large report holds nearly as
+    // many groups as rows, so a walk of every row for each group costs the square of them (#683).
+    let rows_of = by_group(rows, |r| &r.facts.group);
+    let deps_of = by_group(deps, |d| &d.facts.group);
+
     let mut out = Vec::new();
     for node in tree
         .nodes
@@ -280,17 +301,19 @@ fn subgroup_facts_with(
             list => list.to_vec(),
         };
         for (fix_repo, fix_id) in variants {
-            let in_group: Vec<&FindingRow> = rows
-                .iter()
-                .filter(|r| {
-                    r.facts.group == node.id && fix_repo.as_ref().is_none_or(|x| r.repo == *x)
-                })
+            let in_group: Vec<&FindingRow> = rows_of
+                .get(node.id.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|r| fix_repo.as_ref().is_none_or(|x| r.repo == *x))
                 .collect();
-            let dep_in_group: Vec<&DepRow> = deps
-                .iter()
-                .filter(|d| {
-                    d.facts.group == node.id && fix_repo.as_ref().is_none_or(|x| d.repo == *x)
-                })
+            let dep_in_group: Vec<&DepRow> = deps_of
+                .get(node.id.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|d| fix_repo.as_ref().is_none_or(|x| d.repo == *x))
                 .collect();
             let label = client_text("label", &node.label);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
@@ -358,6 +381,7 @@ fn subgroup_facts_with(
                     also_rules: Vec::new(),
                     class: dependency_class(&d.severity),
                     tool: String::new(),
+                    tool_fixable: None,
                 };
                 let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
                     (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
@@ -528,6 +552,7 @@ fn subgroup_facts_with(
                     .strip_prefix("Preview: ")
                     .unwrap_or_default()
                     .to_string(),
+                tool_fixable: r.tool_fixable,
             };
             let by_place = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))
@@ -1204,10 +1229,15 @@ pub(crate) fn fix_facts(
         };
         by_fix.entry(id).or_default().push(sub);
     }
+    // By id, so a large report does not walk every Fix for each Fix and each of its siblings (#683).
+    let mut nodes: HashMap<&str, &crate::review_tree::FixNode> = HashMap::new();
+    for n in fixes.fixes() {
+        nodes.entry(n.id.as_str()).or_insert(n);
+    }
     by_fix
         .into_iter()
         .map(|(id, members)| {
-            let node = fixes.fixes().iter().find(|n| n.id == id);
+            let node = nodes.get(id.as_str()).copied();
             let mut facts = fold_fix(&id, members, node, multi_repo);
             // The same change in another repository, each named by its Fix id and repository.
             facts.siblings = node
@@ -1215,12 +1245,7 @@ pub(crate) fn fix_facts(
                     n.siblings
                         .iter()
                         .map(|sid| {
-                            let repo = fixes
-                                .fixes()
-                                .iter()
-                                .find(|o| o.id == *sid)
-                                .map(|o| o.repo.as_str())
-                                .unwrap_or_default();
+                            let repo = nodes.get(sid.as_str()).map_or("", |o| o.repo.as_str());
                             vocabulary::same_change_in(sid, repo)
                         })
                         .collect()

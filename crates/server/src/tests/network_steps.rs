@@ -314,6 +314,8 @@ impl Fixture {
             assert!(id.starts_with("17"), "{id}");
         }
         for (key, value) in [
+            // A newer git cleans up in another way unless it is told; an older one always does this.
+            ("maintenance.strategy", "gc"),
             ("gc.auto", "1"),
             ("gc.autoDetach", "false"),
             ("gc.pruneExpire", "now"),
@@ -889,6 +891,8 @@ fn plain_git(at: &Fixture, step: &str, signatures: bool) -> Result<(), String> {
         _ => vec!["push", &address, BRANCH],
     };
     let from = address.replace("acme/app.git", "");
+    // quiet-git-exempt(plain-step): plain git ON PURPOSE. This step shows that the folder gives
+    // the programs something to do; the shared settings would switch some of them off.
     let out = std::process::Command::new("git")
         .current_dir(at.clone())
         .args(args)
@@ -922,6 +926,7 @@ fn the_transports_of_a_step_start_no_program_of_a_remote_the_folder_names() {
         at.config("remote.origin.uploadpack", &program.to_string_lossy());
         let out = std::process::Command::new("git")
             .current_dir(at.clone())
+            .args(test_git::DETERMINISTIC_GIT)
             .args(["fetch", "origin"])
             .env("GIT_ALLOW_PROTOCOL", transports)
             .output()

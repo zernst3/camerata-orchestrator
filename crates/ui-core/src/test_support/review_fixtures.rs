@@ -10,6 +10,7 @@
 //! - [`states`]: one [`StateFixture`] per named state, by id (`tree/markers`).
 
 pub mod dataset;
+pub mod framework_refs;
 pub mod states;
 
 use camerata_api_types::edits::EditField;

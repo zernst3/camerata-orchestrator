@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use super::archive::{read_zip_entries, xlsx_cells, xlsx_strings};
 use super::report::Problem;
+use super::sweeps::{Member, Sweep, Sweeps};
 use super::text_style::PdfText;
 
 /// Shared temp folders a client's code quotes; never the operator's own.
@@ -119,7 +120,7 @@ pub fn text_problems(file: &str, location: &str, text: &str, roots: &[String]) -
 }
 
 /// A workbook: every part as text, then its cells and strings.
-fn xlsx_problems(file: &str, bytes: &[u8], roots: &[String]) -> Vec<Problem> {
+pub(super) fn xlsx_problems(file: &str, bytes: &[u8], roots: &[String]) -> Vec<Problem> {
     let mut problems = Vec::new();
     if let Ok(parts) = read_zip_entries(bytes) {
         for (part, part_bytes) in &parts {
@@ -163,61 +164,90 @@ fn xlsx_problems(file: &str, bytes: &[u8], roots: &[String]) -> Vec<Problem> {
     problems
 }
 
-/// Every member of the archive, by kind. `pdf_text` is the caller's own extraction of the PDF's
+/// Every member of the archive, by kind, each read once per package ([`super::sweeps`]). `pdf_text` is the caller's own extraction of the PDF's
 /// text; `pdf_pages` is the archive pass's reading of each PDF member. A PDF whose text could not
 /// be read is left to the secrets check, which refuses it.
-pub fn archive_problems(
-    entries: &BTreeMap<String, Vec<u8>>,
+pub(super) fn archive_problems(
+    members: &[Member<'_>],
+    pdf_text: Option<&str>,
+    pdf_pages: &BTreeMap<String, PdfText>,
+    roots: &[String],
+    sweeps: &Sweeps,
+) -> Vec<Problem> {
+    let against = against(roots);
+    members
+        .iter()
+        .flat_map(|member| {
+            sweeps.of(Sweep::OperatorPaths, member, &against, || {
+                member_problems(member.name, member.bytes, pdf_text, pdf_pages, roots)
+            })
+        })
+        .collect()
+}
+
+/// One file that is no member (the PDF's data), read as text once per package.
+pub(super) fn sweep_problems(
+    file: &Member<'_>,
+    location: &str,
+    roots: &[String],
+    sweeps: &Sweeps,
+) -> Vec<Problem> {
+    sweeps.of(Sweep::OperatorPaths, file, &against(roots), || {
+        text_problems(
+            file.name,
+            location,
+            &String::from_utf8_lossy(file.bytes),
+            roots,
+        )
+    })
+}
+
+/// What an answer of this sweep is held against: the folders, so other folders have none.
+fn against(roots: &[String]) -> String {
+    format!("{roots:?}")
+}
+
+/// One member, by kind, and its name.
+fn member_problems(
+    name: &str,
+    bytes: &[u8],
     pdf_text: Option<&str>,
     pdf_pages: &BTreeMap<String, PdfText>,
     roots: &[String],
 ) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    for (name, bytes) in entries {
-        problems.extend(text_problems(
-            "(archive member name)",
-            "file name",
-            name,
-            roots,
-        ));
-        if name.ends_with(".xlsx") {
-            problems.extend(xlsx_problems(name, bytes, roots));
-        } else if name.ends_with(".pdf") {
-            match (pdf_text, pdf_pages.get(name)) {
-                (Some(text), _) => problems.extend(text_problems(name, "PDF text", text, roots)),
-                (None, Some(PdfText::Pages(pages))) => {
-                    for (i, page) in pages.iter().enumerate() {
-                        problems.extend(text_problems(
-                            name,
-                            &format!("page {}", i + 1),
-                            page,
-                            roots,
-                        ));
-                    }
-                }
-                (None, Some(PdfText::Unreadable(_))) => {}
-                (None, _) => problems.extend(text_problems(
-                    name,
-                    "PDF bytes",
-                    &String::from_utf8_lossy(bytes),
-                    roots,
-                )),
-            }
-        } else {
-            problems.extend(text_problems(
-                name,
-                "file text",
-                &String::from_utf8_lossy(bytes),
-                roots,
-            ));
+    let mut problems = text_problems("(archive member name)", "file name", name, roots);
+    problems.extend(if name.ends_with(".xlsx") {
+        xlsx_problems(name, bytes, roots)
+    } else if name.ends_with(".pdf") {
+        match (pdf_text, pdf_pages.get(name)) {
+            (Some(text), _) => text_problems(name, "PDF text", text, roots),
+            (None, Some(PdfText::Pages(pages))) => pages
+                .iter()
+                .enumerate()
+                .flat_map(|(i, page)| text_problems(name, &format!("page {}", i + 1), page, roots))
+                .collect(),
+            (None, Some(PdfText::Unreadable(_))) => Vec::new(),
+            (None, _) => text_problems(name, "PDF bytes", &String::from_utf8_lossy(bytes), roots),
         }
-    }
+    } else {
+        text_problems(name, "file text", &String::from_utf8_lossy(bytes), roots)
+    });
     problems
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn archive_problems(
+        entries: &BTreeMap<String, Vec<u8>>,
+        pdf_text: Option<&str>,
+        pdf_pages: &BTreeMap<String, PdfText>,
+        roots: &[String],
+    ) -> Vec<Problem> {
+        let sweeps = Sweeps::default();
+        super::archive_problems(&Member::all(entries), pdf_text, pdf_pages, roots, &sweeps)
+    }
 
     fn roots_of(folders: &[&str]) -> Vec<String> {
         folders.iter().map(|f| f.to_string()).collect()

@@ -53,16 +53,21 @@ const EXEMPT_FILES: [(&str, &str); 1] = [(
 )];
 
 /// Named exemptions a spawn may carry, with the only files that may carry each.
-const EXEMPT_MARKS: [(&str, &[&str]); 1] = [(
-    "fsmonitor-control",
-    &[
-        "crates/server/src/tests/runs_feedback.rs",
-        "crates/server/src/onboard.rs",
-        "crates/server/src/dev_implement_run.rs",
-        // The probe that decides whether a git runs fsmonitor commands at all.
-        "crates/server/src/test_git.rs",
-    ],
-)];
+const EXEMPT_MARKS: [(&str, &[&str]); 2] = [
+    (
+        "fsmonitor-control",
+        &[
+            "crates/server/src/tests/runs_feedback.rs",
+            "crates/server/src/onboard.rs",
+            "crates/server/src/dev_implement_run.rs",
+            // The probe that decides whether a git runs fsmonitor commands at all.
+            "crates/server/src/test_git.rs",
+        ],
+    ),
+    // The control of the network steps: a git without the app's settings starts the programs that
+    // the app's own step must not start.
+    ("plain-step", &["crates/server/src/tests/network_steps.rs"]),
+];
 
 /// The spawns the scan looks for, written in pieces so that this file's own sample code is not
 /// read as a spawn by the offline lint of `camerata/tests/no_test_downloads.rs`.
