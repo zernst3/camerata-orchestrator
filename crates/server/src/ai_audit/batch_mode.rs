@@ -442,7 +442,7 @@ pub(crate) async fn submit_round(
     let ranges = plan_sub_batches(ctx, work);
     let n_subs = ranges.len();
     if n_subs > 1 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] batch mode: {} items do not fit one submission (at most {BATCH_CAP} \
              items and {MAX_BATCH_BODY_BYTES} body bytes), splitting into {n_subs} sub-batches",
             work.len()
@@ -479,7 +479,7 @@ pub(crate) async fn submit_round(
             if let Some(why) =
                 m.batch_refusal_reason(ctx.per_item_usd.map(|p| p * sub.len() as f64))
             {
-                eprintln!("[camerata-server] {why}");
+                crate::print::errln!("[camerata-server] {why}");
                 m.record_note(why);
                 for w in sub {
                     out.refused.insert(w.custom_id.clone());
@@ -588,7 +588,7 @@ pub(crate) async fn submit_round(
                          named, `{}`, so the spend limit could count it.",
                         ctx.model
                     );
-                    eprintln!("[camerata-server] {note}");
+                    crate::print::errln!("[camerata-server] {note}");
                     if let Some(m) = ctx.meter {
                         m.record_note(note);
                     }
@@ -596,7 +596,7 @@ pub(crate) async fn submit_round(
             }
             Err(failure) if ctx.fatal_errors => return Err(failure.error),
             Err(failure) => {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-server] batch mode: sub-batch failed: {}",
                     failure.error
                 );
@@ -813,7 +813,7 @@ async fn submit_poll_fetch(
         batch_id: None,
         error,
     })?;
-    eprintln!(
+    crate::print::errln!(
         "[camerata-server] batch mode: sub-batch {}/{n_subs} submitted as {batch_id} ({n_items} \
          items)",
         sub_idx + 1,
@@ -933,7 +933,7 @@ async fn poll_and_fetch_inner(
             return Err(cancelled());
         }
         if attempt > 0 {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server] batch {batch_id}: retrieving results again (attempt {}/{attempts})",
                 attempt + 1
             );
@@ -954,7 +954,7 @@ async fn poll_and_fetch_inner(
             interval,
             MAX_CONSECUTIVE_POLL_FAILURES,
             |status| {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-server] batch {batch_id}: status={} (processing={}, succeeded={}, \
                      errored={}, expired={})",
                     status.processing_status,

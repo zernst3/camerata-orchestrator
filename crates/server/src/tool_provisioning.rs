@@ -259,7 +259,7 @@ pub(crate) fn lock_wait_notice(tool: &str) -> String {
 
 /// The product's notice: one line on stderr (the command line) and in the server's log (the app).
 fn print_lock_wait_notice(line: &str) {
-    eprintln!("{line}");
+    crate::print::errln!("{line}");
     tracing::info!("{line}");
 }
 

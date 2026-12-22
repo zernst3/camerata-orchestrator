@@ -1212,6 +1212,7 @@ dependencies = [
  "reqwest 0.12.28",
  "reqwest 0.13.5",
  "rust_xlsxwriter",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

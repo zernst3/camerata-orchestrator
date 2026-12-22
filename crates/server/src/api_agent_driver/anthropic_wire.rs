@@ -328,7 +328,7 @@ async fn call_openrouter_with_tools(
     let or_cache_discount = v["cache_discount"].as_f64();
     if let Some(d) = or_cache_discount {
         if d > 0.0 {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server/api_agent_driver] OpenRouter cache_discount={d:.2} \
                  session={session_id} model={model_returned}"
             );

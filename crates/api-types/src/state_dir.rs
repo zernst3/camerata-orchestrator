@@ -386,7 +386,7 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
         TestGuard::Off => false,
         TestGuard::Redirect => true,
         TestGuard::Refuse => {
-            eprintln!("{}", refusal(new, old));
+            crate::print::errln!("{}", refusal(new, old));
             std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
         }
     }
@@ -470,7 +470,7 @@ pub(crate) fn refuse_override_in_real_folder(
             // In process: only the test that got here fails.
             panic!("{line}");
         }
-        eprintln!("{line}");
+        crate::print::errln!("{line}");
         std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
     }
 }

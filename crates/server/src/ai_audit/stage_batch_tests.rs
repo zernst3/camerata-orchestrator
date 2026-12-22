@@ -3584,3 +3584,122 @@ async fn a_scan_row_its_batch_never_ran_is_not_sent_again_by_this_process() {
         }
     }
 }
+
+// ── a note printed into a closed terminal (#944) ────────────────────────────────────────────────
+
+/// The role of [`stage_note_child`]: this test binary run again as a child process.
+#[cfg(unix)]
+const STAGE_NOTE_CHILD: &str = "CAMERATA_STAGE_NOTE_CHILD";
+
+/// #944, the child's half: say READY on stdout, wait for the parent to close the terminal its
+/// stderr is on (its line on stdin), then print a stage's real checkpoint note 20 times, as a run
+/// whose disk filled up would, and exit 0. A note that panics on the dead terminal ends it with
+/// 101 instead.
+#[cfg(unix)]
+#[test]
+fn stage_note_child() {
+    use std::io::{BufRead, Write};
+    if std::env::var_os(STAGE_NOTE_CHILD).is_none() {
+        return;
+    }
+    let rt = Realtime::ok_after(Duration::ZERO);
+    let c = ctx(&rt, None);
+    let mut out = std::io::stdout();
+    writeln!(out, "READY").unwrap();
+    out.flush().unwrap();
+    let mut go = String::new();
+    std::io::stdin().lock().read_line(&mut go).unwrap();
+    for _ in 0..20 {
+        super::stage_batch::checkpoint_trouble(
+            &c,
+            "the stage checkpoint",
+            &std::io::Error::other("no space left on the test disk"),
+        );
+    }
+    std::process::exit(0);
+}
+
+/// #944: the run's own server notes print inside the pipeline, which nothing catches, so a note
+/// that panicked on a closed terminal ended `camerata inspect` with 101, no stop note and its live
+/// batches running. Here the child's stderr is a terminal whose other side is closed (every write
+/// fails with EIO, as after the operator closed it under `trap '' HUP`) and it prints a real stage
+/// note: it must go on and exit 0.
+#[cfg(unix)]
+#[test]
+fn a_stage_note_into_a_closed_terminal_does_not_panic() {
+    use std::io::{BufRead, Write};
+    if std::env::var_os(STAGE_NOTE_CHILD).is_some() {
+        return;
+    }
+    let (master, slave) = closed_terminal_pair();
+    let exe = std::env::current_exe().unwrap();
+    let mut cmd = camerata_test_env::offline_command(&exe);
+    cmd.args([
+        "--exact",
+        "ai_audit::stage_batch_tests::stage_note_child",
+        "--nocapture",
+        "--test-threads",
+        "1",
+    ])
+    .env(STAGE_NOTE_CHILD, "1")
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::from(slave));
+    let mut child = cmd.spawn().unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    loop {
+        let line = lines.next().expect("the child said READY").unwrap();
+        if line.contains("READY") {
+            break;
+        }
+    }
+    std::thread::spawn(move || lines.for_each(drop));
+    // The terminal closes: with the master gone the kernel hangs the slave up.
+    drop(master);
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"go\n").unwrap();
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "a stage note printed into a closed terminal did not end the process: {status:?}"
+    );
+}
+
+/// A pseudo terminal pair: the master side and the slave side for a child's stderr (as in the
+/// command line's `inspect_hangup_e2e.rs`).
+#[cfg(unix)]
+fn closed_terminal_pair() -> (rustix::fd::OwnedFd, std::fs::File) {
+    use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
+    use std::os::unix::fs::OpenOptionsExt;
+    // Close-on-exec, so the child does not inherit the master and keep the terminal open.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ))]
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    )))]
+    let master = {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
+        master
+    };
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap();
+    let slave = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NOCTTY.bits() as i32)
+        .open(name.to_str().unwrap())
+        .unwrap();
+    (master, slave)
+}
