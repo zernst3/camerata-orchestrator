@@ -1355,15 +1355,17 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    applies to a repo and is inspectable reaches the AI review, including a mechanical rule that a
    tool here runs: the tool checks the rule and the AI review reads the same rule too. Only the
    tool's preview findings stay out of the AI review. A selected rule with no tool here is still
-   handed to the AI review: it gets no note when the AI review ran on it (the ledger shows it ran),
-   and it keeps the note when the AI review did not run on it, for example on a deterministic-only
-   scan or when the AI review failed. **Architectural rules are never attempted in the preview**;
+   handed to the AI review. It gets no note whenever the ledger shows the rule ran, whether the AI
+   review, the secret floor, an architectural checker or another detector ran it. A rule no
+   detector answers in this inspection keeps the note when the ledger does not show it ran, for
+   example on a deterministic-only scan or when the AI review failed. **Architectural rules are
+   never attempted in the preview**;
    they need a bespoke checker and are covered by the AI review instead.
 
    **Excluded from the preview by design:** **CodeQL** and the **paid cloud tiers** (`layer3_only`,
    too heavy a whole-program build to run locally) never preview; they are CI-story-only (step 6).
-   No rule is excluded from the AI scan for being mechanical: every selected rule is handed to the
-   AI review, so the scan header shows no count of mechanical rules excluded from it.
+   No rule is excluded from the AI scan for being mechanical: every selected rule that applies to
+   a repo and is inspectable is handed to the AI review.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
    AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
