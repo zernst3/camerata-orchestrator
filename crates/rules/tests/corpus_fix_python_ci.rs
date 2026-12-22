@@ -83,6 +83,21 @@ const FIXES: &[Fix] = &[
             "title = \"Flask docs: Request.json (raw untrusted client data)\"",
         ],
     },
+    Fix {
+        rule: "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
+        silent: &[
+            "Alternatively, a `before_request` hook on the app or on the Blueprint that groups the protected routes",
+            "needs a login only some of the time (for example only for POST) may check for it as the first statement",
+        ],
+        reported: &[
+            "A route that needs authentication and has none of these is treated as unintentionally public",
+            "Authentication checks after business logic begins are not sufficient",
+            "although the route always needs a login",
+        ],
+        gone: &[
+            "is not registered under a Blueprint with a before_request auth hook is treated as unintentionally public",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
