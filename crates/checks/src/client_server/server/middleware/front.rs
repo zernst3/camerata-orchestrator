@@ -137,28 +137,21 @@ impl<'s> Reading<'_, 's, '_> {
         let part = path.first().copied();
         match act {
             Act::Copied | Act::Replaced(_) => {}
-            Act::Written(_) => match part {
-                Some("url" | "originalUrl" | "path" | "baseUrl" | "_parsedUrl" | "nextUrl") => {
-                    self.hide(OpenReason::Rewrites);
+            Act::Written(_) => match part.map(part_of_request) {
+                Some(PartOfRequest::Address) => self.hide(OpenReason::Rewrites),
+                Some(PartOfRequest::Method) => self.front.changes.methods = true,
+                Some(PartOfRequest::Fields | PartOfRequest::Reads) => {
+                    self.front.changes.needs = true;
                 }
-                Some("method") => self.front.changes.methods = true,
-                Some("body" | "_body" | "rawBody") => self.front.changes.needs = true,
-                Some(ANY) | None => {
+                Some(PartOfRequest::Headers) => self.header_written(path.get(1).copied()),
+                Some(PartOfRequest::Answers | PartOfRequest::App) | None => {
                     self.hide(OpenReason::Rewrites);
                     self.front.changes = Changes::ALL;
                 }
-                Some(_) => {}
+                // `req.user = ...`: a key the framework does not read.
+                Some(PartOfRequest::Own) => {}
             },
-            Act::Called(call) => {
-                if let ([first, .., method], Some(_)) = (path, part) {
-                    let changes = !only_reads(method) && !self.is_check(call);
-                    match *first {
-                        "body" => self.front.changes.needs |= changes,
-                        "nextUrl" if changes => self.hide(OpenReason::Rewrites),
-                        _ => {}
-                    }
-                }
-            }
+            Act::Called(call) => self.request_called(path, call),
             Act::Leaves(call) => {
                 if call.is_some_and(|c| (self.hands_on)(c) || self.only_looks(c)) {
                     return;
@@ -166,14 +159,76 @@ impl<'s> Reading<'_, 's, '_> {
                 if let Some(key) = call.and_then(|c| self.defined(c)) {
                     return self.request_use(&[key], Act::Written(None));
                 }
-                match part {
-                    None => self.hide(OpenReason::NotRead),
-                    Some("body") => {
-                        self.front.changes.needs |= !call.is_some_and(|c| self.is_check(c));
+                match part.map(part_of_request) {
+                    None | Some(PartOfRequest::Answers | PartOfRequest::App) => {
+                        self.hide(OpenReason::NotRead);
                     }
-                    Some(_) => {}
+                    // The value of one field: whatever is done to it, the field is there.
+                    Some(PartOfRequest::Fields) if matches!(path, [_, key, ..] if *key != ANY) => {}
+                    Some(PartOfRequest::Fields) => {
+                        self.front.changes.needs |=
+                            !call.is_some_and(|c| is_check(self.program, c));
+                    }
+                    // The address and the method are texts, which nobody can change in place.
+                    // The headers go to code that asks for the sign-in, and name no field.
+                    Some(
+                        PartOfRequest::Address
+                        | PartOfRequest::Method
+                        | PartOfRequest::Headers
+                        | PartOfRequest::Reads
+                        | PartOfRequest::Own,
+                    ) => {}
                 }
             }
+        }
+    }
+
+    fn request_called(&mut self, path: &[&str], call: At) {
+        let [first, rest @ ..] = path else {
+            // `req()` is no request.
+            return self.hide(OpenReason::NotRead);
+        };
+        let Some(method) = rest.last() else {
+            // `req.get("x")`, and `req.pipe(target)`, which sends the request on when nothing
+            // here hands it to the handler.
+            let is_read = match part_of_request(first) {
+                PartOfRequest::Reads => *first != "pipe" || self.front.passes_on,
+                _ => false,
+            };
+            if !is_read {
+                self.hide(OpenReason::NotRead);
+            }
+            return;
+        };
+        let changes = !only_reads(method) && !is_check(self.program, call);
+        match part_of_request(first) {
+            PartOfRequest::Fields => self.front.changes.needs |= changes,
+            // `req.url.replace(...)` gives a new text, `nextUrl.searchParams.set(...)` does not.
+            PartOfRequest::Address if *first == "nextUrl" && changes => {
+                self.hide(OpenReason::Rewrites);
+            }
+            PartOfRequest::Answers => self.hide(OpenReason::NotRead),
+            // `req.app.get("db")` and `request.server.mailer.send(...)`: a part the app put there.
+            PartOfRequest::App if rest.first().is_some_and(|p| takes_requests(p)) => {
+                self.hide(OpenReason::NotRead);
+            }
+            _ => {}
+        }
+    }
+
+    /// `req.headers["x-user"] = id` tells the handler something. Two headers say how the body is
+    /// read and which method is meant.
+    fn header_written(&mut self, name: Option<&str>) {
+        let name = name.map(str::to_ascii_lowercase);
+        match name.as_deref() {
+            None | Some(ANY | "x-http-method-override") => {
+                self.front.changes.methods = true;
+                self.front.changes.needs = true;
+            }
+            Some("content-type" | "content-encoding" | "content-length" | "transfer-encoding") => {
+                self.front.changes.needs = true;
+            }
+            Some(_) => {}
         }
     }
 
@@ -186,45 +241,9 @@ impl<'s> Reading<'_, 's, '_> {
             .then(|| plain_key(module.tree.text(key)))
     }
 
-    /// `schema.parse(req.body)`: a check leaves what it looks at as it is.
-    fn is_check(&self, call: At) -> bool {
-        let name = self
-            .program
-            .module(call.file)
-            .and_then(|m| {
-                let function = m.tree.child(call.node, "function")?;
-                Some(m.tree.text(function))
-            })
-            .and_then(|f| f.rsplit('.').next())
-            .unwrap_or_default();
-        [
-            "parse",
-            "safeParse",
-            "parseAsync",
-            "safeParseAsync",
-            "validate",
-            "validateAsync",
-            "validateSync",
-            "isValid",
-            "check",
-        ]
-        .contains(&name)
-    }
-
     /// Whether the call goes to code that is known to leave the request and the answer alone.
     fn only_looks(&self, call: At) -> bool {
-        let known = package_behind(self.program, call)
-            .is_some_and(|o| known_package(o.specifier) || only_reads_requests(o.specifier));
-        known
-            || self.program.module(call.file).is_some_and(|m| {
-                let called = m
-                    .tree
-                    .child(call.node, "function")
-                    .map_or("", |f| m.tree.text(f));
-                let root = called.trim_start_matches("this.");
-                let root = root.split(['.', '(', '?']).next().unwrap_or_default();
-                matches!(root, "console" | "log" | "logger")
-            })
+        only_looks(self.program, call)
     }
 
     /// The second parameter where it is the answer.
@@ -238,10 +257,7 @@ impl<'s> Reading<'_, 's, '_> {
             if let Act::Written(value) = one.act {
                 match one.path.first().copied() {
                     Some("locals" | "statusCode" | "statusMessage") => {}
-                    Some(
-                        "json" | "jsonp" | "send" | "end" | "write" | "writeHead" | "render"
-                        | "status" | "serialize",
-                    ) => self.front.changes.gives = true,
+                    Some(name) if reply::gives_answer(name) => self.front.changes.gives = true,
                     // `res.success = ...`: a helper for the handlers.
                     Some(name) if name != ANY => {}
                     _ => self.hide(OpenReason::NotRead),
@@ -253,18 +269,26 @@ impl<'s> Reading<'_, 's, '_> {
             }
         }
         let runs_later = |call: At| later.iter().any(|f| holds(program, *f, call));
+        let is_wrapped = |name: &str| {
+            found
+                .uses
+                .iter()
+                .any(|one| one.path == [name] && matches!(one.act, Act::Written(_)))
+        };
         for one in &found.uses {
             match one.act {
                 Act::Written(_) | Act::Replaced(_) => {}
                 Act::Copied => self.hide(OpenReason::NotRead),
                 Act::Called(call) if runs_later(call) => {}
                 Act::Called(call) => match one.path.as_slice() {
-                    ["locals" | "log" | "raw", _, ..] => {}
-                    // `const end = res.end.bind(res)`.
-                    [_, "bind"] => {}
-                    [_] => self.answer(call, on_response(program, call, self.style)),
+                    ["locals" | "log", _, ..] => {}
+                    // `const end = res.end.bind(res)`, to be called by the `res.end` put there.
+                    [name, "bind"] if is_wrapped(name) => {}
+                    [_] | ["raw", _] => self.answer(call, on_response(program, call, self.style)),
                     _ => self.hide(OpenReason::NotRead),
                 },
+                // `res.end.bind(res)`: the answer goes to a function of its own.
+                Act::Leaves(Some(call)) if bound(program, call).is_some_and(&is_wrapped) => {}
                 Act::Leaves(Some(call))
                     if runs_later(call) || (self.hands_on)(call) || self.only_looks(call) => {}
                 Act::Leaves(_) => match one.path.first().copied() {
@@ -293,9 +317,16 @@ impl<'s> Reading<'_, 's, '_> {
                 },
                 (["res"] | [ANY, ..] | [], Act::Written(_)) => self.hide(OpenReason::NotRead),
                 (
+                    ["env", "incoming" | "outgoing", ..] | ["event", "respondWith", ..],
+                    Act::Called(_) | Act::Leaves(_),
+                ) => self.hide(OpenReason::NotRead),
+                (
                     ["env" | "var" | "executionCtx" | "event" | "error" | "finalized" | "res", ..],
                     _,
                 ) => {}
+                ([name], Act::Written(_)) if reply::gives_answer(name) => {
+                    self.front.changes.gives = true;
+                }
                 (_, Act::Written(_) | Act::Replaced(_)) => {}
                 (_, Act::Copied) => self.hide(OpenReason::NotRead),
                 ([_], Act::Called(call)) => {
@@ -337,21 +368,45 @@ impl<'s> Reading<'_, 's, '_> {
                 .iter()
                 .all(|text| plain(text).is_some())
         });
-        is_written && !self.asks_address()
+        is_written && self.front.passes_on && !self.asks_address()
     }
 
+    /// Whether the function, or one of the repository it calls, reads the address asked for.
     fn asks_address(&self) -> bool {
-        self.program.module(self.function.file).is_some_and(|m| {
-            m.tree.subtree(self.function.node).any(|n| {
-                matches!(
-                    m.tree.kind(n),
-                    "property_identifier" | "shorthand_property_identifier_pattern"
-                ) && matches!(
-                    m.tree.text(n),
-                    "path" | "url" | "originalUrl" | "pathname" | "baseUrl" | "nextUrl"
-                )
-            })
-        })
+        let program = self.program;
+        let mut seen = HashSet::from([self.function]);
+        let mut open = vec![self.function];
+        while let Some(function) = open.pop() {
+            let Some(module) = program.module(function.file) else {
+                return true;
+            };
+            let tree = &module.tree;
+            for node in tree.subtree(function.node) {
+                program.work.add(1);
+                let is_key = match tree.kind(node) {
+                    "property_identifier" | "shorthand_property_identifier_pattern" => true,
+                    "string" => tree.is(tree.parent(node), "subscript_expression"),
+                    "call_expression" => {
+                        let at = At {
+                            file: function.file,
+                            node,
+                        };
+                        open.extend(program.callee(at).filter(|f| seen.insert(*f)));
+                        false
+                    }
+                    _ => false,
+                };
+                let is_address = is_key
+                    && matches!(
+                        part_of_request(plain_key(tree.text(node))),
+                        PartOfRequest::Address
+                    );
+                if is_address || seen.len() > MAX_USES {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// What a function gives back where that is the answer.
@@ -411,6 +466,171 @@ impl<'s> Reading<'_, 's, '_> {
             _ => self.hide(OpenReason::NotRead),
         }
     }
+}
+
+fn only_looks(program: &Program<'_>, call: At) -> bool {
+    let known =
+        package_behind(program, call).is_some_and(|o| known_package(&o) || only_reads_requests(&o));
+    known || is_logged(program, call)
+}
+
+/// Whether what is given to `call` is the same afterwards: a check, a log and `JSON.stringify`.
+pub(crate) fn leaves_requests_alone(program: &Program<'_>, call: At) -> bool {
+    let is_text = program
+        .module(call.file)
+        .and_then(|m| m.tree.child(call.node, "function").map(|f| m.tree.text(f)))
+        .is_some_and(|f| f.starts_with("JSON.") || f.starts_with("Object.keys"));
+    is_text || only_looks(program, call) || is_check(program, call)
+}
+
+/// `schema.parse(req.body)`: a check of a schema leaves what it looks at as it is. One of
+/// Ajv may fill in what is missing, and a function of the repository is followed instead.
+fn is_check(program: &Program<'_>, call: At) -> bool {
+    let Some(module) = program.module(call.file) else {
+        return false;
+    };
+    let member = module
+        .tree
+        .child(call.node, "function")
+        .and_then(|f| module.tree.child(module.bare(f), "property"))
+        .map_or("", |p| module.tree.text(p));
+    let is_named = matches!(
+        member,
+        "parse"
+            | "safeParse"
+            | "parseAsync"
+            | "safeParseAsync"
+            | "validate"
+            | "validateAsync"
+            | "validateSync"
+            | "isValid"
+            | "isValidSync"
+    );
+    is_named
+        && program.callee(call).is_none()
+        && !package_behind(program, call).is_some_and(|o| o.specifier.starts_with("ajv"))
+}
+
+/// The name of the method in `res.end.bind(res)`.
+fn bound<'s>(program: &Program<'s>, call: At) -> Option<&'s str> {
+    let module = program.module(call.file)?;
+    let tree = &module.tree;
+    let function = module.bare(tree.child(call.node, "function")?);
+    let method = module.bare(tree.child(function, "object")?);
+    let is_bind = tree.text(tree.child(function, "property")?) == "bind";
+    let of_itself = module
+        .arguments(call.node)
+        .first()
+        .is_some_and(|a| tree.child(method, "object").map(|o| tree.text(o)) == Some(tree.text(*a)));
+    (is_bind && of_itself).then(|| tree.child(method, "property").map(|p| tree.text(p)))?
+}
+
+/// The parts of a request, by what a change to one means for the handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PartOfRequest {
+    Address,
+    Method,
+    /// The body, the query and the parameters of the address.
+    Fields,
+    Headers,
+    /// A function that reads the request.
+    Reads,
+    /// The server the request came to.
+    App,
+    /// It leads to the answer, or the code does not show which part it is.
+    Answers,
+    /// A key that is not the framework's: the app put it there.
+    Own,
+}
+
+/// What the key of a request is, in Node, Express, Fastify, Hono and the web's `Request`. Read
+/// 2026-12-22 on https://expressjs.com/en/5x/api/request/, https://nodejs.org/api/http.html,
+/// https://fastify.dev/docs/latest/Reference/Request/, https://hono.dev/docs/api/request and
+/// https://nextjs.org/docs/app/api-reference/functions/next-request.
+pub(crate) fn part_of_request(key: &str) -> PartOfRequest {
+    match key {
+        "url" | "originalUrl" | "path" | "baseUrl" | "_parsedUrl" | "nextUrl" | "pathname"
+        | "routePath" | "href" => PartOfRequest::Address,
+        "method" => PartOfRequest::Method,
+        "body" | "_body" | "rawBody" | "query" | "queries" | "params" | "bodyCache" => {
+            PartOfRequest::Fields
+        }
+        "headers" | "rawHeaders" => PartOfRequest::Headers,
+        "get" | "header" | "param" | "is" | "accepts" | "acceptsCharsets" | "acceptsEncodings"
+        | "acceptsLanguages" | "range" | "json" | "text" | "formData" | "parseBody" | "blob"
+        | "arrayBuffer" | "bytes" | "clone" | "valid" | "on" | "once" | "off" | "addListener"
+        | "removeListener" | "removeAllListeners" | "read" | "pipe" | "unpipe" | "resume"
+        | "pause" | "setEncoding" | "setTimeout" | "file" | "files" | "saveRequestFiles"
+        // Passport, connect-flash, csurf, i18next and Fastify's own plugins.
+        | "jwtVerify" | "jwtDecode" | "signCookie" | "unsignCookie" | "isMultipart" | "parts"
+        | "isAuthenticated" | "isUnauthenticated" | "logIn" | "login" | "logOut" | "logout"
+        | "flash" | "csrfToken" | "t" => PartOfRequest::Reads,
+        "app" | "server" => PartOfRequest::App,
+        "res" | "next" | "socket" | "connection" | "client" | ANY => {
+            PartOfRequest::Answers
+        }
+        _ => PartOfRequest::Own,
+    }
+}
+
+/// Members of a server that answer a request or change how the next ones are answered.
+fn takes_requests(member: &str) -> bool {
+    matches!(
+        member,
+        ANY | "handle"
+            | "use"
+            | "route"
+            | "all"
+            | "post"
+            | "put"
+            | "patch"
+            | "delete"
+            | "router"
+            | "_router"
+            | "register"
+            | "addHook"
+            | "on"
+            | "routing"
+            | "emit"
+    )
+}
+
+/// `console.log(req)` and `logger.info(req)`: a method that is a level, on something called a
+/// log.
+fn is_logged(program: &Program<'_>, call: At) -> bool {
+    let Some(module) = program.module(call.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let Some(function) = tree.child(call.node, "function").map(|f| module.bare(f)) else {
+        return false;
+    };
+    let (Some(object), Some(level)) = (
+        tree.child(function, "object"),
+        tree.child(function, "property"),
+    ) else {
+        return false;
+    };
+    let is_level = matches!(
+        tree.text(level),
+        "log"
+            | "info"
+            | "warn"
+            | "error"
+            | "debug"
+            | "trace"
+            | "verbose"
+            | "silly"
+            | "http"
+            | "fatal"
+            | "dir"
+            | "table"
+    );
+    let object = module.bare(object);
+    let name = tree.child(object, "property").unwrap_or(object);
+    is_level
+        && matches!(tree.text(name), "console" | "log" | "logger")
+        && program.callee(call).is_none()
 }
 
 /// Whether `call` hands on the request as `function` got it.

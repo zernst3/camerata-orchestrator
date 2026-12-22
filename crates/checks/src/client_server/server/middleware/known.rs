@@ -5,9 +5,26 @@ use crate::client_server::app::slot::{slot, Slot};
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::{At, Outside, Program, Value};
 
-/// Packages whose middleware or plugin adds no address of its own.
-pub(crate) fn known_package(specifier: &str) -> bool {
-    const KNOWN: [&str; 70] = [
+/// Whether what a package gives is middleware or a plugin that adds no address of its own.
+pub(crate) fn known_package(outside: &Outside<'_>) -> bool {
+    let specifier = outside.specifier;
+    // `addRoute`, `missingKeyHandler` and `getResourcesHandler` answer.
+    if specifier == "i18next-http-middleware" {
+        return matches!(outside.path.last(), Some(&("handle" | "LanguageDetector")));
+    }
+    is_known(specifier)
+}
+
+/// Helpers that give back the function they were given: what that one does decides.
+pub(super) fn wraps_a_function(specifier: &str) -> bool {
+    matches!(
+        specifier,
+        "hono/factory" | "express-async-handler" | "express-async-wrap" | "express-asyncify"
+    )
+}
+
+fn is_known(specifier: &str) -> bool {
+    const KNOWN: [&str; 66] = [
         "cors",
         "helmet",
         "compression",
@@ -29,8 +46,6 @@ pub(crate) fn known_package(specifier: &str) -> bool {
         "express-winston",
         "express-paginate",
         "express-pino-logger",
-        "express-history-api-fallback",
-        "connect-history-api-fallback",
         "express-http-context",
         "express-requests-logger",
         "express-force-ssl",
@@ -55,11 +70,9 @@ pub(crate) fn known_package(specifier: &str) -> bool {
         "nocache",
         "timeout",
         "dd-trace",
-        "express-async-handler",
         "express-ejs-layouts",
         "ee-first",
         "on-finished",
-        "i18next-http-middleware",
         "@sentry/node",
         "@fastify/cors",
         "@fastify/helmet",
@@ -81,7 +94,8 @@ pub(crate) fn known_package(specifier: &str) -> bool {
     ];
     // Hono's own middleware answers no address of its own, apart from the proxy, and
     // `serveStatic` serves files, as `express.static` does.
-    let hono = specifier.starts_with("hono/") && !matches!(specifier, "hono/proxy" | "hono/vercel")
+    let hono = specifier.starts_with("hono/")
+        && !matches!(specifier, "hono/proxy" | "hono/vercel" | "hono/factory")
         || specifier == "@hono/node-server/serve-static";
     hono || specifier.starts_with("@cypress/code-coverage")
         || matches!(specifier, "@hono/zod-validator" | "@hono/sentry")
@@ -89,7 +103,12 @@ pub(crate) fn known_package(specifier: &str) -> bool {
 }
 
 /// What the middleware of a known package changes for the addresses behind it.
-pub(super) fn changes_of(program: &Program<'_>, call: Option<At>, specifier: &str) -> Changes {
+pub(super) fn changes_of(
+    program: &Program<'_>,
+    call: Option<At>,
+    specifier: &str,
+    member: Option<&str>,
+) -> Changes {
     // `express.json({ reviver })` gives every value a function of its own.
     let has_reviver = call.is_some_and(|call| {
         let options = program
@@ -106,14 +125,23 @@ pub(super) fn changes_of(program: &Program<'_>, call: Option<At>, specifier: &st
     Changes {
         // `X-HTTP-Method-Override`: a POST may arrive as a PUT.
         methods: matches!(specifier, "method-override" | "hono/method-override"),
-        needs: matches!(specifier, "express" | "body-parser") && has_reviver,
+        needs: match specifier {
+            "express" | "body-parser" => has_reviver,
+            // It puts a page and a limit into the query.
+            "express-paginate" => true,
+            // What the function gives back takes the place of what was sent.
+            "hono/validator" => true,
+            "zod-express-middleware" => member.is_none_or(|m| m.starts_with("process")),
+            _ => false,
+        },
         gives: false,
     }
 }
 
-/// Packages whose functions only look at the request they are given.
-pub(super) fn only_reads_requests(specifier: &str) -> bool {
-    const READERS: [&str; 20] = [
+/// Functions of packages that only look at the request they are given. Where a package has
+/// others that answer, the ones that look are named.
+pub(super) fn only_reads_requests(outside: &Outside<'_>) -> bool {
+    const WHOLE: [&str; 17] = [
         "jsonwebtoken",
         "jose",
         "cookie",
@@ -127,23 +155,80 @@ pub(super) fn only_reads_requests(specifier: &str) -> bool {
         "uuid",
         "nanoid",
         "iron-session",
-        "next-auth",
-        "pino",
-        "winston",
         "firebase-admin",
         "raw-body",
         "content-type",
         "type-is",
     ];
-    let whole = |name: &str| {
-        specifier
-            .strip_prefix(name)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    const SOME: [(&str, &[&str]); 6] = [
+        (
+            "next-auth",
+            &[
+                "getServerSession",
+                "unstable_getServerSession",
+                "getToken",
+                "getSession",
+                "auth",
+            ],
+        ),
+        ("@auth/", &["getSession", "getToken"]),
+        (
+            "@clerk/",
+            &[
+                "getAuth",
+                "auth",
+                "currentUser",
+                "authenticateRequest",
+                "clerkClient",
+                "clerkMiddleware",
+            ],
+        ),
+        (
+            "@auth0/",
+            &[
+                "getSession",
+                "getAccessToken",
+                "updateSession",
+                "withApiAuthRequired",
+            ],
+        ),
+        (
+            "@supabase/",
+            &[
+                "createServerClient",
+                "createClient",
+                "createPagesServerClient",
+                "createServerSupabaseClient",
+                "createMiddlewareClient",
+                "createMiddlewareSupabaseClient",
+                "createRouteHandlerClient",
+                "createBrowserClient",
+                "parseCookieHeader",
+            ],
+        ),
+        (
+            "@sentry/",
+            &[
+                "captureException",
+                "captureMessage",
+                "setUser",
+                "setContext",
+                "setTag",
+                "withScope",
+            ],
+        ),
+    ];
+    let specifier = outside.specifier;
+    let is_in = |name: &str| {
+        name.ends_with('/') && specifier.starts_with(name)
+            || specifier
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     };
-    READERS.iter().any(|name| whole(name))
-        || ["@clerk/", "@auth0/", "@auth/", "@supabase/", "@sentry/"]
+    WHOLE.iter().any(|name| is_in(name))
+        || SOME
             .iter()
-            .any(|scope| specifier.starts_with(scope))
+            .any(|(name, members)| is_in(name) && outside.path.iter().any(|m| members.contains(m)))
 }
 
 /// Plugins for the settings of Next.js that leave `basePath`, `rewrites` and `redirects` as they

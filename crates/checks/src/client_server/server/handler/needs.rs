@@ -4,18 +4,29 @@
 //! in a statement every request gets to, before anything gave the field another value. A field
 //! that is asked for in any other way is left out, and the list says that it may hold more.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::schema::required_by;
+use crate::client_server::app::flow::{uses, Act, Reach, Start, ANY};
+use crate::client_server::app::kept::only_reads;
 use crate::client_server::app::request::member_call;
 use crate::client_server::fields::Fields;
-use crate::client_server::limits::{MAX_SCOPES, MAX_USES};
+use crate::client_server::limits::{MAX_FOLLOW, MAX_SCOPES, MAX_USES};
 use crate::client_server::server::exits::{Exits, Refusal};
 use crate::client_server::server::guard::Asked;
+use crate::client_server::server::middleware::front::{
+    leaves_requests_alone, part_of_request, uses_of_parameter, PartOfRequest,
+};
 use crate::client_server::server::reply::Style;
 use crate::client_server::syntax::module::{is_function, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
+
+const REACH: Reach = Reach {
+    everywhere: false,
+    copies: false,
+    steps: MAX_USES,
+};
 
 type Names = BTreeSet<String>;
 
@@ -31,11 +42,13 @@ pub(super) fn needed(program: &Program<'_>, function: At, style: Style) -> Field
         whole: Vec::new(),
         single: HashMap::new(),
         checked: HashMap::new(),
+        made_of_body: HashSet::new(),
         written: Vec::new(),
         fields: Fields::none(),
     };
     body.read_names();
     body.read_uses();
+    body.read_changes();
     let Some(block) = module.tree.child(function.node, "body") else {
         return body.fields;
     };
@@ -61,6 +74,8 @@ struct Body<'p, 's> {
     single: HashMap<Scoped<'s>, &'s str>,
     /// `const result = schema.safeParse(body)`.
     checked: HashMap<Scoped<'s>, At>,
+    /// Every other name that is made of the body.
+    made_of_body: HashSet<Scoped<'s>>,
     /// Where a field, or any field (`None`), may have got another value.
     written: Vec<(usize, Option<&'s str>)>,
     fields: Fields,
@@ -83,11 +98,7 @@ impl<'s> Body<'_, 's> {
     fn is_body(&self, node: NodeId) -> bool {
         let tree = &self.module.tree;
         let node = self.module.bare(node);
-        let of_request = |at: At, path: &[&str]| {
-            matches!(self.program.value(at), Value::Param(file, p)
-                if file == self.function.file && p.function == self.function.node
-                    && p.index == 0 && p.path == path)
-        };
+        let of_request = |at: At, path: &[&str]| self.is_of_request(at, path);
         match tree.kind(node) {
             "identifier" => {
                 self.module
@@ -96,9 +107,17 @@ impl<'s> Body<'_, 's> {
                     || (matches!(self.style, Style::Express | Style::Fastify)
                         && of_request(self.at(node), &["body"]))
             }
+            // By its own key: a body that is written to has no one value any more.
             "member_expression" => {
+                let of_body = tree
+                    .child(node, "property")
+                    .is_some_and(|p| tree.text(p) == "body");
                 matches!(self.style, Style::Express | Style::Fastify)
-                    && of_request(self.at(node), &["body"])
+                    && (of_request(self.at(node), &["body"])
+                        || of_body
+                            && tree
+                                .child(node, "object")
+                                .is_some_and(|o| of_request(self.at(o), &[])))
             }
             "call_expression" => {
                 let Some((object, member)) = member_call(self.program, self.at(node)) else {
@@ -125,6 +144,91 @@ impl<'s> Body<'_, 's> {
         }
     }
 
+    fn is_of_request(&self, at: At, path: &[&str]) -> bool {
+        matches!(self.program.value(at), Value::Param(file, p)
+            if file == self.function.file && p.function == self.function.node
+                && p.index == 0 && p.path == path)
+    }
+
+    /// Follow the request and the body to every place that has them: whatever is written there,
+    /// or goes to code that is not read, may fill in a field that is asked for later.
+    fn read_changes(&mut self) {
+        let program = self.program;
+        let mut starts = vec![Start::Param(self.function, 0)];
+        // `const body = await request.json()` and `c.req.valid("json")`.
+        let tree = &self.module.tree;
+        starts.extend(
+            tree.subtree(self.function.node)
+                .filter(|n| tree.is(*n, "call_expression") && self.is_body(*n))
+                .take(MAX_FOLLOW)
+                .map(|n| Start::Made(self.at(n))),
+        );
+        for start in starts {
+            let of_request = matches!(start, Start::Param(..));
+            let found = match start {
+                Start::Made(at) => {
+                    program.walked_once(at, "body", || uses(program, &[start], REACH))
+                }
+                _ => uses_of_parameter(program, self.function, 0),
+            };
+            for one in &found.uses {
+                // `req.setDefaults(...)`: a function that is not the framework's.
+                if let (true, [name] | ["req", name], Act::Called(call)) =
+                    (of_request, one.path.as_slice(), one.act)
+                {
+                    if part_of_request(name) == PartOfRequest::Own {
+                        self.changed_at(&[], Act::Written(Some(call)), true);
+                    }
+                    continue;
+                }
+                let inside = match (of_request, self.style, one.path.as_slice()) {
+                    (false, _, path) => Some(path),
+                    (true, Style::Express | Style::Fastify, ["body", path @ ..]) => Some(path),
+                    // The whole request.
+                    (true, _, [] | [ANY, ..]) => Some(&[] as &[&str]),
+                    (true, Style::Hono, ["req"]) => Some(&[] as &[&str]),
+                    _ => None,
+                };
+                let Some(inside) = inside else { continue };
+                self.changed_at(inside, one.act, of_request && one.path.is_empty());
+            }
+        }
+    }
+
+    fn changed_at(&mut self, path: &[&'s str], act: Act, is_request: bool) {
+        let field = path.first().copied().filter(|key| *key != ANY);
+        let at = match act {
+            // A name that is given something else changes no body.
+            Act::Copied | Act::Replaced(_) => return,
+            Act::Written(at) => at,
+            // The value of one field goes somewhere: the field is there or not all the same.
+            Act::Called(_) | Act::Leaves(_) if field.is_some() && path.len() > 1 => return,
+            Act::Leaves(_) if field.is_some() => return,
+            Act::Called(call) => {
+                let known = path.last().is_none_or(|m| only_reads(m)) || is_request;
+                if known {
+                    return;
+                }
+                Some(call)
+            }
+            Act::Leaves(call) => {
+                if call.is_some_and(|c| leaves_requests_alone(self.program, c)) {
+                    return;
+                }
+                call
+            }
+        };
+        let field = field.filter(|_| matches!(act, Act::Written(_)));
+        // In a function of its own, or where the place is not shown, it may run before anything.
+        let place = at
+            .filter(|at| {
+                at.file == self.function.file
+                    && self.module.function_of(at.node) == Some(self.function.node)
+            })
+            .map_or(0, |at| self.start(at.node));
+        self.written.push((place, field));
+    }
+
     fn read_names(&mut self) {
         let tree = &self.module.tree;
         let declared: Vec<(NodeId, NodeId)> = tree
@@ -140,6 +244,14 @@ impl<'s> Body<'_, 's> {
                     self.taken_out(name);
                 }
                 continue;
+            }
+            let is_part = tree.subtree(value).any(|n| self.is_body(n));
+            if is_part || self.is_made_of_body(self.module.bare(value)) {
+                let names: Vec<_> = tree
+                    .subtree(name)
+                    .filter_map(|n| self.module.key_of(tree.text(n), n))
+                    .collect();
+                self.made_of_body.extend(names);
             }
             // `const email = body.email`.
             let value = self.module.bare(value);
@@ -513,6 +625,15 @@ impl<'s> Body<'_, 's> {
         self.checked.get(&name).copied()
     }
 
+    /// Whether a name stands for something that was made of the body: `const n = body.a.b;`.
+    fn is_made_of_body(&self, node: NodeId) -> bool {
+        self.module.tree.is(node, "identifier")
+            && self
+                .module
+                .key_of(self.module.tree.text(node), node)
+                .is_some_and(|key| self.made_of_body.contains(&key))
+    }
+
     fn asks_result(&self, node: NodeId) -> bool {
         let tree = &self.module.tree;
         tree.subtree(node)
@@ -522,7 +643,10 @@ impl<'s> Body<'_, 's> {
     fn asks_body(&self, node: NodeId) -> bool {
         let tree = &self.module.tree;
         tree.subtree(node).any(|n| {
-            self.field(n).is_some() || self.is_body(n) || self.result_of(n, "success").is_some()
+            self.field(n).is_some()
+                || self.is_body(n)
+                || self.result_of(n, "success").is_some()
+                || self.is_made_of_body(n)
         })
     }
 }

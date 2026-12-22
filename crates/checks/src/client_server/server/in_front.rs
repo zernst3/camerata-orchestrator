@@ -231,7 +231,11 @@ fn of_answer(program: &Program<'_>, function: At, returned: At, does: &mut Does,
                     match (target, asked_around(module, node)) {
                         // `if (pathname === "/old") return redirect("/new")`: `/old` works.
                         (_, Some((patterns, true))) => does.below.extend(patterns),
-                        // The way to the sign-in, whatever was asked for.
+                        // To another address of the server, and the code does not show from where.
+                        (Some(target), None) if is_server_address(program, target) => {
+                            answers(module, node, does);
+                        }
+                        // The way to the sign-in or to a page, which gives no data.
                         (Some(_), _) => {}
                         (None, _) => answers(module, node, does),
                     }
@@ -280,6 +284,28 @@ fn of_answer(program: &Program<'_>, function: At, returned: At, does: &mut Does,
         }
         _ => does.anything = true,
     }
+}
+
+/// Whether a redirect leads below `/api`, and not to the sign-in there.
+fn is_server_address(program: &Program<'_>, target: At) -> bool {
+    let Some(module) = program.module(target.file) else {
+        return true;
+    };
+    let texts = module
+        .tree
+        .subtree(target.node)
+        .filter(|n| {
+            matches!(
+                module.tree.kind(*n),
+                "string_fragment" | "string" | "template_string"
+            )
+        })
+        .map(|n| plain_key(module.tree.text(n)).to_ascii_lowercase());
+    texts.into_iter().any(|text| {
+        let mut segments = text.split(['/', '?', '#', '`']).filter(|s| !s.is_empty());
+        segments.next() == Some("api")
+            && !segments.any(|s| matches!(s, "auth" | "login" | "signin" | "sign-in" | "logout"))
+    })
 }
 
 /// Whether a redirect leads to one written page: `new URL("/login", request.url)`, or a copy of
@@ -425,8 +451,19 @@ fn asked(module: &Module<'_>, condition: NodeId) -> Option<(Vec<Pattern>, bool)>
         return None;
     }
     // `startsWith("/ping")` also takes `/pings`: an address nobody has beside the other one.
+    // `startsWith("/api/v")` means `/api/v1`, so it opens what is above.
     let pattern = |literal: &NodeId| {
-        let segments = plain_key(tree.text(*literal)).split('/');
+        let text = plain_key(tree.text(*literal));
+        let last = text.rsplit('/').next().unwrap_or_default();
+        let is_part = !exact
+            && !last.is_empty()
+            && (last.len() < 3 || !last.ends_with(|c: char| c.is_ascii_alphabetic()));
+        let whole = if is_part {
+            text.strip_suffix(last).unwrap_or(text)
+        } else {
+            text
+        };
+        let segments = whole.split('/');
         Pattern(
             segments
                 .filter(|s| !s.is_empty())

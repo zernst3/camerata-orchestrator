@@ -8,13 +8,13 @@ pub(crate) mod known;
 use std::collections::BTreeSet;
 
 use self::front::{calls_of_given, front, hands_same_request};
-use self::known::{changes_of, known_package, package_behind};
+use self::known::{changes_of, known_package, package_behind, wraps_a_function};
 use super::reply::Style;
 use super::{Methods, OpenReason, Route};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::module::is_function;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::{At, Outside, Program, Value};
 
 /// What something in front of the handlers may change for the addresses behind it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -89,7 +89,7 @@ fn judge_in(program: &Program<'_>, argument: At, style: Style, left: usize) -> V
         return NOT_READ;
     };
     match program.value(argument) {
-        Value::Outside(outside) => of_package(program, None, outside.specifier, &outside.path),
+        Value::Outside(outside) => of_package(program, None, &outside),
         // `const files = inWorker ? undefined : serveStatic(...)`.
         Value::Absent => HARMLESS,
         Value::Code(at) if is_function(program.kind(at)) => function(program, at, style),
@@ -109,7 +109,12 @@ fn judge_in(program: &Program<'_>, argument: At, style: Style, left: usize) -> V
                     });
                     return either(held.map(|a| judge_in(program, here(a), style, left)));
                 }
-                return of_package(program, Some(at), outside.specifier, &outside.path);
+                // `createMiddleware(check)` and `asyncHandler(check)`.
+                if wraps_a_function(outside.specifier) {
+                    let held = module.arguments(at.node).into_iter();
+                    return either(held.map(|a| judge_in(program, here(a), style, left)));
+                }
+                return of_package(program, Some(at), &outside);
             }
             // `check.bind(auth)`.
             let called = module.tree.child(at.node, "function");
@@ -226,8 +231,9 @@ fn either(all: impl Iterator<Item = Verdict>) -> Verdict {
     }
 }
 
-fn of_package(program: &Program<'_>, call: Option<At>, specifier: &str, path: &[&str]) -> Verdict {
-    let member = path.iter().rfind(|p| **p != "default");
+fn of_package(program: &Program<'_>, call: Option<At>, outside: &Outside<'_>) -> Verdict {
+    let specifier = outside.specifier;
+    let member = outside.path.iter().rfind(|p| **p != "default");
     let helper = matches!(
         (specifier, member),
         (
@@ -235,8 +241,8 @@ fn of_package(program: &Program<'_>, call: Option<At>, specifier: &str, path: &[
             Some(&("json" | "urlencoded" | "text" | "raw" | "static"))
         )
     );
-    if helper || known_package(specifier) {
-        Verdict::PassesOn(changes_of(program, call, specifier))
+    if helper || known_package(outside) {
+        Verdict::PassesOn(changes_of(program, call, specifier, member.copied()))
     } else {
         NOT_READ
     }

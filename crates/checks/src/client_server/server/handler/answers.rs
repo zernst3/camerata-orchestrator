@@ -128,11 +128,16 @@ impl Given<'_, '_> {
                 return self.add(at, said);
             }
         }
+        // `redirect("/")` and `notFound()` of Next.js throw.
         let calls_out = module.tree.is(node, "call_expression")
-            && module
-                .tree
-                .child(node, "function")
-                .is_some_and(|f| matches!(module.tree.text(f), "redirect" | "notFound"));
+            && module.tree.child(node, "function").is_some_and(|f| {
+                let called = At {
+                    file: at.file,
+                    node: f,
+                };
+                matches!(program.value(called), Value::Outside(o)
+                    if o.specifier.starts_with("next/navigation"))
+            });
         if calls_out {
             return;
         }

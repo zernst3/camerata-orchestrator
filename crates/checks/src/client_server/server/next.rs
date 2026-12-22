@@ -219,6 +219,15 @@ fn route_file<'s>(
         ));
         return;
     }
+    // `module.exports = make()`: the file is a route, and the code does not show its methods.
+    if exported.is_empty() {
+        app.routes.push(Route::unread_handler(
+            pattern,
+            Methods::NotShown,
+            Place::top(program.path(file)),
+        ));
+        return;
+    }
     for method in exported {
         let value = program.exported(file, method);
         let (at, needs, gives) = match value {

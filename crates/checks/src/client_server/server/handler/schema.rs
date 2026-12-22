@@ -115,6 +115,27 @@ fn given_by(program: &Program<'_>, response: At) -> Option<Fields> {
 /// `required: ["a", "b"]` of a JSON schema. A field with a `default` is filled in, so a request
 /// may do without it.
 fn json_required(program: &Program<'_>, schema: At) -> Fields {
+    let mut fields = required_here(program, schema);
+    fields.complete &= has_no_other_part(program, schema);
+    fields
+}
+
+/// Whether a JSON schema is written in one place, with no part that adds fields.
+fn has_no_other_part(program: &Program<'_>, schema: At) -> bool {
+    [
+        "$ref",
+        "allOf",
+        "anyOf",
+        "oneOf",
+        "if",
+        "dependentRequired",
+        "content",
+    ]
+    .iter()
+    .all(|key| matches!(slot(program, schema, key), Slot::Absent))
+}
+
+fn required_here(program: &Program<'_>, schema: At) -> Fields {
     match slot(program, schema, "required") {
         Slot::Absent if is_object(program, schema) => Fields::none(),
         Slot::Code(at) => {
@@ -173,18 +194,14 @@ fn json_properties(program: &Program<'_>, schema: At) -> Fields {
         }
         _ => return Fields::not_shown(),
     };
-    fields.complete &= [
-        "additionalProperties",
-        "patternProperties",
-        "allOf",
-        "anyOf",
-    ]
-    .iter()
-    .all(|key| match slot(program, schema, key) {
-        Slot::Absent => true,
-        Slot::Code(at) => program.text(at) == "false",
-        _ => false,
-    });
+    fields.complete &= has_no_other_part(program, schema);
+    fields.complete &= ["additionalProperties", "patternProperties"]
+        .iter()
+        .all(|key| match slot(program, schema, key) {
+            Slot::Absent => true,
+            Slot::Code(at) => program.text(at) == "false",
+            _ => false,
+        });
     fields
 }
 

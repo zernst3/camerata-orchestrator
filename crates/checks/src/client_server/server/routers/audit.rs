@@ -6,7 +6,8 @@
 //! code that is not shown all end here, so no address can be missing without a word.
 
 use super::effects::Effect;
-use super::{created, gives_router_back, Key, Kind, Routers, Shown, What, VERBS};
+use super::served::only_in_development;
+use super::{created, gives_router_back, is_dev_proxy, Key, Kind, Routers, Shown, What, VERBS};
 use crate::client_server::app::flow::{self, Act, Reach, Start, ANY};
 use crate::client_server::app::slot::{slot, Slot};
 use crate::client_server::limits::MAX_ROUTER_USES;
@@ -34,7 +35,6 @@ pub(super) fn is_quiet(member: &str) -> bool {
             | "enabled"
             | "disabled"
             | "engine"
-            | "param"
             | "listen"
             | "close"
             | "ready"
@@ -214,6 +214,16 @@ impl<'s> Routers<'_, 's> {
         }
         for one in &flow::uses(program, &starts, REACH).uses {
             let part = one.path.first().copied();
+            let place = match one.act {
+                Act::Called(at) | Act::Replaced(at) => Some(at),
+                Act::Leaves(at) | Act::Written(at) => at,
+                Act::Copied => None,
+            };
+            if place.is_some_and(|at| {
+                only_in_development(program, at) || is_dev_proxy(program.path(at.file))
+            }) {
+                continue;
+            }
             let at = match one.act {
                 Act::Copied | Act::Replaced(_) => continue,
                 Act::Called(call) | Act::Leaves(Some(call)) if self.read.contains(&call) => {
@@ -248,6 +258,16 @@ impl<'s> Routers<'_, 's> {
                     }
                     _ => Some(call),
                 },
+                // `app.response.json = ...`: every request or answer of the app is made from it.
+                Act::Written(_)
+                    if kind == Kind::Express && matches!(part, Some("request" | "response")) =>
+                {
+                    out.push(Effect::Changed {
+                        below: Pattern::default(),
+                        changes: Changes::ALL,
+                    });
+                    continue;
+                }
                 Act::Written(value) => {
                     let registers = part.is_none_or(is_own_part);
                     if !registers {
@@ -258,7 +278,7 @@ impl<'s> Routers<'_, 's> {
                 Act::Leaves(call) => {
                     let known = call.and_then(|c| package_behind(program, c));
                     if part.is_some_and(|p| is_quiet_part(p) || !is_own_part(p))
-                        || known.is_some_and(|o| known_package(o.specifier))
+                        || known.is_some_and(|o| known_package(&o))
                     {
                         continue;
                     }
@@ -340,12 +360,17 @@ impl<'s> Routers<'_, 's> {
         }
     }
 
-    /// `fastify({ rewriteUrl })` and `new Hono({ getPath })` choose the address themselves.
+    /// `fastify({ rewriteUrl })` and `new Hono({ getPath })` choose the address themselves, and
+    /// `querystringParser` the names in the query. Read 2026-12-22 on
+    /// https://github.com/fastify/fastify/blob/main/docs/Reference/Server.md.
     fn of_options(&self, made: At) -> Vec<Effect<'s>> {
         let program = self.program;
-        let keys: &[&'static str] = match created(program, made) {
-            Some((Kind::Fastify, _)) => &["rewriteUrl", "serverFactory"],
-            Some((Kind::Hono, _)) => &["getPath"],
+        let (address, names): (&[&'static str], &[&'static str]) = match created(program, made) {
+            Some((Kind::Fastify, _)) => (
+                &["rewriteUrl", "serverFactory", "defaultRoute"],
+                &["querystringParser"],
+            ),
+            Some((Kind::Hono, _)) => (&["getPath"], &[]),
             _ => return Vec::new(),
         };
         let options = program.module(made.file).and_then(|m| {
@@ -354,15 +379,20 @@ impl<'s> Routers<'_, 's> {
                 node: *node,
             })
         });
-        let chosen = options.is_some_and(|options| {
-            keys.iter()
-                .any(|key| !matches!(slot(program, options, key), Slot::Absent))
-        });
-        if chosen {
-            Effect::lost(Pattern::default(), OpenReason::Rewrites, Some(made))
-        } else {
-            Vec::new()
+        let Some(options) = options else {
+            return Vec::new();
+        };
+        let is_given = |key: &&'static str| !matches!(slot(program, options, key), Slot::Absent);
+        if address.iter().any(is_given) {
+            return Effect::lost(Pattern::default(), OpenReason::Rewrites, Some(made));
         }
+        if names.iter().any(is_given) {
+            return Effect::changed(Changes {
+                needs: true,
+                ..Changes::default()
+            });
+        }
+        Vec::new()
     }
 }
 

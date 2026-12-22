@@ -132,6 +132,36 @@ pub(crate) fn on_response(program: &Program<'_>, call: At, style: Style) -> Said
     Said::NotShown
 }
 
+/// The methods of an answer that give one. Whoever puts another function in the place of one of
+/// them changes what a handler gives.
+pub(crate) fn gives_answer(method: &str) -> bool {
+    matches!(
+        method,
+        "json"
+            | "jsonp"
+            | "send"
+            | "end"
+            | "write"
+            | "writeHead"
+            | "render"
+            | "view"
+            | "status"
+            | "code"
+            | "sendStatus"
+            | "sendFile"
+            | "download"
+            | "format"
+            | "redirect"
+            | "serialize"
+            | "serializer"
+            | "body"
+            | "text"
+            | "html"
+            | "newResponse"
+            | "notFound"
+    )
+}
+
 /// The status a statement of its own gave the answer: `res.status(401); res.send(body);`.
 fn set_before(program: &Program<'_>, call: At) -> Status {
     const NOTHING: Status = Status::Plain(200);

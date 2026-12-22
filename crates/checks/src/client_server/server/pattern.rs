@@ -59,7 +59,7 @@ impl Pattern {
                 (Part::Many | Part::ManyOrNone | Part::Optional, _)
                 | (_, Some(Part::Many | Part::ManyOrNone | Part::Optional)) => return true,
                 (_, None) => return false,
-                (Part::Text(a), Some(Part::Text(b))) if a != b => return false,
+                (Part::Text(a), Some(Part::Text(b))) if !a.eq_ignore_ascii_case(b) => return false,
                 _ => {}
             }
         }
