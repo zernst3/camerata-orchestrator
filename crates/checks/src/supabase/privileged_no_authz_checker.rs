@@ -1,127 +1,27 @@
-//! `PrivilegedFunctionNoAuthzChecker`: detects `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1` —
-//! a `SECURITY DEFINER` SQL/plpgsql function that performs a mutating/privileged write
-//! (`INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`/`MERGE`), can be called by a broad,
-//! anonymous-or-any-authenticated-caller role (`anon`/`public`/`authenticated`), and whose
-//! body contains NO server-side role/ownership/secret predicate gating that write.
+//! `PrivilegedFunctionNoAuthzChecker` (`SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1`): a `SECURITY DEFINER`
+//! function that changes data, that an anonymous or any signed-in caller can call, and whose body
+//! never checks who the caller is.
 //!
-//! # Why this is a distinct gap from the sibling checkers
+//! A finding needs all of these:
 //!
-//! `search_path_checker` (`SUPABASE-FUNC-SEARCH-PATH-1`) and `dynamic_sql_exec_checker`
-//! (`SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1`) both inspect `SECURITY DEFINER` function bodies,
-//! but for entirely different defects (a missing `search_path` pin; unsafe dynamic-SQL
-//! construction). Neither has any concept of "this function's body never checks WHO is
-//! calling it before performing a write" — a `SECURITY DEFINER` function runs with the
-//! DEFINER's privileges regardless of caller, so a mutating one with no caller-identity check,
-//! reachable by `anon`/`authenticated`, is a privilege-escalation primitive (CWE-862: Missing
-//! Authorization) even though its SQL is perfectly well-formed and injection-free. This was
-//! the ONE class only the AI tier caught (hedged, uncited, no concrete fix) on an unseen
-//! hold-out repo — this checker closes it deterministically.
+//! 1. The function runs with its owner's rights at the end of the migrations.
+//! 2. `anon`, `authenticated` or `public` can call it ([`super::function_access`]).
+//! 3. Its body writes ([`super::caller_check`]). A word in a message or a row lock is no write, a
+//!    write in the text of an `EXECUTE` is one.
+//! 4. Nothing in it, or in a function of the repository it calls, checks the caller.
 //!
-//! # The mechanism, precisely
-//!
-//! A finding requires ALL FOUR of:
-//! 1. **Privileged**: the function is declared `SECURITY DEFINER` (anywhere in its signature —
-//!    before OR after the dollar-quoted body, mirroring `sql_parse::classify_statement`'s own
-//!    "options can appear on either side of `AS $$...$$`" discipline), AND
-//! 2. **Mutating**: the body contains a standalone `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`/`MERGE`
-//!    keyword — Postgres's write-statement vocabulary (`MERGE` is PG15+; included for forward
-//!    compatibility even though the rest of this corpus assumes no specific PG version), AND
-//! 3. **Broadly reachable**: `anon`, `public` or `authenticated` can call it. PostgreSQL gives
-//!    every role that right on a new function, so no `GRANT` is needed: the function is reachable
-//!    until each of the three has lost the right. A trigger function and a function in a schema
-//!    the API does not expose are not. See [`super::function_access`], AND
-//! 4. **No authorization predicate**: the body contains none of the recognized
-//!    identity/role/ownership/secret-check idioms — see [`has_authorization_predicate`].
-//!
-//! Severity is always HIGH: reachability (condition 3) is baked into the trigger condition
-//! itself here, unlike `dynamic_sql_exec_checker` where it only modulates severity. A privileged
-//! mutating function no broad role can call is simply out of this rule's scope.
-//!
-//! # The "no predicate" check, precisely — and the compensating-control exemption
-//!
-//! [`has_authorization_predicate`] looks for THREE independent signal shapes, ANY of which is
-//! sufficient to treat the function as authorized (never flagged):
-//!
-//! 1. **Session/JWT identity accessors** — `auth.uid(`, `auth.jwt(`, `auth.role(` (Supabase's
-//!    own PostgREST helpers), or a `current_setting('request.jwt...')` custom-claims read. These are the standard "who is calling me" primitives; a
-//!    function that reads one of them and goes on to compare it against an owner/role column is
-//!    doing exactly the role/ownership check this rule wants. `current_user` is NOT one: inside
-//!    a `SECURITY DEFINER` function it is the function's owner, never the caller. Nor is
-//!    `session_user`: it is whoever opened the connection, which for an API request is the API.
-//! 2. **A role/ownership/permission CHECK FUNCTION CALL** — an identifier immediately followed
-//!    by `(` whose name contains `role`, `owner`, `permission`, `authoriz` (authorize/
-//!    authorise/authorization), `admin`, or `verify` (e.g. `has_role(`, `is_owner(`,
-//!    `check_permission(`, `verify_caller(`). Scoped to CALL FORM specifically (name directly
-//!    followed by `(`) rather than "this word appears anywhere" — a mutating function that
-//!    merely assigns a `role` COLUMN (`update users set role = p_new_role ...`) must NOT be
-//!    exempted by the bare word "role" sitting in an UPDATE's target-list; only an actual
-//!    function CALL whose name encodes a role/ownership check counts.
-//! 3. **A shared-secret/signature compensating control** — an identifier containing `secret`,
-//!    `token`, or `signature` appearing EITHER as a function CALL (`verify_signature(...)`,
-//!    `check_webhook_secret(...)` — the same call-form test as (2)) OR as an operand of a
-//!    COMPARISON operator (`<>`, `!=`, or a bare `=` sitting in a guard-like clause — see
-//!    [`is_guard_context`]): `if p_secret <> stored_secret then raise ...`, or `where token =
-//!    p_token` used as a guard. Per the hold-out's do-not-break list, a function gated by a
-//!    caller-supplied shared secret/HMAC signature IS a legitimate server-side authorization
-//!    control (the UI never sees the secret), even though it isn't a role/ownership check in
-//!    the RLS sense — so it must not be flagged. This signal is intentionally broader than (2)
-//!    in STYLE (a bare comparison counts, not just a call) but, like (2), is scoped to evidence
-//!    of an actual CHECK — an identifier merely being the ASSIGNMENT TARGET of an UPDATE's
-//!    `SET` clause, a SELECT list entry, an INSERT column, or a `RAISE` argument is incidental
-//!    USE, not a check, and must not exempt a body that is otherwise completely unguarded (see
-//!    [`has_check_function_call`] and [`has_secret_guard_comparison`], and the regression test
-//!    `bare_secret_column_assignment_without_a_real_check_still_fires` — the exact failure mode
-//!    the original, unscoped "any identifier anywhere" version of this signal had: a mutating,
-//!    broadly-granted function that merely touches a column named `api_token` (revoking a
-//!    token, logging a signature, storing a webhook payload) was silently exempted and never
-//!    flagged, even with zero actual authorization check anywhere in its body).
-//!
-//! This mirrors `dynamic_sql_exec_checker`'s own "false negative over false positive" floor-
-//! detector discipline: being generous about what counts as a predicate trades a handful of
-//! theoretically-missed true positives (a function whose ONLY mention of `role` happens to be
-//! an unrelated column assignment inside an otherwise-unauthorized body) for zero false alarms
-//! on the overwhelmingly more common case of a genuinely-guarded privileged function.
-//!
-//! # What this deliberately does NOT do
-//!
-//! Comments are stripped before scanning (so a `-- insert into ... ` mention inside a comment
-//! never counts as the mutating statement, and a commented-out `-- auth.uid()` never counts as
-//! the authorization predicate) — see [`strip_sql_comments`]. String-literal content is NOT
-//! masked out before the mutating-write scan: a function that performs its write via dynamic
-//! SQL (`EXECUTE 'DELETE FROM sessions WHERE id = ' || p_id`) is still mutating, exactly as
-//! `dynamic_sql_exec_checker`'s own `EXECUTE` scan does not special-case string content either.
-//! No cross-statement dataflow tracking, and no attempt to verify the predicate actually GATES
-//! the write (e.g. appears in the same `IF` branch) — its mere presence anywhere in the body is
-//! treated as evidence of authorization-awareness, matching this corpus's documented floor-tier
-//! scope line.
+//! What only a reader can judge goes to a reviewer: a check no file shows, a function that does one
+//! narrow thing for visitors, and a right to call that the files leave open.
 
+use super::caller_check::{
+    doubt_about_reach, parse_routine, Callees, Check, Routine, Surroundings,
+};
 use super::function_access::{functions_of, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
-use super::splitter::{parse_dollar_tag, SqlStatement};
-use super::sql_quotes::{closing_paren, strip_sql_comments};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_PRIVILEGED_NO_AUTHZ: &str = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1";
 
 const RULE_IDS: &[&str] = &[RULE_PRIVILEGED_NO_AUTHZ];
-
-const DEFAULT_SCHEMA: &str = "public";
-
-/// Write-statement keywords that make a function body "mutating" for this rule's purposes.
-/// `MERGE` is PG15+; included for forward compatibility.
-const MUTATING_KEYWORDS: &[&str] = &["insert", "update", "delete", "truncate", "merge"];
-
-/// Function-CALL name substrings (see module doc, signal 2) that count as a role/ownership/
-/// permission check — ONLY when the identifier is directly followed by `(`.
-const ROLE_CHECK_CALL_SUBSTRINGS: &[&str] =
-    &["role", "owner", "permission", "authoriz", "admin", "verify"];
-
-/// Identifier substrings (see module doc, signal 3) that count as a shared-secret/signature
-/// compensating control — ONLY in CALL form (`verify_signature(...)`, via
-/// [`has_check_function_call`]) or as an operand of a genuine COMPARISON/conditional guard (via
-/// [`has_secret_guard_comparison`]). An incidental mention (an UPDATE's assignment target, a
-/// SELECT list entry, an INSERT column, a RAISE argument) does NOT count — see the
-/// `bare_secret_column_assignment_without_a_real_check_still_fires` regression test.
-const SECRET_CHECK_SUBSTRINGS: &[&str] = &["secret", "token", "signature"];
 
 pub struct PrivilegedFunctionNoAuthzChecker;
 
@@ -135,506 +35,76 @@ impl ArchChecker for PrivilegedFunctionNoAuthzChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        functions_of(repo, parse_create_function_candidate)
+        let functions = functions_of(repo, parse_routine);
+        let callees = Callees::of(&functions);
+        let around = Surroundings::read(repo.files);
+        functions
             .iter()
+            .filter(|(f, facts)| {
+                facts.definer
+                    && facts.reach != Reach::No
+                    && !around.hooks.contains(&facts.name.1)
+                    && f.is_mutating()
+            })
             .filter_map(|(f, facts)| {
-                if !f.security_definer {
-                    return None;
-                }
-                let stripped = strip_sql_comments(&f.body);
-                if !is_mutating(&stripped) {
-                    return None;
-                }
-                if facts.reach == Reach::No {
-                    return None;
-                }
-                if has_authorization_predicate(&stripped) {
-                    return None;
-                }
-                Some(ArchViolation {
-                    grade: ViolationGrade::Defect,
-                    rule_id: RULE_PRIVILEGED_NO_AUTHZ.to_string(),
-                    file: f.file.clone(),
-                    line: f.line,
-                    object: Some(format!("{}.{}", f.schema, f.name)),
-                    severity: SEVERITY_HIGH,
-                    message: message_for(f, facts),
-                })
+                let check = f.check(&callees);
+                (check != Check::Found).then(|| finding(f, facts, check))
             })
             .collect()
     }
 }
 
-/// One `CREATE [OR REPLACE] FUNCTION`/`PROCEDURE` this checker was able to parse — mirrors
-/// `dynamic_sql_exec_checker::CandidateFunction`, plus the `security_definer` flag this rule
-/// additionally needs.
-struct CandidateFunction {
-    schema: String,
-    name: String,
-    security_definer: bool,
-    /// The dollar-quoted body's verbatim interior text (comments NOT yet stripped — see
-    /// [`strip_sql_comments`], applied by the caller before classification).
-    body: String,
-    file: String,
-    line: usize,
-}
-
-fn message_for(f: &CandidateFunction, facts: &FunctionFacts) -> String {
-    let name = if f.schema == "public" {
-        format!("`{}`", f.name)
-    } else {
-        format!("`{}.{}`", f.schema, f.name)
+fn finding(f: &Routine, facts: &FunctionFacts, check: Check) -> ArchViolation {
+    let doubt = match check {
+        Check::Perhaps(why) => Some(format!("{why}, so check whether that guards the write.")),
+        _ if f.is_narrow_write() => Some(
+            "It may be made for visitors and do one narrow thing, such as a contact form or a view \
+             counter, which needs no check of the caller."
+                .to_string(),
+        ),
+        _ => doubt_about_reach(facts).map(str::to_string),
     };
-    format!(
-        "One of your database functions ({name}) is `SECURITY DEFINER` (runs with the \
-         function owner's privileges regardless of caller) and performs a mutating write \
-         (INSERT/UPDATE/DELETE/TRUNCATE/MERGE), but its body never checks who the caller is \
-         before writing. {reach} This is CWE-862 (Missing Authorization): anyone who can call \
-         the function can trigger the privileged write, regardless of whether they actually own \
-         or are otherwise entitled to affect the row(s) involved. Defined at {}:{}. Fix: add a \
-         server-side identity/ownership check inside the function body BEFORE the write, e.g. \
-         `if auth.uid() <> owner_id then raise exception ...;` or a \
-         `has_role(auth.uid(), 'admin')`-style call. A check on `current_user` is not one: \
-         inside this function it is the function's owner. If no caller should invoke it \
-         directly, revoke EXECUTE from public, anon and authenticated and call it only from a \
-         trusted server-side path. A client-side/UI-only check is never a substitute: it \
-         constrains nothing once the caller can reach the function directly (e.g. via the \
-         PostgREST RPC endpoint), so it provides no actual authorization. This reflects the \
-         migration history in this repo only. Confirm the deployed function definition and \
-         its grants match before treating this as settled.",
-        f.file,
-        f.line,
-        reach = facts.reach.sentence(),
-    )
-}
-
-// ── CREATE FUNCTION / PROCEDURE candidate parsing ───────────────────────────────────────
-//
-// Deliberately duplicated (not shared via `pub(crate)`) from `dynamic_sql_exec_checker.rs` —
-// mirrors that module's own documented convention of each lexical checker owning its small
-// parsing primitives rather than threading a shared dependency through the tree. The only
-// addition versus that module's `parse_create_function_candidate` is capturing whether
-// `SECURITY DEFINER` appears anywhere in the signature (header or trailer around the body),
-// mirroring `sql_parse::classify_statement`'s own "either side of AS $$...$$" scan.
-
-fn skip_ws(chars: &[char], mut i: usize) -> usize {
-    while i < chars.len() && chars[i].is_whitespace() {
-        i += 1;
+    let (schema, function) = &facts.name;
+    let name = if schema == "public" {
+        format!("`{function}`")
+    } else {
+        format!("`{schema}.{function}`")
+    };
+    let checks = match check {
+        Check::Perhaps(_) => "and its body shows no certain check of the caller",
+        _ => "but its body never checks who the caller is",
+    };
+    ArchViolation {
+        grade: if doubt.is_some() {
+            ViolationGrade::Review
+        } else {
+            ViolationGrade::Defect
+        },
+        rule_id: RULE_PRIVILEGED_NO_AUTHZ.to_string(),
+        file: facts.file.clone(),
+        line: facts.line,
+        object: Some(format!("{schema}.{function}")),
+        severity: SEVERITY_HIGH,
+        message: format!(
+            "One of your database functions ({name}) is `SECURITY DEFINER` (runs with the \
+             function owner's privileges regardless of caller) and changes data \
+             (INSERT/UPDATE/DELETE/TRUNCATE/MERGE), {checks}. {reach} {doubt} Without a check this \
+             is CWE-862 (Missing Authorization): whoever can call the function can trigger the \
+             write, whether or not the rows are theirs. Defined at {}:{}. Fix: put the check in the \
+             write itself (`... and owner_id = (select auth.uid())`), or before it in a form that \
+             also refuses a visitor without a user id: `if v_owner is distinct from auth.uid() or \
+             auth.uid() is null then raise exception ...`. A check on `current_user` is not one: \
+             inside this function it is the function's owner. If no caller should invoke it \
+             directly, revoke EXECUTE from public, anon and authenticated. Hiding a button in the app \
+             is no check. This reflects the migration history in this repo only. Confirm the deployed \
+             function definition and its grants match before treating this as settled.",
+            facts.file,
+            facts.line,
+            reach = facts.reach.sentence(),
+            doubt = doubt.unwrap_or_default(),
+        )
+        .replace("  ", " "),
     }
-    i
-}
-
-fn match_kw_seq(chars: &[char], mut i: usize, words: &[&str]) -> Option<usize> {
-    for (wi, w) in words.iter().enumerate() {
-        if wi > 0 {
-            let before = i;
-            i = skip_ws(chars, i);
-            if i == before {
-                return None;
-            }
-        }
-        let word_start = i;
-        let wchars: Vec<char> = w.chars().collect();
-        if word_start + wchars.len() > chars.len() {
-            return None;
-        }
-        if chars[word_start..word_start + wchars.len()] != wchars[..] {
-            return None;
-        }
-        if word_start > 0 {
-            let prev = chars[word_start - 1];
-            if prev.is_alphanumeric() || prev == '_' {
-                return None;
-            }
-        }
-        let after = word_start + wchars.len();
-        if after < chars.len() {
-            let c = chars[after];
-            if c.is_alphanumeric() || c == '_' {
-                return None;
-            }
-        }
-        i = after;
-    }
-    Some(i)
-}
-
-/// Whether `words` occurs anywhere in `chars` (already uppercased/lowercased to match `words`'
-/// own case) as a standalone keyword sequence — used to scan the signature's header/trailer
-/// for `SECURITY DEFINER`, which can appear at any position, not just the start.
-fn contains_kw_seq(chars: &[char], words: &[&str]) -> bool {
-    (0..chars.len()).any(|i| match_kw_seq(chars, i, words).is_some())
-}
-
-fn parse_ident(chars: &[char], i: usize) -> Option<(String, usize)> {
-    let mut i = skip_ws(chars, i);
-    let c = *chars.get(i)?;
-    if c == '"' {
-        let mut out = String::new();
-        i += 1;
-        loop {
-            match chars.get(i) {
-                None => break,
-                Some('"') => {
-                    if chars.get(i + 1) == Some(&'"') {
-                        out.push('"');
-                        i += 2;
-                    } else {
-                        i += 1;
-                        break;
-                    }
-                }
-                Some(&ch) => {
-                    out.push(ch);
-                    i += 1;
-                }
-            }
-        }
-        return Some((out, i));
-    }
-    if c.is_alphabetic() || c == '_' {
-        let start = i;
-        while let Some(&ch) = chars.get(i) {
-            if ch.is_alphanumeric() || ch == '_' || ch == '$' {
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        let raw_ident: String = chars[start..i].iter().collect();
-        return Some((raw_ident.to_lowercase(), i));
-    }
-    None
-}
-
-fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), usize)> {
-    let (first, j) = parse_ident(chars, i)?;
-    let k = skip_ws(chars, j);
-    if chars.get(k) == Some(&'.') {
-        if let Some((second, j2)) = parse_ident(chars, k + 1) {
-            return Some(((first, second), j2));
-        }
-    }
-    Some(((DEFAULT_SCHEMA.to_string(), first), j))
-}
-
-fn find_dollar_quoted_body(chars: &[char], from: usize) -> Option<(usize, usize)> {
-    let open_idx =
-        (from..chars.len()).find(|&i| chars[i] == '$' && parse_dollar_tag(chars, i).is_some())?;
-    let (tag, after_open) = parse_dollar_tag(chars, open_idx)?;
-    let mut i = after_open;
-    while i < chars.len() {
-        if chars[i] == '$' {
-            if let Some((tag2, after2)) = parse_dollar_tag(chars, i) {
-                if tag2 == tag {
-                    let _ = after2;
-                    return Some((after_open, i));
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Parse one `CREATE [OR REPLACE] FUNCTION|PROCEDURE schema.name(...) ... AS $tag$ body $tag$
-/// ...` statement into a [`CandidateFunction`], including whether `SECURITY DEFINER` appears
-/// anywhere in the signature (before or after the body). Returns `None` for anything else
-/// (including a function whose body isn't dollar-quoted), never panics.
-fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<CandidateFunction> {
-    let raw: Vec<char> = stmt.text.chars().collect();
-    let lower: Vec<char> = raw.iter().map(|c| c.to_ascii_lowercase()).collect();
-
-    let i = skip_ws(&lower, 0);
-    let i = match_kw_seq(&lower, i, &["create"])?;
-    let mut i = skip_ws(&lower, i);
-    if let Some(i2) = match_kw_seq(&lower, i, &["or", "replace"]) {
-        i = skip_ws(&lower, i2);
-    }
-    let i = match_kw_seq(&lower, i, &["function"])
-        .or_else(|| match_kw_seq(&lower, i, &["procedure"]))?;
-    let i = skip_ws(&lower, i);
-    let ((schema, name), after_name) = parse_qualified_name(&raw, i)?;
-
-    let mut after_params = skip_ws(&lower, after_name);
-    if lower.get(after_params) == Some(&'(') {
-        if let Some(close) = closing_paren(&raw, after_params) {
-            after_params = close + 1;
-        }
-    }
-
-    let (body_start, body_end) = find_dollar_quoted_body(&raw, after_params)?;
-    let body: String = raw[body_start..body_end].iter().collect();
-
-    // SECURITY DEFINER can appear in the header (between the param list and the body) or the
-    // trailer (after the closing dollar-quote, e.g. `$$ language plpgsql security definer;`) —
-    // scan both, mirroring `sql_parse::classify_statement`'s identical two-sided scan.
-    let header = lower.get(after_params..body_start).unwrap_or(&[]);
-    let trailer = lower.get(body_end..).unwrap_or(&[]);
-    let security_definer = contains_kw_seq(header, &["security", "definer"])
-        || contains_kw_seq(trailer, &["security", "definer"]);
-
-    Some(CandidateFunction {
-        schema,
-        name,
-        security_definer,
-        body,
-        file: file.to_string(),
-        line: stmt.line,
-    })
-}
-
-// ── function-body scan: mutating write + authorization predicate ───────────────────────
-
-/// Find the next occurrence of `word` (a standalone token) in `chars`, starting at `from`.
-/// Byte-for-byte the same mechanism as `dynamic_sql_exec_checker::find_word_from`.
-fn find_word_from(chars: &[char], from: usize, word: &str) -> Option<usize> {
-    let w: Vec<char> = word.chars().collect();
-    if w.is_empty() || from + w.len() > chars.len() {
-        return None;
-    }
-    let mut i = from;
-    while i + w.len() <= chars.len() {
-        if chars[i..i + w.len()] == w[..] {
-            let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
-            let end = i + w.len();
-            let after_ok =
-                end == chars.len() || !(chars[end].is_alphanumeric() || chars[end] == '_');
-            if before_ok && after_ok {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Whether a comment-stripped body contains a standalone write-statement keyword (see
-/// [`MUTATING_KEYWORDS`]). String-literal content is deliberately NOT masked out — a write
-/// performed via dynamic SQL (`EXECUTE 'DELETE FROM ...' || p`) is still a real write; see the
-/// module doc's "what this deliberately does NOT do."
-fn is_mutating(stripped_body: &str) -> bool {
-    let chars: Vec<char> = stripped_body.chars().collect();
-    let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
-    MUTATING_KEYWORDS
-        .iter()
-        .any(|kw| find_word_from(&lower, 0, kw).is_some())
-}
-
-/// Whether `ident` (already lowercased) contains any of `substrings` (already lowercased).
-fn ident_contains_any(ident: &str, substrings: &[&str]) -> bool {
-    substrings.iter().any(|s| ident.contains(s))
-}
-
-/// Scan `lower` (a comment-stripped, already-lowercased body) for a bareword identifier
-/// immediately followed by `(` whose name contains one of `call_substrings` — i.e. a FUNCTION
-/// CALL, not a bare word/column reference. See module doc signal 2.
-fn has_check_function_call(lower: &[char], call_substrings: &[&str]) -> bool {
-    let mut i = 0usize;
-    while i < lower.len() {
-        let c = lower[i];
-        if c.is_alphabetic() || c == '_' {
-            let start = i;
-            while i < lower.len()
-                && (lower[i].is_alphanumeric() || lower[i] == '_' || lower[i] == '.')
-            {
-                i += 1;
-            }
-            // Only the trailing dotted segment matters for a schema-qualified call
-            // (`public.has_role(` should match on `has_role`, not the whole dotted string
-            // happening to contain one of the substrings via an unrelated schema name).
-            let ident: String = lower[start..i].iter().collect();
-            let trailing = ident.rsplit('.').next().unwrap_or(&ident);
-            let after = skip_ws(lower, i);
-            if lower.get(after) == Some(&'(') && ident_contains_any(trailing, call_substrings) {
-                return true;
-            }
-            continue;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Keywords whose presence, scanning BACKWARD from a comparison operator within the same
-/// statement, mean the operator sits in a GUARD/conditional clause (`WHERE`, `IF`, `WHEN`, an
-/// `ELSIF`, or a boolean `AND`/`OR` continuing one of those) rather than an assignment target.
-/// See [`is_guard_context`].
-const GUARD_CLAUSE_KEYWORDS: &[&str] = &["where", "if", "when", "elsif", "and", "or"];
-
-/// Keywords whose presence, scanning backward from a bare `=` within the same statement, mean
-/// that `=` is an ASSIGNMENT (an UPDATE's `SET col = val`, or a keyed `INSERT ... VALUES`
-/// shape some dialects allow) rather than a comparison. See [`is_guard_context`].
-const ASSIGNMENT_CLAUSE_KEYWORDS: &[&str] = &["set", "values", "insert"];
-
-/// Whether the comparison operator whose first character sits at `lower[op_pos]` is inside a
-/// GUARD/conditional clause rather than an assignment target. `<>` and `!=` never need this —
-/// Postgres has no assignment spelled with either — but a bare `=` is genuinely ambiguous:
-/// `UPDATE users SET api_token = NULL WHERE id = p_id` contains one `=` that is an assignment
-/// target (`api_token = NULL`) and one that is a real comparison (`id = p_id`) in the SAME
-/// statement. This resolves the ambiguity by scanning backward from `op_pos`, stopping at the
-/// nearest preceding keyword from [`GUARD_CLAUSE_KEYWORDS`] (→ comparison) or
-/// [`ASSIGNMENT_CLAUSE_KEYWORDS`] (→ assignment) or a top-level `;` (→ no clause keyword found
-/// in this statement at all, conservatively treated as NOT a guard). This is the same
-/// discipline [`has_check_function_call`]'s CALL-FORM restriction already applies to signal
-/// 2 — scoped to evidence of an actual CHECK, not an incidental word match — carried over to
-/// signal 3's comparison form (see the module doc and the
-/// `bare_secret_column_assignment_without_a_real_check_still_fires` regression test).
-fn is_guard_context(lower: &[char], op_pos: usize) -> bool {
-    let mut i = op_pos;
-    while i > 0 {
-        i -= 1;
-        if lower[i] == ';' {
-            return false;
-        }
-        if lower[i].is_alphanumeric() || lower[i] == '_' {
-            let mut start = i;
-            while start > 0 && (lower[start - 1].is_alphanumeric() || lower[start - 1] == '_') {
-                start -= 1;
-            }
-            let word: String = lower[start..=i].iter().collect();
-            if GUARD_CLAUSE_KEYWORDS.contains(&word.as_str()) {
-                return true;
-            }
-            if ASSIGNMENT_CLAUSE_KEYWORDS.contains(&word.as_str()) {
-                return false;
-            }
-            if start == 0 {
-                return false;
-            }
-            i = start;
-        }
-    }
-    false
-}
-
-/// The identifier immediately preceding `pos` (skipping whitespace), if any.
-fn ident_before(lower: &[char], pos: usize) -> Option<String> {
-    let mut end = pos;
-    while end > 0 && lower[end - 1].is_whitespace() {
-        end -= 1;
-    }
-    if end == 0 {
-        return None;
-    }
-    let mut start = end;
-    while start > 0 && (lower[start - 1].is_alphanumeric() || lower[start - 1] == '_') {
-        start -= 1;
-    }
-    if start == end {
-        return None;
-    }
-    Some(lower[start..end].iter().collect())
-}
-
-/// The identifier immediately following `pos` (skipping whitespace), if any.
-fn ident_after(lower: &[char], pos: usize) -> Option<String> {
-    let mut start = pos;
-    while start < lower.len() && lower[start].is_whitespace() {
-        start += 1;
-    }
-    let begin = start;
-    while start < lower.len() && (lower[start].is_alphanumeric() || lower[start] == '_') {
-        start += 1;
-    }
-    if start == begin {
-        return None;
-    }
-    Some(lower[begin..start].iter().collect())
-}
-
-/// Whether the LEFT or RIGHT operand of the comparison operator starting at `op_pos` (length
-/// `op_len`) is an identifier containing one of `substrings`.
-fn operand_identifier_matches(
-    lower: &[char],
-    op_pos: usize,
-    op_len: usize,
-    substrings: &[&str],
-) -> bool {
-    if let Some(id) = ident_before(lower, op_pos) {
-        if ident_contains_any(&id, substrings) {
-            return true;
-        }
-    }
-    if let Some(id) = ident_after(lower, op_pos + op_len) {
-        if ident_contains_any(&id, substrings) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Scan `lower` (a comment-stripped, already-lowercased body) for a COMPARISON (`<>`, `!=`, or
-/// a bare `=` sitting in a guard-like clause — see [`is_guard_context`]) whose operand on
-/// either side is an identifier containing one of `substrings`. See module doc signal 3: this
-/// is the "or in a COMPARISON/conditional guard" half of the CALL-OR-COMPARISON discipline —
-/// [`has_check_function_call`] (reused with the same `substrings`) is the other half.
-fn has_secret_guard_comparison(lower: &[char], substrings: &[&str]) -> bool {
-    let mut i = 0usize;
-    while i < lower.len() {
-        if lower[i] == '<' && lower.get(i + 1) == Some(&'>') {
-            if operand_identifier_matches(lower, i, 2, substrings) {
-                return true;
-            }
-            i += 2;
-            continue;
-        }
-        if lower[i] == '!' && lower.get(i + 1) == Some(&'=') {
-            if operand_identifier_matches(lower, i, 2, substrings) {
-                return true;
-            }
-            i += 2;
-            continue;
-        }
-        if lower[i] == '=' {
-            // Exclude `:=` (assignment) and `<=`/`>=` (ordering, never an identity check).
-            let prev_excludes = i > 0 && matches!(lower[i - 1], ':' | '<' | '>');
-            if !prev_excludes
-                && is_guard_context(lower, i)
-                && operand_identifier_matches(lower, i, 1, substrings)
-            {
-                return true;
-            }
-            i += 1;
-            continue;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Whether a comment-stripped body contains ANY recognized authorization-predicate signal —
-/// see the module doc's three-signal breakdown (identity accessors, role/ownership CALL form,
-/// shared-secret/signature compensating control).
-fn has_authorization_predicate(stripped_body: &str) -> bool {
-    let lower_str = stripped_body.to_ascii_lowercase();
-
-    // Signal 1: session/JWT identity accessors — plain substrings are precise enough (these
-    // are fixed Supabase/Postgres idioms, not generic words), so no identifier/call-form
-    // restriction is needed here.
-    const IDENTITY_SUBSTRINGS: &[&str] = &["auth.uid(", "auth.jwt(", "auth.role(", "request.jwt"];
-    if IDENTITY_SUBSTRINGS.iter().any(|s| lower_str.contains(s)) {
-        return true;
-    }
-
-    let lower: Vec<char> = lower_str.chars().collect();
-
-    // Signal 2: a role/ownership/permission CHECK FUNCTION CALL (call form only).
-    if has_check_function_call(&lower, ROLE_CHECK_CALL_SUBSTRINGS) {
-        return true;
-    }
-
-    // Signal 3: a shared-secret/signature compensating control — a CALL form (same mechanism
-    // as signal 2, reused with the secret/token/signature vocabulary) OR a genuine COMPARISON/
-    // conditional guard (NOT an incidental mention — see `is_guard_context`).
-    if has_check_function_call(&lower, SECRET_CHECK_SUBSTRINGS) {
-        return true;
-    }
-    if has_secret_guard_comparison(&lower, SECRET_CHECK_SUBSTRINGS) {
-        return true;
-    }
-
-    false
 }
 
 #[cfg(test)]

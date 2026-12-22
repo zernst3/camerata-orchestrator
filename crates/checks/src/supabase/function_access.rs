@@ -25,13 +25,13 @@
 //!
 //! A repository can hold more than one Supabase project, and each has its own database: a revoke
 //! in one says nothing about the other. The folder that holds the `supabase` folder is the border
-//! ([`databases`]), and each project follows its own `config.toml`.
+//! ([`databases`]), and each project follows its own settings file.
 //!
 //! # When a function counts as reachable from outside
 //!
 //! - A trigger function is never reachable: PostgreSQL refuses to call it directly.
 //! - A function in a schema that the Data API does not expose is not reachable. Only the list in
-//!   `supabase/config.toml` shows that. Without one nobody can tell, so a default alone counts in
+//!   the Supabase settings file shows that. Without one nobody can tell, so a default alone counts in
 //!   the schema `public` and nowhere else, while a named grant keeps counting everywhere
 //!   ([`Reach::GrantedSchemaUnknown`]).
 //! - A broad role ([`BROAD_ROLES`]) that holds the right makes it reachable
@@ -53,7 +53,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::named_exposed_schemas;
+use super::config::read_settings_in;
 use super::do_block::{is_conditional, quoted_texts, runs_text, DoBlock};
 use super::harmless_types::is_harmless;
 use super::replay_files::{describes_the_database, run_order, undo_starts_at};
@@ -67,10 +67,19 @@ use crate::arch_checker::{matches_any_glob, RepoView};
 
 /// The files the three function rules read: every `.sql` file, and the Supabase configuration
 /// that names the exposed schemas.
-pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &["**/*.sql", CONFIG_GLOB];
+pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &[
+    "**/*.sql",
+    CONFIG_GLOBS[0],
+    CONFIG_GLOBS[1],
+    CONFIG_GLOBS[2],
+];
 
 const SQL_GLOBS: &[&str] = &["**/*.sql"];
-const CONFIG_GLOB: &str = "**/supabase/config.toml";
+const CONFIG_GLOBS: &[&str] = &[
+    "**/supabase/config.toml",
+    "**/supabase/config.jsonc",
+    "**/supabase/config.json",
+];
 const SUPABASE_FOLDER: &str = "supabase";
 
 /// Roles that stand for an anonymous or any signed-in API caller. `anon` and `authenticated` are
@@ -152,6 +161,8 @@ pub(super) struct FunctionFacts {
     pub(super) reach: Reach,
     /// A block takes rights away from functions it picks at run time, so `reach` may be too wide.
     pub(super) reach_unsure: bool,
+    /// The files show an API on top of the database.
+    pub(super) data_api: bool,
     /// Declared or altered to `SECURITY DEFINER`, and not back.
     pub(super) definer: bool,
     pub(super) path: Path,
@@ -162,6 +173,8 @@ pub(super) struct FunctionFacts {
     pub(super) line: usize,
     /// Declared `RETURNS boolean`: it answers yes or no and hands back no rows.
     pub(super) returns_boolean: bool,
+    /// Declared `RETURNS void`.
+    pub(super) returns_nothing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +199,7 @@ struct Function {
     arity: usize,
     kind: Kind,
     returns_boolean: bool,
+    returns_nothing: bool,
     definer: bool,
     path: Path,
     rights_unsure: bool,
@@ -314,12 +328,14 @@ impl FunctionAccess {
                 let facts = FunctionFacts {
                     reach: self.reach_of(f),
                     reach_unsure: f.rights_unsure,
+                    data_api: self.data_api,
                     definer: f.definer,
                     path: f.path,
                     name: f.name.clone(),
                     file: f.file.clone(),
                     line: f.definition.line,
                     returns_boolean: f.returns_boolean,
+                    returns_nothing: f.returns_nothing,
                 };
                 parse(&f.definition, &f.file).map(|parsed| (parsed, facts))
             })
@@ -444,6 +460,7 @@ impl FunctionAccess {
             kind = Kind::Trigger;
         }
         let returns_boolean = matches!(returned.as_deref(), Some("boolean" | "bool"));
+        let returns_nothing = returned.as_deref() == Some("void");
         let options = Options::read(&stmt.raw[after..]);
         let definer = options.definer == Some(true);
         let path = options.path.unwrap_or(Path::Open);
@@ -459,6 +476,7 @@ impl FunctionAccess {
             known.definition = definition.clone();
             known.kind = kind;
             known.returns_boolean = returns_boolean;
+            known.returns_nothing = returns_nothing;
             known.definer = definer;
             known.path = path;
         } else {
@@ -483,6 +501,7 @@ impl FunctionAccess {
                 arity,
                 kind,
                 returns_boolean,
+                returns_nothing,
                 definer,
                 path,
                 rights_unsure: false,
@@ -840,9 +859,8 @@ pub(super) struct Parameter {
     pub(super) harmless: bool,
 }
 
-/// The input parameters of a function's parameter list, in order. `OUT` parameters carry nothing
-/// from the caller and are left out.
-pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
+/// The parts of a list between its commas. A comma in a quoted text or in brackets parts nothing.
+pub(super) fn split_at_commas(list: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -859,6 +877,12 @@ pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
     }
     parts.push(&list[start..]);
     parts
+}
+
+/// The input parameters of a function's parameter list, in order. `OUT` parameters carry nothing
+/// from the caller and are left out.
+pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
+    split_at_commas(list)
         .iter()
         .filter(|part| !part.trim().is_empty())
         .filter_map(|part| input_parameter(part))
@@ -908,16 +932,21 @@ fn input_parameter(part: &str) -> Option<Parameter> {
     })
 }
 
-/// The schemas that the configuration of `project` names, or that all of them together name when
-/// no project is given. `None` when none does.
+/// The schemas that the settings of `project` name, or that all of them together name when no
+/// project is given. `None` when none does, and none at all when the API is switched off.
 fn exposed_schemas(repo: &RepoView<'_>, project: Option<&str>) -> Option<BTreeSet<String>> {
-    repo.files
+    let folders: BTreeSet<String> = match project {
+        Some(folder) => [format!("{folder}{SUPABASE_FOLDER}/")].into(),
+        None => repo
+            .files
+            .iter()
+            .filter(|(path, _)| matches_any_glob(CONFIG_GLOBS, path))
+            .filter_map(|(path, _)| path.rfind('/').map(|at| path[..=at].to_string()))
+            .collect(),
+    };
+    folders
         .iter()
-        .filter(|(path, _)| match project {
-            Some(folder) => *path == format!("{folder}{SUPABASE_FOLDER}/config.toml"),
-            None => matches_any_glob(&[CONFIG_GLOB], path),
-        })
-        .filter_map(|(_, content)| named_exposed_schemas(content))
+        .filter_map(|folder| read_settings_in(repo.files, folder).named_schemas())
         .reduce(|mut all, more| {
             all.extend(more);
             all

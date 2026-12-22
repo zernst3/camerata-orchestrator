@@ -18,6 +18,8 @@
 //!   `config.jsonc`, `config.json` or `config.toml`.
 //! - [`function_access`]: who can call each function, replayed from the statements that grant and
 //!   revoke that right. The three function checkers below read it.
+//! - [`caller_check`]: whether a function's body writes, and whether anything in it checks the
+//!   caller. The two reachability rules share it.
 //! - [`query_text`]: whether the caller sends the statement an `EXECUTE` runs, and whether every
 //!   value put into it is quoted.
 //! - [`rls_checker`]: [`rls_checker::SupabaseRlsChecker`] — the three RLS rule ids.
@@ -41,6 +43,7 @@
 //!   authorization defect: a `SECURITY DEFINER` function returning rows filtered only by a
 //!   caller-supplied parameter, with no predicate tying them to the caller's own identity).
 
+mod caller_check;
 pub mod config;
 pub mod cross_tenant_definer_read_checker;
 mod do_block;
@@ -62,6 +65,8 @@ mod sql_quotes;
 mod table_rights;
 pub mod timeline;
 
+#[cfg(test)]
+mod caller_check_tests;
 #[cfg(test)]
 mod function_rules_tests;
 #[cfg(test)]

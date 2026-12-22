@@ -46,6 +46,8 @@ pub struct Settings {
     pub exposed_schemas: BTreeSet<String>,
     /// The Data API is switched off (`api.enabled = false`), so no schema is served at all.
     pub api_off: bool,
+    /// The settings file lists the schemas itself.
+    pub lists_schemas: bool,
     /// The settings file in force, if the project has one.
     pub file: Option<String>,
     /// Set when the settings in force could not be read.
@@ -90,6 +92,7 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
             return Settings {
                 exposed_schemas: default_schemas(),
                 api_off: false,
+                lists_schemas: false,
                 file: None,
                 unreadable: None,
             }
@@ -100,6 +103,7 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
         Err((line, reason)) => (
             Api {
                 schemas: default_schemas(),
+                listed: false,
                 off: false,
             },
             Some(Unreadable {
@@ -112,6 +116,7 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
     Settings {
         exposed_schemas: api.schemas,
         api_off: api.off,
+        lists_schemas: api.listed,
         file: Some(file),
         unreadable,
     }
@@ -120,7 +125,32 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
 /// What the `api` section of a settings file says.
 struct Api {
     schemas: BTreeSet<String>,
+    /// The file lists them itself.
+    listed: bool,
     off: bool,
+}
+
+impl Api {
+    fn new(names: Option<BTreeSet<String>>, off: bool) -> Self {
+        let named = names.filter(|names| !names.is_empty());
+        Self {
+            listed: named.is_some(),
+            schemas: named.unwrap_or_else(default_schemas),
+            off,
+        }
+    }
+}
+
+impl Settings {
+    /// The schemas these settings say the API serves: none when it is switched off, `None` when
+    /// nothing is known from them.
+    pub(super) fn named_schemas(self) -> Option<BTreeSet<String>> {
+        if self.api_off {
+            Some(BTreeSet::new())
+        } else {
+            self.lists_schemas.then_some(self.exposed_schemas)
+        }
+    }
 }
 
 /// The `[api]` section of a `supabase/config.toml`, or the line and reason it cannot be read.
@@ -150,30 +180,14 @@ fn exposed_schemas_in_toml(text: &str) -> Result<Api, (usize, String)> {
     })?;
     let api = table.get("api");
     let names = api.and_then(|api| api.get("schemas")?.as_array().cloned());
-    Ok(Api {
-        schemas: schemas_or_default(names.map(|names| {
-            names
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })),
-        off: api.and_then(|api| api.get("enabled")?.as_bool()) == Some(false),
-    })
-}
-
-/// The schemas a `supabase/config.toml` names itself in `[api].schemas`, or `None` when it names
-/// none (malformed TOML, no `[api]` table or an empty list), so that nothing is known from it.
-pub(super) fn named_exposed_schemas(config_toml: &str) -> Option<BTreeSet<String>> {
-    // Behind the depth check (#990), like the reader above.
-    let table = camerata_ai_detect::toml_guard::parse_table(config_toml).ok()?;
-    let schemas: BTreeSet<String> = table
-        .get("api")?
-        .get("schemas")?
-        .as_array()?
-        .iter()
-        .filter_map(|v| v.as_str().map(str::to_string))
-        .collect();
-    (!schemas.is_empty()).then_some(schemas)
+    let names = names.map(|names| {
+        names
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    });
+    let off = api.and_then(|api| api.get("enabled")?.as_bool()) == Some(false);
+    Ok(Api::new(names, off))
 }
 
 /// The `api.schemas` list of a `supabase/config.jsonc` or `config.json`: the same keys as the TOML
@@ -200,13 +214,8 @@ fn exposed_schemas_in_json(text: &str) -> Result<Api, (usize, String)> {
         ),
         _ => None,
     };
-    Ok(Api {
-        schemas: schemas_or_default(names),
-        off: matches!(
-            api.and_then(|api| last(api, "enabled")),
-            Some(Json::Bool(false))
-        ),
-    })
+    let enabled = api.and_then(|api| last(api, "enabled"));
+    Ok(Api::new(names, matches!(enabled, Some(Json::Bool(false)))))
 }
 
 /// The value of the last member named `key`: a repeated key keeps its last value in JSON.
@@ -219,12 +228,6 @@ fn last<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
             .map(|m| &m.value),
         _ => None,
     }
-}
-
-fn schemas_or_default(names: Option<BTreeSet<String>>) -> BTreeSet<String> {
-    names
-        .filter(|set| !set.is_empty())
-        .unwrap_or_else(default_schemas)
 }
 
 fn default_schemas() -> BTreeSet<String> {
