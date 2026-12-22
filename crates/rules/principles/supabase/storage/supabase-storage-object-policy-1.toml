@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
-version = 6
+version = 7
 title = "storage.objects policies must not grant unconditional or unscoped anon write/delete access"
 domain = "supabase:storage"
 layer = "platform"
@@ -23,36 +23,38 @@ max_severity = "high"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by the same policy-predicate scan machinery as SUPABASE-RLS-PERMISSIVE-TRUE-1, specialized to storage.objects: a policy on storage.objects with USING (true) / WITH CHECK (true), or with no owner/folder scoping (no predicate referencing auth.uid() = owner, or a bucket_id + folder-prefix check) targeting anon or public, is flagged, with the finding naming the specific BUCKET (extracted from the policy's bucket_id predicate) rather than a generic table. Write/delete matches are high severity; read-only matches are medium with `needs_review`, mirroring the RLS-permissive-true severity split. Conformance holds when every storage.objects policy scopes write/delete operations to the resource's owner or an equivalent folder/ownership predicate."
+qualifies = "Enforced by the same policy-predicate scan machinery as SUPABASE-RLS-PERMISSIVE-TRUE-1, specialized to storage.objects: a policy on storage.objects with USING (true) / WITH CHECK (true), or with no owner/folder scoping (no predicate comparing auth.uid() or the JWT's sub claim with owner_id or the older owner column, and no bucket_id + folder check on (storage.foldername(name))[1]) targeting anon or public, is flagged, with the finding naming the specific BUCKET (extracted from the policy's bucket_id predicate) rather than a generic table. Write/delete matches are high severity; read-only matches are medium with `needs_review`, mirroring the RLS-permissive-true severity split. Conformance holds when every storage.objects policy scopes write/delete operations to the resource's owner or an equivalent folder/ownership predicate."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/security/access-control"
 title = "Supabase docs: Storage access control: storage authorization IS Row Level Security on storage.objects"
 
 [[sources]]
-url = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
-title = "OWASP Top 10:2021: A01 Broken Access Control"
+url = "https://supabase.com/docs/guides/storage/security/ownership"
+title = "Supabase docs: Storage ownership: the owner is kept in owner_id, and the owner column is deprecated"
+
+[[sources]]
+url = "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/"
+title = "OWASP Top 10:2025: A01 Broken Access Control"
 
 [decision]
 question = "Do any storage.objects policies grant unconditional or unscoped anon write/delete access to a bucket?"
 default = "flag-unscoped-object-policies-by-bucket"
 why = """
-Supabase documents storage authorization explicitly as RLS applied to the storage.objects table:
-"By default Storage does not allow any uploads to buckets without RLS policies. You selectively
-allow certain operations by creating RLS policies on the storage.objects table." That means every
-concern that applies to a table-level policy (SUPABASE-RLS-PERMISSIVE-TRUE-1) applies identically
-here: a policy with USING (true) / WITH CHECK (true), or one that grants INSERT/UPDATE/DELETE to
-anon/public with no ownership scoping (no auth.uid() = owner check, no folder-prefix-per-user
-convention), lets anyone upload into, overwrite, or delete from the bucket, not just the object's
-own owner. This is the same OWASP A01:2021 Broken Access Control category as its table-policy
-sibling.
+Supabase documents storage authorization explicitly as RLS applied to the storage.objects table: "By
+default Storage does not allow any uploads to buckets without RLS policies. You selectively allow
+certain operations by creating RLS policies on the storage.objects table." That means every concern
+that applies to a table-level policy (SUPABASE-RLS-PERMISSIVE-TRUE-1) applies identically here: a
+policy with USING (true) / WITH CHECK (true), or one that grants INSERT/UPDATE/DELETE to anon/public
+with no ownership scoping (no owner_id check, no folder-prefix-per-user convention), lets anyone
+upload into, overwrite, or delete from the bucket, not just the object's own owner. This is the same
+OWASP A01:2025 Broken Access Control category as its table-policy sibling.
 
-The one thing storage.objects policies need beyond generic policy scanning is bucket
-ATTRIBUTION: a storage.objects policy typically predicates on `bucket_id = '<name>'`, and the
-report is far more actionable when it names "your `uploads` bucket" than "a storage.objects
-policy." Extracting that bucket_id literal from the policy predicate at scan time is what
-distinguishes this rule from simply re-running SUPABASE-RLS-PERMISSIVE-TRUE-1 against a table it
-already covers generically.
+The one thing storage.objects policies need beyond generic policy scanning is bucket ATTRIBUTION: a
+storage.objects policy typically predicates on `bucket_id = '<name>'`, and the report is far more
+actionable when it names "your `uploads` bucket" than "a storage.objects policy." Extracting that
+bucket_id literal from the policy predicate at scan time is what distinguishes this rule from simply
+re-running SUPABASE-RLS-PERMISSIVE-TRUE-1 against a table it already covers generically.
 """
 
 [[option]]
@@ -64,18 +66,25 @@ uploads to a bucket until a policy on that table permits them) so every concern 
 table policy applies here unchanged.
 
 Policies on `storage.objects` that cover INSERT, UPDATE or DELETE scope the operation to the
-object's owner: `using (bucket_id = '<bucket>' and owner = auth.uid())`, or a folder-prefix
-convention keyed to the user's id. They are not `USING (true)` / `WITH CHECK (true)`, and they do
-not grant to `anon` or `public` without an ownership predicate, because either shape lets anyone
-upload into, overwrite or delete from the bucket rather than just the person whose file it is.
-Read access is scoped the same way unless the bucket's contents are deliberately public.
+object's owner. For update and delete that is
+`using (bucket_id = '<bucket>' and owner_id = (select auth.uid()::text))`, where `owner_id` holds
+the user's id as text and `(select auth.jwt()->>'sub') = owner_id` says the same. For insert it is a
+folder keyed to the user's id:
+`with check (bucket_id = '<bucket>' and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`.
+A policy that compares the older `owner` column with `auth.uid()` scopes to the owner too, but
+Supabase has deprecated that column, so new policies use `owner_id`. They are not `USING (true)` /
+`WITH CHECK (true)`, and they do not grant to `anon` or `public` without an ownership predicate,
+because either shape lets anyone upload into, overwrite or delete from the bucket rather than just
+the person whose file it is. Read access is scoped the same way unless the bucket's contents are
+deliberately public.
 """
 remediation = """
 Rewrite the `storage.objects` policy scoped to the `<bucket>` bucket so writes/deletes require
-matching the uploader, for example `using (bucket_id = '<bucket>' and owner = auth.uid())` (or a
-folder-prefix check keyed to the user's id) instead of an unconditional `true`. Verify by
-confirming one authenticated user can no longer upload into or delete another user's objects in
-`<bucket>`.
+matching the uploader instead of an unconditional `true`. For update and delete use
+`using (bucket_id = '<bucket>' and owner_id = (select auth.uid()::text))`. For insert use
+`with check (bucket_id = '<bucket>' and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`
+and upload into a folder named with the user's id. Verify by confirming one authenticated user can
+no longer upload into or delete another user's objects in `<bucket>`.
 """
 why = "Storage authorization is RLS on storage.objects in every respect that matters for this check; naming the bucket from the policy's own bucket_id predicate is what turns a generic 'a policy is too permissive' finding into an actionable, buyer-legible one."
 

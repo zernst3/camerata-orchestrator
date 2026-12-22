@@ -90,3 +90,32 @@ async fn edge_jwt_counts_the_documented_wrapper_and_not_its_empty_mode() {
         &["A list such as `auth: ['user', 'publishable']` is only as strict as its weakest mode"],
     );
 }
+
+/// Supabase keeps the owner in `owner_id`, which is text, and scopes an insert by folder.
+#[tokio::test]
+async fn storage_object_policy_accepts_the_documented_owner_checks() {
+    let rule = rule("SUPABASE-STORAGE-OBJECT-POLICY-1").await;
+    let text = required(&rule);
+    assert_says(
+        &text,
+        &[
+            "owner_id = (select auth.uid()::text)",
+            "`(select auth.jwt()->>'sub') = owner_id` says the same",
+            "with check (bucket_id = '<bucket>' and (storage.foldername(name))[1] = (select \
+             auth.jwt()->>'sub'))",
+            // Correct code written before the column was deprecated stays correct.
+            "compares the older `owner` column with `auth.uid()` scopes to the owner too",
+        ],
+    );
+    // The example a client copies names the current column.
+    assert_never_says(&fix(&rule), &["owner = auth.uid()"]);
+    // Unsafe: no condition, or no ownership for anon and public.
+    assert_says(
+        &text,
+        &["They are not `USING (true)` / `WITH CHECK (true)`"],
+    );
+    assert_says(
+        &fault(&rule),
+        &["with no owner or per-user folder predicate"],
+    );
+}
