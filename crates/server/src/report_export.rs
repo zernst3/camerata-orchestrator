@@ -352,6 +352,37 @@ pub(crate) fn sanitize_report_findings(report: &ScanReport) -> ScanReport {
     report
 }
 
+/// The reviewer's decision on a dependency advisory and the words for it (#1691). `None` while
+/// nobody has decided, and for one the baseline or a waiver carries, which its `status` says.
+pub(crate) fn advisory_decision(
+    f: &Finding,
+    wire: Option<&DispositionWire>,
+) -> Option<(Disposition, String)> {
+    let disposition = classify(f, wire);
+    if matches!(
+        disposition,
+        Disposition::Unresolved | Disposition::BaselineAccepted | Disposition::WaivedInline
+    ) {
+        return None;
+    }
+    let bucket = matrix_bucket(disposition, &normalize_severity(&f.severity), None);
+    let label = row_disposition_label(
+        f,
+        disposition,
+        wire.map_or("", |d| d.reason.as_str()),
+        bucket,
+        wire.is_some_and(|d| d.confirmed_by_client),
+    );
+    Some((disposition, label))
+}
+
+/// Whether the reviewer ruled `f` out.
+pub(crate) fn ruled_out(dispositions: &HashMap<String, DispositionWire>, f: &Finding) -> bool {
+    dispositions
+        .get(&finding_key(f))
+        .is_some_and(|d| d.state == "FalsePositive")
+}
+
 /// Stable identity for a `Finding`: its site key ([`camerata_api_types::site_key`]: repo, path,
 /// rule and snippet fingerprint, ordinal; never the line). `camerata_ui_core::triage::
 /// finding_key` is the same function over the UI's `FindingView`, so a disposition keyed off the
@@ -844,7 +875,15 @@ pub fn build_report_json_with_counts(
     // downstream section touches `path`/`snippet`/`detail`/`captures` — see
     // `sanitize_report_findings`'s doc comment. Shadows the parameter so every other line below
     // (and every other use of `report` in this function) is unchanged.
-    let report = &sanitize_report_findings(report);
+    let mut report = sanitize_report_findings(report);
+    // #1772: the fix of a row answers its heading, on the rows every section below reads.
+    heading_fix::answer_the_headings(
+        &mut report,
+        |f| ruled_out(dispositions, f),
+        corpus,
+        &opts.chosen_options,
+    );
+    let report = &report;
     let candidates_reviewed = report.findings.len();
 
     // Partition: false positives out (counted once), everything else keeps its finding +
@@ -1719,6 +1758,9 @@ pub fn build_report_json_with_counts(
             advisory: f.detail.clone(),
             severity: severity.clone(),
             repo: f.repo.clone(),
+            decision: advisory_decision(f, dispositions.get(&finding_key(f)))
+                .map(|(_, label)| label)
+                .unwrap_or_default(),
         })
         .collect();
     let dep_coverage_notes: Vec<String> = report
@@ -1997,11 +2039,7 @@ pub fn build_report_json_with_counts(
     // line per affected tool, through the SAME failed_passes channel the template already
     // renders in both the executive summary and the methodology. See
     // `tool_coverage_disclosures`'s doc comment for the honesty hole this closes.
-    failed_pass_notes.extend(tool_coverage_disclosures_for(
-        &report.coverage_notes,
-        &report_ledger,
-        report.repos.len(),
-    ));
+    failed_pass_notes.extend(tool_coverage_disclosures_for(report, &report_ledger));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
         // The narrative is built from the counts object and nothing else.
@@ -2404,6 +2442,7 @@ fn dependency_summary(
             advisory: first_sentences(&r.advisory, 1, 160),
             severity: r.severity.clone(),
             repo: r.repo.clone(),
+            decision: r.decision.clone(),
         })
         .collect();
     let more = if rows.len() > PDF_MAX_DEPENDENCIES {
@@ -3160,6 +3199,9 @@ async fn run_typst_within(
 pub mod coverage_gaps;
 pub(crate) mod fix_text;
 mod foreign_key_tables;
+pub(crate) mod heading_fix;
+pub(crate) mod how_checked;
+pub(crate) mod tool_not_run;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};
 
 pub mod decisions_file;

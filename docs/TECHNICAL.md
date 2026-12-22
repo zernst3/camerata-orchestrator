@@ -5463,9 +5463,10 @@ Three coverage-honesty properties are easy to lose and are each pinned by a test
   per affected tool, routed through the existing `failed_passes` channel, which
   the PDF template already renders in both the executive summary and the
   methodology. `json/inspection.json` inherits it via the embedded executive summary.
-- **The Coverage sheet does not leak internal vocabulary.** "How we checked it"
+- **The Coverage sheet does not leak internal vocabulary.** "How we checked"
   replaced a raw `citation_kind` cell that was putting `grounded` / `preview` /
-  `advisory` in front of a client, and the Result column reads "Clean - nothing
+  `advisory` in front of a client (since #1772 it is not read from the citation
+  at all, see 6z5), and the Result column reads "Clean - nothing
   found" / "N sites found" rather than a bare integer. The summary line branches
   on the four cases a client can actually hit, with singular-plural agreement,
   because the single-template version produced "0 found something to look at; the
@@ -5527,7 +5528,7 @@ with that repository's notes deduplicated after it. Notes of different
 repositories are never merged, even with the same words. A note stored without
 its repository reads "In one of the repos in this inspection: ". A one-repo
 package keeps today's words (`every_note_text`). The lines reach the PDF's
-"Not run this inspection" list and the workbook. Pinned by
+"Not checked in full in this inspection" list and the workbook. Pinned by
 `release_gate/private_copy_note_repo_tests.rs`.
 
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
@@ -10968,7 +10969,49 @@ fully checked.
 
 A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
 (`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts
-disagreed with the PDF and the release gate refused every such package.
+disagreed with the PDF and the release gate refused every such package. An advisory accepted as a risk
+stays there with its decision (`report_export::advisory_decision`): `DepRow.disposition_kind`, the
+"Decision so far" column and `DependencyFindingJson.decision` carry it, `sheets::dep_is_to_do` leaves it
+out of the work, and so it is in no list of first tasks and on no ticket (#1691).
+
+### Who found it and how a rule was checked
+
+`report_export::how_checked` answers both, and neither is read from the rule. A rule's tier says how it
+could be checked and its citation says which standard it follows; some rules carry a mechanical tier and
+have no detector, and most rules the model judges cite a standard. "Source" (`provenance` in the machine
+files) is the row's own producer: its tool, the reviewer, the tier it was born under
+(`PRODUCED_TIER_CAPTURE`) or, on an older row, what the ledger shows as run by code for its rule. A row
+nothing identifies is the model's, never deterministic on a guess. "How we checked" (`how_checked` in
+the coverage dataset) joins the ledger entries that ran for the rule with the sources of its rows, so a
+rule that code checks and the model also found a problem of reads "Deterministic, Model-reviewed", and a
+rule nothing ran for reads "Not checked". With the checks by code turned off
+(`ScanLedger::deterministic_deselected`) an entry of theirs that ran was read by the model.
+
+### Heading, rule and fix are about one fault
+
+The finder can cite several rules for one problem. `reply::citation_map` picks the row's rule by
+strictness; among equally strict ones the rule the problem's own title names wins (`title_key`, the
+shared words of `heading_rule`), and no longer the first id of the alphabet, which put the audit record
+rule under a heading about a missing permission check. Runs saved before that, and rows that another
+step joined, are settled at export: `report_export::heading_fix::answer_the_headings` runs after the
+sanitizing pass for the PDF, the workbook and the machine files alike. It moves a row whose heading
+clearly names another rule at the place to that rule's fix, keeps the other fix as "Also flagged as
+<rule>: ...", and marks a text written for another place ("Written for <place>: ...", recorded by
+`review_tree::unfold` as `fix-written-for`) unless the rule has a standard fix, which is printed
+instead. `subgroups::borrowed_fix` follows the same order for a place with no text in "The most serious
+problems"; with nothing to print it says `vocabulary::NO_FIX_WRITTEN`.
+
+`release_gate::fix_heading` (content check) reads the finished package again: a fix in the PDF's most
+serious problems and on All problems must be the fix the machine file holds for the same row, or say for
+which place or rule it was written. Tickets take their text from the same fixes and are held by tests.
+
+### When a tool did not run
+
+The ledger and the app keep the engine's text ("the clippy preview pass did not run: ..."), because the
+integrity gate, the store and the reconciliation read it back. `report_export::tool_not_run` turns it into
+client text where a client file is written: `client_reason` for one cell, `ToolLines` for the list, one
+line for each tool, repo and reason with its rules. An unknown reason reads "it could not run on this
+repo"; the tool's own words never pass through (#1726).
 
 ## 7. Persistence
 

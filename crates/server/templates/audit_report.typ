@@ -464,7 +464,7 @@
 // nothing extra.
 #if d.executive_summary.failed_passes.len() > 0 [
   #block(above: 8pt, below: 4pt, stroke: 0.75pt + vivid, inset: 10pt, radius: 8pt, width: 100%)[
-    #text(weight: 600, size: 9pt, fill: ink)[Not run this inspection]
+    #text(weight: 600, size: 9pt, fill: ink)[Not checked in full in this inspection]
     #for note in d.executive_summary.failed_passes.slice(0, calc.min(d.executive_summary.failed_passes.len(), W.failed_passes_cap)) [
       - #note
     ]
@@ -841,6 +841,9 @@
   #for row in d.dependency_snapshot.worst [
     #block(above: 3pt, below: 3pt)[
       #severity_chip(lower(row.severity)) #h(3pt) #breakable(row.package, n: 30) #text(size: 8.5pt, fill: ink_faint)[#row.advisory]
+      #if row.at("decision", default: "") != "" [
+        #text(size: 8.5pt, fill: ink_soft)[#row.decision]
+      ]
     ]
   ]
   #if d.dependency_snapshot.more_line != "" [
@@ -935,7 +938,7 @@ Not performed in this engagement:
 // here for the more technical reader. Gated on non-empty.
 #if d.methodology.failed_passes.len() > 0 [
   #v(0.2cm)
-  Not run this inspection:
+  Not checked in full in this inspection:
   #for note in d.methodology.failed_passes.slice(0, calc.min(d.methodology.failed_passes.len(), W.failed_passes_cap)) [
     - #note
   ]

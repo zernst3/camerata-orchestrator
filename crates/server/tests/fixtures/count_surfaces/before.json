@@ -247,8 +247,8 @@
           "every_major_and_unsure_decided": false
         }
       },
-      "entries": 1182,
-      "sha256": "738b9bac92fdca7bf8dcfc25a5ac738e8e759143d29aeacdfe60be91f827d42b"
+      "entries": 1147,
+      "sha256": "861b19bc9a4cdf29161dcab7acd61565a50edc08294eb37a9cafe5969c3e5f02"
     },
     "inspection": {
       "counts": {
@@ -328,13 +328,13 @@
           "every_major_and_unsure_decided": false
         }
       },
-      "entries": 3322,
-      "sha256": "824aea69f04b2d3780c87d791558f654ab52119990f232a8d5caf35cedc2fe7b"
+      "entries": 3307,
+      "sha256": "ac7255509de541392bb73ed8fc7c48a181a467698443f98018c8bede52b6cb16"
     },
     "workbook": {
       "counts": null,
-      "entries": 3614,
-      "sha256": "98c218a803117dee85ca5c2fa22ff0324f8c7b17e801d8b75b96cc016a8331a8"
+      "entries": 3618,
+      "sha256": "a009aef8c40068b5e2d29a068c4b11b63e428ba798f504449617af3c9bca3bd5"
     }
   },
   "saved_older_run": {
@@ -672,7 +672,7 @@
     "workbook": {
       "counts": null,
       "entries": 125,
-      "sha256": "349f840012daae45a579759ac5062e976790972c183c450b7806e92cc6be71e3"
+      "sha256": "7d4eb1c9bd9cbc286f96840e1d6aa2ebb2c35b5c07accedc7d858625a332573c"
     }
   }
 }

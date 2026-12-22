@@ -287,7 +287,10 @@ pub fn pattern_cell_label(state: &crate::scan_ledger::CellState) -> String {
         CellState::Violated { sites } => crate::xlsx_export::vocabulary::places_count(*sites),
         CellState::Clean => "Clean".to_string(),
         CellState::NotApplicable { reason } => format!("Not applicable: {reason}"),
-        CellState::NotReviewed { reason } => format!("Not reviewed: {reason}"),
+        // The whole text, not the reason alone: the words for a tool are found by their start.
+        CellState::NotReviewed { reason } => {
+            super::tool_not_run::client_reason(&format!("Not reviewed: {reason}"))
+        }
     }
 }
 
@@ -772,13 +775,15 @@ pub(crate) const NO_PREVIEW_TOOL_LINE: &str =
 /// report the app receives applies it at the seal, so the two agree.
 pub(crate) use crate::scan_tools::notes_the_ledger_backs;
 
-/// [`tool_coverage_disclosures`] over the notes `ledger` backs.
+/// [`tool_coverage_disclosures`] over the notes of `report` that `ledger` backs and that no line
+/// for a tool that did not run already states (#1726).
 pub(crate) fn tool_coverage_disclosures_for(
-    notes: &[crate::onboard::CoverageNote],
+    report: &crate::onboard::ScanReport,
     ledger: &crate::scan_ledger::ScanLedger,
-    repo_count: usize,
 ) -> Vec<String> {
-    tool_coverage_disclosures(&notes_the_ledger_backs(notes, ledger), repo_count)
+    let backed = notes_the_ledger_backs(&report.coverage_notes, ledger);
+    let tools = super::tool_not_run::ToolLines::of(&report.failed_passes);
+    tool_coverage_disclosures(&tools.notes_not_stated(&backed), report.repos.len())
 }
 
 /// One line per tool with a note, in the client's words. `repo_count` is how many repositories
@@ -898,36 +903,28 @@ pub(crate) fn failed_pass_disclosures(
     failed_passes: &[crate::ai_audit::FailedPass],
     internal: bool,
 ) -> Vec<String> {
-    failed_passes
-        .iter()
-        .map(|f| {
-            let mut pass = f.pass.clone();
-            if let Some(first) = pass.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
-            // A client export is refused for a run with a failed part, so this wording reaches
-            // only an internal export; the client-facing form carries no failure wording.
-            if f.scope_note {
-                // #911: a rule whose tool did not run but which has findings from another check
-                // prints the shared row text as written, as the app and the workbook do, in the
-                // form the final rows chose (#937).
-                if let Some((rule_id, text)) = f.reason.split_once(": ") {
-                    if camerata_api_types::not_checked::is_not_reviewed_row(text) {
-                        return format!("{pass} for {}, {rule_id}: {text}", f.repo);
-                    }
-                }
-                // A disclosed limit of the scope (a tool not run), not a failed part.
-                return format!("{pass} for {}: not run ({}).", f.repo, f.reason);
-            }
-            if !internal {
-                return format!("{pass} for {}: did not complete.", f.repo);
-            }
-            format!(
-                "{pass} for {}: not computed, pass failed ({}).",
-                f.repo, f.reason
-            )
-        })
-        .collect()
+    // #1726: what a tool left for its rules is one plain line for each tool, repo and reason.
+    let tools = super::tool_not_run::ToolLines::of(failed_passes);
+    let others = tools.others.iter().map(|f| {
+        let mut pass = f.pass.clone();
+        if let Some(first) = pass.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        // A client export is refused for a run with a failed part, so this wording reaches
+        // only an internal export; the client-facing form carries no failure wording.
+        if f.scope_note {
+            // A disclosed limit of the scope (a tool not run), not a failed part.
+            return format!("{pass} for {}: not run ({}).", f.repo, f.reason);
+        }
+        if !internal {
+            return format!("{pass} for {}: did not complete.", f.repo);
+        }
+        format!(
+            "{pass} for {}: not computed, pass failed ({}).",
+            f.repo, f.reason
+        )
+    });
+    tools.print().into_iter().chain(others).collect()
 }
 
 // ── FIX 7 business-impact map (§"If you only do three things this week") ───────────

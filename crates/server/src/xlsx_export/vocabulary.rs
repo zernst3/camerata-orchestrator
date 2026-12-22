@@ -554,6 +554,8 @@ pub const SOURCE_MODEL_REVIEWED: &str = "Model-reviewed";
 /// `Tool: <name>` for a row an outside tool produced.
 pub const SOURCE_TOOL_PREFIX: &str = "Tool: ";
 pub const SOURCE_TOOL: &str = "Tool";
+/// "How we checked" of a rule nothing ran for.
+pub const HOW_NOT_CHECKED: &str = "Not checked";
 
 /// The Row role values of the All source rows sheet.
 pub const ROLE_PRIMARY: &str = "Primary";
@@ -578,7 +580,7 @@ pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
-pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
+pub const GAP_LEFT_TO_CI: &str = "Rule left out of this inspection";
 /// #855: the Area of the Rules checked row that names the areas whose rules ran on a repo. Not a
 /// gap: it never appears on Not checked.
 pub const RULES_APPLIED_AREA: &str = "Rules applied";
@@ -670,6 +672,11 @@ pub fn place_label(line: usize) -> String {
         format!("line {line}")
     }
 }
+
+/// What stands where a problem has no fix text at all: a critical or high problem is never printed
+/// with nothing under "What to do" (#1772).
+pub const NO_FIX_WRITTEN: &str = "No fix was written for this place in this inspection. Start \
+     from the explanation of the problem on the All problems sheet.";
 
 /// A place as one string for the PDF: `repo / path, line 12` or `repo / path, whole file`.
 pub fn place_text(repo: &str, path: &str, line: usize) -> String {
@@ -1458,12 +1465,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Source",
-        "Who found it: Deterministic, Model-reviewed or Tool followed by the tool's name.",
+        "Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name.",
         "All problems; Needs a decision",
     ),
     e(
         "Deterministic",
-        "Found by a check that cites an authoritative published standard and gives the same answer every time.",
+        "Found by a fixed check and not by a model. The same code gets the same answer every time.",
         "The Source column; Rules checked",
     ),
     e(
@@ -1697,7 +1704,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Decision so far",
         "What a reviewer has already decided about the problem.",
-        "All problems; Needs a decision",
+        "All problems; Needs a decision; Dependencies",
     ),
     e(
         "Why it is waiting",
@@ -1791,7 +1798,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "How we checked",
-        "Whether a rule is Deterministic, Model-reviewed or a Tool.",
+        "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran.",
         "Rules checked",
     ),
     e(

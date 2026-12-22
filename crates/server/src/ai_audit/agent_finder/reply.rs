@@ -761,9 +761,9 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
 }
 
 /// How strict a rule's severity range is, for ordering a problem's cited rules: a rule with no
-/// maximum before one with a maximum, then the higher minimum, then the id. A rule that is not
-/// on the checklist sorts after every listed one.
-fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, String) {
+/// maximum before one with a maximum, then the higher minimum. A rule that is not on the
+/// checklist sorts after every listed one.
+fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8) {
     let min_rank = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
@@ -780,18 +780,40 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, String) {
             0,
             u8::from(r.max_severity.is_some()),
             5 - min_rank(&r.min_severity),
-            rule.to_string(),
         ),
-        None => (1, 0, 0, rule.to_string()),
+        None => (1, 0, 0),
     }
+}
+
+/// How well `rule` fits what the agent wrote about `problem`, lower first: the rule it wrote as
+/// the problem's label, then the one its title shares the most words with (#1772).
+fn title_key(rule: &str, checklist: &Checklist, problem: Option<&Problem>) -> (u8, usize) {
+    let Some(p) = problem else {
+        return (1, 0);
+    };
+    let title = checklist
+        .rules
+        .iter()
+        .find(|r| r.id.eq_ignore_ascii_case(rule))
+        .map_or("", |r| r.title.as_str());
+    (
+        u8::from(!p.label.trim().eq_ignore_ascii_case(rule)),
+        usize::MAX - crate::heading_rule::shared_words(&p.title, rule, title),
+    )
 }
 
 /// The citations of a checked piece as `scan_reply` wants them: for each problem the rule ids it
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
-/// Strictest is: a rule with no maximum before one with a maximum, then the higher minimum, then
-/// the id.
-pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u32, Vec<String>> {
+/// Strictest is: a rule with no maximum before one with a maximum, then the higher minimum. Among
+/// rules that are equally strict the one the problem's title was written for is first
+/// ([`title_key`]), then the id: the finding keeps that title, and its fix is written for its
+/// rule, so the two must be about one fault (#1772).
+pub fn citation_map(
+    checklist: &Checklist,
+    citations: &[Citation],
+    problems: &[Problem],
+) -> BTreeMap<u32, Vec<String>> {
     let mut map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for c in citations {
         let rule = c.rule.trim().to_ascii_uppercase();
@@ -800,8 +822,15 @@ pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u
             list.push(rule);
         }
     }
-    for list in map.values_mut() {
-        list.sort_by_cached_key(|r| strictness_key(r, checklist));
+    for (n, list) in &mut map {
+        let problem = problems.iter().find(|p| p.n == *n);
+        list.sort_by_cached_key(|r| {
+            (
+                strictness_key(r, checklist),
+                title_key(r, checklist, problem),
+                r.clone(),
+            )
+        });
     }
     map
 }

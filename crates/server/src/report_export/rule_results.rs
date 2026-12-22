@@ -263,7 +263,7 @@ fn listed_rules(report: &ScanReport, rules: &BTreeMap<String, RuleOutcome>) -> V
             };
             RuleGap {
                 rule_id: rule_id.to_string(),
-                reason: reason.to_string(),
+                reason: super::tool_not_run::client_reason(reason),
                 kind,
             }
         })

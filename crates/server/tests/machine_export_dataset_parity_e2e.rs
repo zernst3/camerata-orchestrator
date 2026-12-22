@@ -1184,7 +1184,6 @@ fn check_coverage(
     not_assessed: &[Value],
 ) {
     assert_uniform_keys("coverage", rows);
-    // `citation_kind` is the machine tag behind the worksheet's "How we checked" wording.
     assert_key_accounting(
         "coverage",
         rows,
@@ -1197,20 +1196,14 @@ fn check_coverage(
             "rule_id",
             "result",
             "not_fully_checked",
+            "how_checked",
         ],
         &[],
     );
     let projection: Projection = vec![
         c("Area", |r| text(r, "category")),
         c("Rule", |r| text(r, "title")),
-        c("How we checked", |r| {
-            match r["citation_kind"].as_str().unwrap() {
-                "grounded" => "Deterministic",
-                "preview" => "Tool",
-                _ => "Model-reviewed",
-            }
-            .to_string()
-        }),
+        c("How we checked", |r| text(r, "how_checked")),
         c("Standard cited", |r| text(r, "citation_label")),
         c("Rule id", |r| text(r, "rule_id")),
     ];

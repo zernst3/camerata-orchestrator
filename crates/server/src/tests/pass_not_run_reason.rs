@@ -111,7 +111,7 @@ fn at_the_preview_pass_after(
 }
 
 /// What the client reads about the rule: the Not checked list entry of the sealed report (the
-/// app's list), the PDF's "Not run this inspection" lines naming it, `rules_not_run` of the PDF
+/// app's list), the PDF's "Not checked in full in this inspection" lines naming it, `rules_not_run` of the PDF
 /// data (which `json/inspection.json` carries) and the workbook's text.
 struct Surfaces {
     not_checked: String,
@@ -170,16 +170,24 @@ fn not_checked(report: &crate::onboard::ScanReport) -> String {
         })
 }
 
+/// The row text as the client reads it (#1726): the tool's name in place of its pass's.
+fn client(text: &str) -> String {
+    text.replace(PASS, "the Semgrep check")
+}
+
 fn assert_every_surface_reads(s: &Surfaces, text: &str, case: &str) {
     assert_eq!(s.not_checked, text, "{case}: the Not checked list");
     assert_eq!(
         s.pdf_lines,
-        vec![format!("Commodity taint pass for {REPO}, {RULE}: {text}")],
+        vec![format!(
+            "The Semgrep check on {REPO}, {RULE}: {}",
+            client(text)
+        )],
         "{case}: the PDF"
     );
-    assert_eq!(s.json_not_run, text, "{case}: json/inspection.json");
+    assert_eq!(s.json_not_run, client(text), "{case}: json/inspection.json");
     assert!(
-        s.workbook.contains(&format!(">{text}<")),
+        s.workbook.contains(&format!(">{}<", client(text))),
         "{case}: the workbook carries {text:?}"
     );
     for leak in ["/Users/auditor", "errno", "semgrep exited"] {
@@ -467,9 +475,10 @@ async fn a_provisioning_stop_says_the_inspection_stopped_before_the_pass_ran() {
             .iter()
             .find(|r| r.rule_id == RUFF_RULE)
             .map(|r| r.reason.clone()),
-        Some(text.clone()),
+        Some(text.replace(RUFF_PASS, "the Ruff check")),
         "json/inspection.json"
     );
+    let text = text.replace(RUFF_PASS, "the Ruff check");
     let lines: Vec<&String> = json
         .methodology
         .failed_passes

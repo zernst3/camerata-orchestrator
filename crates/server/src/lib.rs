@@ -118,6 +118,7 @@ pub mod dev_implement_run;
 pub mod efficiency {
     pub use camerata_api_types::efficiency::{EfficiencyConfig, EFFICIENCY_ENV};
 }
+pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;

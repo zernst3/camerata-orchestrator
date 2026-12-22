@@ -70,6 +70,10 @@ struct Place<'a> {
     consequence: bool,
 }
 
+fn primary_place(f: &Finding) -> (&String, &String, usize) {
+    (&f.repo, &f.path, f.line)
+}
+
 fn copy_to_site(primary: &Finding, site: Place<'_>) -> Finding {
     let mut row = primary.clone();
     row.repo = site.repo.to_string();
@@ -84,6 +88,20 @@ fn copy_to_site(primary: &Finding, site: Place<'_>) -> Finding {
     // was absorbed; the survivor's explanation follows.
     if !site.headline.is_empty() && site.headline != finding_headline(primary) {
         row.detail = format!("{}{HEADLINE_SEP}{}", site.headline, primary.detail);
+    }
+    // The fix text was written for the survivor's place, and the row says so (#1772): the export
+    // prints the rule's own fix there, or names the place.
+    if row.fix_specific.is_some() && (&row.repo, &row.path, row.line) != primary_place(primary) {
+        row.captures
+            .entry(crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE.to_string())
+            .or_insert_with(|| {
+                crate::report_export::heading_fix::place_name(
+                    &primary.repo,
+                    &primary.path,
+                    primary.line,
+                    primary.repo != site.repo,
+                )
+            });
     }
     row.located = !site.consequence;
     row.also_matches = Vec::new();

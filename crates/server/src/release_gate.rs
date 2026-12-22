@@ -44,6 +44,7 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod fix_heading;
 mod framework_claims;
 mod framework_items_check;
 mod framework_refs_check;
@@ -1019,6 +1020,12 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
     }
     report.record(CheckId::Content, package.tool_claim_problems.clone());
     report.record(CheckId::Content, package.rule_claim_problems.clone());
+    if let Ok(archive) = &archive {
+        report.record(
+            CheckId::Content,
+            fix_heading::problems(archive.entries(), &package.report_json),
+        );
+    }
     report.record(
         CheckId::Secrets,
         sweeps.of(sweeps::Sweep::Secrets, &data, "", || {
@@ -1347,6 +1354,12 @@ mod major_decision_tests;
 
 #[cfg(test)]
 mod dependency_claim_tests;
+#[cfg(test)]
+mod dependency_decision_tests;
+#[cfg(test)]
+mod fix_heading_tests;
+#[cfg(test)]
+mod how_checked_tests;
 #[cfg(test)]
 mod rule_claim_tests;
 #[cfg(test)]

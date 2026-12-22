@@ -155,8 +155,8 @@ pub struct FindingRow {
     #[serde(skip)]
     why_waiting: Option<String>,
     in_test: bool,
-    /// `"Deterministic"` | `"Preview: {tool}"` | `"AI-advisory"` — derived from
-    /// `resolve_citation(...).kind`, per the design doc's Provenance column.
+    /// `"Deterministic"` | `"Preview: {tool}"` | `"AI-advisory"` | `"Reviewer"`: who found the
+    /// row, from the row and the run ledger (`report_export::how_checked`).
     provenance: String,
     /// What the outside tool that found this row said about its own automatic fix, read from
     /// the stored finding ([`crate::onboard::Finding::tool_fixable`]). Internal: the Task rule
@@ -374,6 +374,12 @@ struct DepRow {
     /// active, so an export written before the field has the same shape.
     #[serde(default, skip_serializing_if = "status_is_active")]
     status: String,
+    /// What the reviewer decided about the advisory and the words for it (#1691), as the All
+    /// problems rows carry them. Left out while nobody has decided, like `status`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disposition_kind: Option<Disposition>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    disposition_label: String,
     /// The advisory's id (`GHSA-...`), to count an advisory found in two lockfiles once. Not
     /// exported: the Dependencies sheet has one row for each advisory in each lockfile.
     #[serde(skip)]
@@ -419,6 +425,8 @@ struct CoverageRow {
     /// The rule did not run on everything it applies to. True beside `found` too: a problem in
     /// one service says nothing of the service the rule did not run on.
     not_fully_checked: bool,
+    /// What checked the rule in this inspection, in the words of the Rules checked sheet.
+    how_checked: String,
     /// For a project of several repos: what the rule found in each service, so "clean" is never
     /// said of the project when it holds for only some of the services. Empty for one repo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -547,7 +555,16 @@ fn partition_rows_for(
     // C4-R3: same zero-width/BOM sanitization `build_report_json` applies to the PDF's JSON —
     // see `sanitize_report_findings`'s doc comment for why this is the one shared ingestion
     // point rather than a per-artifact patch.
-    let report = &sanitize_report_findings(report);
+    let mut report = sanitize_report_findings(report);
+    // #1772: the fix of a row answers its heading, as in the PDF's data.
+    crate::report_export::heading_fix::answer_the_headings(
+        &mut report,
+        |f| crate::report_export::ruled_out(dispositions, f),
+        corpus,
+        chosen_options,
+    );
+    let report = &report;
+    let ways_checked = crate::report_export::how_checked::ways_checked(report);
     // The engine's reasons to doubt each row: the operator's review aid, on an internal package
     // only. Worked out by the one function the review view also calls.
     let fp_index = internal.then(|| crate::possible_false_positive::FpIndex::new(&report.findings));
@@ -584,6 +601,12 @@ fn partition_rows_for(
                 Some(a) => a.to_string(),
                 None => crate::dep_upgrade_groups::row_action_text(f).unwrap_or_default(),
             };
+            let (disposition_kind, disposition_label) =
+                crate::report_export::advisory_decision(f, wire).unzip();
+            let mut upgrade_row = crate::dep_upgrade_groups::UpgradeRow::of(f);
+            if let (Some(row), Some(Disposition::Ignored)) = (&mut upgrade_row, disposition_kind) {
+                row.accept();
+            }
             dep_rows.push(DepRow {
                 package: f.snippet.clone(),
                 path: f.path.clone(),
@@ -597,13 +620,15 @@ fn partition_rows_for(
                 ownership: ownership.tag().to_string(),
                 action,
                 status: f.status.clone(),
+                disposition_kind,
+                disposition_label: disposition_label.unwrap_or_default(),
                 advisory_id: crate::dep_upgrade_groups::advisory_id(f),
                 parent_upgrade,
                 override_upgrade,
                 scope: crate::dep_scope::scope_of_capture(f).word().to_string(),
                 severity_adjustments: crate::severity_bounds::severity_adjustment_lines(f, corpus)
                     .join(" "),
-                upgrade_row: crate::dep_upgrade_groups::UpgradeRow::of(f),
+                upgrade_row,
             });
             continue;
         }
@@ -653,27 +678,9 @@ fn partition_rows_for(
         // than falling through to "AI-advisory, model-inferred." in the product export only.
         let citation = citation_for_finding(f, corpus);
         let citation_kind = citation.kind.clone();
-        // Grading-cycle fix (2026-10-07): provenance is the tier of THIS ROW'S OWN SOURCE —
-        // who/what produced it — which is NOT the same axis as `citation.kind` (whether a
-        // real external standard backs its citation). A commodity-taint/preview row can
-        // legitimately resolve to a "grounded" citation via the P3 grounding map (it cites
-        // the SAME CWE/OWASP standard a deterministic floor rule for the same defect class
-        // would), while still having been produced by an external tool this run that may
-        // have found zero results on other repos/files. The OLD code derived `provenance`
-        // straight from `citation.kind`, so such a row rendered "Deterministic" — a word this
-        // export otherwise reserves for Camerata's own proven floor check — even though the
-        // ledger's own per-family count can show the tool found nothing. Checking
-        // `f.preview_tool` FIRST (before falling back to citation kind) fixes this: ANY row
-        // this scan's preview/external-tool pass produced always says "Preview: {tool}",
-        // never "Deterministic", regardless of how well-grounded its citation is.
-        let provenance = if let Some(tool) = f.preview_tool.as_deref() {
-            format!("Preview: {tool}")
-        } else {
-            match citation.kind.as_str() {
-                "grounded" => "Deterministic".to_string(),
-                _ => "AI-advisory".to_string(),
-            }
-        };
+        // Who found THIS row, never what its rule cites (#1772): see
+        // `report_export::how_checked`.
+        let provenance = ways_checked.provenance(f);
         let citation_urls = citation
             .sources
             .iter()
@@ -2402,6 +2409,7 @@ fn build_coverage_rows(
     let report = reviewed.report();
     let dispositions = reviewed.dispositions();
     let outcomes = reviewed.rule_outcomes();
+    let ways_checked = crate::report_export::how_checked::ways_checked(report);
     report
         .provenance
         .audited_rule_ids
@@ -2483,6 +2491,14 @@ fn build_coverage_rows(
                     |o| o.result,
                 ),
                 not_fully_checked: outcome.is_some_and(|o| o.gap),
+                how_checked: ways_checked.label(
+                    rid,
+                    rows.iter()
+                        .filter(|r| {
+                            !r.is_fp && (&r.rule_id == rid || r.counted_rule_id() == rid.as_str())
+                        })
+                        .map(|r| r.provenance.as_str()),
+                ),
                 by_repo,
             }
         })
@@ -2755,11 +2771,12 @@ pub fn build_workbook_with_counts(
     let sorted_deps = sheets::sorted_deps(&dep_rows);
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
-    let tool_coverage_notes = crate::report_export::tool_coverage_disclosures_for(
-        &report.coverage_notes,
+    let mut tool_coverage_notes =
+        crate::report_export::tool_not_run::ToolLines::of(&report.failed_passes).print();
+    tool_coverage_notes.extend(crate::report_export::tool_coverage_disclosures_for(
+        report,
         &report.ledger,
-        report.repos.len(),
-    );
+    ));
     let dep_coverage_notes: Vec<String> = report
         .coverage_notes
         .iter()
@@ -3491,16 +3508,21 @@ pub(crate) fn json_array_to_csv(
             }
         }
     }
-    // The dependencies dataset ends with its two newest columns whatever order the rows wrote
-    // them in: `status` is written only on a non-active row, so first-seen order would otherwise
+    // The dependencies dataset ends with its newest columns whatever order the rows wrote them
+    // in: `status` and the decision are written only on a row that has one, so first-seen order would otherwise
     // put it after them when the first row is active and a later one is carried from the
     // baseline. Every other column keeps its first-seen position.
     if dataset == DS_DEPENDENCIES {
-        let mut tail: Vec<String> = ["scope", "severity_adjustments"]
-            .into_iter()
-            .filter(|key| headers.iter().any(|h| h == key))
-            .map(str::to_string)
-            .collect();
+        let mut tail: Vec<String> = [
+            "scope",
+            "severity_adjustments",
+            "disposition_kind",
+            "disposition_label",
+        ]
+        .into_iter()
+        .filter(|key| headers.iter().any(|h| h == key))
+        .map(str::to_string)
+        .collect();
         headers.retain(|h| !tail.contains(h));
         headers.append(&mut tail);
     }

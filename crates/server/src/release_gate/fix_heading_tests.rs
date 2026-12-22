@@ -1,0 +1,507 @@
+//! A fix stands beside the heading it answers (#1772). In every file of the package:
+//!
+//! * a text written for another place names that place, and a critical or high place always says
+//!   something about what to do;
+//! * where several rows stand at one place, the heading and the text that leads "What to do" come
+//!   from the same fault, and a text for another rule there names that rule;
+//! * the release gate refuses a package where that does not hold.
+//!
+//! Synthetic rows only.
+
+use std::collections::BTreeMap;
+
+use camerata_api_types::review::EscalationState;
+use serde_json::Value;
+
+use super::tasks_tests::{inspection, tickets};
+use super::tests::{client_options, scan_report};
+use super::*;
+use crate::onboard::{Finding, ScanReport};
+use crate::xlsx_export::vocabulary as v;
+
+const REPO: &str = "acme/portal";
+const AUDIT: &str = "SQL-PRIVILEGED-WRITE-AUDIT-1";
+const AUTHZ: &str = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1";
+const AUDIT_TITLE: &str = "A privileged write (a role grant, a permission change, a financial \
+                           adjustment, an admin override) leaves an append-only audit-log entry, \
+                           not just the mutated row";
+const HEADING: &str = "The database function confirm_booking has no authorization check";
+const AUDIT_FIX: &str = "Insert a row into audit_log in the same transaction.";
+const AUTHZ_FIX: &str = "Compare auth.uid() with the owner of the booking before the update.";
+
+pub(super) async fn library() -> camerata_rules::RuleSet {
+    let (corpus, errors) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    corpus
+}
+
+/// An escalated problem of `rule` with its own `heading` and, when given, its own fix text.
+pub(super) fn problem(
+    rule: &str,
+    path: &str,
+    line: usize,
+    severity: &str,
+    heading: &str,
+    fix: Option<&str>,
+) -> Finding {
+    let mut f = Finding {
+        repo: REPO.to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: rule.to_string(),
+        severity: severity.to_string(),
+        snippet: format!("statement {line} of {path}"),
+        detail: format!(
+            "{heading}{}Anyone can reach it.",
+            crate::ai_audit::HEADLINE_SEP
+        ),
+        effort: Some("low".to_string()),
+        fix_specific: fix.map(str::to_string),
+        kind: Some(camerata_api_types::audit::FindingKind::Defect),
+        located: true,
+        ..Finding::default()
+    };
+    f.review.escalation_state = EscalationState::Escalated;
+    f
+}
+
+pub(super) fn report_of(findings: Vec<Finding>) -> ScanReport {
+    let mut report = scan_report();
+    report.provenance.audited_rule_ids = findings.iter().map(|f| f.rule_id.clone()).collect();
+    report.findings = findings;
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
+    report
+}
+
+/// The package of `report` and its files as the zip holds them.
+pub(super) fn built(
+    report: ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> (ProductPackage, BTreeMap<String, Vec<u8>>) {
+    let package = super::tests::package_of(report, corpus, &client_options());
+    let bytes = zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").expect("the zip");
+    let entries = read_zip_entries(&bytes).expect("the zip reads");
+    (package, entries)
+}
+
+fn escalated_at(package: &ProductPackage, line: usize) -> crate::report_export::EscalatedSiteJson {
+    package
+        .report_json
+        .escalations
+        .items
+        .iter()
+        .find(|i| i.line == line)
+        .expect("the place is listed")
+        .clone()
+}
+
+pub(super) fn sheet_column(package: &ProductPackage, sheet: &str, header: &str) -> Vec<String> {
+    let grid = xlsx_sheet_grid(&package.xlsx, sheet).expect("the sheet reads");
+    let head = grid
+        .iter()
+        .position(|r| r.iter().any(|c| c == header))
+        .expect("the header row");
+    let at = grid[head].iter().position(|c| c == header).unwrap();
+    grid[head + 1..]
+        .iter()
+        .map(|r| r.get(at).cloned().unwrap_or_default())
+        .collect()
+}
+
+fn json_row<'a>(doc: &'a Value, rule: &str, line: u64) -> &'a Value {
+    doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rule_id"] == rule && r["line"] == line)
+        .expect("the row")
+}
+
+// ── A text written for another place (2a) ───────────────────────────────────────────────
+
+const OWN_RULE: &str = "AI-CUSTOM-RULE-1";
+const NO_FIX: &str = "No fix was written for this place in this inspection. Start from the \
+                      explanation of the problem on the All problems sheet.";
+
+/// Two places of one group where only the second has a fix text: the first says which place the
+/// text was written for.
+#[test]
+fn a_fix_written_for_another_place_names_that_place() {
+    let (package, _) = built(
+        report_of(vec![
+            problem(OWN_RULE, "src/a.ts", 3, "high", "Orders are read raw", None),
+            problem(
+                OWN_RULE,
+                "src/b.ts",
+                9,
+                "critical",
+                "Invoices are read raw",
+                Some("Wrap the invoice query in safe_read."),
+            ),
+        ]),
+        None,
+    );
+    let borrowed = escalated_at(&package, 3);
+    assert_eq!(
+        borrowed.what_to_do,
+        "Written for src/b.ts:9: Wrap the invoice query in safe_read."
+    );
+    assert_eq!(
+        escalated_at(&package, 9).what_to_do,
+        "Wrap the invoice query in safe_read."
+    );
+}
+
+/// No text anywhere: the place says so and never stands there with nothing.
+#[test]
+fn a_critical_or_high_place_never_has_an_empty_what_to_do() {
+    let (package, _) = built(
+        report_of(vec![
+            problem(OWN_RULE, "src/a.ts", 3, "high", "Orders are read raw", None),
+            problem(
+                "AI-OTHER-RULE-1",
+                "src/c.ts",
+                5,
+                "critical",
+                "Keys are logged",
+                None,
+            ),
+        ]),
+        None,
+    );
+    for line in [3, 5] {
+        let item = escalated_at(&package, line);
+        assert_eq!(item.what_to_do, NO_FIX, "{}", item.headline);
+        assert!(!item.what_to_do_segments.is_empty());
+    }
+}
+
+// ── Several rows at one place (2b) ──────────────────────────────────────────────────────
+
+/// The example of #1772: the heading names the missing authorization check, its row belongs to
+/// the rule on audit records, and the fix for the check is on a second row at the place.
+fn two_rows_at_one_place() -> ScanReport {
+    report_of(vec![
+        problem(
+            AUDIT,
+            "db/booking.sql",
+            40,
+            "high",
+            HEADING,
+            Some(AUDIT_FIX),
+        ),
+        problem(
+            AUTHZ,
+            "db/booking.sql",
+            40,
+            "high",
+            "Any caller can confirm any booking",
+            Some(AUTHZ_FIX),
+        ),
+    ])
+}
+
+#[tokio::test]
+async fn the_fix_under_a_heading_adds_the_check_the_heading_misses() {
+    let corpus = library().await;
+    let (package, _) = built(two_rows_at_one_place(), Some(&corpus));
+    let item = escalated_at(&package, 40);
+    assert!(item.headline.starts_with(HEADING), "{}", item.headline);
+    assert!(
+        item.what_to_do.starts_with(AUTHZ_FIX),
+        "the PDF prints under {HEADING:?}: {}",
+        item.what_to_do
+    );
+}
+
+#[tokio::test]
+async fn the_workbook_the_json_and_the_csv_lead_with_the_fix_of_the_heading() {
+    let corpus = library().await;
+    let (package, entries) = built(two_rows_at_one_place(), Some(&corpus));
+    let both = format!("{AUTHZ_FIX}\n\nAlso flagged as {AUDIT_TITLE}: {AUDIT_FIX}");
+
+    let doc = inspection(&entries);
+    let row = json_row(&doc, AUDIT, 40);
+    assert!(row["headline"].as_str().unwrap().starts_with(HEADING));
+    assert_eq!(row["fix_specific"], both.as_str(), "json/inspection.json");
+    // The standard text follows the same order: the check first, then the audit record.
+    let standard = row["fix"].as_str().unwrap();
+    let (check, record) = (
+        standard.find("authorization check").expect("the check"),
+        standard.find(AUDIT_TITLE).expect("the audit rule is named"),
+    );
+    assert!(check < record, "{standard}");
+
+    let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
+    assert_eq!(
+        what[0], both,
+        "All problems: each text once, the check first"
+    );
+
+    let csv = String::from_utf8(entries["csv/all-findings.csv"].clone()).unwrap();
+    assert!(
+        csv.contains(&both),
+        "csv/all-findings.csv carries the same text"
+    );
+
+    for ticket in tickets(&entries) {
+        let text = &ticket["Description"];
+        let Some(record) = text.find(AUDIT_FIX) else {
+            continue;
+        };
+        assert!(
+            text.find(AUTHZ_FIX).is_some_and(|check| check < record),
+            "csv/tickets.csv: {text}"
+        );
+        assert!(
+            text[..record].ends_with(&format!("{AUDIT_TITLE}: ")),
+            "the audit text names its rule: {text}"
+        );
+    }
+}
+
+/// No second row: the rule the heading answers is one the problem cites, so its standard fix leads.
+#[tokio::test]
+async fn a_cited_rule_answers_the_heading_when_no_second_row_does() {
+    let corpus = library().await;
+    let mut only = problem(
+        AUDIT,
+        "db/booking.sql",
+        40,
+        "high",
+        HEADING,
+        Some(AUDIT_FIX),
+    );
+    only.also_matches = vec![AUTHZ.to_string()];
+    let (package, _) = built(report_of(vec![only]), Some(&corpus));
+    let item = escalated_at(&package, 40);
+    assert!(
+        item.what_to_do.contains("authorization check"),
+        "{}",
+        item.what_to_do
+    );
+}
+
+/// A heading that answers its own rule keeps its own fix, whatever else stands at the place.
+#[tokio::test]
+async fn a_row_whose_heading_is_its_own_rules_is_left_alone() {
+    let corpus = library().await;
+    let mut report = two_rows_at_one_place();
+    report.findings[0].detail = format!(
+        "The privileged change of a role leaves no audit log entry{}No record is kept.",
+        crate::ai_audit::HEADLINE_SEP
+    );
+    let (_, entries) = built(report, Some(&corpus));
+    let doc = inspection(&entries);
+    assert_eq!(json_row(&doc, AUDIT, 40)["fix_specific"], AUDIT_FIX);
+    assert_eq!(json_row(&doc, AUTHZ, 40)["fix_specific"], AUTHZ_FIX);
+}
+
+/// A fix the reviewer wrote is theirs: nothing is put before it.
+#[tokio::test]
+async fn a_fix_the_reviewer_wrote_stays_as_written() {
+    let corpus = library().await;
+    let mut report = two_rows_at_one_place();
+    report.assign_site_keys();
+    let key = crate::report_export::finding_key(&report.findings[0]);
+    let sealed = report.seal();
+    let edit = camerata_api_types::edits::Edit {
+        id: "edit-000001".to_string(),
+        key,
+        field: camerata_api_types::edits::EditField::Fix,
+        old: AUDIT_FIX.to_string(),
+        new: "Do what the reviewer says.".to_string(),
+        reason: "the wording was wrong".to_string(),
+        by: "reviewer".to_string(),
+        at: "2026-12-22T10:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(
+            AUDIT,
+            &sealed.findings[0].snippet,
+        ),
+        stale: false,
+        discarded_at: None,
+        reapplied_from: None,
+    };
+    let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
+    let json = crate::report_export::build_report_json(&reviewed, Some(&corpus), &client_options());
+    let item = json
+        .escalations
+        .items
+        .iter()
+        .find(|i| i.line == 40)
+        .unwrap();
+    assert_eq!(item.what_to_do, "Do what the reviewer says.");
+}
+
+// ── The same two faults in the workbook and the tickets (2c) ────────────────────────────
+
+/// All problems prints one row for a place. The text of the row that heads it leads; the text of
+/// another rule at the place names that rule.
+#[test]
+fn a_text_for_another_rule_at_the_place_names_that_rule() {
+    let (package, _) = built(
+        report_of(vec![
+            problem(
+                "AI-LEAKED-KEY-1",
+                "src/a.ts",
+                3,
+                "critical",
+                "A key is logged",
+                Some("Remove the key from the log line."),
+            ),
+            problem(
+                "AI-MISSING-LIMIT-1",
+                "src/a.ts",
+                3,
+                "high",
+                "The route has no rate limit",
+                Some("Add a limit of ten calls a minute."),
+            ),
+        ]),
+        None,
+    );
+    let headings = sheet_column(&package, v::ALL_PROBLEMS, v::H_PROBLEM);
+    let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
+    assert!(
+        headings[0].starts_with("A key is logged"),
+        "{}",
+        headings[0]
+    );
+    assert!(
+        what[0].starts_with("Remove the key from the log line.\n\nAlso flagged as "),
+        "{}",
+        what[0]
+    );
+    assert!(
+        what[0].ends_with(": Add a limit of ten calls a minute."),
+        "{}",
+        what[0]
+    );
+}
+
+/// A problem with no fix text says so on All problems too, where a critical or high one stood
+/// with an empty cell.
+#[test]
+fn the_workbook_says_when_a_critical_or_high_place_has_no_fix_text() {
+    let (package, _) = built(
+        report_of(vec![problem(
+            OWN_RULE,
+            "src/a.ts",
+            3,
+            "high",
+            "Orders are read raw",
+            None,
+        )]),
+        None,
+    );
+    let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
+    assert_eq!(what[0], NO_FIX);
+}
+
+/// A place taken out of a merged row of a saved run carries the text written for the row it came
+/// from, which names that place.
+#[test]
+fn a_place_split_from_a_merged_row_names_the_place_its_text_was_written_for() {
+    let mut host = problem(
+        OWN_RULE,
+        "src/b.ts",
+        9,
+        "high",
+        "Invoices are read raw",
+        Some("Wrap the invoice query in safe_read."),
+    );
+    host.also_locations = vec![crate::onboard::MergedLocation {
+        repo: REPO.to_string(),
+        path: "src/a.ts".to_string(),
+        line: 3,
+        rule_id: OWN_RULE.to_string(),
+        snippet: "select * from orders".to_string(),
+        severity: "high".to_string(),
+        headline: "Orders are read raw".to_string(),
+        consequence: false,
+    }];
+    let mut report = report_of(vec![host]);
+    assert_eq!(
+        crate::review_tree::unfold_also_locations(&mut report.findings),
+        1,
+        "anti-vacuity: the place is a row of its own"
+    );
+    let (package, entries) = built(report, None);
+    let named = "Written for src/b.ts:9: Wrap the invoice query in safe_read.";
+    assert_eq!(escalated_at(&package, 3).what_to_do, named);
+    let doc = inspection(&entries);
+    assert_eq!(json_row(&doc, OWN_RULE, 3)["fix_specific"], named);
+    assert_eq!(
+        json_row(&doc, OWN_RULE, 9)["fix_specific"],
+        "Wrap the invoice query in safe_read."
+    );
+}
+
+// ── The gate (3) ────────────────────────────────────────────────────────────────────────
+
+fn gate_messages(package: ProductPackage) -> String {
+    match release(package) {
+        Err(ReleaseError::Blocked(failure)) => failure
+            .report
+            .problems()
+            .map(|(_, p)| format!("{} | {} | {}\n", p.file, p.location, p.message))
+            .collect(),
+        Err(other) => panic!("not the gate: {other}"),
+        Ok(_) => String::new(),
+    }
+}
+
+/// Two problems the reviewer escalated, each with its own fix, and the package the gate lets out.
+fn two_places() -> ProductPackage {
+    let (package, _) = built(
+        report_of(vec![
+            problem(
+                OWN_RULE,
+                "src/a.ts",
+                3,
+                "medium",
+                "Orders are read raw",
+                Some("Wrap the order query in safe_read."),
+            ),
+            problem(
+                OWN_RULE,
+                "src/b.ts",
+                9,
+                "medium",
+                "Invoices are read raw",
+                Some("Wrap the invoice query in safe_read."),
+            ),
+        ]),
+        None,
+    );
+    package
+}
+
+/// The PDF's list with the texts of the two places swapped: each stands under the other's
+/// heading. The gate reads the rows of the package itself, so it is refused.
+#[test]
+fn the_gate_refuses_a_fix_printed_under_another_places_heading() {
+    let clean = gate_messages(two_places());
+    assert_eq!(clean, "", "anti-vacuity: the untouched package is released");
+
+    let mut package = two_places();
+    package.report_json.escalations.items[0].what_to_do =
+        "Wrap the invoice query in safe_read.".to_string();
+    let found = gate_messages(package);
+    assert!(
+        found.contains("Orders are read raw") && found.contains("another"),
+        "{found}"
+    );
+}
+
+/// And so is a heading with nothing under it.
+#[test]
+fn the_gate_refuses_a_listed_problem_with_no_fix() {
+    let mut package = two_places();
+    package.report_json.escalations.items[0].what_to_do = String::new();
+    package.report_json.escalations.items[0].what_to_do_segments = Vec::new();
+    let found = gate_messages(package);
+    assert!(found.contains("Orders are read raw"), "{found}");
+}

@@ -1115,6 +1115,9 @@ pub struct DependencyFindingJson {
     pub advisory: String,
     pub severity: String,
     pub repo: String,
+    /// What the reviewer decided about it, in words (#1691). Left out while nobody has.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub decision: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -48,9 +48,9 @@ A Task counts once, at the highest severity among its fixes.
 | `csv/deviations.csv` and `json/deviations.json` | The same rows as the Departures sheet | Tools |
 | `csv/conventions.csv` and `json/conventions.json` | The same rows as the Your conventions sheet | Tools |
 | `csv/not-assessed.csv` and `json/not-assessed.json` | The rules that could not be completed, which are also listed on the Not checked sheet | Tools |
-| `csv/dependencies.csv` and `json/dependencies.json` | The same rows as the Dependencies sheet | Tools |
+| `csv/dependencies.csv` and `json/dependencies.json` | The same rows as the Dependencies sheet. An advisory the reviewer decided carries the decision in `disposition_kind` and `disposition_label`; both are empty in the CSV and absent from the JSON while it is open | Tools |
 | `csv/false-positives.csv` and `json/false-positives.json` | The same rows as the Ruled out sheet | Tools |
-| `csv/coverage.csv` and `json/coverage.json` | One row for each rule of the Rules checked sheet, with a `result`: `found`, `clean`, `not_shown_clean` (it found something that is not on the working list), `partly_checked` (it ran on part of the code or in some repos), `not_checked` or `nothing_to_check` (no file it applies to). `not_fully_checked` is true for every rule the Not checked sheet names as not run or run on part of the files, also when it found something | Tools |
+| `csv/coverage.csv` and `json/coverage.json` | One row for each rule of the Rules checked sheet, with a `result`: `found`, `clean`, `not_shown_clean` (it found something that is not on the working list), `partly_checked` (it ran on part of the code or in some repos), `not_checked` or `nothing_to_check` (no file it applies to). `not_fully_checked` is true for every rule the Not checked sheet names as not run or run on part of the files, also when it found something. `how_checked` says what ran for the rule in this inspection, in the words of the How we checked column | Tools |
 | `csv/rules-applied.csv` and `json/rules-applied.json` | For each rule with several accepted ways to do a thing, the way the inspection judged the code against, with the evidence | Tools |
 | `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the build the inspection was made with (`scanned_with`) and the build that made the package (`package_built_with`), the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
 | `README.txt` | What each file is and how to import the tickets | Whoever opens the ZIP first |
@@ -111,11 +111,11 @@ The PDF is a summary. Its outline has sixteen sections, in this order:
 5. **If you only do three things this week.** One entry for each of the first fixes.
 6. **Area scorecard.** For each area, the problems by severity, the rules checked and the rules clean, then how many were not fully checked and how many had nothing to check. A rule that found something and was not checked everywhere counts in both. Only a rule the run record shows as run counts as checked. An area where none ran reads Not checked and one where some of it was read reads Partly checked, never Clean. These count problems (places); the cover counts Tasks.
 7. **Severity by effort matrix.** How many problems sit at each severity and effort.
-8. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. A line points to the Fix plan sheet for the rest.
+8. **The most serious problems.** The places reviewed in person, worst first, at most eight: what is wrong, where, what to do and the effort. The fix always answers the heading above it: when a place has no fix text of its own, the report prints the rule's own fix, or says which place the text was written for ("Written for src/a.ts:12: ..."). A critical or high problem never stands here with nothing under What to do. A line points to the Fix plan sheet for the rest.
 9. **Tasks.** A sentence that ties the Tasks to the Fixes they cover, then one line for each critical or high Task, grouped by area, with its severity, the fixes and places it covers, every repo it touches and its fix order (at most 150 lines; past that the least severe are left out first, never a critical Task before a high one, and a line points to the Tasks sheet), then the medium and low Tasks counted by repo and area (called "other" Tasks only when some are listed above). A Task whose fixes are in several repos is counted once, under "Several repos". Every Task is a row of the Tasks sheet and a ticket.
 10. **Your conventions.** The conventions followed consistently and the departures from them.
 11. **What is healthy.** The rules that came back clean, at most 25.
-12. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet. An advisory the reviewer ruled out is on the Ruled out sheet and in no dependency count. The report says that no known vulnerable dependency was found only when the audit ran on every dependency file and found none. When the audit failed, was turned off or left files out, the PDF and the sheet both say it was not fully checked.
+12. **Dependencies.** The most serious dependency advisories, at most five, with the rest on the Dependencies sheet. An advisory the reviewer ruled out is on the Ruled out sheet and in no dependency count. One that was accepted as a risk stays listed with that decision beside it, and it is on no list of first tasks and on no ticket. The report says that no known vulnerable dependency was found only when the audit ran on every dependency file and found none. When the audit failed, was turned off or left files out, the PDF and the sheet both say it was not fully checked.
 13. **Next steps.** What happens after the report. It speaks of fixes to do only when there is one.
 14. **Where the details are.** Which sheet answers which question, using the exact tab names.
 15. **How this was done and its limits.** The method and what it cannot show, with every model stage the run used, the model each ran on and its reasoning effort, read from the run's own record. Each stage keeps a fixed reasoning effort, for example "Finder: acme-scan-model, high reasoning effort, batch and live." A stage whose model takes no effort setting reads "default reasoning effort". A run saved before the effort was recorded says "effort not recorded" for each stage, never a guessed level. The rule fit judge reads "Rule matching". A client package never lists a stage that ran through the Claude CLI: client projects run on the API alone, so such a package is refused at release, and only an internal export says "the Claude CLI's default reasoning effort". The Key term "Model stages" points to this list.
@@ -130,6 +130,14 @@ The PDF closes with a block that names the preparer (#1107). A reviewed report r
 The closing block prints the date this report version was sealed, the same date as the cover's "dated" line, on every version.
 
 The last page, after the closing block, carries one sentence naming the build of Camerata that inspected the code: "Inspected with Camerata <version> (reference <12 characters>). The full technical record is in the manifest file included with this report." It names the build that made the inspection, even when a later build exported the package, and nothing else in the PDF identifies a build. An inspection that recorded no build carries no such sentence.
+
+### When a tool did not run
+
+The report names the tool, the repo, the reason in plain words and the rules it would have checked, one line for each reason: "The Clippy check did not run on acme/web: the code could not be built in the inspection. It covers 2 rules: A-1 and B-1." It never says what your own build would do with these rules, and it never repeats the tool's own output. The Not checked sheet lists every one of the rules.
+
+### One place, several problems
+
+When several rules flag one place, the heading, the rule and the fix on a row are about the same fault. A fix that answers another rule at that place is kept and says so ("Also flagged as <rule>: ..."). The release gate refuses a package where a fix stands under a heading it does not belong to.
 
 ### How code in a Fix prints
 
@@ -236,8 +244,8 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Ruled out | Looked at and not a problem. The reason is on the Ruled out sheet. | The Ruled out sheet |
 | Convention | A habit your code already follows consistently. | Your conventions; Departures |
 | Departure | A place where your code departs from a convention it mostly follows. | The Departures sheet |
-| Source | Who found it: Deterministic, Model-reviewed or Tool followed by the tool's name. | All problems; Needs a decision |
-| Deterministic | Found by a check that cites an authoritative published standard and gives the same answer every time. | The Source column; Rules checked |
+| Source | Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name. | All problems; Needs a decision |
+| Deterministic | Found by a fixed check and not by a model. The same code gets the same answer every time. | The Source column; Rules checked |
 | Model-reviewed | Found by a model reading your code. It may cite a related standard. | The Source column; Rules checked |
 | Tool | Found by an outside analysis tool that ran during the inspection. | The Source column; Rules checked |
 | Related standard | A published standard matched to a model-reviewed problem by topic. It is not a rule we checked. | The Standard cited column |
@@ -283,7 +291,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Line | The line in the file, or whole file when the problem is the file itself. | Every table of problems |
 | Repo | The code repo a place is in. | Every table of problems |
 | Code seen | The lines of your code the problem was seen in. | All problems |
-| Decision so far | What a reviewer has already decided about the problem. | All problems; Needs a decision |
+| Decision so far | What a reviewer has already decided about the problem. | All problems; Needs a decision; Dependencies |
 | Why it is waiting | Why a reviewer must rule on the problem first. | Needs a decision |
 | Also found at | Other lines a Collapsed source of the same problem cited, and a note when the same credential name is also flagged elsewhere. | All problems; Your conventions |
 | Why the severity changed | Why the severity is not the one the problem was first rated at. | All problems; Dependencies |
@@ -302,7 +310,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Dependency scope | Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown). | Dependencies |
 | Fixed in | The first version of the package that has the patch. | Dependencies |
 | Result | What a rule found: how many places, or clean. | Rules checked |
-| How we checked | Whether a rule is Deterministic, Model-reviewed or a Tool. | Rules checked |
+| How we checked | What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. | Rules checked |
 | Alternative applied | For a rule with several accepted ways to do a thing, the way we judged your code against. | Rules checked |
 | Evidence for it | The file and line that showed which alternative your code uses. | Rules checked |
 | Go to fix | A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a Task. | Rules checked; Tasks |

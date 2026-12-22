@@ -160,6 +160,8 @@ pub(crate) struct SubgroupFacts {
     /// runs from them; every plain-text artifact reads the plain forms above).
     pub fix_raw: String,
     pub worked_example_raw: String,
+    /// The place the worked example was written for, as a fix text names it.
+    pub example_place: String,
     /// The Fix order of the sub-group, by the one Fix rule ([`class_of_fix`]).
     pub class: FixClass,
     pub is_dependency: bool,
@@ -224,12 +226,12 @@ fn top_folders<'a>(
         .collect()
 }
 
-/// The class of a dependency advisory: a place that is for action, ordered by the one rule from
-/// its severity (an advisory has no effort estimate and no decision).
-fn dependency_class(severity: &str) -> FixClass {
+/// The class of a dependency advisory by the one rule, from its severity and the reviewer's
+/// decision (#1691): one planned for later is Later (an advisory has no effort estimate).
+fn dependency_class(dep: &DepRow) -> FixClass {
     let bucket = crate::report_export::matrix_bucket(
-        Disposition::Unresolved,
-        &severity.to_ascii_lowercase(),
+        dep.disposition_kind.unwrap_or(Disposition::Unresolved),
+        &dep.severity.to_ascii_lowercase(),
         None,
     );
     class_of_place([bucket])
@@ -332,13 +334,13 @@ fn subgroup_facts_with(
                 vocabulary::H_FIX.to_string()
             };
             if !dep_in_group.is_empty() {
-                // An advisory the baseline or a waiver carries is shown in the Fix (it is still a row
-                // of the group) and is never a change to make: it drives no severity, no order and
-                // no place count, as a suppressed problem row drives none. A Fix of only such advisories
+                // An advisory the reviewer, the baseline or a waiver accepted is shown in the Fix (it is
+                // still a row of the group) and is never a change to make: it drives no severity, no
+                // order and no place count, as an accepted problem row drives none. A Fix of only such advisories
                 // has nothing still to fix: `to_do` is empty, and its severity and order are read from
                 // all of its advisories (the Fix plan leaves it out, so only the sheets that list
                 // every Fix show them).
-                let is_to_do = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
+                let is_to_do = |d: &&DepRow| super::sheets::dep_is_to_do(d);
                 let driving: Vec<&DepRow> = dep_in_group
                     .iter()
                     .copied()
@@ -371,7 +373,7 @@ fn subgroup_facts_with(
                     count: 1,
                     review_level: d.facts.review_level.clone(),
                     escalated: d.facts.escalated,
-                    decided: String::new(),
+                    decided: d.disposition_label.clone(),
                     waiting: String::new(),
                     rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
                     counted_rule_id: crate::dep_audit::DEP_AUDIT_RULE_ID.to_string(),
@@ -379,7 +381,7 @@ fn subgroup_facts_with(
                     rule_known: true,
                     citation: String::new(),
                     also_rules: Vec::new(),
-                    class: dependency_class(&d.severity),
+                    class: dependency_class(d),
                     tool: String::new(),
                     tool_fixable: None,
                 };
@@ -473,6 +475,7 @@ fn subgroup_facts_with(
                     fix: dependency_fix,
                     worked_example_raw: example.clone(),
                     worked_example: example,
+                    example_place: String::new(),
                     is_dependency: true,
                     upgrade,
                 });
@@ -590,6 +593,12 @@ fn subgroup_facts_with(
                 worked_example: primary.fix_specific.clone().unwrap_or_default(),
                 fix_raw: primary.fix_raw.clone().unwrap_or_default(),
                 worked_example_raw: primary.fix_specific_raw.clone().unwrap_or_default(),
+                example_place: crate::report_export::heading_fix::place_name(
+                    &primary.repo,
+                    &primary.path,
+                    primary.line,
+                    primary.multi_repo,
+                ),
                 is_dependency: false,
                 upgrade: None,
             });
@@ -1038,22 +1047,44 @@ fn fold_fix(
     let rules: Vec<FixRule> = rules.into_iter().map(|r| r.3).collect();
     let decision = decision_of(&rules, !to_do_all.is_empty() && !is_dependency);
 
-    let mut fix_texts: Vec<String> = Vec::new();
-    for m in &members {
-        if !m.fix.is_empty() && !fix_texts.contains(&m.fix) {
-            fix_texts.push(m.fix.clone());
-        }
-    }
+    // The first member heads the Fix, so its text leads; the text of another rule names that rule
+    // (#1772).
+    use crate::report_export::heading_fix as h;
+    let fix = h::join_fixes(
+        members
+            .iter()
+            .map(|m| (m.rule_title.as_str(), m.fix.as_str())),
+    );
+    let fix_raw = h::join_fixes(
+        members
+            .iter()
+            .map(|m| (m.rule_title.as_str(), m.fix_raw.as_str())),
+    );
+    let (mut fix, mut fix_raw) = (fix, fix_raw);
     let (worked_example, worked_example_raw) = members
         .iter()
-        .map(|m| (m.worked_example.clone(), m.worked_example_raw.clone()))
-        .find(|(w, _)| !w.is_empty())
+        .enumerate()
+        .find(|(_, m)| !m.worked_example.is_empty())
+        .map(|(i, m)| {
+            // An example that is not the first member's names the place it was written for.
+            let named = |t: &str| {
+                if i == 0 || m.example_place.is_empty() || h::is_written_for_another_place(t) {
+                    t.to_string()
+                } else {
+                    h::written_for(&m.example_place, t)
+                }
+            };
+            (named(&m.worked_example), named(&m.worked_example_raw))
+        })
         .unwrap_or_default();
-    let mut fix_raw_texts: Vec<String> = Vec::new();
-    for m in &members {
-        if !m.fix_raw.is_empty() && !fix_raw_texts.contains(&m.fix_raw) {
-            fix_raw_texts.push(m.fix_raw.clone());
-        }
+    // The plan and the ticket of a critical or high Fix never stand there with no word on what
+    // to do.
+    if fix.is_empty()
+        && worked_example.is_empty()
+        && matches!(severity.as_str(), "Critical" | "High")
+    {
+        fix = vocabulary::NO_FIX_WRITTEN.to_string();
+        fix_raw.clone_from(&fix);
     }
     let mut categories: Vec<String> = Vec::new();
     for m in &members {
@@ -1117,8 +1148,8 @@ fn fold_fix(
         review_levels,
         escalated: live_all.iter().filter(|s| s.escalated).count(),
         effort,
-        fix: fix_texts.join("\n\n"),
-        fix_raw: fix_raw_texts.join("\n\n"),
+        fix,
+        fix_raw,
         worked_example,
         worked_example_raw,
         folders: top_folders(
@@ -1417,6 +1448,44 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
     out
 }
 
+/// The text for an escalated place that has none of its own and whose rule has none, always saying
+/// whose it is: the text written for another place of the same rule in the same Fix, else the text
+/// of another rule at this place. `None` when there is neither.
+fn borrowed_fix(
+    entry: &crate::report_export::EscalatedSiteJson,
+    rows: &[FindingRow],
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> Option<String> {
+    use crate::report_export::heading_fix as h;
+    let here = |r: &FindingRow| {
+        (r.repo.as_str(), r.path.as_str(), r.line)
+            == (entry.repo.as_str(), entry.path.as_str(), entry.line)
+    };
+    let live = || rows.iter().filter(|r| !r.is_fp);
+    live()
+        .filter(|r| !here(r) && r.rule_id == entry.rule_id && r.facts.fix_id == entry.fix_id)
+        .find_map(|r| {
+            let text = r.fix_specific_raw.as_deref()?;
+            (!text.trim().is_empty() && !h::is_written_for_another_place(text)).then(|| {
+                h::written_for(&h::place_name(&r.repo, &r.path, r.line, r.multi_repo), text)
+            })
+        })
+        .or_else(|| {
+            live().filter(|r| here(r)).find_map(|r| {
+                let text = r
+                    .fix_specific_raw
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty())
+                    .or(r.fix_raw.as_deref())
+                    .filter(|t| !t.trim().is_empty())?;
+                Some(h::for_another_rule(
+                    &own_name(r.counted_rule_id(), corpus).0,
+                    text,
+                ))
+            })
+        })
+}
+
 /// What the PDF states from the reviewed report beyond its own row lists, worked out once from one
 /// partition of the rows.
 pub(crate) struct PdfSections {
@@ -1452,19 +1521,17 @@ pub(crate) fn pdf_sections(
     // What each escalated place's Fix asks of the reader, in two sentences, and its effort.
     for entry in &mut escalated {
         if let Some(g) = facts.iter().find(|g| g.id == entry.fix_id) {
-            // Last resort: the Fix's own text, from the RAW form so the code runs survive and the
-            // cut never lands inside a span.
-            if entry.what_to_do.is_empty() {
-                let text = if g.worked_example.is_empty() {
-                    &g.fix_raw
-                } else {
-                    &g.worked_example_raw
-                };
-                entry.what_to_do_segments = crate::report_export::first_sentences_raw(text, 2, 400);
-                entry.what_to_do =
-                    crate::report_export::fix_text::join_plain(&entry.what_to_do_segments);
-            }
             entry.effort = g.effort.clone();
+        }
+        // Neither the place nor its rule has a text: say whose text is printed, or that there is
+        // none (#1772). From the RAW form, so the code runs survive and the cut never lands
+        // inside a span.
+        if entry.what_to_do.is_empty() {
+            let text = borrowed_fix(entry, &rows, corpus)
+                .unwrap_or_else(|| vocabulary::NO_FIX_WRITTEN.to_string());
+            entry.what_to_do_segments = crate::report_export::first_sentences_raw(&text, 2, 400);
+            entry.what_to_do =
+                crate::report_export::fix_text::join_plain(&entry.what_to_do_segments);
         }
     }
     let conventions = super::pdf_conventions_of(&rows, corpus);

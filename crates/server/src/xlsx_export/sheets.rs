@@ -134,6 +134,16 @@ pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
     )
 }
 
+/// [`row_is_to_do`] for a dependency advisory (#1691): its upgrade is still to make while no
+/// reviewer, baseline record or waiver has accepted it.
+pub(super) fn dep_is_to_do(dep: &DepRow) -> bool {
+    !crate::finding_status::is_suppressed(&dep.status)
+        && !matches!(
+            dep.disposition_kind,
+            Some(Disposition::Ignored | Disposition::BaselineAccepted | Disposition::WaivedInline)
+        )
+}
+
 /// The Fixes that are fixes to do: those with a row to do ([`row_is_to_do`]) on All problems or an
 /// advisory on Dependencies, including a Fix whose places wait for a decision (#626: the plan lists
 /// it, marked as needing a decision, and the headline counts it). A Fix that holds only
@@ -154,12 +164,12 @@ pub(super) fn fixes_with_problems(
         })
         .filter(|id| !id.is_empty())
         .collect();
-    // An advisory the baseline or an inline waiver carries is no change to make, like any other
-    // suppressed row; a Fix of only such advisories is not a Fix to do.
+    // An accepted advisory is no change to make, like any other accepted row; a Fix of only such
+    // advisories is not a Fix to do.
     ids.extend(
         sorted_deps
             .iter()
-            .filter(|d| !crate::finding_status::is_suppressed(&d.status))
+            .filter(|d| dep_is_to_do(d))
             .map(|d| d.facts.fix_id.clone())
             .filter(|id| !id.is_empty()),
     );
@@ -190,8 +200,8 @@ pub(super) struct Layout<'a> {
     pub first_problem_of_fix: HashMap<String, u32>,
     /// Rule id to the first row of its problems on All problems.
     pub first_problem_of_rule: HashMap<String, u32>,
-    /// Fix id to the first row on Dependencies of an advisory still to fix (never a carried or
-    /// waived one).
+    /// Fix id to the first row on Dependencies of an advisory still to fix (never an accepted,
+    /// carried or waived one).
     pub first_dep_of_fix: HashMap<String, u32>,
     /// Rule id to the Row id of its first convention row, for rules that only hold conventions.
     pub convention_place_of_rule: HashMap<String, String>,
@@ -221,7 +231,7 @@ impl<'a> Layout<'a> {
         let with_problems = fixes_with_problems(rows, sorted_deps);
         let mut first_dep_of_fix = HashMap::new();
         for (i, d) in sorted_deps.iter().enumerate() {
-            if !d.facts.fix_id.is_empty() && !crate::finding_status::is_suppressed(&d.status) {
+            if !d.facts.fix_id.is_empty() && dep_is_to_do(d) {
                 first_dep_of_fix
                     .entry(d.facts.fix_id.clone())
                     .or_insert(i as u32 + 1);
@@ -407,23 +417,22 @@ fn line_cell(line: usize) -> Cell {
 /// What a reader sees for the engine's provenance label: Camerata's own check, a model's reading
 /// or an outside tool's pass.
 pub(super) fn source_label(provenance: &str) -> String {
-    if let Some(tool) = provenance.strip_prefix("Preview: ") {
-        format!("{}{tool}", v::SOURCE_TOOL_PREFIX)
-    } else if provenance == "Deterministic" {
+    use crate::report_export::how_checked as h;
+    if let Some(tool) = provenance.strip_prefix(h::TOOL_PREFIX) {
+        // Our own code's rows for a person to judge carry its name; it is no outside tool.
+        if tool == crate::onboard::ARCH_PREVIEW_TOOL {
+            v::SOURCE_DETERMINISTIC.to_string()
+        } else {
+            format!("{}{tool}", v::SOURCE_TOOL_PREFIX)
+        }
+    } else if provenance == h::DETERMINISTIC {
         v::SOURCE_DETERMINISTIC.to_string()
+    } else if provenance == h::REVIEWER {
+        v::REVIEWER.to_string()
     } else if provenance.is_empty() {
         String::new()
     } else {
         v::SOURCE_MODEL_REVIEWED.to_string()
-    }
-}
-
-/// How a rule was checked, from its citation kind.
-pub(super) fn how_checked_label(citation_kind: &str) -> &'static str {
-    match citation_kind {
-        "grounded" => v::SOURCE_DETERMINISTIC,
-        "preview" => v::SOURCE_TOOL,
-        _ => v::SOURCE_MODEL_REVIEWED,
     }
 }
 
@@ -650,15 +659,7 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         .put(v::H_AREA, Cell::text(&row.category))
         .put(v::H_WHY_BUSINESS, Cell::wrap(&row.why_business))
         .put(v::H_WHY_TECHNICAL, Cell::wrap(&row.why_technical))
-        .put(
-            v::H_WHAT_TO_DO_HERE,
-            Cell::wrap(
-                row.fix_specific
-                    .as_deref()
-                    .or(row.fix.as_deref())
-                    .unwrap_or(""),
-            ),
-        )
+        .put(v::H_WHAT_TO_DO_HERE, Cell::wrap(what_to_do_here(row, &[])))
         .put(v::H_FIX_TYPE, Cell::text(&row.fix_type))
         .put(v::H_EFFORT, Cell::text(&row.effort))
         .put(v::H_ESTIMATED_HOURS, Cell::text(&row.est_hours))
@@ -779,6 +780,50 @@ fn place_decision(members: &[&FindingRow]) -> String {
     )
 }
 
+/// "What to do here" of a place: the text of the row whose heading the sheet prints, then what the
+/// other rules at the place ask for, each under the name of its rule (#1772). A critical or high
+/// problem with no text at all says so.
+fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
+    let text_of = |r: &FindingRow| -> String {
+        r.fix_specific
+            .clone()
+            .or_else(|| r.fix.clone())
+            .unwrap_or_default()
+    };
+    let others = members
+        .iter()
+        .copied()
+        .filter(|r| r.facts.site_id != rep.facts.site_id);
+    let parts: Vec<(String, String)> = std::iter::once(rep)
+        .chain(others)
+        .map(|r| (r.rule_title.clone(), text_of(r)))
+        .collect();
+    // The heading's own row has no text: whatever follows is another rule's, and says so.
+    let own_is_empty = parts.first().is_none_or(|(_, t)| t.trim().is_empty());
+    let text = if own_is_empty {
+        parts
+            .iter()
+            .filter(|(_, t)| !t.trim().is_empty())
+            .map(|(rule, t)| {
+                if parts.first().is_some_and(|(own, _)| own == rule) {
+                    t.clone()
+                } else {
+                    crate::report_export::heading_fix::for_another_rule(rule, t)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        crate::report_export::heading_fix::join_fixes(
+            parts.iter().map(|(r, t)| (r.as_str(), t.as_str())),
+        )
+    };
+    if text.is_empty() && matches!(rep.severity.as_str(), "critical" | "high") {
+        return v::NO_FIX_WRITTEN.to_string();
+    }
+    text
+}
+
 /// The cells of a place on All problems: those of its representative row, with everything the
 /// other rules at the place add. One place is one row whatever the number of rules at it.
 fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
@@ -852,15 +897,7 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     );
     c.put(
         v::H_WHAT_TO_DO_HERE,
-        Cell::wrap(
-            distinct(members.iter().map(|r| {
-                r.fix_specific
-                    .clone()
-                    .or_else(|| r.fix.clone())
-                    .unwrap_or_default()
-            }))
-            .join("\n\n"),
-        ),
+        Cell::wrap(what_to_do_here(rep, members)),
     );
     if let Some(biggest) = members.iter().max_by_key(|r| effort_order(&r.effort)) {
         c.put(v::H_EFFORT, Cell::text(&biggest.effort))
@@ -1398,6 +1435,7 @@ pub(super) fn dependencies_table(
             Col::plain(v::H_WHAT_TO_DO, 48.0),
             Col::plain(v::H_FILE, 30.0),
             Col::plain(v::H_REVIEWED_IN_PERSON, 12.0),
+            Col::plain(v::H_DECISION_SO_FAR, 30.0),
             Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_FIX_ID, 30.0),
             Col::technical(v::H_REVIEW_LEVEL, 30.0),
@@ -1423,6 +1461,7 @@ pub(super) fn dependencies_table(
                 v::H_REVIEWED_IN_PERSON,
                 yes(row.facts.review_level == "personally_reviewed"),
             )
+            .put(v::H_DECISION_SO_FAR, Cell::wrap(&row.disposition_label))
             .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
             .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
             .put(v::H_REVIEW_LEVEL, Cell::text(&row.facts.review_level))
@@ -1562,10 +1601,7 @@ pub(super) fn rules_checked_table(
         c.put(v::H_AREA, Cell::text(&row.category))
             .put(v::H_RULE, Cell::wrap(&row.title))
             .put(v::H_RESULT, Cell::wrap(result))
-            .put(
-                v::H_HOW_WE_CHECKED,
-                Cell::text(how_checked_label(&row.citation_kind)),
-            )
+            .put(v::H_HOW_WE_CHECKED, Cell::text(&row.how_checked))
             .put(v::H_STANDARD_CITED, Cell::wrap(&row.citation_label))
             .put(v::H_ALTERNATIVE_APPLIED, Cell::wrap(chosen))
             .put(v::H_EVIDENCE, Cell::wrap(evidence))
@@ -1795,7 +1831,7 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(
             v::GAP_LEFT_TO_CI,
             &rule_title(rid, corpus),
-            "Mechanical, enforced by your CI instead of this code-only inspection.",
+            "This rule was not checked in this inspection.",
             "",
             "",
             "",

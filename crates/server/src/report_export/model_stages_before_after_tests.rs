@@ -234,7 +234,12 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 want_header.push(serde_json::json!(["D", "Dependency scope"]));
                 want_header.push(serde_json::json!(["E", "Why the severity changed"]));
             }
-            let at = if i >= 3 { i + 2 } else { i };
+            // #1691: "Decision so far" stands before the way back.
+            if text == crate::xlsx_export::vocabulary::H_BACK_TO_START {
+                want_header.push(serde_json::json!([column_letter(i + 2), "Decision so far"]));
+            }
+            let back_or_later = want_header.len() > i + 2;
+            let at = if i >= 3 { i + 2 } else { i } + usize::from(back_or_later);
             want_header.push(serde_json::json!([column_letter(at), text]));
         }
         assert_eq!(
