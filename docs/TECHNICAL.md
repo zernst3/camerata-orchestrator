@@ -12475,15 +12475,16 @@ Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and
 Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
 Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
 Investigation. From #1281 the same holds for the three CI story buttons (mechanical, architectural
-and VCS-metadata) and Issue assign in the Governed Development header shows the notice under itself
-too (#1097). The other controls a client engagement refuses (set parent, Create App and the publish
-of a unit or a design) still send nothing but show the sentence another way, not under the control;
-#1097 tracks moving them. Each control wraps its button and the notice in one `.delivery-control`,
-holds the notice in a signal set from `delivery_notice::Delivery::Refused` (which tells a refusal
-from a failure, so a refusal never reads as a missing token permission) and clears it on the next
-click; a toast is left only for other failures (the CI story panel keeps its message line for a
-filed story and for any other failure). Like Open PR, Comment link stays enabled on a client
-engagement, where no pull request can open, so its click explains itself.
+and VCS-metadata), and Issue assign in the Governed Development header and Set parent in the work
+item detail show the notice under themselves too (#1097). The other controls a client engagement
+refuses (Create App and the publish of a unit or a design) still send nothing but show the sentence
+another way, not under the control; #1097 tracks moving them. Each control wraps its button and the
+notice in one `.delivery-control`, holds the notice in a signal set from
+`delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never
+reads as a missing token permission) and clears it on the next click; a toast is left only for
+other failures (the CI story panel keeps its message line for a filed story and for any other
+failure). Like Open PR, Comment link stays enabled on a client engagement, where no pull request
+can open, so its click explains itself.
 
 Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
 listed on an internal project is refused inside one result rather than for the whole request.

@@ -47,6 +47,10 @@ pub(crate) const CTRL_INTAKE_POST_COMMENT: &str = "intake-post-comment";
 pub(crate) const CTRL_COMMENT_LINK: &str = "comment-link";
 /// "Assign to me" in the Governed Development header (#1282).
 pub(crate) const CTRL_ASSIGN: &str = "assign-me";
+/// "Set parent" in the work item detail on Issue Management (#1097).
+pub(crate) const CTRL_SET_PARENT: &str = "set-parent";
+/// The parent issue number box beside "Set parent" (#1097).
+pub(crate) const CTRL_SET_PARENT_INPUT: &str = "set-parent-input";
 
 /// Whether one repository's result in a per-repository answer (Apply, Open governance PR, Emit
 /// rules locally) is a delivery refusal: the server marks it with `refused` (#814).
