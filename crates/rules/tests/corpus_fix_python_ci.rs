@@ -293,6 +293,22 @@ const FIXES: &[Fix] = &[
             "missing-return-type-undocumented-public-function",
         ],
     },
+    Fix {
+        rule: "CICD-SECRETS-VIA-SECRETS-STORE-1",
+        silent: &[
+            "A cloud deployment identity that supports OpenID Connect needs no stored credential at all",
+        ],
+        reported: &[
+            "never as a literal value in the workflow YAML",
+            "set in the `env` block of the whole workflow",
+            "rather than referencing it from the platform's encrypted secrets context",
+        ],
+        gone: &[
+            "can read and exfiltrate every secret the project has configured",
+            "every job in the workflow can reference every secret the repository has configured",
+            "(an API key, a cloud deployment identity, a database password, a signing key)",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
