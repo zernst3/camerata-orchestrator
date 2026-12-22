@@ -933,9 +933,9 @@ pub fn not_read_type_line(extension: &str, files: usize) -> String {
 /// (`scan_ledger::UnrecognizedTypeCount::group`).
 pub fn type_line_in_group(group: NotReadTypeGroup, extension: &str, files: usize) -> String {
     format!(
-        "{} ({extension}, {files} {})",
+        "{} ({extension}, {})",
         group.label(),
-        if files == 1 { "file" } else { "files" }
+        crate::report_export::counts_prose::noun(files, "file", "files")
     )
 }
 

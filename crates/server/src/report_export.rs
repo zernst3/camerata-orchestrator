@@ -1918,12 +1918,8 @@ pub fn build_report_json_with_counts(
         failed_pass_notes.push(format!(
             "{} could not be mechanically checked this run and {} reviewed by the model \
              instead.",
-            noun(no_wired_detector_count, "rule", "rules"),
-            if no_wired_detector_count == 1 {
-                "was"
-            } else {
-                "were"
-            },
+            counts_prose::noun(no_wired_detector_count, "rule", "rules"),
+            counts_prose::word(no_wired_detector_count, "was", "were"),
         ));
     }
     // W7 (G1/G3): non-dependency tool-coverage gaps reach the client artifacts — one concise
@@ -2319,7 +2315,7 @@ fn dependency_summary(
         .collect();
     let summary = format!(
         "{}: {}",
-        noun(rows.len(), "known vulnerability", "known vulnerabilities"),
+        counts_prose::noun(rows.len(), "known vulnerability", "known vulnerabilities"),
         counts.join(", ")
     );
     let worst: Vec<DependencyFindingJson> = sorted
@@ -2401,7 +2397,7 @@ pub(crate) fn audited_dependency_summary(
         line.push_str(&format!(
             " {vendored} of them {} vendored, meaning inside a folder of bundled outside code \
              such as a vendor folder.",
-            if vendored == 1 { "is" } else { "are" }
+            counts_prose::word(vendored, "is", "are")
         ));
     }
     if pom_checked(files) {

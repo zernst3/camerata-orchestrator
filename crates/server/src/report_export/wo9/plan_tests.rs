@@ -247,7 +247,7 @@ fn a_ticket_lists_fifty_places_and_points_at_the_all_problems_sheet_for_the_rest
     assert_eq!(sites.matches("src/handlers/").count(), 50, "{sites}");
     assert!(
         sites.ends_with(&format!(
-            "and 10 more rows, see the All problems sheet, filter Fix id = {group}"
+            "and 10 more places, see the All problems sheet, filter Fix id = {group}"
         )),
         "{sites}"
     );
@@ -313,7 +313,7 @@ fn plan_ticket_and_pdf_print_the_same_site_count_sites_not_rows() {
     assert_eq!(plan_sites, pdf_sites, "the plan counts sites, not rows");
     assert_eq!(ticket_sites, pdf_sites, "the ticket counts sites, not rows");
     assert!(
-        ticket[1].contains("5 places, listed as rows below"),
+        ticket[1].contains("5 places, listed on the All problems sheet"),
         "the ticket description counts sites: {:?}",
         &ticket[1]
     );

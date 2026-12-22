@@ -151,9 +151,8 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         g.to_do_places,
     ));
     description.push(format!(
-        "{} {}, listed as rows below and on the {} sheet (filter {} = {}).",
-        g.to_do_places,
-        v::places_word(g.to_do_places),
+        "{}, listed on the {} sheet (filter {} = {}).",
+        v::places_count(g.to_do_places),
         v::ALL_PROBLEMS,
         v::H_FIX_ID,
         g.id
@@ -186,8 +185,8 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     let mut sites = shown.join("\n");
     if g.to_do.len() > INLINE_SITES {
         sites.push_str(&format!(
-            "\nand {} more rows, see the {} sheet, filter {} = {}",
-            g.to_do.len() - INLINE_SITES,
+            "\nand {}, see the {} sheet, filter {} = {}",
+            v::more_places(g.to_do.len() - INLINE_SITES),
             v::ALL_PROBLEMS,
             v::H_FIX_ID,
             g.id

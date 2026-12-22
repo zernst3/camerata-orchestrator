@@ -224,11 +224,11 @@ fn set_aside_reason(
 /// ledger's count of rows merged into another at the same location before review. Printed on
 /// the workbook sheet; the CSV states the same basis here because it cannot carry a caption row.
 pub fn caption(deduped: usize) -> String {
+    use crate::report_export::counts_prose::{noun, word};
     format!(
-        "Rows that reached review; {deduped} {} merged into another at the same location \
-         {} not listed",
-        if deduped == 1 { "row" } else { "rows" },
-        if deduped == 1 { "is" } else { "are" },
+        "Rows that reached review; {} merged into another at the same location {} not listed",
+        noun(deduped, "row", "rows"),
+        word(deduped, "is", "are"),
     )
 }
 

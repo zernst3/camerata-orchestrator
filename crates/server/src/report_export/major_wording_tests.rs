@@ -121,11 +121,20 @@ fn major_problem_is_a_key_term_right_after_severity() {
     assert!(keys.len() <= v::KEY_TERMS_MAX, "{}", keys.len());
 }
 
-/// The fix order still names tiers: "every critical and high fix" is a tier, not the review
-/// promise.
+/// The Glossary's fix order is the owner's order table (`order_rule_tests`, #1223): critical is
+/// First, high is First only at low effort or with no estimate and Next otherwise, medium and low
+/// are Later. It names tiers, not the review promise.
 #[test]
 fn the_fix_order_still_names_the_tiers() {
-    assert!(glossary("First")
-        .meaning
-        .contains("Every critical and high fix"));
+    for (term, tiers) in [
+        (
+            "First",
+            "Every critical fix, and each high fix that is quick or has no effort estimate.",
+        ),
+        ("Next", "The rest of the high fixes."),
+        ("Later", "The medium and low fixes."),
+    ] {
+        let meaning = &glossary(term).meaning;
+        assert!(meaning.ends_with(tiers), "{term}: {meaning}");
+    }
 }

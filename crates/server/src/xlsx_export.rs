@@ -383,7 +383,7 @@ fn status_is_active(status: &String) -> bool {
 
 /// One row of the `Coverage` sheet: an audited rule id, uncapped (the PDF's what's-healthy
 /// section caps at 10; the workbook doesn't need to).
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct CoverageRow {
     rule_id: String,
     title: String,
@@ -399,7 +399,7 @@ struct CoverageRow {
 
 /// One service's result for a rule on the Coverage sheet: the ledger's cell state for it,
 /// finished as the same label the patterns section prints.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct CoverageRepoCell {
     repo: String,
     result: String,
@@ -1859,15 +1859,6 @@ pub(crate) const CONVENTION_STATUS_SET_BY_REVIEWER: &str =
 /// A rule the reviewer left to the client: every option is listed and none is marked.
 pub(crate) const CONVENTION_STATUS_OPEN_QUESTION: &str = "Open question: left to you to decide";
 
-/// "N place(s)" with the right number word.
-fn n_places(n: usize) -> String {
-    if n == 1 {
-        "1 place".to_string()
-    } else {
-        format!("{n} places")
-    }
-}
-
 /// The sentence a Departures row states about where its convention came from (section 7).
 fn standard_note(
     source: Option<camerata_api_types::audit::StandardSource>,
@@ -1877,12 +1868,9 @@ fn standard_note(
     following: Option<usize>,
     differs: Option<&str>,
 ) -> String {
+    use crate::report_export::counts_prose::{noun, word};
     use camerata_api_types::audit::StandardSource;
-    let departs = if departing == 1 {
-        "1 place departs.".to_string()
-    } else {
-        format!("{departing} places depart.")
-    };
+    let departs = format!("{}.", noun(departing, "place departs", "places depart"));
     match source {
         Some(StandardSource::Reviewer) => {
             format!("Convention set by the reviewer: {label}. {departs}")
@@ -1903,7 +1891,12 @@ fn standard_note(
             // or of the rule's default while the standard is only observed, does not follow it.
             let follow = match (following, assessed) {
                 (Some(n), Some(m)) => {
-                    format!("Observed in your code: {n} of {m} places follow it.")
+                    // The verb follows the count, and the noun beside it when that is one.
+                    let follows = word(if m == 1 { m } else { n }, "follows", "follow");
+                    format!(
+                        "Observed in your code: {n} of {} {follows} it.",
+                        vocabulary::places_count(m)
+                    )
                 }
                 _ => "Observed in your code.".to_string(),
             };
@@ -1945,14 +1938,14 @@ pub(crate) fn pdf_conventions_of(
             .collect::<std::collections::BTreeSet<_>>()
             .len()
     };
-    let word = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    use crate::report_export::counts_prose::noun;
     let followed_line = if followed.is_empty() {
         String::new()
     } else {
         format!(
             "{} followed consistently, in {}.",
-            word(followed.len(), "convention", "conventions"),
-            word(
+            noun(followed.len(), "convention", "conventions"),
+            noun(
                 areas(followed.iter().map(|c| c.category.as_str()).collect()),
                 "area",
                 "areas"
@@ -1964,7 +1957,7 @@ pub(crate) fn pdf_conventions_of(
     } else {
         format!(
             "{} where your code has settled on no single habit.",
-            word(none_adopted, "rule", "rules")
+            noun(none_adopted, "rule", "rules")
         )
     };
     let open_line = if open_questions == 0 {
@@ -1972,7 +1965,7 @@ pub(crate) fn pdf_conventions_of(
     } else {
         format!(
             "{} left for you to decide.",
-            word(open_questions, "open question", "open questions")
+            noun(open_questions, "open question", "open questions")
         )
     };
     let none_adopted_line = [split_line, open_line]
@@ -1992,8 +1985,8 @@ pub(crate) fn pdf_conventions_of(
         let places: usize = group.iter().map(|d| d.deviating_sites).sum();
         format!(
             "{} from {from}, in {} ({}).",
-            word(group.len(), "departure", "departures"),
-            word(
+            noun(group.len(), "departure", "departures"),
+            noun(
                 areas(group.iter().map(|d| d.category.as_str()).collect()),
                 "area",
                 "areas"
@@ -2025,7 +2018,7 @@ pub(crate) fn pdf_conventions_of(
                 d.convention_label.clone()
             };
             let places = match d.assessed_sites {
-                Some(of) => format!("{} of {of} places", d.deviating_sites),
+                Some(of) => format!("{} of {}", d.deviating_sites, vocabulary::places_count(of)),
                 None => vocabulary::places_count(d.deviating_sites),
             };
             format!("{}: {named} ({places})", d.category)
@@ -2124,8 +2117,7 @@ fn build_convention_rows(
                 ),
                 Some(FindingKind::NoConvention(n)) => {
                     let usage = |o: &camerata_api_types::audit::ObservedOptionUsage| match o.sites {
-                        Some(1) => format!("{} (1 place)", o.label),
-                        Some(n) => format!("{} ({n} places)", o.label),
+                        Some(n) => format!("{} ({})", o.label, vocabulary::places_count(n)),
                         None => o.label.clone(),
                     };
                     if n.left_to_client {
@@ -2141,7 +2133,7 @@ fn build_convention_rows(
                                             .iter()
                                             .find(|u| u.option_id == o.id)
                                             .and_then(|u| u.sites)
-                                            .map(n_places)
+                                            .map(vocabulary::places_count)
                                             .unwrap_or_default();
                                         format!(
                                             "{}: {} Why: {} {}",
@@ -2479,6 +2471,32 @@ fn held_reasons(f: &crate::onboard::Finding) -> String {
     reasons.join("; ")
 }
 
+/// The "What we checked" line of Start here for the rules of `coverage_rows`. A rule that could not
+/// be completed is counted once, as one that could not be evaluated, never as one that found
+/// something too.
+fn what_we_checked(
+    coverage_rows: &[CoverageRow],
+    rows: &[&FindingRow],
+    multi_repo: bool,
+) -> String {
+    let rules_of = |not_assessed: bool| -> std::collections::BTreeSet<&str> {
+        rows.iter()
+            .filter(|r| (kind_sheet(r) == KindSheet::Coverage) == not_assessed)
+            .map(|r| r.rule_id.as_str())
+            .collect()
+    };
+    let (not_assessed, answered) = (rules_of(true), rules_of(false));
+    let checked: Vec<CoverageRow> = coverage_rows
+        .iter()
+        .filter(|c| {
+            let rule = c.rule_id.as_str();
+            !not_assessed.contains(rule) || answered.contains(rule)
+        })
+        .cloned()
+        .collect();
+    coverage_summary_line(&checked, not_assessed.len(), multi_repo)
+}
+
 /// One concise, client-facing line summarising what this inspection actually checked (G3:
 /// "coverage IS client-facing, but concise and useful, not exhaustive. A one-line summary,
 /// written for a client, never an internal diagnostic dump"). The per-rule table below it is
@@ -2500,7 +2518,8 @@ fn coverage_summary_line(
         .filter(|r| r.findings_count > 0)
         .count();
     let clean = total.saturating_sub(with_findings);
-    let rules = if total == 1 { "rule" } else { "rules" };
+    use crate::report_export::counts_prose::{noun, word};
+    let rules = noun(total, "rule", "rules");
     // Branched rather than one template, because the degenerate cases are the ones a client
     // actually sees on a healthy codebase, and "0 found something to look at; the other 3
     // were checked and found clean" is the sentence a template produces and a human never
@@ -2508,24 +2527,24 @@ fn coverage_summary_line(
     let mut line = if total == 0 {
         "No rules were recorded as checked for this inspection.".to_string()
     } else if with_findings == 0 {
-        format!("We checked {total} {rules} against {subject}; every one came back clean.")
+        format!("We checked {rules} against {subject}; every one came back clean.")
     } else if clean == 0 {
         format!(
-            "We checked {total} {rules} against {subject}, and every one found something \
+            "We checked {rules} against {subject}, and every one found something \
              to look at."
         )
     } else {
         format!(
-            "We checked {total} {rules} against {subject}. {with_findings} found something \
+            "We checked {rules} against {subject}. {with_findings} found something \
              to look at; the other {clean} {} checked and found clean.",
-            if clean == 1 { "was" } else { "were" }
+            word(clean, "was", "were")
         )
     };
     if not_assessed > 0 {
         line.push_str(&format!(
             " A further {not_assessed} could not be evaluated in this inspection and {} named on the Not checked sheet, \
              with the reason.",
-            if not_assessed == 1 { "is" } else { "are" }
+            word(not_assessed, "is", "are")
         ));
     }
     line
@@ -2822,11 +2841,7 @@ pub fn build_workbook_with_counts(
             corpus,
             counts,
             totals: report_counts,
-            coverage_summary: coverage_summary_line(
-                &coverage_rows,
-                report_counts.rows.not_checked,
-                multi_repo,
-            ),
+            coverage_summary: what_we_checked(&coverage_rows, &live_rows, multi_repo),
             model_stages: &model_stages,
             possible_false_positives: opts.internal.then(|| possible_false_positive_counts(&rows)),
             possible_duplicates: opts.internal.then(|| possible_duplicate_counts(&rows)),

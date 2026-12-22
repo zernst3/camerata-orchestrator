@@ -1085,9 +1085,10 @@ pub(crate) fn deterministic_note_for(finder: FinderRan, pruned_searched: Option<
 
 fn deterministic_checks_note(finder: FinderRan) -> String {
     match finder {
-        FinderRan::Engine => "Camerata runs a two-tier engine. A deterministic security floor \
-             (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level \
-             Security) produces findings that either hold or do not, with no model judgment. \
+        FinderRan::Engine => "Camerata runs a two-tier engine. The first tier is a \
+             set of security checks (rules that find proven defects in the code and, for \
+             Supabase, a replay of the migration history for Row Level Security). Each of its \
+             findings either holds or does not, with no model judgment. \
              These are labeled deterministic in the report."
             .to_string(),
         FinderRan::Agent => "Camerata first runs deterministic checks: proven-defect rules over \
@@ -1101,9 +1102,9 @@ fn deterministic_checks_note(finder: FinderRan) -> String {
 /// The severity paragraph, for the finder that ran.
 pub(crate) fn severity_scale_note_for(finder: FinderRan) -> String {
     match finder {
-        FinderRan::Engine => "Severity is bimodal by design. Deterministic floor findings are \
-             proven defects rated by impact; advisory findings are rated by likely impact \
-             together with calibrated confidence. There is deliberately no single numeric score \
+        FinderRan::Engine => "Severity is rated in two ways. A deterministic finding is a \
+             proven defect, rated by its impact. An advisory finding is rated by its likely \
+             impact together with how sure the review was. There is deliberately no single numeric score \
              or letter grade: a grade hides which specific object is exposed, which is exactly \
              what a remediation team needs to know."
             .to_string(),
@@ -1137,9 +1138,9 @@ fn read_in_person_sentence(review: &ReviewCounts) -> String {
         ""
     };
     format!(
-        "I reviewed {n} {} in person.{clause} The rest were checked by the engine against the \
+        "I reviewed {} in person.{clause} The rest were checked by the engine against the \
          code; the {} column of the {} sheet shows which.",
-        v::places_word(n),
+        v::places_count(n),
         v::H_REVIEWED_IN_PERSON,
         v::ALL_PROBLEMS
     )
@@ -1160,13 +1161,7 @@ pub(crate) fn ai_tier_note_for(
     total_repos: usize,
     facts: &MethodFacts,
 ) -> String {
-    let repos = |n: usize| {
-        if n == 1 {
-            "1 repo".to_string()
-        } else {
-            format!("{n} repos")
-        }
-    };
+    let repos = |n: usize| super::counts_prose::noun(n, "repo", "repos");
     let agent = facts.finder == FinderRan::Agent;
     if repos_not_run > 0 && repos_not_run >= total_repos {
         // The model ran nowhere: say so, and make no claim about a review that did not happen.
@@ -1186,24 +1181,25 @@ pub(crate) fn ai_tier_note_for(
             )
         };
     }
+    let low_confidence = low_confidence_sentence();
     let ran = match (agent, review_state) {
         (false, ReviewState::Reviewed) => format!(
             "A second, advisory tier uses a calibrated language-model review for findings that \
-             require semantic judgment. {} Lower-confidence items are marked needs-review.",
+             require semantic judgment. {} {low_confidence}",
             read_in_person_sentence(&facts.review)
         ),
-        (false, ReviewState::Raw) => "A second, advisory tier uses a calibrated language-model \
+        (false, ReviewState::Raw) => format!(
+            "A second, advisory tier uses a calibrated language-model \
              review for findings that require semantic judgment. This export has not yet had a \
              human triage pass: every advisory finding here is the engine's own calibrated \
              output, awaiting a human reviewer's judgment before any is accepted, marked tech \
-             debt or ruled out. Lower-confidence items are marked needs-review."
-            .to_string(),
+             debt or ruled out. {low_confidence}"
+        ),
         (true, ReviewState::Reviewed) => format!(
             "A model then reads every in-scope file against the rules that apply to it. What it \
              read is taken from the record of the files it opened, not from what it said it \
              read; the {} sheet lists any file it did not read. A group review then sorts what \
-             it found and picks the places that most need a person. {} Lower-confidence items \
-             are marked needs-review.",
+             it found and picks the places that most need a person. {} {low_confidence}",
             crate::xlsx_export::vocabulary::NOT_CHECKED,
             read_in_person_sentence(&facts.review)
         ),
@@ -1213,8 +1209,8 @@ pub(crate) fn ai_tier_note_for(
              read; the {} sheet lists any file it did not read. A group review then sorts what \
              it found and picks the places that most need a person. This export has not yet had \
              a person's review: every problem here is the model's own, awaiting a person's \
-             judgment before any is accepted, marked tech debt or ruled out. Lower-confidence \
-             items are marked needs-review.",
+             judgment before any is accepted, marked tech debt or ruled out. \
+             {low_confidence}",
             crate::xlsx_export::vocabulary::NOT_CHECKED
         ),
     };
@@ -1233,6 +1229,16 @@ pub(crate) fn ai_tier_note_for(
             crate::xlsx_export::vocabulary::NOT_CHECKED
         )
     }
+}
+
+/// Where a reader finds the problems the review was less sure of.
+fn low_confidence_sentence() -> String {
+    use crate::xlsx_export::vocabulary as v;
+    format!(
+        "Items the review was less sure of say Low in the {} column of the {} sheet.",
+        v::H_CONFIDENCE,
+        v::ALL_PROBLEMS
+    )
 }
 
 /// C4-P3: the EXPORTED remediation-effort tier for `f`, reconciled against the rule it violates.
@@ -1325,8 +1331,8 @@ pub(crate) fn total_hours_label_of(
     if uncounted > 0 {
         label.push_str(&format!(
             "; {} without an effort estimate yet {} not included in this total",
-            noun(uncounted, "item", "items"),
-            if uncounted == 1 { "is" } else { "are" }
+            super::counts_prose::noun(uncounted, "item", "items"),
+            super::counts_prose::word(uncounted, "is", "are")
         ));
     }
     label.push('.');

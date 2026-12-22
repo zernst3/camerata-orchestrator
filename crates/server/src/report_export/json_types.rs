@@ -4,12 +4,6 @@
 use super::*;
 use camerata_api_types::package_paths::INSPECTION_JSON;
 
-/// Real pluralization for a count + noun pair (`"1 site"` / `"3 sites"`), replacing the
-/// `"N thing(s)"` CLI-ism that reads as sloppy in a flagship client PDF.
-pub(crate) fn noun(n: usize, singular: &str, plural: &str) -> String {
-    format!("{n} {}", if n == 1 { singular } else { plural })
-}
-
 /// Cap a finding's snippet so one pathological finding (a multi-hundred-line diff, a giant
 /// minified blob) cannot claim unbounded page real estate in the PDF. ~12 lines / ~800 chars,
 /// whichever is hit first; appends a `(truncated)` marker so the cut is honest, never silent.
@@ -151,7 +145,7 @@ pub struct CoverJson {
     /// ([`super::counts_prose::cover_strip`]): the template prints it as it is.
     pub strip: String,
     /// H11: set when this run re-audited only the changed files and carried the earlier
-    /// inspection's other findings forward ("12 files re-audited this run, 3 findings carried
+    /// inspection's other findings forward ("12 files inspected again in this run, 3 findings carried
     /// from the inspection at abc1234."). `None` for a full scan, and the cover then prints
     /// nothing extra.
     pub incremental_note: Option<String>,
@@ -245,18 +239,8 @@ pub fn version_line(number: u32, dated: &str) -> String {
 /// H11: the cover sentence for an incremental run. Plain words; each count is the ledger's. A
 /// re-inspection that also read the files importing a changed file says how many (#791).
 pub fn incremental_cover_note(carry: &crate::scan_ledger::IncrementalCarry) -> String {
-    let files = |n: usize| {
-        if n == 1 {
-            "1 file".to_string()
-        } else {
-            format!("{n} files")
-        }
-    };
-    let findings = if carry.carried_findings == 1 {
-        "1 finding".to_string()
-    } else {
-        format!("{} findings", carry.carried_findings)
-    };
+    use super::counts_prose::noun;
+    let files = |n: usize| noun(n, "file", "files");
     let source = match carry.prior_sha.as_deref().map(str::trim) {
         Some(sha) if !sha.is_empty() => {
             let short: String = sha.chars().take(7).collect();
@@ -267,17 +251,21 @@ pub fn incremental_cover_note(carry: &crate::scan_ledger::IncrementalCarry) -> S
     // #791: the files read because they import a changed file, when the setting was ticked.
     let importers = match carry.importers_read {
         0 => String::new(),
-        1 => " 1 file of them did not change and was read because it imports a changed file."
-            .to_string(),
         n => format!(
-            " {n} files of them did not change and were read because they import a changed file."
+            " {} a changed file.",
+            noun(
+                n,
+                "of them did not change and was read because it imports",
+                "of them did not change and were read because they import"
+            )
         ),
     };
     format!(
-        "{} re-audited this run.{importers} {} not re-audited; {} carried from {source}.",
+        "{} inspected again in this run.{importers} {} not inspected again; {} carried from \
+         {source}.",
         files(carry.changed),
         files(carry.carried_files),
-        findings
+        noun(carry.carried_findings, "finding", "findings")
     )
 }
 

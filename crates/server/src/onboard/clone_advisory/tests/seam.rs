@@ -359,7 +359,7 @@ async fn no_model_emits_one_not_assessed_row_per_armed_rule_with_candidates_and_
         )));
         assert!(
             kind.reason_detail
-                .contains("candidate families found, 0 judged"),
+                .contains("1 candidate family found, 0 judged"),
             "{kind:?}"
         );
         assert!(
@@ -666,7 +666,7 @@ async fn the_clone_judgments_client_text_never_says_scan() {
     }
     let joined = texts.join("\n");
     assert!(
-        joined.matches("candidate site groups").count() >= 3
+        joined.matches("candidate site group").count() >= 3
             && joined.contains("beyond the limit")
             && joined.contains("advisory judgment did not run"),
         "anti-vacuity: every outcome wrote its text: {joined}"

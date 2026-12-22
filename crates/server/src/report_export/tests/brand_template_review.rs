@@ -360,8 +360,8 @@ fn next_steps_note_singular_finding_noun_at_exactly_one_candidate() {
     let note =
         counts_prose::next_steps(&counts_of_problems(1, 0, 0), false, ReviewState::Raw, false);
     assert!(
-        note.contains("0 of 1 problem need a reviewer's decision"),
-        "a single problem must use the singular noun, not 'problems': {note}"
+        note.contains("0 of 1 problem needs a reviewer's decision"),
+        "a single problem must use the singular noun and verb: {note}"
     );
 }
 

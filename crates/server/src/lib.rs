@@ -4860,17 +4860,17 @@ pub fn product_export_readme(
     };
     let tickets_end = tickets_paragraph_end();
     let files = format!(
-        "Codebase Inspection - Product Export\n\
-         =====================================\n\
+        "Codebase Inspection: what is in this package\n\
+         =============================================\n\
          \n\
          This ZIP holds the files below. All of them come from the same inspection.\n\
          \n\
          {pdf}\n\
          \x20 The report to read first. It has the cover, the executive summary, the scorecard by\n\
-         \x20 area, the severity by effort matrix, the problems with their citations and fixes,\n\
-         \x20 what is healthy, the dependency snapshot and how the inspection was done. It is\n\
-         \x20 written for a board, a buyer or a decision maker. Problems ruled out are left out\n\
-         \x20 and counted once, in the methodology section.\n\
+         \x20 area, the severity by effort matrix, the critical and high tasks in the order to do\n\
+         \x20 them, what is healthy, the dependency snapshot and how the inspection was done. It is\n\
+         \x20 written for a board, a buyer or a decision maker. Problems ruled out are counted there\n\
+         \x20 and listed on the {ruled_out} sheet of the workbook.\n\
          \n\
          {workbook}\n\
          \x20 The complete working list for the engineers doing the fixes. Open the {start} sheet\n\
@@ -4902,7 +4902,7 @@ pub fn product_export_readme(
          \x20 workbook is the same list.\n\
          \n\
          {csv_dir} and {json_dir}\n\
-         \x20 One file for each table of the workbook, as CSV and as JSON, for tools that do not\n\
+         \x20 The main tables of the workbook, as CSV and as JSON, for tools that do not\n\
          \x20 read Excel. The all-findings files hold the same rows as {inspection}, as one\n\
          \x20 flat table. The {json_dir} folder also holds {inspection} and {decisions_json}.\n\
          \n\

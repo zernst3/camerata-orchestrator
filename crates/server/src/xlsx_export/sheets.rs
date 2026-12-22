@@ -977,12 +977,7 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
 
 /// The text of the Fix plan link to a dependency Fix: how many advisories are still to fix.
 pub(super) fn dependency_go_text(advisories: usize) -> String {
-    let word = if advisories == 1 {
-        "advisory"
-    } else {
-        "advisories"
-    };
-    format!("{advisories} {word}")
+    crate::report_export::counts_prose::noun(advisories, "advisory", "advisories")
 }
 
 pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
@@ -1406,15 +1401,7 @@ pub(super) fn rules_checked_table(
         } else if !has_problems && lay.not_checked_rules.contains(&row.rule_id) {
             "Could not be completed".to_string()
         } else {
-            format!(
-                "Found {} {}",
-                row.findings_count,
-                if row.findings_count == 1 {
-                    "place"
-                } else {
-                    "places"
-                }
-            )
+            format!("Found {}", v::places_count(row.findings_count))
         };
         if !row.by_repo.is_empty() {
             let everywhere = row.by_repo.iter().all(|c| c.result == "Clean");
@@ -1659,6 +1646,13 @@ pub(super) struct NotChecked<'a> {
     pub gaps: &'a crate::report_export::CoverageGapsJson,
 }
 
+/// Whether two notes say the same: a gap is its note with the first letter capitalised.
+fn same_note(note: &str, gap: &str) -> bool {
+    let (mut a, mut b) = (note.trim().chars(), gap.trim().chars());
+    let first = |c: Option<char>| c.map(|c| c.to_uppercase().collect::<String>());
+    first(a.next()) == first(b.next()) && a.eq(b)
+}
+
 pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::RuleSet>) -> Table {
     let mut table = Table::new(
         v::NOT_CHECKED,
@@ -1741,7 +1735,12 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     for line in g
         .failed_ai_passes
         .iter()
-        .chain(&g.dependency_gaps)
+        // The dependency notes have their rows above: a gap that is one of them is not listed twice.
+        .chain(
+            g.dependency_gaps
+                .iter()
+                .filter(|gap| !n.dependency_notes.iter().any(|note| same_note(note, gap))),
+        )
         .chain(&g.file_limit_notes)
         .chain(g.skipped_summary.iter())
         .chain(g.evidence_note.iter())
@@ -1758,9 +1757,9 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
                 "",
                 "",
                 &format!(
-                    "Checked {} of {} files ({}).",
+                    "Checked {} of {} ({}).",
                     rule.files_checked,
-                    rule.files_total,
+                    crate::report_export::counts_prose::noun(rule.files_total, "file", "files"),
                     if rule.changed_files_only {
                         "files changed since the earlier inspection"
                     } else {
@@ -2056,13 +2055,8 @@ pub(super) fn code_volume_label(report: &crate::onboard::ScanReport) -> Option<S
         return None;
     }
     let mut base = format!(
-        "{} {} of code",
-        thousands(report.code_lines),
-        if report.code_lines == 1 {
-            "line"
-        } else {
-            "lines"
-        }
+        "{} of code",
+        crate::report_export::counts_prose::noun(report.code_lines, "line", "lines")
     );
     if !report.code_lines_by_language.is_empty() {
         base.push_str(&format!(
@@ -2308,7 +2302,11 @@ pub(super) fn write_start_here(
             .map(|s| s.chars().take(7).collect::<String>())
             .unwrap_or_else(|| "no commit recorded".to_string());
         let branch = aref.branch.as_deref().unwrap_or("unknown branch");
-        let dirty = if aref.dirty { " (dirty)" } else { "" };
+        let dirty = if aref.dirty {
+            ", with uncommitted changes"
+        } else {
+            ""
+        };
         ws.write_text(r, 0, &aref.repo)?;
         ws.write_text(r, 1, format!("{sha} on {branch}{dirty}"))?;
         r += 1;

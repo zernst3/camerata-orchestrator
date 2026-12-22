@@ -444,11 +444,12 @@ fn vuln_finding(
     } else {
         (join_names(&top), String::new())
     };
+    use crate::report_export::counts_prose::{noun, word};
     let unrated = cves.iter().filter(|c| !c.rated).count();
     let unrated_clause = if rated && unrated > 0 {
         format!(
             " {unrated} of them {} no rating from NVD yet.",
-            if unrated == 1 { "has" } else { "have" }
+            word(unrated, "has", "have")
         )
     } else {
         String::new()
@@ -461,14 +462,10 @@ fn vuln_finding(
             .to_string()
     };
     let detail = format!(
-        "{name} has {count} known {} recorded in the National Vulnerability Database. \
+        "{name} has {} recorded in the National Vulnerability Database. \
          Highest rated: {}{more}.{unrated_clause} It is declared as `{}` in {}.{}{hold} Upgrade \
          to the latest patch release of this line or move to a supported release line.",
-        if count == 1 {
-            "vulnerability"
-        } else {
-            "vulnerabilities"
-        },
+        noun(count, "known vulnerability", "known vulnerabilities"),
         listed,
         primary.raw,
         where_declared(primary),

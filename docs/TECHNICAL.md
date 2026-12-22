@@ -2641,7 +2641,8 @@ the preflight wire (`RepoSizeWire::general_rules_only`) and the desktop's pre-st
 Coverage's "Rules applied" line per repo (`coverage_gaps::rules_applied`, filled at both export
 sites because it needs the corpus) names the corpus domains of the rules that ran on the repo,
 through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
-repository."; an export without the rule library says the line is not stated rather than guess.
+repository."; a run whose ledger holds no rule entry but whose provenance names the rules it checked says
+"Rules applied: not recorded for each repo in this inspection."; an export without the rule library says the line is not stated rather than guess.
 It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
 plain lines under "Checked against:" above the "Coverage, not reviewed in this inspection" card (which it
 never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
@@ -3815,6 +3816,30 @@ for several), `evidence_pr_comment_tests.rs` (every status line, the note, the r
 no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
 real reviewed package, released through the gate with a compiled PDF: no member, read as the client
 reads it, holds the old words).
+
+#### One plural helper and the check of the finished text (#1223)
+
+Every noun, verb and pronoun of the package that must agree with a count is chosen by
+`report_export::counts_prose::word` (one for a count of 1, many for any other, 0 included), and a
+count with its noun is printed by `counts_prose::noun`, which adds the thousands commas. New client
+text never writes `if n == 1` of its own:
+`no_plural_of_the_package_text_is_made_by_hand` reads the source of `report_export/` and
+`xlsx_export/` and fails on one. A line that is right as it stands goes on its `NOT_A_PLURAL` list
+with the reason. The template's `plural` function is the same rule for the three counts Typst
+prints itself.
+
+`tests/client_package_text.rs` exports five whole packages through the release gate (one of
+everything the package can hold in one repo and in two, three of everything in two repos, a project
+with exactly one problem and the saved public sample) and reads what a client would: the text of
+the PDF, every workbook cell, every CSV cell, every string of the JSON files and the README. The
+checker (`tests/common/package_text_check.rs`) knows three faults: a word or a phrase of up to four
+words twice in a row, or "total" twice in one clause; a count that does not agree; and a backtick of
+the source dropped with nothing in its place. After "1" it fails closed: a word that ends in "s"
+and is not on its short list of singular words is a fault, so a noun nobody listed is still caught.
+Text that is right although the check would call it a fault, such as words quoted from the client's
+code, goes on the `EXCEPTIONS` list, exact and with its reason. The check runs in our tests and
+never blocks an export. When the package gains a new sentence with a count, give the fixture
+(`tests/common/package_text_fixture.rs`) a row that prints it.
 
 #### "Inspection", never "scan", in client text (#1129)
 
@@ -11303,7 +11328,7 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
   is saved the ledger records it on the incremental record (`ScanLedger::note_importers_read`,
   `IncrementalCarry::importers_read`), so the cover sentence of the PDF and the JSON export reads
-  "12 files re-audited this run. 3 files of them did not change and were read because they import
+  "12 files inspected again in this run. 3 of them did not change and were read because they import
   a changed file. ..." Unticked, every one of these is as before. The
   app's started-rescan header adds ", plus N files that import a changed file (L lines)"
   (`camerata_ui_core::source::delta_header_with_importers`).

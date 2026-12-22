@@ -553,7 +553,7 @@
 #section("Priorities", sec(4))
 
 #if d.three_things.items.len() == 0 [
-  No fix is due first this run.
+  #d.three_things.total_hours_label
 ] else [
   #panel[
     #for item in d.three_things.items [
@@ -682,7 +682,7 @@
 ]
 
 #if d.escalations.items.len() == 0 [
-  No place was sent for review in person in this inspection.
+  No place was picked out for this list in this inspection. Every problem is on the All problems sheet.
 ] else [
   #text(size: 9pt, style: "italic", fill: ink_faint)[#d.escalations.intro]
   #v(4pt)
@@ -903,7 +903,7 @@
 
 #d.methodology.severity_scale_note
 
-Not performed in this engagement:
+Limits of this engagement:
 #for item in d.methodology.not_done [
   - #item
 ]

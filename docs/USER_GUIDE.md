@@ -2914,7 +2914,7 @@ machine**. Findings, the review screen and every export stay; only the code goes
   with the reason ("does not parse", "comments or trailing commas are not read" or "packages
   list not read"), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
   lines)", the report's message says how many were read per repository and how many lines they
-  hold, and the PDF cover says how many of the files re-audited were read for that reason.
+  hold, and the PDF cover says how many of the files inspected again were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
   says so. A unit's own **Rescan changes for** a repository (the Fix verification) never offers
   the box.

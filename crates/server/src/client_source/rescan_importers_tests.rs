@@ -266,7 +266,7 @@ async fn ticked_the_rescan_also_reads_the_importer_and_says_so() {
     let cover = crate::report_export::incremental_cover_note(carry);
     assert!(
         cover.contains(
-            "2 files re-audited this run. 1 file of them did not change and was read because it \
+            "2 files inspected again in this run. 1 of them did not change and was read because it \
              imports a changed file."
         ),
         "{cover}"

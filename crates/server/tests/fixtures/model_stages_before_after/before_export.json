@@ -446,9 +446,9 @@
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
         "held_for_review": 0,
-        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-inspects the repo once the fixes are in and writes a short addendum showing which items are closed. Third, ongoing coverage: a monthly inspection of what changed plus on-call architect availability for anything new the codebase introduces between engagements.",
-        "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx), documentation files with no extension (LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS, CHANGELOG and README) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
-        "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
+        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem needs a reviewer's decision. Second, a retest: the reviewing engineer re-inspects the repo once the fixes are in and writes a short addendum showing which items are closed. Third, ongoing coverage: a monthly inspection of what changed plus on-call architect availability for anything new the codebase introduces between engagements.",
+        "deterministic_note": "Camerata runs a two-tier engine. The first tier is a set of security checks (rules that find proven defects in the code and, for Supabase, a replay of the migration history for Row Level Security). Each of its findings either holds or does not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx), documentation files with no extension (LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS, CHANGELOG and README) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
+        "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Items the review was less sure of say Low in the Confidence column of the All problems sheet.",
         "not_done": [
           "No penetration testing or live exploitation was performed.",
           "No runtime or dynamic analysis; findings derive from the static state of the repo.",
@@ -456,7 +456,7 @@
           "No review of organizational controls, identity and access management or infrastructure configuration.",
           "Team, process and roadmap were not assessed; this inspection reads the code."
         ],
-        "severity_scale_note": "Severity is bimodal by design. Deterministic floor findings are proven defects rated by impact; advisory findings are rated by likely impact together with calibrated confidence. There is deliberately no single numeric score or letter grade: a grade hides which specific object is exposed, which is exactly what a remediation team needs to know.",
+        "severity_scale_note": "Severity is rated in two ways. A deterministic finding is a proven defect, rated by its impact. An advisory finding is rated by its likely impact together with how sure the review was. There is deliberately no single numeric score or letter grade: a grade hides which specific object is exposed, which is exactly what a remediation team needs to know.",
         "failed_passes": [],
         "citation_note": "A source marked \"related standard\" was matched to a model finding by keyword and names the published standard the issue relates to, not a rule Camerata checked the code against."
       },
@@ -958,7 +958,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we ran and what it found, then the rule groups applied to each repo."
             ],
             [
               "C",
@@ -1006,7 +1006,7 @@
             ],
             [
               "B",
-              "Raw record (complete record): every row the engine produced. A problem can be listed several times here."
+              "The complete raw record: every row the engine produced. A problem can be listed several times here."
             ],
             [
               "C",
@@ -1785,7 +1785,7 @@
             ],
             [
               "B",
-              "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only."
+              "When to do a fix: First, Next or Later. First is every critical fix and each high fix that is quick or has no effort estimate. Next is the rest of the high fixes. Later is the medium and low ones. A reviewer can move a fix to First or to Later. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only."
             ],
             [
               "C",
@@ -1799,7 +1799,7 @@
             ],
             [
               "B",
-              "Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick."
+              "Fix order: do this fix before the others. Every critical fix, and each high fix that is quick or has no effort estimate."
             ],
             [
               "C",
@@ -1813,7 +1813,7 @@
             ],
             [
               "B",
-              "Fix order: do this fix after the First ones. The rest of the medium fixes."
+              "Fix order: do this fix after the First ones. The rest of the high fixes."
             ],
             [
               "C",
@@ -1827,7 +1827,7 @@
             ],
             [
               "B",
-              "Fix order: plan this fix after the Next ones. The low fixes."
+              "Fix order: plan this fix after the Next ones. The medium and low fixes."
             ],
             [
               "C",
@@ -2247,7 +2247,7 @@
             ],
             [
               "B",
-              "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools."
+              "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record we wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools."
             ],
             [
               "C",
@@ -3451,7 +3451,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we ran and what it found, then the rule groups applied to each repo."
             ],
             [
               "C",
@@ -5654,9 +5654,9 @@
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
         "held_for_review": 0,
-        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem need a reviewer's decision. Second, a retest: the reviewing engineer re-inspects the repo once the fixes are in and writes a short addendum showing which items are closed. Third, ongoing coverage: a monthly inspection of what changed plus on-call architect availability for anything new the codebase introduces between engagements.",
-        "deterministic_note": "Camerata runs a two-tier engine. A deterministic security floor (proven-defect SAST rules plus a migration-timeline replay for Supabase Row Level Security) produces findings that either hold or do not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx), documentation files with no extension (LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS, CHANGELOG and README) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
-        "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence items are marked needs-review.",
+        "next_steps": "There are three steps from here. First, the fixes above get done, by the client's own team, an outside contractor or the reviewing engineer. 0 of 1 problem needs a reviewer's decision. Second, a retest: the reviewing engineer re-inspects the repo once the fixes are in and writes a short addendum showing which items are closed. Third, ongoing coverage: a monthly inspection of what changed plus on-call architect availability for anything new the codebase introduces between engagements.",
+        "deterministic_note": "Camerata runs a two-tier engine. The first tier is a set of security checks (rules that find proven defects in the code and, for Supabase, a replay of the migration history for Row Level Security). Each of its findings either holds or does not, with no model judgment. These are labeled deterministic in the report. The inspection reads code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx), documentation files with no extension (LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS, CHANGELOG and README) and stylesheets (.css, .scss and .less). A file that declares itself generated in a comment near its top is listed under Coverage as generated: searched for secrets and by the linters, not billed. Build output, vendored code and lockfiles are not read or counted, and were not searched for secrets in this run. A file of a type not inspected yet is listed under Coverage as not read.",
+        "ai_tier_note": "A second, advisory tier uses a calibrated language-model review for findings that require semantic judgment. This export has not yet had a human triage pass: every advisory finding here is the engine's own calibrated output, awaiting a human reviewer's judgment before any is accepted, marked tech debt or ruled out. Items the review was less sure of say Low in the Confidence column of the All problems sheet.",
         "not_done": [
           "No penetration testing or live exploitation was performed.",
           "No runtime or dynamic analysis; findings derive from the static state of the repo.",
@@ -5664,7 +5664,7 @@
           "No review of organizational controls, identity and access management or infrastructure configuration.",
           "Team, process and roadmap were not assessed; this inspection reads the code."
         ],
-        "severity_scale_note": "Severity is bimodal by design. Deterministic floor findings are proven defects rated by impact; advisory findings are rated by likely impact together with calibrated confidence. There is deliberately no single numeric score or letter grade: a grade hides which specific object is exposed, which is exactly what a remediation team needs to know.",
+        "severity_scale_note": "Severity is rated in two ways. A deterministic finding is a proven defect, rated by its impact. An advisory finding is rated by its likely impact together with how sure the review was. There is deliberately no single numeric score or letter grade: a grade hides which specific object is exposed, which is exactly what a remediation team needs to know.",
         "failed_passes": [],
         "citation_note": "A source marked \"related standard\" was matched to a model finding by keyword and names the published standard the issue relates to, not a rule Camerata checked the code against."
       },
@@ -6166,7 +6166,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we ran and what it found, then the rule groups applied to each repo."
             ],
             [
               "C",
@@ -6214,7 +6214,7 @@
             ],
             [
               "B",
-              "Raw record (complete record): every row the engine produced. A problem can be listed several times here."
+              "The complete raw record: every row the engine produced. A problem can be listed several times here."
             ],
             [
               "C",
@@ -6993,7 +6993,7 @@
             ],
             [
               "B",
-              "When to do a fix: First, Next or Later. First is every critical and high fix and the quick medium ones. Next is the rest of the medium fixes. Later is the low ones. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only."
+              "When to do a fix: First, Next or Later. First is every critical fix and each high fix that is quick or has no effort estimate. Next is the rest of the high fixes. Later is the medium and low ones. A reviewer can move a fix to First or to Later. A fix with no place for action says its class instead: Needs a decision, when a reviewer must rule on it first, or Information only."
             ],
             [
               "C",
@@ -7007,7 +7007,7 @@
             ],
             [
               "B",
-              "Fix order: do this fix before the others. Every critical and high fix, and the medium fixes that are quick."
+              "Fix order: do this fix before the others. Every critical fix, and each high fix that is quick or has no effort estimate."
             ],
             [
               "C",
@@ -7021,7 +7021,7 @@
             ],
             [
               "B",
-              "Fix order: do this fix after the First ones. The rest of the medium fixes."
+              "Fix order: do this fix after the First ones. The rest of the high fixes."
             ],
             [
               "C",
@@ -7035,7 +7035,7 @@
             ],
             [
               "B",
-              "Fix order: plan this fix after the Next ones. The low fixes."
+              "Fix order: plan this fix after the Next ones. The medium and low fixes."
             ],
             [
               "C",
@@ -7455,7 +7455,7 @@
             ],
             [
               "B",
-              "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record Cantus wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools."
+              "The state the engine holds a problem in: active, carried-baseline (matched to a baseline record we wrote) or waived-inline (covered by a waiver comment). Whether a tool in preview found it is in the Source column. For tools."
             ],
             [
               "C",
@@ -8659,7 +8659,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we ran and what it found, then the rule groups applied to each repo."
             ],
             [
               "C",
