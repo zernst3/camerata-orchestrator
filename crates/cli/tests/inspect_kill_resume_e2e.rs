@@ -72,7 +72,7 @@ for l in prompt.splitlines():
         m = re.match(r'^\s*(\d+)\| (.*)$', l)
         if m and m.group(2).strip():
             first[current] = (int(m.group(1)), m.group(2).strip())
-if "CONFORMANCE audit" in system:
+if "performing a rules audit" in system:
     findings = [
         {"path": p, "line": first.get(p, (1, ""))[0], "severity": "medium",
          "rule": "unchecked-input",

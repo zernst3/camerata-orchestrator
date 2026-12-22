@@ -221,7 +221,10 @@ pub fn build_digest(files: &[(String, String)], nonce: &crate::prompt_frame::Fra
 ///
 /// 7: convention model. The agent finder's checklist asks for the counts and up to ten places
 /// under options on every answer, `problems` included.
-pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 7;
+///
+/// 8: #1111. Every prompt whose reply a client reads forbids the framework wording contract's
+/// list 1 words, and no longer uses them itself.
+pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 8;
 
 /// H5: the sampling temperature asked for on every pass that decides WHICH findings exist (the
 /// scan passes, batch or not, the alternatives choice, calibration and the deep security pass).
@@ -259,7 +262,7 @@ pub(crate) const HEADLINE_SEP: &str = " — ";
 /// first block of the prefix would differ. So the terse prompt is the same for all passes and
 /// the one difference between them lives in the instruction line.
 pub fn audit_system_prompt_with(terse: bool) -> String {
-    let base = r#"You are a senior software architect performing a CONFORMANCE audit of an existing codebase for Camerata.
+    let base = r#"You are a senior software architect performing a rules audit of an existing codebase for Camerata.
 
 The user message lists the rules the project has ADOPTED, each as `- [RULE-ID] directive`. Your job is to check the code against EACH adopted rule and report EVERY place the code violates it.
 
@@ -324,8 +327,9 @@ Return ONLY a JSON object, no prose, no markdown fences, in EXACTLY this shape:
   ],
   "needs_files": ["relative/path/you/need/the/body/of.rs"]
 }
-If the code genuinely conforms everywhere, return {"findings": [], "proposed_rules": [], "needs_files": []}. Every finding must point at real code at a real line."#
+If the code genuinely follows every rule everywhere, return {"findings": [], "proposed_rules": [], "needs_files": []}. Every finding must point at real code at a real line."#
         .to_string()
+        + crate::client_wording::WORDING_PARAGRAPH
         + crate::onboard::redact::MODEL_REDACTION_NOTICE;
     if !terse {
         return base;

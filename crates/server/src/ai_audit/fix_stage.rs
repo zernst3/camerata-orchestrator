@@ -128,6 +128,7 @@ than an invented one. Every finding you are sent is a fault with something to ch
 statement that the code follows a convention is never sent to you), so an omitted id is asked
 about once more in a smaller request, and then gets the rule's own generic fix."#
         .to_string()
+        + crate::client_wording::WORDING_PARAGRAPH
         + crate::onboard::redact::MODEL_REDACTION_NOTICE
 }
 
@@ -1005,6 +1006,8 @@ pub(super) enum FixFailure {
     Contradiction(String),
     /// The fix describes how the finding was detected (the phrase it used).
     MethodologyLeak(String),
+    /// The fix uses a word of the framework wording contract's list 1 (#1111).
+    ClaimWord(String),
 }
 
 impl FixFailure {
@@ -1013,6 +1016,7 @@ impl FixFailure {
             Self::Ungrounded(_) => crate::review_flags::FIX_UNGROUNDED,
             Self::Contradiction(_) => crate::review_flags::CONTRADICTION,
             Self::MethodologyLeak(_) => crate::review_flags::METHODOLOGY_LEAK,
+            Self::ClaimWord(_) => crate::review_flags::CLAIM_WORD,
         }
     }
 
@@ -1026,6 +1030,9 @@ impl FixFailure {
             Self::Contradiction(reason) => reason.clone(),
             Self::MethodologyLeak(leak) => {
                 format!("described detection methodology (\"{leak}\")")
+            }
+            Self::ClaimWord(word) => {
+                format!("used the word `{word}`, which a client document never carries")
             }
         }
     }
@@ -1042,6 +1049,10 @@ impl FixFailure {
             Self::MethodologyLeak(leak) => format!(
                 "you described detection methodology (\"{leak}\") \u{2014} describe only \
                  the fix, never how it was found"
+            ),
+            Self::ClaimWord(word) => format!(
+                "you used the word `{word}`, which a client document never carries; say what \
+                 the code does or does not do instead"
             ),
         }
     }
@@ -1064,6 +1075,12 @@ pub(super) fn fix_failures(
     if let Some(leak) = fix_leaks_methodology(text) {
         out.push(FixFailure::MethodologyLeak(leak));
     }
+    out.extend(
+        crate::client_wording::RowWording::of([finding])
+            .words_in(text)
+            .into_iter()
+            .map(FixFailure::ClaimWord),
+    );
     #[cfg(any(test, feature = "test-support"))]
     if crate::test_defects::rejecting_fix_replies() {
         out.push(FixFailure::MethodologyLeak(
@@ -1132,7 +1149,13 @@ pub(super) fn settle_fix_wording(
     else {
         return Vec::new();
     };
-    let flags: Vec<String> = best.failures.iter().map(|f| f.flag().to_string()).collect();
+    // A claim word is read again at seal, from the text that ships (`client_wording`).
+    let flags: Vec<String> = best
+        .failures
+        .iter()
+        .filter(|f| !matches!(f, FixFailure::ClaimWord(_)))
+        .map(|f| f.flag().to_string())
+        .collect();
     if best.worse_than_authored() {
         if let Some(authored) =
             crate::report_export::resolve_fix(&findings[idx].rule_id, corpus, &findings[idx], None)

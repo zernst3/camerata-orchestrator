@@ -50,7 +50,7 @@ def note(stage):
         with open(log, "a") as f:
             f.write(stage + "\n")
 labels = re.findall(r'^<<<UNTRUSTED \S+ "([^"]*)">>>$', prompt, re.M)
-if "CONFORMANCE audit" in system:
+if "performing a rules audit" in system:
     note("audit")
     findings = [
         {"path": p, "line": 1, "severity": "medium", "rule": "unchecked-input",

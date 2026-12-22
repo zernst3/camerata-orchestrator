@@ -90,7 +90,7 @@ fn stage_of(req: &LlmRequest) -> Stage {
         Stage::DuplicateCheck
     } else if system.starts_with("You write ONE concrete, codebase-specific fix") {
         Stage::Fix
-    } else if system.starts_with("You are a senior software architect performing a CONFORMANCE") {
+    } else if system.starts_with("You are a senior software architect performing a rules audit") {
         Stage::Finder
     } else if system
         .starts_with(camerata_server::onboard::clone_advisory::prompt::JUDGE_SYSTEM_PREFIX)

@@ -109,6 +109,7 @@ Return ONLY JSON, no prose:
 {"details":{"<the finding's id, copied exactly>":{"why":"...","fix_direction":"..."}}}
 One entry for EVERY finding, keyed by its id alone: its location is already known, do not repeat it. A finding with no entry is asked about again; an entry whose key is not one of the findings' ids is discarded."#
         .to_string()
+        + crate::client_wording::WORDING_PARAGRAPH
         + crate::onboard::redact::MODEL_REDACTION_NOTICE
 }
 
@@ -657,6 +658,8 @@ pub(super) enum Reject {
     DropsNamedToken(String),
     /// The text makes an exploit precondition that neither the statement nor the code shown makes.
     InventedPrecondition,
+    /// The text uses a word of the framework wording contract's list 1 (#1111).
+    ClaimWord(String),
 }
 
 impl Reject {
@@ -667,6 +670,7 @@ impl Reject {
                 format!("{}:{token}", crate::review_flags::UNVERIFIED_NAME)
             }
             Self::InventedPrecondition => crate::review_flags::PRECONDITION_ADDED.to_string(),
+            Self::ClaimWord(word) => format!("{}:{word}", crate::review_flags::CLAIM_WORD),
         }
     }
 
@@ -679,6 +683,9 @@ impl Reject {
             Self::InventedPrecondition => {
                 "added an exploit precondition that neither the statement nor the code shown makes"
                     .to_string()
+            }
+            Self::ClaimWord(word) => {
+                format!("used the word `{word}`, which a client document never carries")
             }
         }
     }
@@ -1034,6 +1041,12 @@ pub(super) fn check_entry(
     {
         failures.push(Reject::InventedPrecondition);
     }
+    failures.extend(
+        crate::client_wording::RowWording::of([f])
+            .words_in(&text)
+            .into_iter()
+            .map(Reject::ClaimWord),
+    );
     // A borderline statement stays borderline, deterministically.
     let text = if is_borderline(short) && !is_borderline(&text) {
         format!("Borderline: {text}")
@@ -1114,7 +1127,13 @@ fn settle_wording(f: &mut Finding, replies: &[FailedReply]) -> Vec<String> {
         .min_by_key(|r| r.failures.len());
     if let Some(best) = best {
         f.detail = compose_detail(&f.detail, &best.text);
-        return best.failures.iter().map(Reject::flag).collect();
+        // A claim word is read again at seal, from the text that ships (`client_wording`).
+        return best
+            .failures
+            .iter()
+            .filter(|r| !matches!(r, Reject::ClaimWord(_)))
+            .map(Reject::flag)
+            .collect();
     }
     if let Some(direction) = replies.iter().rev().find_map(|r| r.direction.as_deref()) {
         f.detail = format!("{} {direction}", f.detail.trim_end());
@@ -1395,6 +1414,7 @@ impl StageItems for DetailRound<'_> {
                     match first {
                         Reject::DropsNamedToken(_) => rejections.drops_named_token += 1,
                         Reject::InventedPrecondition => rejections.invented_precondition += 1,
+                        Reject::ClaimWord(_) => {}
                     }
                     // Only a split reply (`why` and `fix_direction`) has a fix direction to ship
                     // apart from the rejected explanation; a single `detail` reply falls back to
