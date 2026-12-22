@@ -1,5 +1,5 @@
 id = "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1"
-version = 3
+version = 4
 title = "[Authorize] is applied at the controller or route-group level; protected endpoints never rely on the absence of [AllowAnonymous] for security"
 domain = "csharp:aspnetcore"
 layer = "framework"
@@ -12,14 +12,14 @@ verification = "grounded"
 [decision]
 question = "Where is authorization applied to controllers and endpoints, and how are public endpoints marked?"
 default = "authorize-at-controller-or-group-level"
-why = "ASP.NET Core's default for any endpoint is anonymous access. Adding [Authorize] to each action individually is an opt-in model: every new action starts as public and must be explicitly secured. An action that a developer forgets to annotate is silently public. The inverse model (apply [Authorize] at the controller class or route group, then use [AllowAnonymous] for the subset of endpoints that are intentionally public) is opt-out: every new action starts as protected and must be explicitly opened. A forgotten [AllowAnonymous] produces a 401, which is visible immediately; a forgotten [Authorize] produces silent unauthorized access, which may go undetected until a security review or an incident. For an API where the vast majority of endpoints require authentication, the opt-out model is both safer and less verbose. The controller- or route-group-level placement also provides a visual guarantee: any reader of the controller class header can see at a glance that the entire surface is protected, rather than needing to audit each action method individually. Role-based or policy-based authorization is layered on top of the base [Authorize] where finer-grained access control is needed."
+why = "ASP.NET Core's default for any endpoint is anonymous access. Adding [Authorize] to each action individually is an opt-in model: every new action starts as public and must be explicitly secured. An action that a developer forgets to annotate is silently public. The inverse model (apply [Authorize] at the controller class or route group, then use [AllowAnonymous] for the subset of endpoints that are intentionally public) is opt-out: every new action starts as protected and must be explicitly opened. A forgotten [AllowAnonymous] produces a 401 from an API or a login redirect from a web page, which is visible immediately; a forgotten [Authorize] produces silent unauthorized access, which may go undetected until a security review or an incident. For an API where the vast majority of endpoints require authentication, the opt-out model is both safer and less verbose. Microsoft names a fallback policy that requires an authenticated user as the preferred way to protect every endpoint at once. The controller- or route-group-level placement also provides a visual guarantee: any reader of the controller class header can see at a glance that the entire surface is protected, rather than needing to audit each action method individually. Role-based or policy-based authorization is layered on top of the base [Authorize] where finer-grained access control is needed."
 
 [[option]]
 id = "authorize-at-controller-or-group-level"
 label = "[Authorize] at the controller class or route group; [AllowAnonymous] on public endpoints"
-directive = "Every ControllerBase subclass that exposes protected endpoints carries [Authorize] at the class level (or its base class does). In Minimal API projects, MapGroup is used to collect protected endpoints, and RequireAuthorization() is called on the group. Public endpoints carry [AllowAnonymous] (MVC) or AllowAnonymous() (Minimal API). The combination of [Authorize] at class level and [AllowAnonymous] per action is the canonical pattern; the inverse (no class-level [Authorize], per-action [Authorize]) is forbidden for controllers where more than one action requires authentication. Role and policy requirements are expressed as [Authorize(Roles = '...')] or [Authorize(Policy = '...')] on the specific actions that need them, on top of the base class-level [Authorize]."
+directive = "Every ControllerBase subclass that exposes protected endpoints carries [Authorize] at the class level (or its base class does). In Minimal API projects, MapGroup is used to collect protected endpoints, and RequireAuthorization() is called on the group. Public endpoints carry [AllowAnonymous] (MVC) or AllowAnonymous() (Minimal API). The combination of [Authorize] at class level and [AllowAnonymous] per action is the canonical pattern; the inverse (no class-level [Authorize], per-action [Authorize]) is forbidden for controllers where more than one action requires authentication. An app that sets a fallback policy requiring an authenticated user (SetFallbackPolicy or AuthorizationOptions.FallbackPolicy) already protects every endpoint without authorization metadata, so it meets this rule without a class-level [Authorize]. Role and policy requirements are expressed as [Authorize(Roles = '...')] or [Authorize(Policy = '...')] on the specific actions that need them, on top of the base class-level [Authorize]."
 remediation = """
-Add [Authorize] at the controller class level (or on the Minimal API route group via RequireAuthorization()) instead of relying on it being present, or absent, on individual actions. Mark the specific public endpoints with [AllowAnonymous] so the exception is explicit and visible. Verify by removing all per-action [Authorize] attributes and confirming every endpoint in the controller still requires authentication except the ones explicitly marked [AllowAnonymous].
+Set a fallback policy that requires an authenticated user, or add [Authorize] at the controller class level (on a Minimal API route group, RequireAuthorization()), instead of relying on it being present, or absent, on individual actions. Mark the specific public endpoints with [AllowAnonymous] so the exception is explicit and visible. Keep every [Authorize] that names a role or a policy. Verify by sending an anonymous request to every endpoint and confirming only those marked [AllowAnonymous] answer it.
 """
 why = "Class-level [Authorize] is an opt-out model: new actions start protected and must be explicitly opened, so a forgotten annotation produces a visible 401 rather than silent unauthorized access."
 
@@ -27,16 +27,20 @@ why = "Class-level [Authorize] is an opt-out model: new actions start protected 
 id = "authorize-per-action"
 violates = true
 label = "[Authorize] applied individually to each action that requires authentication"
-directive = "No [Authorize] appears at the controller class level. Each action that requires authentication carries its own [Authorize] (or policy variant). Actions without [Authorize] are publicly accessible."
+directive = "No [Authorize] appears at the controller class level and the app sets no fallback policy that requires an authenticated user. Each action that requires authentication carries its own [Authorize] (or policy variant). Actions without [Authorize] are publicly accessible."
 why = "A forgotten [Authorize] leaves an action public, because new actions start public under this opt-in model. That is high-risk when most endpoints require authentication; it is only safe when most endpoints are public and protected ones are the exception."
 
 [[option]]
 id = "global-authorize-filter"
-label = "Global authorization filter applied to all routes via AddControllers options"
-directive = "A global authorization filter is registered via builder.Services.AddControllers(options => options.Filters.Add(new AuthorizeFilter())), making all routes require authentication by default. [AllowAnonymous] is applied to intentionally public endpoints."
-why = "Achieves the same opt-out guarantee as class-level [Authorize] but via infrastructure rather than attribute convention; requires documenting the global filter clearly so developers understand why unattributed actions are not public."
+label = "Fallback policy (or a global authorization filter) that requires an authenticated user on every endpoint"
+directive = "A fallback policy that requires an authenticated user is set with SetFallbackPolicy or AuthorizationOptions.FallbackPolicy, so every endpoint without authorization metadata requires sign-in. A global AuthorizeFilter added through AddControllers does the same for MVC only; it is the older form and Microsoft recommends replacing it with a policy. [AllowAnonymous] is applied to intentionally public endpoints."
+why = "Achieves the same opt-out guarantee as class-level [Authorize] but via infrastructure rather than attribute convention; requires documenting the fallback policy clearly so developers understand why unattributed actions are not public."
 
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/simple?view=aspnetcore-10.0"
 title = "Simple authorization in ASP.NET Core | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies?view=aspnetcore-10.0"
+title = "Policy-based authorization in ASP.NET Core: default and fallback policies | Microsoft Learn"

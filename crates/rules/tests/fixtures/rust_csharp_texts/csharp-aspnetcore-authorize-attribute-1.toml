@@ -1,0 +1,12 @@
+rule = "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1"
+gone = [
+    "Verify by removing all per-action [Authorize] attributes",
+]
+
+[[silent]]
+code = "builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(requireAuthPolicy); // [Authorize(Policy = \"Admin\")] on one action"
+because = "already protects every endpoint without authorization metadata, so it meets this rule"
+
+[[reported]]
+code = "app without fallback policy: [Authorize] on Create(), nothing on Delete()"
+because = "the app sets no fallback policy that requires an authenticated user. Each action"
