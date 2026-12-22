@@ -16,11 +16,18 @@
 //!   saved when the run started ([`crate::cost_checkpoint::CheckpointPlan::save_preflight`]).
 //!   The agent finder's plan also gives the stages after the finder their own figures (#891,
 //!   `CheckpointPlan::later_stages`): a group review or fix part still open is priced at its
-//!   figure less what its stored calls cost, so a run with nothing stored, or one partly finished,
-//!   reads "up to" the whole remaining cost. Its calibration, alternatives and detail parts call
-//!   no model (the finder rates and writes each finding itself) and are not model work. What no
-//!   figure made before the run can count, the rule fit judge and the duplicate check while the
-//!   finder is still to run, is named in [`ResumeEstimate::not_in_figure`].
+//!   figure less what its stored calls cost, scaled by the problems the finder found against the
+//!   problems the pre-flight assumed, as the live cost checkpoint scales them
+//!   ([`crate::cost_checkpoint::scaled_later_stages_usd`]), so a run with nothing stored, or one
+//!   partly finished, reads "up to" the whole remaining cost. Fractional pieces count as the
+//!   fraction they are; while the finder is open with no problem found yet the pre-flight
+//!   assumption stands; once its Scan part is done and it found no problem, a later stage with no
+//!   stored calls is "not needed". The basis states the real problem count and the projection
+//!   separately in whole numbers. Its calibration, alternatives and
+//!   detail parts call no model (the finder rates and writes each finding itself) and are not
+//!   model work. What no figure made before the run can count, the rule fit judge and the
+//!   duplicate check while the finder is still to run, is named in
+//!   [`ResumeEstimate::not_in_figure`].
 //!   Calls to send again are priced at the average of the stored ones. Work nothing prices is
 //!   named in [`ResumeEstimate::not_priced`] and the figure says it leaves it out: a stage that
 //!   has not run is never shown as costing $0.00. An estimate that is not known does not refuse
@@ -31,6 +38,8 @@
 use std::path::Path;
 
 use serde::Serialize;
+
+use crate::ai_audit::agent_finder::run::StoredPiece;
 
 use super::journal::{entry_replays, stored_batch_payments, CallEntry, CallFile, StoredResponse};
 use super::{read_json, PartKind, PartRecord, PartStatus, RunRecord};
@@ -158,6 +167,10 @@ pub(crate) struct StoredFinder {
     pub joints_usd: f64,
     /// The model of each line that cannot be priced.
     pub unpriced: Vec<String>,
+    /// How many problems the finished pieces found, when every finished piece recorded its
+    /// count. `None` when no piece finished or a line predates the count, so the pre-flight
+    /// assumption stands instead of scaling to zero or to an unknown number.
+    pub problems_found: Option<usize>,
 }
 
 /// What one line of the finder's checkpoint is, read from its key.
@@ -201,6 +214,14 @@ pub(crate) fn pieces_text(pieces: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// The problems a stored finder piece line's text records, when it has the count. Reads the
+/// same [`StoredPiece`] the finder writes, so the field name has one definition.
+pub(super) fn line_problems(text: &str) -> Option<usize> {
+    serde_json::from_str::<StoredPiece>(text)
+        .ok()
+        .and_then(|p| p.problems)
+}
+
 /// What the agent finder's stored pieces in `dir` cost: the finder keeps each finished piece (and
 /// its joints call) in its stage checkpoint (`checkpoints/finder_<repo>.jsonl`), never under
 /// `calls/`, and a resume replays every one of them onto the meter as resumed usage. So the
@@ -215,6 +236,8 @@ pub(crate) fn pieces_text(pieces: f64) -> String {
 /// little high, never low.
 pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
     let mut out = StoredFinder::default();
+    let mut problems_sum = 0usize;
+    let mut problems_known = true;
     let checkpoints = crate::checkpoint::checkpoint_dir_of(dir);
     let Ok(entries) = std::fs::read_dir(&checkpoints) else {
         return out;
@@ -244,6 +267,10 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
             let kind = finder_line(&line.key);
             if let FinderLine::Piece(share) = kind {
                 out.pieces += share;
+                match line_problems(&line.text) {
+                    Some(n) => problems_sum += n,
+                    None => problems_known = false,
+                }
             }
             match (cost, kind) {
                 (Some(c), FinderLine::Joints) => out.joints_usd += c,
@@ -252,6 +279,9 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
                 (None, _) => out.unpriced.push(line.model.clone()),
             }
         }
+    }
+    if out.pieces > 0.0 && problems_known {
+        out.problems_found = Some(problems_sum);
     }
     out
 }
@@ -438,6 +468,48 @@ fn part_finished(record: &RunRecord, kind: PartKind, repo: &str) -> bool {
     parts.peek().is_some() && parts.all(|p| p.status == PartStatus::Done)
 }
 
+/// A problem count with its noun: "1 problem found", "9 problems found".
+fn problems_found_text(found: usize) -> String {
+    if found == 1 {
+        "1 problem found".to_string()
+    } else {
+        format!("{found} problems found")
+    }
+}
+
+/// How the basis words the scaling of the later stages, with whole problem counts: the real
+/// count and the projection separately while the finder is open, or the real count alone once it
+/// has finished.
+fn scaling_basis(
+    assumed: usize,
+    found: usize,
+    pieces_done: f64,
+    pieces_planned: f64,
+    finder_finished: bool,
+) -> String {
+    let done = pieces_text(pieces_done);
+    let planned = pieces_text(pieces_planned);
+    if found == 0 && !finder_finished {
+        return format!(
+            "0 problems found in {done} of {planned} pieces so far, so the pre-flight assumption \
+             of {assumed} stands"
+        );
+    }
+    let found_text = problems_found_text(found);
+    if pieces_done <= 0.0 {
+        return format!("{found_text}, against {assumed} assumed");
+    }
+    if !finder_finished {
+        // Rounded up so the whole number stated never falls below the projection used.
+        let expected = (found as f64 * pieces_planned / pieces_done).ceil() as u64;
+        return format!(
+            "{found_text} in {done} of {planned} pieces, about {expected} expected, against \
+             {assumed} assumed"
+        );
+    }
+    format!("{found_text} in {done} of {planned} pieces, against {assumed} assumed")
+}
+
 /// What a resume of `record` would cost, from the stored files of `dir`.
 pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstimate {
     let mut stored = 0usize;
@@ -512,6 +584,30 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     } else {
         plan.as_ref()
             .map(|p| (p.pieces as f64 - finder.pieces).max(0.0))
+    };
+    // The stages after the finder scale by the problems the finder found against the problems
+    // the pre-flight assumed, through the same function the live cost checkpoint uses. A stored
+    // piece that recorded no count leaves the pre-flight figure unscaled, never free.
+    let assumed_problems = plan
+        .as_ref()
+        .filter(|_| agent_finder)
+        .and_then(|p| p.assumed_problems);
+    let planned_pieces = plan.as_ref().map_or(0.0, |p| p.pieces as f64);
+    let pieces_done = finder.pieces;
+    // The finder is finished only when its Scan part is done as well as its stored pieces
+    // reaching the plan: stored pieces at or above the plan while the Scan part is still open do
+    // not mean the finder has finished.
+    let finder_finished = !scan_open && planned_pieces > 0.0 && pieces_done >= planned_pieces;
+    let finder_found_no_problems = finder_finished && finder.problems_found == Some(0);
+    let later_scale = |full: f64| {
+        crate::cost_checkpoint::scaled_later_stages_usd(
+            full,
+            assumed_problems,
+            finder.problems_found,
+            pieces_done,
+            planned_pieces,
+            finder_finished,
+        )
     };
 
     let estimate = |usd: f64, not_priced: Vec<String>, basis: String| ResumeEstimate {
@@ -607,8 +703,10 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         }
     }
     // The stages after the agent finder, each at its pre-flight figure less what its stored
-    // calls already cost (#891). A part whose stored calls cost its whole figure or more is named
-    // as not priced: it is still open, so its cost left is unknown, not nothing.
+    // calls already cost (#891). A part whose stored calls cost its scaled figure or more is
+    // named as not priced: it is still open, so what is left cannot be estimated, not nothing.
+    // Once the finder has finished with no problem, a later stage with no stored calls is not
+    // needed at all and shows no dollar figure.
     let mut later_usd = 0.0f64;
     let mut later_priced: Vec<String> = Vec::new();
     for p in open.iter().filter(|p| p.kind != PartKind::Scan) {
@@ -617,6 +715,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         };
         match figure.usd {
             Some(full) => {
+                let full = later_scale(full);
                 let paid: f64 = paid_by_part
                     .iter()
                     .filter(|(kind, repo, _)| {
@@ -626,13 +725,29 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                     .sum();
                 let left = full - paid;
                 if left < NOTHING_USD {
-                    // The part is open, so work is left, but its stored calls already cost its
-                    // whole pre-flight figure: what is left is not known. Never priced at $0.00.
-                    not_priced.push(format!(
-                        "{} (its stored calls already cost its whole pre-flight figure, so what is \
-                         left is not known)",
-                        part_label(p)
-                    ));
+                    if paid <= 0.0 && finder_found_no_problems {
+                        not_priced.push(format!(
+                            "{} (not needed: the finder found no problems)",
+                            part_label(p)
+                        ));
+                    } else if paid > 0.0 {
+                        // The part is open, so work is left, but its stored calls already cost
+                        // the scaled figure or more: what is left cannot be estimated. Never
+                        // priced at $0.00.
+                        not_priced.push(format!(
+                            "{} (it has already cost more than the scaled figure, so what is left \
+                             cannot be estimated)",
+                            part_label(p)
+                        ));
+                    } else {
+                        // The scaled figure itself is below a cent with nothing paid: still not
+                        // free while the part may run.
+                        not_priced.push(format!(
+                            "{} (the scaled figure leaves less than a cent, so what is left cannot \
+                             be estimated)",
+                            part_label(p)
+                        ));
+                    }
                 } else {
                     later_usd += left;
                     later_priced.push(part_label(p));
@@ -647,8 +762,15 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     }
     if !later_priced.is_empty() {
         usd += later_usd;
+        let scaled = match (assumed_problems, finder.problems_found) {
+            (Some(assumed), Some(found)) if assumed > 0 => format!(
+                ", {}",
+                scaling_basis(assumed, found, pieces_done, planned_pieces, finder_finished)
+            ),
+            _ => String::new(),
+        };
         basis.push(format!(
-            "{} at ${later_usd:.2}, projected at API prices by the pre-flight",
+            "{} at ${later_usd:.2}, projected at API prices by the pre-flight{scaled}",
             join_and(&later_priced)
         ));
     }
