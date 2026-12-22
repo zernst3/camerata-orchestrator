@@ -138,7 +138,7 @@ pub(super) fn json_unread_reason(text: &str) -> &'static str {
 
 /// `text` without its `//` and `/* */` comments and the commas that close a list or an object,
 /// strings left as written.
-fn without_jsonc(text: &str) -> String {
+pub(crate) fn without_jsonc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

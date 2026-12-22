@@ -2634,6 +2634,32 @@ findings reads them.
 - **`Link::from`** is always the part whose code makes the connection, so a link's place is in the
   repository of `from`. A job `handles` a message; the message does not point to the job.
 
+### The system map: reading the parts (`checks::system_map`, #1674)
+
+`system_map(&[RepoView])` makes the map from the code alone: no model, no network, no clock. It
+reads the parts below. Connections and server addresses are a later step, and the inspection does
+not call it before they are there.
+
+| Part | Read from |
+|---|---|
+| Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
+| Screens | The Next.js app and pages routers |
+| Tables | The migrations of each service, through `supabase::timeline`, and Prisma schemas |
+| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) and `cron.schedule` in SQL |
+| Outside services | The libraries a file imports, through the one table in `outside.rs` |
+
+- **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
+  together while the app runs and everything past a limit is one `not_determined` entry with its
+  reason, first place and count. A framework is found by its package, so an app built with one that
+  is not read never looks like an app with no screens.
+- **`build::Builder` is the only way in.** It keeps a secret out of every name (the part stays and
+  a `secret_left_out` entry says so), cuts a long name and joins a second sighting of one part.
+- **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
+  counted in steps, and a test holds the steps for 20,000 files.
+- **To name one more outside service**, add a row to `COMPANIES`. A library that is not in the table
+  is not named, because the code does not say that it talks to a company.
+
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
 Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`

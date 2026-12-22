@@ -98,6 +98,10 @@ pub struct TableState {
     /// DIFFERENT, unknown-to-us baseline (for a managed schema: "the platform already turned
     /// it on"), so `rls_enabled = false` here must not be read as "disabled" on its own.
     pub repo_created: bool,
+    /// The statement that brought the table into this replay: its `CREATE TABLE`, or the first
+    /// statement that names a table this repo never creates. Unlike `rls_established_at` it does
+    /// not move when the table's protection changes. The system map (#1674) shows it.
+    pub created_at: Location,
 }
 
 /// The replayed end-state of one `SECURITY DEFINER` function's search_path posture. Only
@@ -323,6 +327,7 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                     rls_established_at: Some(loc()),
                     policies: Vec::new(),
                     repo_created: true, // This replay IS the CREATE TABLE for this identity.
+                    created_at: loc(),
                 },
             );
         }
@@ -352,6 +357,7 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                         // genuinely don't know whether this repo owns the table's lifecycle, so
                         // stay conservative (not repo-created) rather than assume it does.
                         repo_created: false,
+                        created_at: loc(),
                     },
                 );
             }
@@ -383,6 +389,7 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                 // Minted purely from an ALTER RLS statement — no CREATE TABLE for it in this
                 // replay, so this identity is not (yet) known to be repo-owned.
                 repo_created: false,
+                created_at: loc(),
             });
             entry.rls_enabled = enabled;
             entry.rls_established_at = Some(loc());
@@ -424,6 +431,7 @@ fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, stmt: Parse
                 // policies to a table it never CREATE TABLEs" shape (e.g. `storage.objects`,
                 // `auth.users`). See `TableState::repo_created`'s doc comment.
                 repo_created: false,
+                created_at: loc(),
             });
             entry.policies.retain(|p| p.name != name); // CREATE POLICY on an existing name replaces it
             entry.policies.push(PolicyRecord {
