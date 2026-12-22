@@ -18,7 +18,8 @@ Scope note: this document describes the schema and the engine. It deliberately d
 snapshot the per-rule classification values of rules still on the owner's A5.7 reclassification
 hold (the rule-kind classification notes, private working notes). The `kind` distribution on
 2026-10-14 was `decision` 154, `defect` 152, `default_with_exceptions` 110,
-`decision_with_floor` 1. The authoritative count is always the TOMLs:
+`decision_with_floor` 1; on 2026-12-22 it was `defect` 180, `default_with_exceptions` 124,
+`decision` 109, `decision_with_floor` 33. The authoritative count is always the TOMLs:
 `git grep -h '^kind = ' -- crates/rules/principles | sort | uniq -c`.
 
 ---
@@ -458,14 +459,16 @@ the `FindingKind::NoConvention` row it produces.
   - Consequence: on a `defect`-kind rule, `violates` flags, the `[PURE DECISION]` marker, the
     not-applicable drop, and the no-convention escape are all unreachable at runtime. The
     `violates` flags remain valuable as authored documentation and as the gate signal
-    (section 10.4), but nothing executes them.
+    (section 10.4). One thing reads them: a rule with no default and exactly one marked option
+    gives a defect that option's fix (section 3.7).
   - A `defect`-kind rule also never produces `Deviation`, `ConventionObserved`, or
     `NoConvention` rows (all three are keyed off the recommendation records the alternatives
     pass produces, `ai_audit.rs:6355-6568`). `deviation_ceiling` is therefore inert on it
     (gotcha 6).
 - **`kind = "decision"`:**
-  - Eligible for the alternatives pass (when also non-CI-tier, non-gate-armed,
-    code-auditable, and >= 2 options; `onboard/audit.rs:407-414`).
+  - Always eligible for the alternatives pass when it has two or more options, whatever its
+    `enforcement` tier and family. Only a rule that a write-time gate arm enforces is left out
+    (`is_semantic_multi_option_rule` in `onboard/audit.rs`, since #1706).
   - The ONLY kind offered the no-convention escape: `build_alternatives_block` appends the
     `[PURE DECISION - "no convention" is a valid answer]` marker exclusively when
     `kind == Some(Decision)` (`ai_audit.rs:2302-2311`), and
@@ -486,7 +489,9 @@ the `FindingKind::NoConvention` row it produces.
     and never consults `kind`, so a stray flag on an equal-weight rule silently produces a
     guaranteed high-severity `Defect`.
 - **`kind = "default_with_exceptions"`:**
-  - Eligible for the alternatives pass on the same conditions; NOT offered the no-convention
+  - Eligible for the alternatives pass only when it is also non-CI-tier (`enforcement` is neither
+    `mechanical` nor `architectural`), code-auditable and not gate-armed. This is the one kind for
+    which the tier decides. NOT offered the no-convention
     escape (an externally-correct default exists, so "no convention" is not an honest
     outcome; `ai_audit.rs:2302-2311`).
   - Expected to mix `violates = false` (legitimate justified alternatives) and
@@ -498,15 +503,14 @@ the `FindingKind::NoConvention` row it produces.
     gate (`lib.rs:1828-1835`): its premise is that no single option is privileged, so the
     "exceptions" reasoning does not apply.
 - **`kind = "decision_with_floor"`:**
-  - Eligible for the alternatives pass on the same conditions as the other two multi-option
-    kinds. Pipeline-wise it behaves exactly like `default_with_exceptions`: flags permitted,
-    no-convention escape withheld. **It required no new pipeline behaviour at all** - only a
+  - Always eligible for the alternatives pass, like `decision`. From there on it behaves like
+    `default_with_exceptions`: flags permitted, no-convention escape withheld. **It required no new pipeline behaviour at all** - only a
     variant, two predicate arms, gate scoping, and the classification itself. That is why the
     first edition could predict the mechanics would support it trivially.
   - The honest authoring shape: at least two unflagged options that are genuinely equal
-    alternatives, at least one `violates = true` option naming the fault, and
-    `default = false` (there is no adopted default to name). `RUST-DOMAIN-6` satisfies all
-    three, asserted by `req_w17_rust_domain_6_is_decision_with_floor`
+    alternatives and at least one `violates = true` option naming the fault. Most rules of this
+    kind name a default all the same: the way a new project starts with, not a better one.
+    `RUST-DOMAIN-6` names none (`default = false`), asserted by `req_w17_rust_domain_6_is_decision_with_floor`
     (`crates/rules/tests/w17_decision_with_floor_kind.rs:138`).
   - Consequence worth stating plainly: on this kind, a repo that is split between two
     legitimate options reports DEVIATIONS (there is no no-convention exit), and a repo that
@@ -671,7 +675,12 @@ role.
 - **Functional cost of a missing default on a multi-option rule.** Until a project persists a
   `chosen_option`, `resolved_option(None)` is `None`, so findings under the rule ship with NO
   Fix line, NO authored floor text, NO authored effort band, and NO active escalation - every
-  one of those joins degrades to its honest-gap fallback.
+  one of those joins degrades to its honest-gap fallback. One exception (December 2026): when
+  exactly one option is marked `violates`, a `Defect` of the rule is that fault, and it gets that
+  option's `remediation` (`resolve_fix_inner`, `Rule::only_marked_option`).
+- **A choice that names an option the rule no longer has reads as no choice.** `resolved_option`
+  falls back to the default, because a rule that was rewritten or merged can name its options
+  otherwise than a saved project does.
 
 ### 3.8 `verification`
 
@@ -1660,14 +1669,15 @@ closed** by gates or by the inspection's refusal to start on a short library (#8
    documented authoring choice, typically paired with `opt_in_only = true` for a rule whose
    right answer depends on project-specific infrastructure (`lib.rs:3446`). The proposed gate
    would have failed the build on rules authored exactly as `docs/RULE_AUTHORING.md`
-   prescribes - 13 rules declare `opt_in_only = true`, and `INTEGRATION-API-CONTRACT-1` and
-   `INTEGRATION-AUTH-SEAM-1` were named false positives of the framing.
+   prescribes - 13 rules declared `opt_in_only = true` then, and `INTEGRATION-API-CONTRACT-1` and
+   `INTEGRATION-AUTH-SEAM-1` (merged into other rules since, see `merged_ids.rs`) were named false
+   positives of the framing.
    **What survives is a HEURISTIC, not a rule:** of the 11 rules flagged on that basis, 7
    were genuinely misclassified and moved to `decision`, and 1 had a genuinely wrong
    `default`. So the correlation was real and predictive while the explanation was false -
    which is exactly why the signal belongs in a review report and never in a build failure.
    The one functional consequence that IS true stands on its own: a rule with no resolvable
-   default option resolves no Fix, no authored floor text, no effort band and no escalation
+   default option resolves no Fix (unless it marks exactly one fault), no authored floor text, no effort band and no escalation
    until a project persists a `chosen_option` (section 3.7).
 
 3. **A `decision`-kind rule can never report a violation at all - and it is now FORBIDDEN
@@ -1682,9 +1692,10 @@ closed** by gates or by the inspection's refusal to start on a short library (#8
    illustrated it with "no RLS policy". Both were wrong, and the audit tracker retracted them
    on 2026-10-12. `SUPABASE-RLS-NO-POLICY-1` is `architectural` and
    `SUPABASE-KEY-SERVICE-ROLE-CLIENT-1` is `mechanical`, and `is_ci_enforced`
-   (`lib.rs:108-113`) already excludes both tiers from the alternatives pass - so neither
-   could ever have been silenced this way, and several of the 11 had live deterministic
-   detectors emitting the whole time. Only the `prose`/`structured` tier is exposed. The fix
+   (`lib.rs:108-113`) then excluded both tiers from the alternatives pass whatever the kind - so
+   neither could have been silenced this way, and several of the 11 had live deterministic
+   detectors emitting the whole time. Since #1706 a `decision` rule of any tier gets that pass, so
+   every tier is exposed. The fix
    for a genuine requirement is
    `kind = "defect"` or, when several options are genuinely equal AND a named fault exists,
    `kind = "decision_with_floor"` (section 3.6). Since W14 you cannot paper over it by adding
@@ -1996,9 +2007,8 @@ yes, it is not a pure decision. The test against `default_with_exceptions`: is o
 genuine options actually the right answer absent a reason to deviate? If no, there is no
 default to name.
 
-`RUST-DOMAIN-6` is the only member of this kind in the shipped corpus, and the membership is
-asserted as an equality (section 3.6), so adding a second is a deliberate classification act
-with recorded self-evidence, not a drive-by edit.
+Which rules have this kind stands in `rule_settings.tsv` (section 3.6). Giving a rule this kind is
+a deliberate classification act that shows as a changed line of that table, not a drive-by edit.
 
 ```toml
 id = "ARCH-EXAMPLE-ERROR-SEAM-1"

@@ -973,7 +973,8 @@ fn is_semantic(report: &ScanReport, rule_id: &str) -> bool {
 ///
 /// A finding is present when the retest report has one in the same repository and file for the
 /// same rule with the same fingerprint, whatever line it moved to; a row that demoted the rule
-/// into `also_matches` at that file counts too. One that is absent from its file but reported
+/// into `also_matches` at that file counts too. A rule that was merged since the finding was made
+/// counts as the rule that covers it now. One that is absent from its file but reported
 /// under the same rule and fingerprint in another file is still present, moved: a rename is not a
 /// fix. A finding in a repository the retest did not cover is neither resolved nor open. When
 /// the retest's AI review did not finish, an absent semantic-tier finding is not rechecked
@@ -995,7 +996,9 @@ pub(crate) fn retest_verdict(
             .push(f);
     }
     let matches_rule = |f: &Finding, sf: &SourceFinding| {
-        (f.rule_id == sf.rule_id || f.also_matches.contains(&sf.rule_id))
+        std::iter::once(&f.rule_id)
+            .chain(&f.also_matches)
+            .any(|id| camerata_rules::merged_ids::same_rule(id, &sf.rule_id))
             && fingerprint(&sf.rule_id, &f.snippet) == sf.fingerprint
     };
     // A report row at a path the unit itself records for the same finding is that finding's, not
@@ -1373,6 +1376,30 @@ mod tests {
         ]);
         let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
         assert_eq!((v.resolved.len(), v.still_open.len()), (1, 0));
+    }
+
+    /// A finding made before two rules were merged is still there when the retest reports it under
+    /// the rule that covers it now, as the row's own rule or as one merged into the row.
+    #[test]
+    fn retest_verdict_knows_a_finding_whose_rule_was_merged_since() {
+        let old = "PYTHON-PARAMETERIZED-SQL-1";
+        let own = sf(old, "src/a.py", 4, "db.execute(f\"{x}\")");
+        let demoted = sf(old, "src/b.py", 9, "db.execute(f\"{y}\")");
+        let src = source_with(vec![own.clone(), demoted.clone()], &[old]);
+        let mut row = finding("AI-1", "src/b.py", 9, "db.execute(f\"{y}\")");
+        row.also_matches = vec!["SEC-NO-RAW-SQL-CONCAT-1".to_string()];
+        let report = report_with(vec![
+            finding(
+                "SEC-NO-RAW-SQL-CONCAT-1",
+                "src/a.py",
+                4,
+                "db.execute(f\"{x}\")",
+            ),
+            row,
+        ]);
+        let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
+        assert!(v.resolved.is_empty(), "{:?}", v.resolved);
+        assert_eq!(v.still_open, vec![own.fingerprint, demoted.fingerprint]);
     }
 
     #[test]

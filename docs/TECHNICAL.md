@@ -1103,13 +1103,18 @@ per-repo source ──[ Extractor (per-stack) ]──▶ produced/consumed (neut
   them off the SAME detection the Layer-2 linters use. Built: `GenericRouteExtractor`
   (endpoint) and `GenericEventExtractor` (event). Staged: full schema, migration-vs-entity,
   config-key, and AST extractors.
-- **Rules** (`INTEGRATION-API-CONTRACT-1`, `INTEGRATION-EVENT-WIRING-1`,
-  `INTEGRATION-AUTH-SEAM-1`): opt-in, RELATIONAL, PER-SEAM. The auth-seam rule fires ONLY
+- **Checks** (`INTEGRATION-API-CONTRACT-1`, `INTEGRATION-EVENT-WIRING-1`,
+  `INTEGRATION-AUTH-SEAM-1`): opt-in, RELATIONAL, PER-SEAM. The three left the rule library in
+  December 2026, when the rules on the same faults were merged into `ARCH-APP-SERVER-AGREE-1`,
+  `ARCH-MESSAGE-BOTH-ENDS-1` and `ARCH-SERVER-AUTHZ-1`, which an inspection reports. The gate keeps
+  its own ids: a project that had one of the three selected keeps it in `cross_repo` when it is
+  read, and the covering rules do not switch the gate on. The auth-seam rule fires ONLY
   for affordances the UI actually gates; an intentional-public endpoint is waived
   per-endpoint via `camerata:allow INTEGRATION-AUTH-SEAM-1 -- <reason>` (reusing the
   Layer-2 suppression model).
 - **Wiring**: `run_multi_repo_integration_gate` runs `camerata_checks::run_gate` FIRST
-  (deterministic, authoritative), driven by the project's selected `INTEGRATION-*` rules.
+  (deterministic, authoritative), driven by the `INTEGRATION-*` checks the project switched on
+  (`ProjectRuleset::integration_gate_rules`).
   The old model-backed prose-contract check survives only as an optional advisory when a
   contract + an LLM are present. A `GateVerdict::bounce_targets()` groups failures by
   responsible repo for the bounce-and-revise loop.
@@ -3884,8 +3889,8 @@ only the walk names these files.
 > everything below.** First, `RuleKind` now has FOUR variants, not three: W17 added
 > `decision_with_floor` for a rule whose options hold genuinely equal weight AND which
 > separately names shapes that are faults under all of them. It permits `violates`
-> flags and is denied the no-convention escape. `RUST-DOMAIN-6` is its sole member,
-> asserted as an equality. Second, **not every selected rule is scanned any more.**
+> flags and is denied the no-convention escape. `RUST-DOMAIN-6` was its
+> sole member then; which rules have it now stands in `crates/rules/tests/rule_settings.tsv`. Second, **not every selected rule is scanned any more.**
 > `Rule::inspectable` (W16) is required on every corpus rule, and the 26 that
 > declare `false` are removed from the selected set BEFORE arming, by
 > `inspectable_rules_for_scan` plus a `selected` shadow in `audit_repos`
@@ -7106,8 +7111,7 @@ finder and on by default, like the three above.
 `ARCH-IDEMPOTENCY-KEYS-1` have no `max_severity`, so a problem cited to one of them and to a new rule
 is their row. A name written differently on both sides also breaks `ARCH-SHARED-CONSTANT-1`. That one
 has a maximum and no minimum, so the row belongs to `ARCH-MESSAGE-BOTH-ENDS-1`.
-`RUST-SQLX-CONNECTION-POOL-SIZED-1` describes a choice and `INTEGRATION-EVENT-WIRING-1` is the opt-in
-check of governed runs, so the texts send neither of them anything.
+`RUST-SQLX-CONNECTION-POOL-SIZED-1` describes a choice, so the texts send it nothing.
 
 The samples are in `crates/server/tests/fixtures/more_than_one_server/`, one test file for each rule
 in `agent_finder/run/tests/more_than_one_server/`. Every right twin is also held against the

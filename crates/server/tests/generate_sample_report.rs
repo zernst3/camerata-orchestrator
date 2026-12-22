@@ -357,6 +357,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
         "SEC-NO-DISABLED-TLS-1",
         "SEC-NO-UNSAFE-DESERIALIZATION-1",
         "SUPABASE-FUNC-SEARCH-PATH-1",
+        "SUPABASE-STORAGE-SIGNED-URL-1",
     ];
     assert_eq!(audited_rule_ids.len(), 22);
 

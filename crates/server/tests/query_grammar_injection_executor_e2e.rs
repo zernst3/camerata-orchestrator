@@ -327,7 +327,7 @@ async fn grammar_injection_finding_reaches_curated_findings_high_and_not_rls_hed
             .citation
             .sources
             .iter()
-            .any(|s| s.url.contains("postgrest.org")),
+            .any(|s| s.url.contains("/PostgREST/postgrest/")),
         "expected the PostgREST operators-docs citation: {:?}",
         group.citation.sources
     );

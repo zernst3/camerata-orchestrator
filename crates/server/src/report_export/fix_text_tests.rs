@@ -58,7 +58,10 @@ async fn resolve_fix_returns_the_authored_remediation_as_one_paragraph() {
     assert!(!fix.contains('\n'), "hard wraps must be joined: {fix:?}");
     // Backtick spans survive for the PDF to set as mono; the placeholder is filled first.
     assert!(fix.contains("`apps/web/.env.production`"), "{fix:?}");
-    assert!(fix.contains("`VITE_`, `REACT_APP_`"), "{fix:?}");
+    assert!(
+        fix.contains("searching the built files for `sb_secret_`"),
+        "{fix:?}"
+    );
 }
 
 #[tokio::test]
@@ -1035,7 +1038,12 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
     ),
     ("call `foo`s", "ambiguous (closer glued to a word): literal; round 0 set `foo` in mono and ran the s on"),
     ("Use sql`a ${b`c`} d` now", "adjacent template runs are one code run; the text is the same"),
+    (LIBRARY_TEXT_WITH_A_TEMPLATE, "ambiguous (a template inside a code span): literal; round 0 dropped the template's backticks"),
 ];
+
+/// The code of the one text of the rule library that puts a template inside a code span
+/// (`SEC-NO-QUERY-GRAMMAR-INJECTION-1`). The reader must get it whole, backticks included.
+const LIBRARY_TEXT_WITH_A_TEMPLATE: &str = r#".or(`name.ilike."%${v}%",email.ilike."%${v}%"`)"#;
 
 /// The number of option remediation texts in the shipped rule library. Update with the corpus.
 /// 538 since #371 (`AI-APP-NO-BROWSER-PROVIDER-CALLS-1`).
@@ -1044,7 +1052,8 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
 /// for calls to other services), two texts each.
 /// 591 since the rule review of 2026-12-22: 16 texts of the wave 1 rules and the first rewrite, and
 /// 12 of the database rules, whose fault option now has its own fix.
-const EXPECTED_CORPUS_TEXTS: usize = 591;
+/// 738 since version 1 of the library: the marked fault of nearly every rule has its own fix.
+const EXPECTED_CORPUS_TEXTS: usize = 738;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).
@@ -1096,12 +1105,17 @@ async fn the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases() {
         texts.len(),
         differing.len()
     );
-    // The rule library's own texts do not change at all.
+    // Of the rule library's own texts only one changes, and its code is printed whole.
+    let library: Vec<&str> = differing
+        .iter()
+        .map(|(t, _, _)| t.as_str())
+        .filter(|t| texts[..from_rules].iter().any(|own| own == t))
+        .collect();
+    assert_eq!(library.len(), 1, "rule library texts changed: {library:#?}");
     assert!(
-        differing
-            .iter()
-            .all(|(t, _, _)| !texts[..from_rules].contains(t)),
-        "a rule library text changed"
+        fix_text::plain(library[0]).contains(LIBRARY_TEXT_WITH_A_TEMPLATE),
+        "{}",
+        fix_text::plain(library[0])
     );
     let unexpected: Vec<String> = differing
         .iter()

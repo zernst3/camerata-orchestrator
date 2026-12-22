@@ -195,15 +195,17 @@ fn inherit_baselines(incoming: &mut [RuleSelection], existing: &[RuleSelection])
     }
 }
 
-/// Read saved choices, turning each rule that was merged since into the rule that covers it now.
-/// The option chosen and the text accepted belonged to the old rule, so they go; the rule runs
-/// wherever one of the rules it replaces ran (no repo named means every repo).
-fn selections_with_current_ids<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<RuleSelection>, D::Error> {
+/// The prefix of the ids that switch on the gate between the parts of a system. Its checks kept
+/// their own names when the rules about the same faults were merged into others.
+pub const INTEGRATION_GATE_PREFIX: &str = "INTEGRATION-";
+
+/// Turn each choice of a rule that was merged since into the rule that covers it now. The option
+/// chosen and the text accepted belonged to the old rule, so they go; the rule runs wherever one of
+/// the rules it replaces ran (no repo named means every repo).
+fn selections_with_current_ids(saved: Vec<RuleSelection>) -> Vec<RuleSelection> {
     let mut out: Vec<RuleSelection> = Vec::new();
     let mut joined: Vec<String> = Vec::new();
-    for mut sel in Vec::<RuleSelection>::deserialize(d)? {
+    for mut sel in saved {
         let now = camerata_rules::merged_ids::current_id(&sel.rule_id).to_string();
         if now != sel.rule_id {
             sel = RuleSelection {
@@ -223,38 +225,105 @@ fn selections_with_current_ids<'de, D: serde::Deserializer<'de>>(
                     first.applied_directive = sel.applied_directive;
                     first.applied_version = sel.applied_version;
                 }
-                if first.repos.is_empty() || sel.repos.is_empty() {
-                    first.repos.clear();
-                } else {
-                    let more = sel.repos.into_iter().filter(|r| !first.repos.contains(r));
-                    let more: Vec<String> = more.collect();
-                    first.repos.extend(more);
-                }
+                add_repos(first, sel.repos);
             }
             _ => out.push(sel),
         }
     }
-    Ok(out)
+    out
+}
+
+/// Let `sel` apply to `more` repos as well. No repo named means every repo.
+fn add_repos(sel: &mut RuleSelection, more: Vec<String>) {
+    if sel.repos.is_empty() || more.is_empty() {
+        sel.repos.clear();
+    } else {
+        let new: Vec<String> = more
+            .into_iter()
+            .filter(|r| !sel.repos.contains(r))
+            .collect();
+        sel.repos.extend(new);
+    }
+}
+
+/// The base rules under their ids of today. The gate between the parts of a system is switched on
+/// by ids that were merged; a choice of one of them also moves to `cross_repo`, which that gate
+/// reads, because the rule that covers the fault now does not switch the gate on.
+fn base_rules_with_current_ids(
+    selections: Vec<RuleSelection>,
+    mut cross_repo: Vec<RuleSelection>,
+) -> (Vec<RuleSelection>, Vec<RuleSelection>) {
+    for sel in selections
+        .iter()
+        .filter(|s| s.rule_id.starts_with(INTEGRATION_GATE_PREFIX))
+    {
+        match cross_repo.iter_mut().find(|s| s.rule_id == sel.rule_id) {
+            Some(first) => add_repos(first, sel.repos.clone()),
+            None => cross_repo.push(RuleSelection {
+                rule_id: sel.rule_id.clone(),
+                repos: sel.repos.clone(),
+                ..Default::default()
+            }),
+        }
+    }
+    (selections_with_current_ids(selections), cross_repo)
+}
+
+/// A [`ProjectRuleset`] as it stands in a saved project, maybe with ids of rules merged since.
+#[derive(Deserialize)]
+struct SavedRuleset {
+    #[serde(default)]
+    selections: Vec<RuleSelection>,
+    #[serde(default)]
+    cross_repo: Vec<RuleSelection>,
+    #[serde(default)]
+    process: Vec<RuleSelection>,
+    #[serde(default)]
+    custom: Vec<CustomRule>,
+}
+
+impl From<SavedRuleset> for ProjectRuleset {
+    fn from(saved: SavedRuleset) -> Self {
+        let (selections, cross_repo) =
+            base_rules_with_current_ids(saved.selections, saved.cross_repo);
+        Self {
+            selections,
+            cross_repo,
+            process: saved.process,
+            custom: saved.custom,
+        }
+    }
 }
 
 /// The project's full ruleset — the single source of truth that emit upserts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(from = "SavedRuleset")]
 pub struct ProjectRuleset {
     /// Base (repo-local) rule selections with their bindings + chosen alternatives. A saved choice
     /// of a rule that was merged since is read as the rule that covers it now.
-    #[serde(default, deserialize_with = "selections_with_current_ids")]
     pub selections: Vec<RuleSelection>,
     /// Cross-repo rule ids (API contracts) — project-level; the integration gate
     /// reads these.
-    #[serde(default)]
     pub cross_repo: Vec<RuleSelection>,
     /// Process rule ids (commit/PR format) — project-level; the VCS-action gate
     /// reads these.
-    #[serde(default)]
     pub process: Vec<RuleSelection>,
     /// Architect-authored custom rules — preserved across base upserts.
-    #[serde(default)]
     pub custom: Vec<CustomRule>,
+}
+
+impl ProjectRuleset {
+    /// The checks of the gate between the parts of a system that this project switched on, each
+    /// once.
+    pub fn integration_gate_rules(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for sel in self.selections.iter().chain(&self.cross_repo) {
+            if sel.rule_id.starts_with(INTEGRATION_GATE_PREFIX) && !out.contains(&sel.rule_id) {
+                out.push(sel.rule_id.clone());
+            }
+        }
+        out
+    }
 }
 
 /// One work-item TYPE in a project's hierarchy schema (e.g. `"Epic"`, `"Story"`, or a custom
@@ -716,12 +785,16 @@ impl Project {
     /// selection that carries its own baseline keeps it, and a selection with no prior
     /// counterpart (or a changed chosen option, a new decision) stays unbaselined. Writing a
     /// fresh baseline is the apply path's job, not this method's.
+    ///
+    /// A draft saved before rules were merged names them by their old ids, so the ids are brought
+    /// up to date here as they are when a saved project is read.
     pub fn upsert_base_rules(
         &mut self,
-        mut selections: Vec<RuleSelection>,
-        mut cross_repo: Vec<RuleSelection>,
+        selections: Vec<RuleSelection>,
+        cross_repo: Vec<RuleSelection>,
         mut process: Vec<RuleSelection>,
     ) {
+        let (mut selections, mut cross_repo) = base_rules_with_current_ids(selections, cross_repo);
         inherit_baselines(&mut selections, &self.ruleset.selections);
         inherit_baselines(&mut cross_repo, &self.ruleset.cross_repo);
         inherit_baselines(&mut process, &self.ruleset.process);
@@ -1081,6 +1154,50 @@ mod tests {
         assert_eq!(rules.selections[2].applied_hash.as_deref(), Some("e"));
         // The gate between the parts of a system still runs its checks under their own names.
         assert_eq!(rules.cross_repo[0].rule_id, "INTEGRATION-AUTH-SEAM-1");
+    }
+
+    /// The gate between the parts of a system is switched on by ids that were merged. The rule that
+    /// covers the fault now does not switch it on, so the old choice has to stay readable.
+    #[test]
+    fn a_project_that_switched_on_the_integration_gate_keeps_it() {
+        let saved = r#"{"selections":[
+            {"rule_id":"INTEGRATION-AUTH-SEAM-1","chosen_option":"x","repos":["me/api"]},
+            {"rule_id":"INTEGRATION-API-CONTRACT-1","repos":["me/web"]}
+        ],"cross_repo":[{"rule_id":"INTEGRATION-API-CONTRACT-1","repos":["me/api"]}]}"#;
+        let rules: ProjectRuleset = serde_json::from_str(saved).expect("loads");
+        let on = ["INTEGRATION-API-CONTRACT-1", "INTEGRATION-AUTH-SEAM-1"];
+        assert_eq!(rules.integration_gate_rules(), on);
+        assert_eq!(rules.cross_repo[0].repos, ["me/api", "me/web"]);
+        let ids: Vec<&str> = rules
+            .selections
+            .iter()
+            .map(|s| s.rule_id.as_str())
+            .collect();
+        assert_eq!(ids, ["ARCH-SERVER-AUTHZ-1", "ARCH-APP-SERVER-AGREE-1"]);
+        // Saving and reading again changes nothing.
+        let text = serde_json::to_string(&rules).expect("saves");
+        let again: ProjectRuleset = serde_json::from_str(&text).expect("loads");
+        assert_eq!(again, rules);
+        // The covering rules alone don't switch the gate on: it stays a choice of the project.
+        let plain = r#"{"selections":[{"rule_id":"ARCH-SERVER-AUTHZ-1"}]}"#;
+        let plain: ProjectRuleset = serde_json::from_str(plain).expect("loads");
+        assert!(plain.integration_gate_rules().is_empty());
+    }
+
+    /// A draft of the first setup can be older than the merge of its rules.
+    #[test]
+    fn upserting_a_merged_rule_stores_the_rule_that_covers_it() {
+        let mut p = project_with_selections(vec![]);
+        p.upsert_base_rules(
+            vec![
+                sel("PYTHON-SERVICE-LAYER-1"),
+                sel("PYTHON-FLASK-SERVICE-LAYER-1"),
+            ],
+            vec![],
+            vec![],
+        );
+        assert_eq!(p.ruleset.selections.len(), 1);
+        assert_eq!(p.ruleset.selections[0].rule_id, "ARCH-WORKFLOW-ONE-PATH-1");
     }
 
     /// A rule chosen for every repo stays chosen for every repo when a narrower choice joins it.

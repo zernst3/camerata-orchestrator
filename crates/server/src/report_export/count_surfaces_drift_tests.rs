@@ -16,7 +16,9 @@
 //! where it is. `count_surfaces/before.json` holds, for each input, the `counts` objects of the
 //! PDF data and of `json/inspection.json` as they are, and the number and SHA-256 of those
 //! entries for each surface. It was written on the commit before #285 and the test must match it
-//! after. The rule corpus version in a surface is read as the snapshot's own
+//! after. It was written again on 2026-12-22 for version 1 of the rule library: with the library of
+//! the day before, the engine still matched the old snapshot to the byte, and with the new one no
+//! `counts` object moved, only rule texts, citations, rule groups and authored efforts. The rule corpus version in a surface is read as the snapshot's own
 //! ([`SNAPSHOT_CORPUS_VERSION`]): it is a provenance hash of the rule library, not a count, and
 //! moves whenever a rule's wording changes, so a wording change does not rewrite the snapshot.
 //!
@@ -55,7 +57,8 @@ const SAVED_RUNS: &str = concat!(
 const RENAMED_PATTERN_KEYS: [(&str, &str); 2] =
     [("fix_order", "sequence"), ("to_do_places", "open_sites")];
 
-/// The rule corpus version `before.json` was written with. A surface carries today's corpus
+/// The fixed stand-in for the rule corpus version in `before.json`: the version it was first
+/// written with. A surface carries today's corpus
 /// version (the hash of the rule library, provenance like the build commit, not a count); the
 /// snapshot holds the counts as they were, so the test reads today's version as this one.
 const SNAPSHOT_CORPUS_VERSION: &str =

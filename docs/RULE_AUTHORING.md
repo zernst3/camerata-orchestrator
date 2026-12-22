@@ -612,8 +612,9 @@ Stated here as authoring rules; mechanics and citations in the reference.
 4. **`opt_in_only` x `default`.** `opt_in_only = true` means no unattended scan ever runs
    the rule; it pairs naturally with `default = false` (architect consciously chooses), and
    `default = false` on a `default_with_exceptions` rule is legitimate, NOT a contradiction
-   (gotcha 2's retraction). But `default = false` costs real output: no Fix line, no floor
-   text, no effort band, no escalation until a project persists a `chosen_option`.
+   (gotcha 2's retraction). But `default = false` costs real output: no floor text, no effort band,
+   no escalation and no Fix line until a project persists a `chosen_option`. (One exception: a
+   defect of a rule that marks exactly one option `violates` gets that option's fix.)
 5. **`default = true` obligations.** `[decision].default` must match an `[[option]].id`
    character-for-character (a dangling id is UNGATED and silently degrades everything that
    resolves through the default - gotcha 11), and that option must carry `remediation`
@@ -627,20 +628,26 @@ Stated here as authoring rules; mechanics and citations in the reference.
    `qualifies` inside `[[sources]]` fails the build.
 8. **New folder/stack = wiring, not just TOML:** stack detection, `domains_for_stack`, and
    `domain_to_glob`, plus a proposed-rules test - or every rule in the pack is orphaned.
-9. **`enforcement` x multi-option: a CI-tier rule has no decision apparatus.** A rule whose
-   `enforcement` is `mechanical` or `architectural` is CI-tier, and `is_semantic_multi_option_rule`
-   (`onboard/audit.rs`) excludes CI-tier rules from the alternatives pass outright. The model is
-   never asked which option the repository follows, so for such a rule NOTHING downstream of
-   that pass exists: no `violates` flag ever fires, no ConventionObserved row, no Deviation row,
-   no NoConvention row. The rule is checked against its resolved option's directive and nothing
-   else. The same exclusion applies to `kind = "defect"` rules, to gate-armed rules, and to the
-   `ORCH-`/`SPIRIT-`/`PROC-` families. This is the most consequential interaction in the schema
-   because nothing fails when you get it wrong: a non-defect CI-tier rule that carries two or
-   more options can carry `violates` flags that never fire. So,
-   before authoring alternatives or a `violates` flag, check the tier. If the alternatives must
-   be decided per repository, the rule is `prose` or `structured`; if the rule really is CI-tier,
-   its options are architect choices made at onboarding, and a fault you need reported must be
-   expressed in the default option's directive (which the scan does check), not in a flag.
+9. **`kind` x `enforcement`: which rules the step that decides between options leaves out.** The
+   alternatives pass asks the model which option the repository follows. Whether a rule with two or
+   more options gets it depends on its kind first (`is_semantic_multi_option_rule`,
+   `onboard/audit.rs`):
+   - `decision` and `decision_with_floor` always get it, whatever their `enforcement` and family.
+   - `default_with_exceptions` gets it unless its `enforcement` is `mechanical` or
+     `architectural` (CI-tier), or it belongs to the `ORCH-`/`SPIRIT-`/`PROC-` families.
+   - `defect` never gets it: there is no accepted alternative to decide between.
+   - A rule that a write-time gate arm enforces never gets it, whatever its kind.
+
+   For a rule that is left out NOTHING downstream of that pass exists: no `violates` flag of an
+   option fires through it, no ConventionObserved row, no Deviation row, no NoConvention row. The
+   rule is checked against its resolved option's directive and nothing else. Nothing fails when
+   you get this wrong: a CI-tier `default_with_exceptions` rule can carry `violates` flags that
+   never fire. So before authoring alternatives or a `violates` flag, check kind and tier
+   together. If the alternatives must be decided per repository, the rule is a `decision` or a
+   `decision_with_floor`, or its tier is `prose` or `structured`. If the rule really is a CI-tier
+   default with exceptions, its options are architect choices made at onboarding, and a fault you
+   need reported must be expressed in the default option's directive (which the scan does check),
+   not in a flag.
 10. **`remediation` x `violates`: the flag alone decides what the Fix line means.** On a
     non-`violates` option, a remediation that tells the client how to REACH that option's state
     is correct (`UI-QUERY-LIBRARY-1` and `ARCH-MONOLITH-FIRST-1` both do it properly). On a

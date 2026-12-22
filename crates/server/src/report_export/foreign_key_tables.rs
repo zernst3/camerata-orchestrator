@@ -112,6 +112,9 @@ mod tests {
         let f = finding(WEBHOOK, "src/webhooks.ts", 3, "high");
         let fix = resolve_fix(WEBHOOK, Some(&corpus), &f, None).expect("authored remediation");
         assert!(!fix.contains('<'), "{fix}");
-        assert!(fix.contains("one database transaction"), "{fix}");
+        assert!(
+            fix.contains("save the id in one transaction with the effect"),
+            "{fix}"
+        );
     }
 }

@@ -2809,15 +2809,19 @@ mod tests {
             for id in ids {
                 let rule = rules
                     .iter()
-                    .find(|r| r.id == id && !r.repos.is_empty())
+                    .find(|r| r.id == id && r.recommended)
                     .unwrap_or_else(|| panic!("{id} must be offered for {path}"));
                 assert!(rule.is_auto_recommended, "{id} must be on by default");
             }
         }
+        // The whole library is always listed, so a rule can be switched on by hand: not suggested is
+        // what "gets none of them" means.
         let docs = offered("README.md").await;
         for id in ids {
             assert!(
-                !docs.iter().any(|r| r.id == id && !r.repos.is_empty()),
+                !docs
+                    .iter()
+                    .any(|r| r.id == id && (r.recommended || r.is_auto_recommended)),
                 "{id} has nothing to compare in a repo of documents"
             );
         }

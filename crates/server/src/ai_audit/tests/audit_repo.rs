@@ -1747,19 +1747,17 @@ async fn req_w12_corpus_security_rule_reports_its_rejected_option_instead_of_rec
              replaceable by its own degenerate option"
     );
 
-    // The option this rule's own author marked `Rejected:` — located from the corpus text,
-    // not hardcoded, so the test tracks the rule rather than a snapshot of it.
+    // The option this rule's own author marked as the fault — located from the corpus, not
+    // hardcoded, so the test tracks the rule rather than a snapshot of it. It describes keeping
+    // the client's filename as the storage key, which is the defect this rule exists to report,
+    // not an alternative a project may adopt.
     let rejected = rule
-        .options
-        .iter()
-        .find(|o| o.why.trim_start().starts_with("Rejected:"))
-        .expect("the W12 exemplar must still carry exactly one `Rejected:` option");
+        .only_marked_option()
+        .expect("the W12 exemplar must still carry exactly one option marked `violates`");
     assert!(
-        rejected.violates,
-        "the `Rejected:` option ({}) must be marked `violates` — it describes keeping the \
-             client's filename as the storage key, which is the defect this rule exists to \
-             report, not an alternative a project may adopt",
-        rejected.id
+        rejected.directive.contains("filename"),
+        "the marked option keeps the client's filename: {}",
+        rejected.directive
     );
 
     // (2) Fed the degenerate option, the chokepoint emits instead of rewriting.
