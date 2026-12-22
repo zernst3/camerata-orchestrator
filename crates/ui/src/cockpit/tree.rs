@@ -1300,6 +1300,10 @@ pub(crate) struct DoorRequest(pub Signal<Option<Door>>);
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ShellRefresh(pub Signal<u32>);
 
+/// A screen's count of the reads it has asked for, shared by the tasks that make them: only the
+/// answer to the newest read of a view is shown.
+pub(crate) type SharedReads = Rc<std::cell::RefCell<camerata_ui_core::latest_read::LatestReads>>;
+
 /// The tree lane with its signals and its I/O.
 #[component]
 pub(crate) fn TreeHost(
@@ -1336,13 +1340,21 @@ pub(crate) fn TreeHost(
 
     // The tree: load it, and load it again after every write. What loaded stays when a reload
     // fails.
+    let reads = use_hook(SharedReads::default);
     let reload_tree = use_callback({
         let api = api.clone();
+        let reads = reads.clone();
         move |()| {
             let api = api.clone();
+            let reads = reads.clone();
+            let ticket = reads.borrow_mut().ask("tree");
             tree_loading.set(true);
             spawn(async move {
-                match api.reads.tree().await {
+                let answer = api.reads.tree().await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
                     Ok(t) => {
                         loaded_tree.set(Some(t));
                         tree_error.set(None);
@@ -1355,14 +1367,21 @@ pub(crate) fn TreeHost(
     });
     use_hook(|| reload_tree.call(()));
 
-    // Read what the state asks for, one page per request.
+    // Read what the state asks for, one page per request. A node's sites are asked for again
+    // after a write, so only the newest read of each node is shown.
     let fetch = use_callback({
         let api = api.clone();
         move |requests: Vec<SitesRequest>| {
             for req in requests {
                 let api = api.clone();
+                let reads = reads.clone();
+                let ticket = reads.borrow_mut().ask(&format!("sites:{}", req.node));
                 spawn(async move {
-                    match fetch_page(&*api.reads, &req).await {
+                    let answer = fetch_page(&*api.reads, &req).await;
+                    if !reads.borrow().is_latest(&ticket) {
+                        return;
+                    }
+                    match answer {
                         Ok(page) => state.write().apply_page(&page),
                         Err(e) => state.write().apply_failure(&req.node, &e.message),
                     }

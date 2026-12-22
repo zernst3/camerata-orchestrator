@@ -72,9 +72,8 @@ impl Stack {
     }
 }
 
-/// Installed into the page after each load. `T.mark` tags the element a real click then targets.
-/// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
-/// in `window.__followed`. Installed once per page load.
+/// Records in `window.__layout`, frame by frame, every change in where the detail pane and its
+/// decision buttons are and in what sits above them. Installed once per page load.
 const LAYOUT_PROBE_JS: &str = r#"
 if (!window.__layoutProbe) {
   window.__layoutProbe = true;
@@ -144,6 +143,8 @@ if (!window.__layoutProbe) {
 }
 "#;
 
+/// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
+/// in `window.__followed`. Installed once per page load.
 const FOLLOW_PROBE_JS: &str = r#"
 if (!window.__followProbe) {
   window.__followProbe = true;
