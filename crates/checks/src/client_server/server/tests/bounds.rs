@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use super::{lines, only, side};
+use super::{line, lines, only, side};
 use crate::client_server::limits::MAX_ROUTES;
 use crate::client_server::server::routers::Routers;
 use crate::client_server::syntax::Program;
@@ -160,6 +160,49 @@ fn the_work_of_a_long_handler_and_a_long_middleware_grows_with_their_length() {
         assert!(unread.is_empty(), "{unread:?}");
         let before = program.work.total();
         let _ = crate::client_server::server::read(&program, &files, &unread, |_| false);
+        program.work.total() - before
+    };
+    let (short, long) = (steps(20), steps(80));
+    assert!(long <= short * 5, "{short} steps for 20, {long} for 80");
+}
+
+#[test]
+fn an_app_that_changes_more_paths_than_the_limit_may_change_all_of_them() {
+    let with = |count: usize| {
+        let mut source = "from fastapi import APIRouter, Depends, FastAPI\nfrom checks import who\napp = FastAPI()\n@app.post('/last')\ndef last(a: str): return {'b': 1}\n".to_string();
+        for i in 0..count {
+            let _ = writeln!(source, "r{i} = APIRouter(prefix='/p{i}', dependencies=[Depends(who)])\napp.include_router(r{i})");
+        }
+        let side = side(&[("main.py", &source)]);
+        let service = &side.services[0];
+        let last = service.routes.iter().find(|r| line(r).contains("/last"));
+        (last.map(line), last.map(|r| r.needs.complete))
+    };
+    assert_eq!(with(3), (Some("POST /last".to_string()), Some(true)));
+    let over = crate::client_server::limits::MAX_CHANGED_PATHS + 1;
+    assert_eq!(with(over), (Some("? /last".to_string()), Some(false)));
+}
+
+#[test]
+fn the_work_on_a_nest_app_grows_with_the_uses_of_it() {
+    let steps = |count: usize| {
+        let mut source = "import { NestFactory } from '@nestjs/core'; import { Controller, Get, Module, UseGuards } from '@nestjs/common';\nclass Own { canActivate(context) { const request = context.switchToHttp().getRequest(); return !!request.user; } }\n".to_string();
+        let mut names = String::new();
+        for i in 0..count {
+            let _ = writeln!(source, "@UseGuards(Own) @Controller('c{i}') class C{i} {{ @Get() all() {{ return []; }} }}");
+            let _ = write!(names, "C{i}, ");
+        }
+        let _ = writeln!(source, "@Module({{ controllers: [{names}] }}) class M {{}}\nasync function start() {{ const app = await NestFactory.create(M);");
+        for i in 0..count {
+            let _ = writeln!(source, "app.set('k{i}', 1);");
+        }
+        source.push_str("await app.listen(3000); }\n");
+        let files = [("main.ts".to_string(), source)];
+        let (program, unread) = Program::read(&files, |_| true);
+        assert!(unread.is_empty(), "{unread:?}");
+        let before = program.work.total();
+        let found = crate::client_server::server::read(&program, &files, &unread, |_| false);
+        assert_eq!(found.services[0].routes.len(), count);
         program.work.total() - before
     };
     let (short, long) = (steps(20), steps(80));

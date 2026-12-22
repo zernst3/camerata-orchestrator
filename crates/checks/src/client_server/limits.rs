@@ -24,6 +24,8 @@ pub(crate) const MAX_USES: usize = 2_000;
 pub(crate) const MAX_MOUNTS: usize = 8;
 /// Routers visited for one served app: a router mounted twice is visited twice.
 pub(crate) const MAX_VISITS: usize = 5_000;
+/// Paths below which something changes the requests, before all of them may be changed.
+pub(crate) const MAX_CHANGED_PATHS: usize = 200;
 /// Routes kept for one server.
 pub const MAX_ROUTES: usize = 5_000;
 /// Steps taken to find every use of one request client. Past it the client may be changed in

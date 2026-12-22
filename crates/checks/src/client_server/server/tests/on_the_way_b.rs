@@ -60,6 +60,9 @@ fn a_nest_guard_or_interceptor_that_is_not_read_may_change_the_fields() {
     for (setup, class, method, more) in [
         ("", "@UseGuards(Fill)", "", guard),
         ("", "", "@UseGuards(Fill)", guard),
+        ("", "@UseGuards(Own)", "", "class Own { canActivate(context) { fill(context); return true; } }"),
+        ("", "@UseGuards(Own)", "", "class Own { canActivate(context) { return check(context.getArgs()); } }"),
+        ("", "@UseGuards(Own)", "", "import { Kit } from 'some-package'; class Own extends Kit { canActivate(context) { return true; } }"),
         ("app.useGlobalGuards(new Fill());", "", "", ""),
         ("", "", "", "const own = { provide: APP_GUARD, useClass: Fill };"),
         ("", "@UseInterceptors(Fill)", "", ""),
@@ -191,6 +194,8 @@ fn a_fastapi_middleware_is_harmless_only_when_it_hands_on() {
     for moves in [
         "if request.url.path == '/ping':\n        return JSONResponse({})\n    return await call_next(request)",
         "return await proxy(request)",
+        "if request.headers.get('x'): return JSONResponse({}, status_code=200)\n    return await call_next(request)",
+        "if request.headers.get('x'): return Response(status_code=status.HTTP_302_FOUND)\n    return await call_next(request)",
         "answer = find(request)\n    if answer:\n        return answer\n    return await call_next(request)",
         "request.scope['path'] = '/v1' + request.url.path\n    return await call_next(request)",
         "return await call_next(change(request))",
@@ -397,4 +402,17 @@ fn a_supabase_function_with_an_app_and_another_handler_is_open() {
         let found = with(code);
         assert!(found.iter().any(|l| l.starts_with("open /shop") || l.ends_with("/shop/{anything}")), "{code}: {found:?}");
     }
+}
+
+#[test]
+fn what_is_done_to_one_fastapi_app_does_not_change_the_one_beside_it() {
+    let side = side(&[
+        ("main.py", "from fastapi import FastAPI\nfrom plugin import plugins\napp = FastAPI()\n@app.post('/a')\ndef a(name: str): return {'b': 1}\nfor path, one in plugins.items():\n    app.mount(path='/plugins' + path, app=one)\n"),
+        ("plugin.py", "from fastapi import FastAPI\nextra = FastAPI()\n@extra.get('/c')\ndef c(): return {'d': 1}\nplugins = {'/one': extra}\n"),
+    ]);
+    let found: Vec<String> = side.services.iter().flat_map(lines).collect();
+    assert!(found.contains(&"POST /a".to_string()), "{found:?}");
+    // The app in the dictionary goes to code that is not read.
+    assert!(found.contains(&"? /c".to_string()), "{found:?}");
+    assert!(found.contains(&"open /".to_string()), "{found:?}");
 }

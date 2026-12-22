@@ -92,7 +92,8 @@ pub struct Route {
     pub pattern: Pattern,
     pub methods: Methods,
     pub place: Place,
-    /// The fields the handler refuses a request without.
+    /// The fields the handler refuses a request without. For FastAPI these are the names of the
+    /// body and of the query together.
     pub needs: Fields,
     /// The fields in the answer.
     pub gives: Fields,

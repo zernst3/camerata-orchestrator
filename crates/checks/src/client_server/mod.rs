@@ -3,13 +3,15 @@
 //!
 //! The design is `docs/design/2026-12-22_client-server-contract.md`. This part reads the app side
 //! ([`app`]): `fetch`, axios, ky, ofetch, got, Supabase function calls and the wrappers a
-//! repository writes around them.
+//! repository writes around them. [`server`] reads the server side: Next.js, Express, Fastify, Hono,
+//! Nest, FastAPI and Supabase functions.
 //!
 //! # The rule when in doubt
 //!
 //! A wrong problem costs more than a missed one. So nothing here guesses: what the code does not
 //! show is a value of its own ([`address::Base::NotShown`], a method that is `None`, a list that
-//! is not complete, a file named in [`AppMap::unread`]) and never an absence.
+//! is not complete, an [`server::Opening`], a file named in [`AppMap::unread`]) and never an
+//! absence. Something is known only when every step on it is one the reader recognizes.
 //!
 //! # Bounded work
 //!

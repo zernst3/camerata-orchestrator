@@ -7,6 +7,7 @@
 //! Where one of them may be more than one thing, every reading counts as answered; where one is
 //! not shown, the server is open there.
 
+mod app_uses;
 mod controllers;
 mod guards;
 mod modules;

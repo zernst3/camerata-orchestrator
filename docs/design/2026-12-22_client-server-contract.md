@@ -136,7 +136,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 |---|---|
 | Routes | `@Controller("cats")` with `@Get("breed")` and the other methods, `@All`, arrays of paths and the object form `{ path, version }` |
 | Prefixes | `setGlobalPrefix("v1", { exclude })` and `enableVersioning({ type: VersioningType.URI })`, which adds `v1` after the global prefix |
-| Fields | The class behind `@Body()`: a property is required unless it has `@IsOptional()`, `@ValidateIf(...)`, `?` or a default. The return type or the returned object |
+| Fields | The class behind `@Body()` when a `ValidationPipe` checks it: a property is required when a rule on it refuses a missing value and it has no `@IsOptional()`, `@ValidateIf(...)` or default. The return type (never whole) or the returned object |
 | Not determined | A prefix or a version from a variable, `RouterModule.register(...)` with a computed path, a base controller class from a package |
 
 **FastAPI**
@@ -215,7 +215,7 @@ All read on 2026-12-21. The date in the third column is the page's own, where it
 | Hono in Next.js | https://hono.dev/docs/getting-started/nextjs | none |
 | Hono typed client | https://hono.dev/docs/guides/rpc | none |
 | Nest controllers, `@All`, wildcards | https://docs.nestjs.com/controllers | none |
-| Nest prefix, versions, optional fields | https://docs.nestjs.com/faq/global-prefix, https://docs.nestjs.com/techniques/versioning and https://docs.nestjs.com/techniques/validation | none |
+| Nest prefix, versions, optional fields | https://docs.nestjs.com/faq/global-prefix, https://docs.nestjs.com/http/versioning and https://docs.nestjs.com/techniques/validation | none |
 | FastAPI routers and prefixes | https://fastapi.tiangolo.com/tutorial/bigger-applications/ | none |
 | FastAPI `mount`, slash redirect (307), response filter, required attributes | https://fastapi.tiangolo.com/advanced/sub-applications/, https://fastapi.tiangolo.com/reference/fastapi/, https://fastapi.tiangolo.com/tutorial/response-model/ and https://fastapi.tiangolo.com/tutorial/body/ | none |
 | Supabase: function name first, many methods in one function | https://supabase.com/docs/guides/functions/routing | none |
@@ -284,6 +284,22 @@ Read on 2026-12-22 for the list in 2.5:
 | `@fastify/under-pressure`: `exposeStatusRoute` adds `/status` | https://github.com/fastify/under-pressure |
 | `i18next-http-middleware`: `handle` only sets the language, `addRoute`, `getResourcesHandler` and `missingKeyHandler` answer | https://github.com/i18next/i18next-http-middleware |
 | `zod-express-middleware`: `validate...` changes nothing, `process...` puts the parsed value in the place of what was sent | https://github.com/Aquila169/zod-express-middleware |
+| Nest: the order of prefix, version and path in an address | https://github.com/nestjs/nest/blob/master/packages/core/router/route-path-factory.ts |
+| Nest: Swagger's page, its JSON and its YAML | https://docs.nestjs.com/openapi/introduction |
+| Nest: a guard gets the `ExecutionContext` and says yes or no, `APP_GUARD` holds for every route | https://docs.nestjs.com/guards |
+| Nest: `applyDecorators` and decorators of the repository | https://docs.nestjs.com/custom-decorators |
+| `@nestjs/passport`: `AuthGuard` hands the error, the user, a note and the context to `handleRequest` | https://github.com/nestjs/passport/blob/master/lib/auth.guard.ts |
+| Modules for Nest that have no controller and register no address, read in what each package publishes | https://registry.npmjs.org, the list is `of_package` in `server/nest/modules.rs` |
+| class-validator: which rules refuse a missing value (`IsString`, `Min` and the others in `nest/shape.rs`) and which let it through (`IsEmpty`, `NotEquals`, `IsNotIn`) | https://github.com/typestack/class-validator/tree/develop/src/decorator |
+| FastAPI: `app.frontend(path, directory=...)` serves files after all routes, the options of an app and a route | https://github.com/fastapi/fastapi/blob/master/fastapi/applications.py |
+| FastAPI: `root_path`, and several body parameters | https://fastapi.tiangolo.com/advanced/behind-a-proxy/ and https://fastapi.tiangolo.com/tutorial/body-multiple-params/ |
+| Starlette: `BaseHTTPMiddleware` and the middleware that comes with it | https://github.com/encode/starlette/blob/master/docs/middleware.md |
+| Pydantic: a validator with `mode="before"` gets the value before the check | https://github.com/pydantic/pydantic/blob/main/docs/concepts/validators.md |
+| `slowapi`, `asgi-correlation-id` and `prometheus-fastapi-instrumentator`: only `expose` of the last one adds an address | https://github.com/laurentS/slowapi, https://github.com/snok/asgi-correlation-id and https://github.com/trallnag/prometheus-fastapi-instrumentator |
+| uvicorn: port 8000 when none is given, `--root-path` | https://github.com/encode/uvicorn/blob/master/docs/settings.md |
+| Supabase: `withSupabase(config, handler)` checks the sign-in and refuses no method | https://github.com/supabase/server |
+| `clerkMiddleware` of `@clerk/express` hands on, redirects or refuses, and answers below a path with `frontendApiProxy` | https://github.com/clerk/javascript/blob/main/packages/express/src/authenticateRequest.ts |
+| NextAuth: `auth` in front of the pages asks `callbacks.authorized` | https://github.com/nextauthjs/next-auth/blob/main/packages/next-auth/src/lib/index.ts |
 | Plugins for `next.config` that leave `rewrites`, `redirects` and `basePath` alone, read in their npm packages | https://www.npmjs.com, the list is `is_quiet_plugin` in `server/middleware/known.rs` |
 
 ### 2.5 What can change a request between the call and the handler
@@ -344,6 +360,31 @@ One rule for both sides: when anything can change the address, the method or the
 | A schema with `allOf`, `anyOf`, `oneOf`, `$ref` or `content` | The list may hold more |
 | An answer given by a helper that is not read, with a status that is not one number, or through a name that only looks like `Response` | The list may hold more |
 | A registration under `process.env.NODE_ENV === "development"` and `src/setupProxy.js` | It answers for developers only, so it opens nothing. Under `!== "production"` it counts, since a server may run without the setting |
+
+**Nest, FastAPI and Supabase functions.** Here the framework chooses the address before most of this code runs, so what stands around a handler changes fields more often than addresses. Each line has tests in `server/tests/on_the_way_b.rs` and `sign_in.rs`.
+
+| What happens on the way | What the map says |
+|---|---|
+| Nest: a decorator that is not one of Nest's own or of a known package, or one of the repository that calls something that is not read | Open, since it may register an address, and the fields may be others |
+| A decorator of the repository made of known ones (`applyDecorators`, `SetMetadata`, a decorator of Swagger) | What its parts say |
+| A guard, from `@UseGuards`, `useGlobalGuards` or `APP_GUARD` | Read. One that only looks at the request changes nothing. Else the fields may be others. The address and the method stay |
+| An interceptor, from `@UseInterceptors`, `useGlobalInterceptors` or `APP_INTERCEPTOR` | The fields may be others. One of Nest itself: only the answer's |
+| A pipe beside the `ValidationPipe`, `APP_PIPE`, an option of `ValidationPipe` that is not known, `groups` on a rule | The needed fields are not shown |
+| A rule of class-validator that lets a missing value through, or is not known | The property is not needed, or the list may hold more |
+| `consumer.apply(...)` in a module | Judged like middleware of Express |
+| Any use of the app that is not known: `getHttpAdapter().get(...)`, `getHttpServer()`, `HttpAdapterHost`, the app in a list or handed to code that is not read | Open, and the methods and fields are not shown |
+| The return type of a method of Nest | Its names count, and the list may hold more: an object with more keys fits the type as well |
+| FastAPI: middleware that does more than read the request, hand it on with `await call_next(request)` and refuse with 4xx or 5xx | Open below its app, and the methods and fields are not shown |
+| Middleware of a package that is not known | The same |
+| An app or a router handed to a function that is not read, `router.routes.append(...)`, `app.router = ...`, a router in a list | The same |
+| `middleware=`, `routes=`, `route_class=`, `**settings` or a setting that is not known | The same |
+| `dependencies=` on an app, a router, `include_router` or a route | A field that is not listed may be needed |
+| `response_class`, `default_response_class`, `response_model_by_alias` | The answer's fields may be others |
+| Another decorator on the handler | Both lists of fields may hold more |
+| A model of Pydantic with an alias, a validator that runs before the check, a serializer or a statement that is not known | Both lists of fields may hold more |
+| A router that a function gets and nobody shows who calls it | Open |
+| A Supabase function that serves something else than its app, or serves twice | Open below its name |
+| Clerk on Express, `auth` of NextAuth in front of Next.js | Known. `frontendApiProxy`, settings that are not shown and an `authorized` that answers by itself: open |
 
 The files of a host (`vercel.json`, `netlify.toml`, `_redirects`) and nginx are read with the matching (step 4).
 
