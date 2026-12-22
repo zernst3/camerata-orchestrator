@@ -259,6 +259,16 @@ const FIXES: &[Fix] = &[
             "(os.environ.get or app.config.from_envvar())",
         ],
     },
+    Fix {
+        rule: "PYTHON-FLASK-SERVICE-LAYER-1",
+        silent: &[],
+        reported: &[
+            "without delegating to a service is the pattern to eliminate",
+        ],
+        gone: &[
+            "patterns/appfactories/",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
