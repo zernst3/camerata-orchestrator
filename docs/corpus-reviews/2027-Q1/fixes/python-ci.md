@@ -16,13 +16,19 @@ How the fixes are tested:
   `INTEGRATION-API-CONTRACT-1` (`crates/checks/src/integration/engine.rs`). Both have planted code
   that must be found and correct code that must stay silent.
 
-The whole area is done, in two waves. A wave holds at most 40 rules and at most 15 that change what is
-reported. Wave 1 has 33 rules, 15 of them change what is reported. Wave 2 has the 2 rules that go over
-that limit: they need Django 6.1 or SQLAlchemy 2.1 with Python 3.14, which few small web apps use yet.
-Within a wave the order is class 1, class 2 and class 3, each by how common the code is. Each rule has
-its own commit. The commits of wave 2 are 57e00f47 and 6fcbce0f. To land wave 1 alone, revert those two.
-Git then stops at one file, the test table `crates/rules/tests/corpus_fix_python_ci.rs`: take out the row
-of that rule and keep the others.
+The Product Owner ruled on the first list on 2026-12-22 (story #1221) and this file shows the state after
+that ruling: 33 rules are fixed and approved, 2 were taken out again and are under "Left out". Four rules
+were changed once more: PYTHON-FASTAPI-PYDANTIC-MODELS-1, PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1,
+TESTING-DETERMINISTIC-1 and CICD-SEMGREP-SECURITY-SCAN-1. The first two have a planted pair of code files
+in `crates/rules/tests/fixtures/corpus_fix_python_ci/`, one with the fault and one without, ready for the
+run with a real model. The test beside them checks that the fault is in the one file only and that the
+rule names it.
+
+A wave holds at most 40 rules and at most 15 that change what is reported. Wave 1 has 32 rules, 15 of them
+change what is reported. Wave 2 has one, for Django 6.1, which few small web apps use yet. Within a wave
+the order is class 1, class 2 and class 3, each by how common the code is. The numbers in the tables are
+new: the rules that the ruling calls 30, 34 and 35 are PROCESS-ADO-LINK-1, PYTHON-DJANGO-SELECT-RELATED-1
+and PYTHON-FLASK-PARAMETERIZED-SQL-1.
 
 `CORPUS_LOCK.toml` and the generated files are not in these commits. They were remade locally to run the
 gates.
@@ -41,10 +47,10 @@ PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
 
 | No. | Rule | Before | After | Source | Opened | Does it change what is reported |
 |---|---|---|---|---|---|---|
-| 1 | PYTHON-FASTAPI-PYDANTIC-MODELS-1 | An endpoint that returns data must declare `response_model`. | A return type annotation that names a Pydantic schema counts too, because FastAPI filters by it in the same way. | https://fastapi.tiangolo.com/tutorial/response-model/ | 2026-12-22 | 1, correct code is no longer reported |
+| 1 | PYTHON-FASTAPI-PYDANTIC-MODELS-1 | An endpoint that returns data must declare `response_model`. | A return type annotation that names a Pydantic schema counts too, because FastAPI filters by it in the same way. A `Response` class or `response_model=None` filters nothing and does not count. | https://fastapi.tiangolo.com/tutorial/response-model/ | 2026-12-22 | 1, correct code is no longer reported |
 | 2 | PYTHON-DJANGO-CSRF-AUTH-1 | Only `@login_required` and `LoginRequiredMixin` protect a view; `LoginRequiredMiddleware` covers every view. | `LoginRequiredMiddleware`, a permission gate and a Django REST Framework permission class count too; the middleware does not cover Django REST Framework views, so those still need their own permission class. | https://docs.djangoproject.com/en/6.1/ref/middleware/<br>https://docs.djangoproject.com/en/6.1/topics/auth/default/<br>https://github.com/encode/django-rest-framework/blob/main/rest_framework/views.py (read in the 3.18.3 source package on PyPI) | 2026-12-22 | 1, correct code is no longer reported |
 | 3 | PYTHON-TESTING-MOCK-BOUNDARIES-1 | A patch never targets the path where the object is defined. | The patch targets the place where the code looks the name up; after `import lib` that place is `lib.helper` itself. | https://docs.python.org/3/library/unittest.mock.html | 2026-12-22 | 1, correct code is no longer reported |
-| 4 | PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1 | Only a decorator or a Blueprint hook protects a route; every check in the body is a fault. | An app-wide `before_request` hook counts too, and so does a check that opens the body of a route that needs a login only some of the time. | https://flask.palletsprojects.com/en/stable/api/<br>https://flask-login.readthedocs.io/en/latest/ | 2026-12-22 | 1, correct code is no longer reported |
+| 4 | PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1 | Only a decorator or a Blueprint hook protects a route; every check in the body is a fault. | An app-wide `before_request` hook counts too, and so does a check that opens the body of a route that needs a login only some of the time, when it returns the refusal or aborts. A check that calls `unauthorized()` without returning it does not count. | https://flask.palletsprojects.com/en/stable/api/<br>https://flask-login.readthedocs.io/en/latest/ | 2026-12-22 | 1, correct code is no longer reported |
 | 5 | PYTHON-FLASK-REQUEST-VALIDATION-1 | Only marshmallow or pydantic counts as validation, and a failure always returns a structured 400. | A WTForms form counts for an HTML form, and a failed HTML form may be shown again with its errors. | https://flask.palletsprojects.com/en/stable/patterns/wtforms/<br>https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html | 2026-12-22 | 1, correct code is no longer reported |
 | 6 | PYTHON-FLASK-ERROR-HANDLERS-1 | A catch-all handler for `Exception` that returns 500 must exist. | A handler for `HTTPException` or `InternalServerError` is a valid backstop; an `Exception` handler that turns 404 and 405 into 500 is the fault. | https://flask.palletsprojects.com/en/stable/errorhandling/ | 2026-12-22 | 1, correct code is no longer reported |
 | 7 | PYTHON-TESTING-NO-FLAKY-1 | A test must mock every source of non-determinism, the filesystem and network included. | Only sources an assertion depends on need control; a `tmp_path` file or a database a fixture creates is already controlled. | https://docs.pytest.org/en/stable/explanation/flaky.html | 2026-12-22 | 1, correct code is no longer reported |
@@ -53,7 +59,7 @@ PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
 | 10 | CICD-SECRETS-VIA-SECRETS-STORE-1 | Every cloud identity is stored in the secrets store, and every job can read every secret the project has configured. | A job that signs in to the cloud through OpenID Connect stores no credential and is correct; the scope fault is a secret set in the `env` of the whole workflow, because a job reads only the secrets the workflow hands to it. | https://docs.github.com/en/actions/concepts/security/openid-connect<br>https://docs.github.com/en/actions/concepts/security/secrets<br>https://docs.github.com/en/actions/concepts/security/compromised-runners | 2026-12-22 | 1, correct code is no longer reported |
 | 11 | PYTHON-SERVICE-LAYER-1 | All business rules live in service functions. | A rule about one domain object may live on that object; the service layer orchestrates. Rules in a handler stay a fault. | https://www.cosmicpython.com/book/chapter_04_service_layer<br>https://docs.djangoproject.com/en/6.1/misc/design-philosophies/ | 2026-12-22 | 1, correct code is no longer reported |
 | 12 | PYTHON-TESTING-FILE-NAMING-1 | Every test file is named test_*.py or *_test.py, because pytest collects nothing else. | A project whose tests run with Django's own runner may use any name that starts with `test`, which is the pattern that runner collects. | https://docs.djangoproject.com/en/6.1/topics/testing/overview/<br>https://docs.pytest.org/en/stable/explanation/goodpractices.html<br>https://docs.pytest.org/en/stable/reference/reference.html | 2026-12-22 | 1, correct code is no longer reported |
-| 13 | TESTING-DETERMINISTIC-1 | Every quarantine of a flaky test is a fault. | A flaky test may leave the blocking suite when a bug names an owner and a date; quarantine without them and blind retries stay faults. | https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops | 2026-12-22 | 1, correct code is no longer reported |
+| 13 | TESTING-DETERMINISTIC-1 | Every quarantine of a flaky test is a fault. | A flaky test may leave the blocking suite when a bug names an owner and a date, which are our own advice; quarantine without them and blind retries stay faults. | https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops | 2026-12-22 | 1, correct code is no longer reported |
 | 14 | CICD-NO-SECRETS-ON-FORK-PR-1 | Only a checkout step that names the head ref counts, and a `workflow_run` job may read the artifact without a warning. | Every way to fetch and run fork code counts (`git fetch`, `gh pr checkout`, a `repository:` set to the fork, a downloaded artifact), on every trigger that holds secrets, and a `workflow_run` job treats the artifact as untrusted data. | https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target | 2026-12-22 | 2, a real problem is now reported |
 | 15 | IAC-TERRAFORM-DATABASE-EXPOSURE-1 | An unset `publicly_accessible` is never a fault. | An unset value on `aws_redshift_cluster` is a fault with an AWS provider older than version 6, where the default is `true`. | https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown (read as the raw file)<br>https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown (read as the raw file) | 2026-12-22 | 2, a real problem is now reported |
 | 16 | PYTHON-TYPE-HINTS-1 | The rule cites PEP 484 without saying that PEP 484 keeps type hints optional. | The rule says that mandatory hints on public functions are its own stance; Ruff names are current. | https://peps.python.org/pep-0484/<br>https://docs.astral.sh/ruff/rules/unannotated-parameter/<br>https://docs.astral.sh/ruff/rules/missing-return-annotation-for-public-function/ | 2026-12-22 | 3, nothing changes |
@@ -67,54 +73,64 @@ PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
 | 24 | AI-APP-NO-BROWSER-PROVIDER-CALLS-1 | OWASP LLM02 and LLM10 (2025 edition). | OWASP LLM02:2026 and LLM06:2026 (2026 edition). | https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/<br>https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
 | 25 | CICD-DEPENDENCY-AUDIT-1 | The sample workflows use `actions/checkout@v4` by tag, set no token permissions and call `osv-scanner -r .`. | The samples pin the action to a full commit SHA, give the token read access only and call `osv-scanner scan source -r .`. | https://docs.github.com/en/actions/reference/security/secure-use<br>osv-scanner v2.8.0 documentation in the module on proxy.golang.org (github.com/google/osv-scanner/v2, docs/usage.md) | 2026-12-22 | 3, nothing changes |
 | 26 | CICD-CODEQL-SECURITY-SCAN-1 | CodeQL on private code needs GitHub Advanced Security, and CodeQL must compile the code. | The product is called GitHub Code Security (Team or Enterprise plan); several compiled languages can be analyzed without a build. | https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security<br>https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-build-options-and-steps-for-compiled-languages | 2026-12-22 | 3, nothing changes |
-| 27 | CICD-SEMGREP-SECURITY-SCAN-1 | Community Edition runs on any repository at no cost; nothing is said about the license of the registry rules. | The engine is LGPL-2.1, but the registry rules have the Semgrep Rules License, which allows use inside one's own business only. | https://pypi.org/pypi/semgrep/json (engine license)<br>Semgrep Rules License: named by the task; semgrep.dev could not be reached from this session | 2026-12-22 | 3, nothing changes |
+| 27 | CICD-SEMGREP-SECURITY-SCAN-1 | Community Edition runs on any repository at no cost; nothing is said about the license of the registry rules. | The engine is LGPL-2.1, but the registry rules have the Semgrep Rules License, which allows internal business use only: no distribution and no service for others. | https://pypi.org/pypi/semgrep/json (engine license)<br>https://semgrep.dev/legal/rules-license/ (read for the ruling of the Product Owner; this session cannot reach it) | 2026-12-22 | 3, nothing changes |
 | 28 | ARCH-TRIGGER-ENV-1 | A hotfix branches from the broken tag, never from trunk. | A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag, as the cited Release Flow does. | https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops | 2026-12-22 | 3, nothing changes |
 | 29 | INTEGRATION-API-CONTRACT-1 | A consumer that handles a status code the producer never returns breaks the contract. | Status codes are not compared, because a gateway or proxy between the two sides answers 502 and 504 itself. | https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502 | 2026-12-22 | 3, nothing changes |
-| 30 | PROCESS-ADO-LINK-1 | A reference in the pull request title links the change to the Azure Boards work item. | Azure Boards makes the link from the commit message or the pull request description; a reference in the title alone creates none. | https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github | 2026-12-22 | 3, nothing changes |
-| 31 | ORCH-BUDGET-MONITOR-1 | OWASP LLM10:2025 Unbounded Consumption. | OWASP LLM06:2026 Unbounded Consumption. | https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
-| 32 | ORCH-AUTOCALLS-LEDGER-1 | OWASP LLM06:2025 Excessive Agency. | OWASP LLM03:2026 Excessive Agency. | https://genai.owasp.org/llm2026/llm032026-excessive-agency/ | 2026-12-22 | 3, nothing changes |
-| 33 | ORCH-TRAINING-CUTOFF-1 | OWASP LLM09:2025 Misinformation, with the address of the list. | OWASP LLM07:2026 Misinformation, with the address of the entry. | https://genai.owasp.org/llm2026/llm072026-misinformation/ | 2026-12-22 | 3, nothing changes |
+| 30 | ORCH-BUDGET-MONITOR-1 | OWASP LLM10:2025 Unbounded Consumption. | OWASP LLM06:2026 Unbounded Consumption. | https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
+| 31 | ORCH-AUTOCALLS-LEDGER-1 | OWASP LLM06:2025 Excessive Agency. | OWASP LLM03:2026 Excessive Agency. | https://genai.owasp.org/llm2026/llm032026-excessive-agency/ | 2026-12-22 | 3, nothing changes |
+| 32 | ORCH-TRAINING-CUTOFF-1 | OWASP LLM09:2025 Misinformation, with the address of the list. | OWASP LLM07:2026 Misinformation, with the address of the entry. | https://genai.owasp.org/llm2026/llm072026-misinformation/ | 2026-12-22 | 3, nothing changes |
 
-**Wave 1 ends here: 33 rules, 15 change what is reported.**
+**Wave 1 ends here: 32 rules, 15 change what is reported.**
 
 ### Wave 2
 
 | No. | Rule | Before | After | Source | Opened | Does it change what is reported |
 |---|---|---|---|---|---|---|
-| 34 | PYTHON-DJANGO-SELECT-RELATED-1 | Every traversal of a related object needs `select_related` or `prefetch_related`. | `fetch_mode(models.FETCH_PEERS)` (Django 6.1) meets the rule as well, for ForeignKey and OneToOne traversals only. | https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/<br>https://docs.djangoproject.com/en/6.1/topics/db/optimization/ | 2026-12-22 | 1, correct code is no longer reported |
-| 35 | PYTHON-FLASK-PARAMETERIZED-SQL-1 | Raw SQL is allowed only through `text()` with named parameters. | SQLAlchemy 2.1 `tstring(t"...")` is allowed too, because it binds each Python value. | https://docs.sqlalchemy.org/en/21/changelog/migration_21.html<br>https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/ | 2026-12-22 | 1, correct code is no longer reported |
+| 33 | PYTHON-DJANGO-SELECT-RELATED-1 | Every traversal of a related object needs `select_related` or `prefetch_related`. | `fetch_mode(models.FETCH_PEERS)` (Django 6.1) meets the rule as well, for ForeignKey and OneToOne traversals only. | https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/<br>https://docs.djangoproject.com/en/6.1/topics/db/optimization/ | 2026-12-22 | 1, correct code is no longer reported |
 
-**Wave 2 ends here: 2 rules, both change what is reported. Nothing of the area is left for a third wave.**
+**Wave 2 ends here: 1 rule, it changes what is reported. Nothing of the area is left for a third wave.**
 
 ## Choices for the owner
 
 | Rule | Question | Recommendation | Why |
 |---|---|---|---|
-| ORCH-ENV-GATED-QUALITY-1 | May a person approve the step to production, or must every stage be automated? | Limit the automated gate to the stages before production and leave the last step to CICD-PRIVILEGED-DEPLOY-GATE-1. | The review found that its sources separate "can be released on demand" from "every change is deployed by itself". This is already an open question of the owner. The rule is not inspected. |
 | CICD-PRIVILEGED-DEPLOY-GATE-1 | Which controls count where the GitHub plan has no required reviewers for private repositories? | Accept protected tags or a protected branch with a review. | Otherwise a small team is told to do what its plan cannot do. It loosens a security rule, so it is not a fact fix. |
-| PROC-AUTO-MERGE-1 | Should auto-merge be the default for every change with green checks? | Limit the default to dependency updates and keep a human review for code an agent wrote. | The sources speak of dependency updates. It changes a default. |
 | ARCH-TRUNK-SYNC-1 | Is a fix made on trunk first or merged back from the release branch? | Make "fix trunk first" the default. | ARCH-TRIGGER-ENV-1 now says main first, as its source does, so the two rules would agree. The review found that Git's own page prefers the other direction (git-scm.com was not reached here), so both are valid. |
 | AI-APP-NO-BROWSER-PROVIDER-CALLS-1 | What is reported for a Gemini client in the browser that may hold a short-lived token? | Grade it "not assessed" when the client is set to the `v1alpha` API and its key comes from the app's own endpoint. | Google documents short-lived tokens for the browser. The change makes a high severity security check report less, so the owner decides. |
-| SEC-NO-RAW-SQL-CONCAT-1 | May the always-on check stay silent on `tstring(t"...")`? | Yes, for a template string that is the direct argument of `tstring(`. | PYTHON-FLASK-PARAMETERIZED-SQL-1 now allows this form, but the pattern in `crates/gateway/src/lib.rs` still reports it. It is an always-on security check that would report less, and the rule belongs to another area. |
 | PYTHON-TYPE-HINTS-1 | Is a public function without type hints a defect? | Change the kind to `decision` or `default_with_exceptions`. | PEP 484, its first source, keeps hints optional. A changed kind changes the report. |
 | PYTHON-TESTING-FIXTURES-CONFTEST-1 | Is the choice between fixtures and TestCase a defect rule at all? | Change the kind to `decision`. | pytest supports both styles. The wording fix already takes TestCase suites out. |
 | TESTING-PYRAMID-1 | Is a suite with many integration tests a fault, and is a missing written policy one? | Rename the second option to "Most tests run end to end through the user interface" and take the fault off "No explicit distribution policy". | One option allows an integration-heavy suite while another calls it a fault. No source calls a missing policy a fault. |
 | TESTING-ARRANGE-ACT-ASSERT-1 | Does the rule cover every kind of test? | Limit it to unit tests and make it `default_with_exceptions`. | Its sources describe a pattern and none calls another order a fault. |
-| PROC-PR-CONCURRENCY-1 | Must a pull request carry a section on concurrency? | Make it a `decision` that race detection in CI satisfies too. | No source asks for such a section. The review found that Go advises to run tests with the race detector (go.dev was not reached here). |
 | INTEGRATION-EVENT-WIRING-1 | Is an event that nobody subscribes to a failure? | Keep the failure for a subscription without an emitter and hold the other direction for a person. | Microsoft's guide on event-driven systems says that producers do not know who listens. |
-| PROCESS-ADO-LINK-1 | Should the commit and pull request gate look at the description? | Yes: accept `AB#` in the description and stop treating the title as the place that links. | `crates/checks/src/vcs_action.rs` checks the title, which creates no link in Azure Boards. The text now says so. Changing the gate changes what teams must write. |
+
+### These wait until the inspection is done
+
+The Product Owner put off everything about how our own agents work.
+
+| Rule | Question | Recommendation | Why |
+|---|---|---|---|
+| ORCH-ENV-GATED-QUALITY-1 | May a person approve the step to production, or must every stage be automated? | Limit the automated gate to the stages before production and leave the last step to CICD-PRIVILEGED-DEPLOY-GATE-1. | The review found that its sources separate "can be released on demand" from "every change is deployed by itself". This is already an open question of the owner. The rule is not inspected. |
+| PROC-AUTO-MERGE-1 | Should auto-merge be the default for every change with green checks? | Limit the default to dependency updates and keep a human review for code an agent wrote. | The sources speak of dependency updates. It changes a default. |
+| PROC-PR-CONCURRENCY-1 | Must a pull request carry a section on concurrency? | Make it a `decision` that race detection in CI satisfies too. | No source asks for such a section. The review found that Go advises to run tests with the race detector (go.dev was not reached here). |
 | ORCH-MODEL-TIERING-1 | Should the rule offer "tune the effort setting" as an answer? | Add it as a fourth option. | The cited guide now names it. A new option is a choice. |
 | ORCH-TRAINING-CUTOFF-1 | May an agent read the official source before it asks a person? | Yes: read the source first, then ask with the citation. | LLM07:2026 asks for verification against evidence. It changes how the agent works. Only the source was updated here. |
 | ORCH-BUDGET-MONITOR-1 | Should step and run time limits be part of the rule? | Add them to the default option. | LLM06:2026 asks for step, recursion, time and per-run cost limits. It adds a demand to a defect rule. Only the source was updated here. |
 | ORCH-PRECISION-RECALL-1 | Is a default to precision a fault? | Make the rule `default_with_exceptions` and take the fault off. | The review found that Google's course names no default, it depends on which mistake costs more (developers.google.com was not reached here). |
 | ORCH-PREREVIEW-1 | Is "AI review replaces human review" a fault? | Mark it as one. | The rule's own explanation calls that option unacceptable, yet it is offered as an equal answer. |
-| AGENTIC-NO-TEST-TAMPER-1, ORCH-CLEAR-WINNER-1, ORCH-CONFLICTING-ROBUSTNESS-1, ORCH-CONTEXT-OVERRIDE-1, ORCH-NO-NATURAL-BREAK-1, ORCH-NOVELTY-1, ORCH-OUTPUT-DIGEST-1, ORCH-TIERED-ESCALATION-1, PROC-STORY-DOCS-1 | Keep these as house rules for agents? | Yes, unchanged and outside client inspections, where they are today. | Their sources support a part of each and the rest is project policy. None is judged in an inspection. |
-| CICD-SEMGREP-SECURITY-SCAN-1 | May an inspection that is sold to a client run Semgrep's registry rules? | Ask a lawyer first. Until then run only our own rules. | The license allows internal business use only. |
+
+### Settled by the Product Owner
+
+| Question | Ruling |
+|---|---|
+| May a client inspection run Semgrep's registry rules? | No. We run our own rules only. CICD-SEMGREP-SECURITY-SCAN-1 now cites the license. |
+| Do the house rules for agents stay (AGENTIC-NO-TEST-TAMPER-1, ORCH-CLEAR-WINNER-1, ORCH-CONFLICTING-ROBUSTNESS-1, ORCH-CONTEXT-OVERRIDE-1, ORCH-NO-NATURAL-BREAK-1, ORCH-NOVELTY-1, ORCH-OUTPUT-DIGEST-1, ORCH-TIERED-ESCALATION-1, PROC-STORY-DOCS-1)? | Yes, as they are. No inspection judges them. |
 
 ## Left out
 
 | Rule | Why | What was found |
 |---|---|---|
+| PROCESS-ADO-LINK-1 | Held back by the Product Owner: rule and check land together later. The new text would say that a reference in the title does nothing while our own check asks for it there. It waits in the backlog of Governed Development. | Azure Boards makes the link from the commit message or the pull request description. `crates/checks/src/vcs_action.rs` checks the title. The text is in commit 4ea3a3dc. |
+| PYTHON-FLASK-PARAMETERIZED-SQL-1 | Held back by the Product Owner: rule and check land together later. The new text would allow a form that the always-on SQL check still reports, so one report would contradict itself. | `tstring(t"...")` binds each value. It needs SQLAlchemy 2.1 and Python 3.14. The pattern of SEC-NO-RAW-SQL-CONCAT-1 in `crates/gateway/src/lib.rs` reports it. The text is in commit 6fcbce0f. |
 | CICD-PIN-THIRD-PARTY-ACTIONS-1 | Changed by #1679 (and part of #1673). | GitHub now has a lock file for workflow dependencies, `.github/workflows/actions.lock`, which also fixes the versions of actions. |
 | CICD-LEAST-PRIVILEGE-TOKEN-1 | Changed by #1673. | Nothing to add. |
 | ARCH-PARALLEL-INDEPENDENT-1 | Changed by #1642. | Nothing to add. |
@@ -125,13 +141,13 @@ PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
 | ARCH-MONOLITH-FIRST-1 | martinfowler.com could not be reached. | The review asks to mark the source as an argument for one of three equal options. The options do not change. |
 | TESTING-FAST-UNIT-TESTS-1 | testing.googleblog.com could not be reached. | The review says that `why` credits Google with a limit of one second while Google's table allows 60 seconds for a small test. |
 | ORCH-CONFORMANCE-1 | evolutionaryarchitecture.com and www.oreilly.com could not be reached. | Only the address of the source would change. |
-| CICD-SEMGREP-SECURITY-SCAN-1 (second option) | semgrep.dev and docs.semgrep.dev could not be reached. | The review says that the hosted platform is free up to a certain size, so "paid" is out of date there. Not changed, because the price page was not read. The license sentence that was added rests on the task and on the review. |
+| CICD-SEMGREP-SECURITY-SCAN-1 (second option) | semgrep.dev and docs.semgrep.dev could not be reached. | The review says that the hosted platform is free up to a certain size, so "paid" is out of date there. Not changed, because the price page was not read. |
 | PYTHON-TESTING-FILE-NAMING-1 (custom patterns) | Older than this review and not named by it. | The checker does not read `python_files` in the pytest configuration, so a project with its own pattern is still judged by the default one. |
 
 ## Addresses that could not be reached
 
-The network of this session refused them on 2026-12-22. No text was changed on their word, except the
-sentence on the Semgrep Rules License (CICD-SEMGREP-SECURITY-SCAN-1, see "Left out"). Where a publisher
+The network of this session refused them on 2026-12-22. No text was changed on their word, with
+one exception: the Semgrep Rules License was read for the ruling of the Product Owner. Where a publisher
 keeps an official copy elsewhere (PyPI, the Go module proxy, raw files of the project) that copy was read.
 
 semgrep.dev, docs.semgrep.dev, slsa.dev, docs.aws.amazon.com, www.cisecurity.org, martinfowler.com,
@@ -156,7 +172,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: What should be avoided is returning an ORM object with no declared response schema at all (or one that isn't actually schema-compatible), since only then does whatever attributes the object happens to carry serialize unfiltered.
 - **Option `explicit-pydantic-schemas`, directive**
   - Before: Every endpoint that accepts a body types it as a Pydantic model so FastAPI validates and coerces input at the boundary, and every endpoint that returns data declares a `response_model` Pydantic schema that filters the output to exactly the intended fields.
-  - After: Every endpoint that accepts a body types it as a Pydantic model so FastAPI validates and coerces input at the boundary, and every endpoint that returns data declares a Pydantic response schema, either as the return type annotation of the function or as `response_model`, so FastAPI filters the output to exactly the intended fields.
+  - After: Every endpoint that accepts a body types it as a Pydantic model so FastAPI validates and coerces input at the boundary, and every endpoint that returns data declares a Pydantic response schema, either as the return type annotation of the function or as `response_model`, so FastAPI filters the output to exactly the intended fields. A `Response` class as the annotation and `response_model=None` do not count as a schema, because FastAPI filters nothing by them: a handler that returns data this way must build the body from a Pydantic schema itself. A redirect, a file or a page needs no schema.
 - **Option `explicit-pydantic-schemas`, directive**
   - Before: Prefer a dedicated response schema distinct from the persistence model for anything with sensitive fields or fields that need renaming, computing or hiding: returning an ORM object directly under a compatible `response_model` (`from_attributes=True`) is an accepted, documented FastAPI pattern for simple pass-through cases, not something to blanket-forbid, but it only stays safe as long as the declared response_model schema (not the ORM model's own field set) is what's actually filtering the output.
   - After: Prefer a dedicated response schema distinct from the persistence model for anything with sensitive fields or fields that need renaming, computing or hiding: returning an ORM object directly under a compatible `response_model` (`from_attributes=True`) is an accepted, documented FastAPI pattern for simple pass-through cases, not something to blanket-forbid, but it only stays safe as long as the declared response schema (not the ORM model's own field set) is what's actually filtering the output.
@@ -171,7 +187,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: accept raw dicts and return ORM objects directly with no declared response schema
 - **Option `raw-dict-bodies`, directive**
   - Before: Endpoints accept untyped `dict` request bodies and return ORM model instances directly with no `response_model` declared, validating and shaping data by hand where needed.
-  - After: Endpoints accept untyped `dict` request bodies and return ORM model instances directly with neither a return type annotation nor a `response_model` that names a schema, validating and shaping data by hand where needed.
+  - After: Endpoints accept untyped `dict` request bodies and return ORM model instances directly with neither a return type annotation nor a `response_model` that names a schema (a `Response` class or `response_model=None` names none), validating and shaping data by hand where needed.
 - **Option `raw-dict-bodies`, why**
   - Before: Discards FastAPI's boundary validation, risks unchecked KeyErrors and (critically, because no response_model is declared to filter the output) leaks internal ORM fields (e.g. password hashes) into responses. This is a different failure mode from returning an ORM object under a compatible, sensitive-field-free response_model, which is a supported pattern; the danger is specifically the missing (or mismatched) response_model, not the mere fact that the returned object came from the ORM.
   - After: Discards FastAPI's boundary validation, risks unchecked KeyErrors and (critically, because no response schema is declared to filter the output) leaks internal ORM fields (e.g. password hashes) into responses. This is a different failure mode from returning an ORM object under a compatible, sensitive-field-free response schema, which is a supported pattern; the danger is specifically the missing (or mismatched) response schema, not the mere fact that the returned object came from the ORM.
@@ -248,7 +264,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: @login_required / @jwt_required on each route, or a before_request hook on the Blueprint or app
 - **Option `decorator-or-before-request-hook`, directive**
   - Before: Alternatively, a Blueprint that groups protected routes registers a `before_request` hook that enforces authentication for all routes in the blueprint, with public sub-routes within the blueprint explicitly exempted. A route that lacks an auth decorator and is not registered under a Blueprint with a before_request auth hook is treated as unintentionally public and must be corrected. Authentication checks inside the route body (after business logic begins) are not sufficient.
-  - After: Alternatively, a `before_request` hook on the app or on the Blueprint that groups the protected routes enforces authentication for all routes it covers, with public routes explicitly exempted. A route that needs a login only some of the time (for example only for POST) may check for it as the first statement of its body and reject the request there. A route that needs authentication and has none of these is treated as unintentionally public and must be corrected. Authentication checks after business logic begins are not sufficient.
+  - After: Alternatively, a `before_request` hook on the app or on the Blueprint that groups the protected routes enforces authentication for all routes it covers, with public routes explicitly exempted. A route that needs a login only some of the time (for example only for POST) may check for it as the first statement of its body, but only when the check returns the refusal from the view (`return login_manager.unauthorized()`) or stops with `abort(401)`. Calling `unauthorized()` without returning it does not count: the redirect to the login page has no effect and the body goes on. A `before_request` hook has to return or abort in the same way. A route that needs authentication and has none of these is treated as unintentionally public and must be corrected. Authentication checks after business logic begins are not sufficient.
 - **Option `decorator-or-before-request-hook`, remediation**
   - Before: Add an explicit auth decorator (@login_required, @jwt_required() or equivalent) immediately before the protected route function or move the route into a Blueprint with a before_request hook that enforces authentication for the whole group.
   - After: Add an explicit auth decorator (@login_required, @jwt_required() or equivalent) immediately before the protected route function or cover the route with a before_request hook, on its Blueprint or on the app, that enforces authentication.
@@ -435,7 +451,7 @@ Sentences that did not change are not repeated. The version of each rule went up
 
 - **Option `always-deterministic-no-flaky`, directive**
   - Before: Never merge a test that is known to be flaky; fix the root cause before committing.
-  - After: Never merge a new test that is known to be flaky. A test found to be flaky later is either fixed or taken out of the blocking suite with a bug that names an owner and a date.
+  - After: Never merge a new test that is known to be flaky. A test found to be flaky later is either fixed or taken out of the blocking suite with a bug that names an owner and a date. The owner and the date are our own advice.
 - **Option `always-deterministic-no-flaky`, remediation**
   - Before: Remove the retry-on-failure logic or quarantine exemption for this test, and instead fix its actual source of non-determinism: inject a clock and random-number generator the test controls, and replace real I/O with an in-process fake.
   - After: Remove the retry-on-failure logic or open-ended quarantine for this test, and instead fix its actual source of non-determinism: inject a clock and random-number generator the test controls, and replace real I/O with an in-process fake.
@@ -447,7 +463,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: Tag or move tests known to be flaky into a separate quarantine suite that does not block CI, with no owner and no date for the fix.
 - **Option `quarantine-flaky`, why**
   - Before: Quarantine is useful only as short-term triage.
-  - After: Quarantine is useful as short-term triage, with a bug that names who fixes the test and by when.
+  - After: Quarantine is useful as short-term triage, with a bug that names who fixes the test and by when. The cited Microsoft page describes the mark and the bug and asks for neither a name nor a date: both are our own advice.
 - **Sources**
   - After: Microsoft: Manage flaky tests (marking a test as flaky so it does not fail the pipeline, with a bug to resolve it) (https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops)
 
@@ -649,10 +665,12 @@ Sentences that did not change are not repeated. The version of each rule went up
 
 - **Option `semgrep-community-edition`, directive**
   - Before: Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry ships roughly 3,000 community rules across languages).
-  - After: Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry holds community rules for many languages). The engine and the rules have different licenses: the registry rules that Semgrep maintains are under the Semgrep Rules License, which allows their use only inside your own business. Do not copy them into a product or run them as part of a service for others; write your own rules for that.
+  - After: Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry holds community rules for many languages). The engine and the rules have different licenses: the registry rules that Semgrep maintains are under the Semgrep Rules License, which allows internal business use only. It does not allow you to distribute them or to run them as part of a service for others; write your own rules for that.
 - **Option `semgrep-community-edition`, why**
   - Before: Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) without a license.
   - After: Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) at no cost, with the registry rules limited to internal business use by the Semgrep Rules License.
+- **Sources**
+  - After: Semgrep Rules License (registry rules: internal business use only) (https://semgrep.dev/legal/rules-license/)
 
 ### 28. ARCH-TRIGGER-ENV-1
 
@@ -676,37 +694,25 @@ Sentences that did not change are not repeated. The version of each rule went up
 - **Sources**
   - After: MDN: 502 Bad Gateway (sent by a server that acts as a gateway or proxy) (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502)
 
-### 30. PROCESS-ADO-LINK-1
-
-- **Decision why**
-  - Before: A work-item reference in the commit subject and PR title is what lets the tracker (Azure Boards, Jira, GitHub Issues) auto-link the code change to the work item that motivated it, giving a bidirectional traceability trail from requirement to commit.
-  - After: A work-item reference in the commit message is what lets the tracker (Azure Boards, Jira, GitHub Issues) auto-link the code change to the work item that motivated it, giving a bidirectional traceability trail from requirement to commit. On a pull request Azure Boards reads the reference from the description; `AB#` in the title or in a comment creates no link, so the title reference serves the people who read the list of pull requests.
-- **Option `require-work-item-reference`, directive**
-  - Before: Every commit subject, and every PR title when PR coverage is in use, contains a work-item reference of the form `<prefix>#<id>` (for example `AB#123` for Azure Boards), linking the change to the ticket that motivated it.
-  - After: Every commit subject, and every PR title when PR coverage is in use, contains a work-item reference of the form `<prefix>#<id>` (for example `AB#123` for Azure Boards), naming the ticket that motivated the change. Azure Boards creates the link from the commit message or the pull request description only, so for `AB#` the description carries the reference as well as the title.
-- **Option `require-work-item-reference`, remediation**
-  - Before: Add the project's configured ticket prefix (for example AB#123 for Azure Boards) to the end of the commit subject, and to the PR title when PR coverage is enabled.
-  - After: Add the project's configured ticket prefix (for example AB#123 for Azure Boards) to the end of the commit subject, and to the PR title and description when PR coverage is enabled.
-
-### 31. ORCH-BUDGET-MONITOR-1
+### 30. ORCH-BUDGET-MONITOR-1
 
 - **Sources**
   - Before: OWASP Top 10 for LLM Applications, LLM10:2025 Unbounded Consumption (quotas, resource limits and timeouts keep model use from running up unbounded cost) (https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/)
   - After: OWASP Top 10 for LLM Applications, LLM06:2026 Unbounded Consumption (budget ceilings that halt inference; step, time and per-run cost limits on agents) (https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/)
 
-### 32. ORCH-AUTOCALLS-LEDGER-1
+### 31. ORCH-AUTOCALLS-LEDGER-1
 
 - **Sources**
   - Before: OWASP Top 10 for LLM Applications, LLM06:2025 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions) (https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
   - After: OWASP Top 10 for LLM Applications, LLM03:2026 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions) (https://genai.owasp.org/llm2026/llm032026-excessive-agency/)
 
-### 33. ORCH-TRAINING-CUTOFF-1
+### 32. ORCH-TRAINING-CUTOFF-1
 
 - **Sources**
   - Before: OWASP Top 10 for LLM Applications: LLM09:2025 Misinformation (https://genai.owasp.org/llm-top-10/)
   - After: OWASP Top 10 for LLM Applications: LLM07:2026 Misinformation (https://genai.owasp.org/llm2026/llm072026-misinformation/)
 
-### 34. PYTHON-DJANGO-SELECT-RELATED-1
+### 33. PYTHON-DJANGO-SELECT-RELATED-1
 
 - **Title**
   - Before: select_related and prefetch_related are used to avoid N+1 queries on related objects
@@ -726,21 +732,3 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: Related objects are accessed via attribute traversal as needed, with no `select_related`, `prefetch_related` or batching fetch mode; the resulting N+1 queries are accepted.
 - **Sources**
   - After: Django docs: Fetch modes (FETCH_ONE, FETCH_PEERS and the fields they apply to) (https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/)
-
-### 35. PYTHON-FLASK-PARAMETERIZED-SQL-1
-
-- **Title**
-  - Before: Database queries use SQLAlchemy ORM or parameterized text() expressions; f-strings in SQL are forbidden
-  - After: Database queries use the SQLAlchemy ORM or bound parameters; f-strings in SQL are forbidden
-- **Qualifies**
-  - Before: Enforced by Bandit (B608), Semgrep, or Ruff (S608) flagging f-strings, `%`-formatting, `.format()` or string concatenation inside `session.execute()`, `connection.execute()`, `cursor.execute()` or `db.engine.execute()`.
-  - After: Enforced by Bandit (B608), Semgrep, or Ruff (S608) flagging f-strings, `%`-formatting, `.format()` or string concatenation inside `session.execute()`, `connection.execute()`, `cursor.execute()` or, before SQLAlchemy 2.0, `db.engine.execute()`.
-- **Decision why**
-  - After: SQLAlchemy 2.1 adds `tstring()`, which takes a Python 3.14 template string and turns each interpolated Python value into a bound value.
-- **Option `orm-or-text-with-bindparams`, directive**
-  - Before: All database queries use the SQLAlchemy ORM query API (`.filter()`, `.filter_by()`, `select()` with `.where()`, etc.) or, when raw SQL is required, `sqlalchemy.text(sql_string)` with bind parameters passed as a dict (`:named` style) to `session.execute()` or `connection.execute()`. f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden.
-  - After: All database queries use the SQLAlchemy ORM query API (`.filter()`, `.filter_by()`, `select()` with `.where()`, etc.) or, when raw SQL is required, `sqlalchemy.text(sql_string)` with bind parameters passed as a dict (`:named` style) to `session.execute()` or `connection.execute()`, or `sqlalchemy.tstring(t"...")` (SQLAlchemy 2.1 with Python 3.14), which binds each interpolated Python value. A t-string is safe only inside `tstring()`; the `t` prefix is what separates it from a forbidden f-string. f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden.
-- **Sources**
-  - Before: Ruff S608: hardcoded-sql-expression (https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/)
-  - After: Ruff S608: suspicious-sql-string-construction (https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/)
-  - After: SQLAlchemy 2.1: What's New (tstring() binds the values of a template string) (https://docs.sqlalchemy.org/en/21/changelog/migration_21.html)
