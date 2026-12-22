@@ -45,6 +45,12 @@ const RULES: &[&str] = &[
 /// The rules a language is not handed, each with the reason.
 const NOT_OFFERED: &[(&str, &str, &str)] = &[
     (
+        "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
+        "Ruby",
+        "its `applies_to` leaves Ruby files out, because on Rails RUBY-RAILS-BACKGROUND-JOBS-1 \
+         reports it. A Ruby app without Rails gets neither",
+    ),
+    (
         "ARCH-NO-BLOCKING-IN-ASYNC-1",
         "Python",
         "PYTHON-NO-BLOCKING-IO-ASYNC-1 reports it",
@@ -71,7 +77,7 @@ async fn each_language_is_handed_the_cross_language_rules_or_the_table_says_why_
         for id in RULES {
             let rule = set
                 .iter()
-                .find(|r| r.id.to_string() == *id)
+                .find(|r| r.id.0 == *id)
                 .unwrap_or_else(|| panic!("{id} is in the corpus"));
             let suggested = proposed.iter().any(|p| p.id == *id && p.recommended);
             let admitted = rule.applies_to.as_ref().is_none_or(|scope| {
