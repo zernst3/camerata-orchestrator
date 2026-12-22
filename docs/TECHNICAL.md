@@ -10948,6 +10948,37 @@ in an overlay toggles the same timer and returns the keyboard to that overlay wi
 at the button, because the overlays claim them (Enter opens a card, Space checks one); every other
 key bubbles, so Esc and the arrows still work with the button focused.
 
+*The Tree lane* (#1544). The Tree lane (`cockpit/tree.rs`, `TreeHost`) feeds the SAME timer: it
+finds the results view's `ReviewHandle` through the context `ScanResults` provides (the one the
+overlays use), so there is one timer per review session and one `ReviewLog`; the Tree's rows are
+named by site key, which is the Flat view's `finding_key` of the same finding, so a row decided in
+either lane is one entry, and switching lanes (which mounts and unmounts `TreeHost`) neither resets
+nor doubles anything. Mounted without a timer (the review lanes on their own, `liveview.rs`) the
+lane feeds nothing and draws no control. The pure feed is `camerata_ui_core::tree::timing`:
+`group_of_cursor` (a site row's group, or for a node the group of the first loaded site under it)
+is opened whenever the cursor moves and whenever a node is expanded; `site_row_ref` is a single
+decision (`decide_site`, and the viewer's and the stack's doors through it); the stack's checked
+cards are one event over the keys `RulingsDone::decided_keys` lists; a group decision
+(`commit`) is one event over `batch_rows`: the plan's keys less the rows the record answered kept
+their own decision (`Decision::kept_own`), plus the held head ruled on by name beside a place
+record (#1200). Each key's group comes from `BatchPlan::groups` (site key to `group_key`, filled by
+`batch_plan` from the rows it read and by `place_plan` from the carrier and what it carries, all in
+the carrier's repo); it is internal and never part of a request. **Apply to them too** records the
+kept rows when it goes through. The site detail (`DetailCtl::timed`) reports a merge or a ruling on
+a thrown-out row (`times_decision`: an `EngineRestored` put-back is not a decision). Undo: the
+`TreeUndo` bar carries `timed_rows` (its own record's rows) and `also_timed_rows` (the head's), and
+a revoke that went through calls `ReviewHandle::undone` for them (a half-done undo for the first
+record's rows only, the rest stay with the re-armed bar); the detail's bar remembers its row beside
+the moment it was armed. Activity: the lane's root (`.tree-lane`) carries `data-review-surface`.
+Focus and blur come from the results view's one bridge, as before. The control: `ReviewShell` draws
+`OverlayTimerControl` (`TREE_TIMER_BUTTON_ID`, focus back to `TREE_REGION_ID`) at the end of the
+strip while the Tree lane shows. The click-through build (feature `liveview-review`) can move the
+timer's clocks forward by the milliseconds in the file `CAMERATA_REVIEW_CLOCK_FILE` names
+(`clock_skew_ms`), so a test puts a known stretch of work before a decision and lets three idle
+minutes pass at once; the shipped build never reads the variable. The Escalations lane does not
+feed the timer yet. Nothing new is serialized: the log's keys are the ones already listed in
+`camerata_api_types::review_timing`.
+
 *The estimate* (`eta(undecided, recent_active_ms) -> Option<Duration>`): `None` until
 `ETA_MIN_DECISIONS` (20) decisions exist; else the median (mean of the middle two for an even
 count) of the last `ETA_WINDOW` (50) samples times the undecided rows. A sample is one per

@@ -1291,6 +1291,19 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    at the reviewer's pace (the median of the last 50 decisions' active time times the findings still undecided);
    before that it shows nothing rather than guess.
 
+   **The timer runs in the Tree lane too.** The Review tab's Tree lane feeds the same timer, with
+   the same rules: its strip shows the same `Review timer ...` text and **Pause** / **Resume**
+   button (Tab reaches it and it takes no key of its own; after it is used the tree gets the
+   keyboard back). Putting the cursor on a group or a site row, or opening a group, starts it;
+   keys and clicks in the lane count as activity. Every decision made in the Tree is recorded the
+   way a Flat view decision is: a single row, and each group decision (Confirm all, Ignore all,
+   False positive all, Tech debt all, a ruling on a place) records each row it wrote, with the
+   decision's time split across them. A merge or a ruling on a row the engine threw out, made in
+   the site detail, is recorded too (putting a thrown-out row back into review is not a
+   decision). Undo takes the rows back out of the record. There is one timer for the inspection:
+   time spent in the Tree and in the Queue adds up in one record, and switching between them
+   neither resets it nor counts anything twice. The Escalations lane does not feed it yet.
+
    **Order of the Queue.** The **Order** select above the table cuts the Queue four ways.
    **Curated** (the default) is severity, then kind, then the cheapest deviations first, grouped by
    rule then file. **By file** groups by file (in path order) then rule, with the rows in line order,

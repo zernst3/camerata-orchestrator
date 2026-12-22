@@ -948,6 +948,7 @@ mod kept_own {
             *o.borrow_mut() = Some(KeptOffer {
                 decision_id: "dec-000009".to_string(),
                 count: 1,
+                rows: Vec::new(),
             })
         });
         APPLIED.with(|a| a.borrow_mut().clear());

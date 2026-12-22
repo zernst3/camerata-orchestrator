@@ -166,6 +166,16 @@ pub fn place_plan(
         } else {
             carrier.place_members.clone()
         },
+        // A place is one spot in one file, so every rule it carries is in the carrier's repo.
+        groups: std::iter::once((carrier.site_key.clone(), carrier.rule_id.clone()))
+            .chain(
+                carrier
+                    .carries
+                    .iter()
+                    .map(|c| (c.site_key.clone(), c.rule_id.clone())),
+            )
+            .map(|(key, rule)| (key, crate::review_timer::group_key(&carrier.repo, &rule)))
+            .collect(),
     };
     // The carrier, then what it carries, each as (key, rule, held, decision, may be unticked).
     struct Member<'a> {

@@ -678,6 +678,18 @@ impl Stack {
         std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
     }
 
+    /// Move the review timer's clocks forward by `ms` (#1544): to the timer, `ms` of time pass at
+    /// once. Real time keeps running on top.
+    #[allow(dead_code)]
+    pub fn move_review_clock(&self, ms: u64) {
+        let file = self._logs.path().join("review-clock");
+        let now: u64 = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
+        std::fs::write(&file, (now + ms).to_string()).expect("the review clock file");
+    }
+
     /// Seed `seed` into a fresh folder, start the server and the liveview build of the review
     /// lanes, and open the page in a new Chrome. Waits until the review shell has drawn its lane
     /// tabs and its first reads have landed.
@@ -870,8 +882,13 @@ impl Stack {
         // a test closes them with `close_undo_windows`.
         let undo_clock = logs.path().join("undo-clock");
         std::fs::write(&undo_clock, "0").expect("the undo clock file");
+        // The review timer's clocks run on real time, moved forward by what this file says (#1544):
+        // a test lets idle minutes pass at once with `move_review_clock`.
+        let review_clock = logs.path().join("review-clock");
+        std::fs::write(&review_clock, "0").expect("the review clock file");
         let lv_child = liveview
             .env("CAMERATA_UNDO_CLOCK_FILE", &undo_clock)
+            .env("CAMERATA_REVIEW_CLOCK_FILE", &review_clock)
             .env(
                 "CAMERATA_BFF_URL",
                 format!("http://127.0.0.1:{}", proxy.port),
