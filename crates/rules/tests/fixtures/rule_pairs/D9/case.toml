@@ -1,0 +1,25 @@
+entry = "D9"
+
+[[says]]
+rule = "SEC-NO-SECRET-FILE-1"
+in = "finder"
+silent = ["A `.pem` file that holds only certificates may be committed as well"]
+reported = ["reported when it holds a private key block anywhere, an encrypted key included, and when it can't be read"]
+
+[[says]]
+rule = "SEC-NO-SECRET-FILE-1"
+in = "fix"
+silent = ["A `.pem` file that holds only certificates can stay"]
+reported = ["A certificate with its key in one file is split"]
+
+[[app]]
+folder = "certificate_of_the_database"
+silent_for = ["SEC-NO-SECRET-FILE-1", "SEC-NO-PRIVATE-KEY-1"]
+
+[[app]]
+folder = "certificate_with_its_key"
+
+[[app.report]]
+rule = "SEC-NO-SECRET-FILE-1"
+file = "certs/db-ca.pem"
+at = "-----BEGIN CERTIFICATE-----"
