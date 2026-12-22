@@ -1,0 +1,27 @@
+entry = "M2"
+
+[[says]]
+rule = "SUPABASE-STORAGE-KEY-SANITIZATION-1"
+in = "finder"
+silent = ["Browser code may build the path itself when a policy ties the folder to the person and the rest of the name is random"]
+reported = ["Without such a policy, or with `file.name` in the path, it stays a finding"]
+
+[[app]]
+folder = "own_folder_and_a_random_name"
+silent_for = ["SUPABASE-STORAGE-KEY-SANITIZATION-1"]
+
+[[app]]
+folder = "own_folder_and_the_name_of_the_file"
+
+[[app.report]]
+rule = "SUPABASE-STORAGE-KEY-SANITIZATION-1"
+file = "lib/upload.ts"
+at = "`${userId}/${file.name}`"
+
+[[app]]
+folder = "no_policy_for_the_folder"
+
+[[app.report]]
+rule = "SUPABASE-STORAGE-KEY-SANITIZATION-1"
+file = "lib/upload.ts"
+at = ".upload(path, file)"

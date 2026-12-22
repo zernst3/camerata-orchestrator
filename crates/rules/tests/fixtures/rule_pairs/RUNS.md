@@ -174,6 +174,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | d9-2 | D9/certificate_with_its_key |  | SEC-NO-SECRET-FILE-1 at `certs/db-ca.pem:1` |
 | d12-1 | D12/no_assertion |  | TESTING-MEANINGFUL-ASSERTION-1 at `test/receive.test.ts:8` |
 | d12-2 | D12/one_event_twice | TESTING-ARRANGE-ACT-ASSERT-1<br>JAVASCRIPT-TESTING-AAA-STRUCTURE-1<br>JAVASCRIPT-TESTING-NAMING-1 |  |
+| m2-1 | M2/no_policy_for_the_folder |  | SUPABASE-STORAGE-KEY-SANITIZATION-1 at `lib/upload.ts:5` |
+| m2-2 | M2/own_folder_and_a_random_name | SUPABASE-STORAGE-KEY-SANITIZATION-1 |  |
+| m2-3 | M2/own_folder_and_the_name_of_the_file |  | SUPABASE-STORAGE-KEY-SANITIZATION-1 at `lib/upload.ts:4` |
 | m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
 | m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |
