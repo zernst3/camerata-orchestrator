@@ -20,6 +20,10 @@ url = "https://supabase.com/docs/reference/javascript/storage-createbucket"
 title = "Supabase JS client reference: storage.createBucket: fileSizeLimit and allowedMimeTypes bucket options"
 
 [[sources]]
+url = "https://github.com/supabase/supabase-js/blob/master/packages/core/storage-js/src/packages/StorageBucketApi.ts"
+title = "Supabase JS library: createBucket: without allowedMimeTypes a bucket allows files of every MIME type, without fileSizeLimit it has no size limit of its own"
+
+[[sources]]
 url = "https://supabase.com/docs/guides/storage/uploads/file-limits"
 title = "Supabase docs: Storage upload limits: a global file size limit applies to all buckets, with smaller limits per bucket"
 

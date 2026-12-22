@@ -157,6 +157,14 @@ async fn upload_constraints_reads_the_settings_file_and_claims_no_unlimited_size
         ],
     );
     assert_never_says(&text, &["unlimited size", "arbitrarily large"]);
+    // The page that says what an unset list means.
+    assert!(
+        rule.sources.iter().any(|s| s
+            .url
+            .ends_with("storage-js/src/packages/StorageBucketApi.ts")),
+        "{:?}",
+        rule.sources
+    );
     // Unsafe: nothing declared on the bucket, or only one half.
     assert_says(
         &text,
