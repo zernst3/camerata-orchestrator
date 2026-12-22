@@ -78,7 +78,7 @@ pub fn data_dir() -> Option<PathBuf> {
         DataGuard::Redirect => Some(test_data_dir(&temp)),
         DataGuard::Refuse => {
             if let Some(real) = &resolved {
-                eprintln!("{}", refusal(real));
+                crate::print::errln!("{}", refusal(real));
             }
             std::process::exit(crate::state_dir::TEST_SPAWN_REFUSAL_EXIT)
         }

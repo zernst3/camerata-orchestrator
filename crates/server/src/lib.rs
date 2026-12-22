@@ -2472,7 +2472,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // run still alive. Before anything here starts a scan.
     let swept = scan_mirror::sweep_leftover_at_start().await;
     if swept > 0 {
-        println!("removed {swept} leftover scan mirror folder(s) from an earlier run");
+        crate::print::outln!("removed {swept} leftover scan mirror folder(s) from an earlier run");
     }
     let state = AppState::from_env();
 
