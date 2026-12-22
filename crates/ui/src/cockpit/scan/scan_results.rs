@@ -38,7 +38,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let models = models_res.read().clone().flatten();
     // The open project. The Inspection settings on this screen tell it when something changes
     // (a finder or a backend pick), so the run block and the estimate follow without a remount.
-    let active_project_res = use_resource(fetch_active_project);
+    let active_project_res = use_resource(active_project_once_answered);
     let live_project = try_use_context::<LiveProject>();
     let active_project: Option<ProjectView> = live_project
         .and_then(|l| l.0.read().clone())
@@ -586,6 +586,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         use_signal(|| Option::<camerata_ui_core::decisions::Availability>::None);
     let decision_banner = use_signal(|| Option::<&'static str>::None);
     let bridge_pid = use_signal(String::new);
+    let decision_loads = use_hook(crate::cockpit::tree::SharedReads::default);
     let mut bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
     let mut sync_errors = use_signal(Vec::<String>::new);
@@ -605,6 +606,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     });
     // The Queue comes back from Review with the decisions made there (#1716).
     {
+        let decision_sync = decision_sync.clone();
         // What the write counter stood at when Review opened; `None` while it is closed.
         let mut opened_at = use_signal(|| None::<u32>);
         use_effect(move || {
@@ -627,11 +629,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     {
         let report_repos = report.repos.clone();
         let review_restore = review.clone();
-        let decision_bridge_load = decision_bridge.clone();
+        let decision_sync_load = decision_sync.clone();
+        let decision_loads = decision_loads.clone();
         use_future(move || {
             let report_repos = report_repos.clone();
             let review_restore = review_restore.clone();
-            let decision_bridge_load = decision_bridge_load.clone();
+            let decision_sync_load = decision_sync_load.clone();
+            let decision_loads = decision_loads.clone();
             async move {
                 let draft = match load_onboarding_draft().await {
                     Ok(draft) => draft,
@@ -702,12 +706,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // banner if the store cannot be read.
                 apply_decision_load(
                     draft_queue,
-                    decision_bridge_load.clone(),
+                    decision_sync_load.clone(),
                     dispositions_w,
                     decision_availability,
                     decision_banner,
-                    bridge_pid,
-                    toasts,
+                    decision_loads,
                 )
                 .await;
                 draft_loaded.set(true);
@@ -963,19 +966,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     class: "btn-run",
                     "data-control": DECISIONS_RETRY_CONTROL,
                     onclick: {
-                        let bridge = decision_bridge.clone();
+                        let sync = decision_sync.clone();
                         move |_| {
-                            let bridge = bridge.clone();
+                            let sync = sync.clone();
+                            let decision_loads = decision_loads.clone();
                             spawn(async move {
-                                let queue = bridge.borrow().draft_queue(&dispositions.peek());
+                                let queue = sync.bridge.borrow().draft_queue(&dispositions.peek());
                                 apply_decision_load(
                                     queue,
-                                    bridge,
+                                    sync,
                                     dispositions,
                                     decision_availability,
                                     decision_banner,
-                                    bridge_pid,
-                                    toasts,
+                                    decision_loads,
                                 )
                                 .await;
                             });
@@ -2141,6 +2144,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     // Fed the QUEUE rows only: the informational kinds have their own panels.
                                     {
                                         let sha_choice = audited_shas(&report, audited.as_ref());
+                                        // The table keeps the project it is drawn with, and can be
+                                        // drawn before this screen's own read of the open project
+                                        // lands: the decisions were read for a project by then.
+                                        let table_pid = if project_id.is_empty() {
+                                            bridge_pid()
+                                        } else {
+                                            project_id.clone()
+                                        };
                                         rsx! {
                                             FindingsTable {
                                                 key: "{triage_view().label()}",
@@ -2155,7 +2166,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                                 audited_shas: sha_choice.shas.clone(),
                                                 sha_conflicts: sha_choice.conflicts.clone(),
                                                 audited_origins: audited_origins(&report, audited.as_ref()),
-                                                project_id: project_id.clone(),
+                                                project_id: table_pid,
                                                 counts: Some(triage_counts),
                                                 review: Some(review.clone()),
                                                 on_open_stats: {

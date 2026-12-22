@@ -93,7 +93,19 @@ pub(crate) struct QueuePrompt {
 
 pub(crate) use camerata_ui_core::tree::place::RulingChoice;
 
+/// The button that shows the candidates below the line, and the one that reads the next page.
+pub(crate) const SHOW_BELOW_ID: &str = "queue-show-below";
+pub(crate) const MORE_BELOW_ID: &str = "queue-more-below";
+
 impl QueuePrompt {
+    /// Whether `other` asks for the same decision, whatever has been typed since: the test a late
+    /// reply makes before it touches the prompt that is open now.
+    fn same_ask(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.state == other.state
+            && self.plan.is_some() == other.plan.is_some()
+    }
+
     /// Pick the answer to "What are you ruling out?". The plan, and with it the request the
     /// commit sends, switches to that answer's plan. A prompt with no question ignores it.
     pub(crate) fn pick_whole_place(&mut self, whole_place: bool) {
@@ -650,6 +662,7 @@ fn QueueFooter(
                 if !show_below {
                     button {
                         class: "btn-edit-sm",
+                        id: SHOW_BELOW_ID,
                         title: "A look only. It changes nothing and sends nothing. Change the rate in Settings to move the line.",
                         onclick: move |_| on_toggle_below.call(()),
                         "Show below the line"
@@ -657,6 +670,7 @@ fn QueueFooter(
                 } else if below_unloaded > 0 {
                     button {
                         class: "btn-edit-sm",
+                        id: MORE_BELOW_ID,
                         disabled: reading_more,
                         onclick: move |_| on_more_below.call(()),
                         "Show {ROWS_PER_PAGE} more"
@@ -1017,6 +1031,29 @@ pub(crate) fn QueueHost(
         Some((row.site.clone(), detail_context(current, row)))
     };
 
+    // Whether the prompt a write was made under is still the one that is open. A reply can land
+    // after the reviewer has gone on to another prompt: that one is theirs, and stays as it is.
+    let still_open = move |then: &Option<QueuePrompt>| matches!((then, prompt.peek().as_ref()), (Some(then), Some(now)) if then.same_ask(now));
+    // A write went through: its prompt closes and the keyboard goes back to the queue, unless
+    // the reviewer is typing in something opened since.
+    let close = use_callback(move |then: Option<QueuePrompt>| {
+        if still_open(&then) {
+            prompt.set(None);
+        }
+        if prompt.peek().is_none() && !detail.is_form_open() {
+            super::viewer::focus_element(QUEUE_REGION_ID);
+        }
+    });
+    // A refusal: in the prompt it answers when that is still open, else as a toast.
+    let refuse = use_callback(move |(then, message): (Option<QueuePrompt>, String)| {
+        if still_open(&then) {
+            if let Some(open) = prompt.write().as_mut() {
+                open.error = Some(message);
+            }
+        } else {
+            toast.call((crate::toast::ToastKind::Error, message));
+        }
+    });
     let decide = use_callback({
         let api = api.clone();
         move |(key, st, reason): (String, TriageState, String)| {
@@ -1036,6 +1073,7 @@ pub(crate) fn QueueHost(
             let key = row
                 .as_ref()
                 .map_or_else(|| key.clone(), |r| r.site_key.clone());
+            let asked = prompt.peek().clone();
             spawn(async move {
                 match super::site_detail::post_ruling(
                     &*api.writes,
@@ -1056,8 +1094,7 @@ pub(crate) fn QueueHost(
                             )
                             .with_note(note),
                         ));
-                        prompt.set(None);
-                        super::viewer::focus_element(QUEUE_REGION_ID);
+                        close.call(asked);
                         after_write.call(());
                     }
                     Err(message) => {
@@ -1066,11 +1103,7 @@ pub(crate) fn QueueHost(
                         if camerata_ui_core::edits::replaces::read_again_after(&message) {
                             after_write.call(());
                         }
-                        if let Some(p) = prompt.write().as_mut() {
-                            p.error = Some(message);
-                        } else {
-                            toast.call((crate::toast::ToastKind::Error, message));
-                        }
+                        refuse.call((asked, message));
                     }
                 }
             });
@@ -1245,6 +1278,7 @@ pub(crate) fn QueueHost(
             } else if let Some(plan) = p.plan.clone() {
                 let api = api.clone();
                 let run = run_id();
+                let asked = Some(p.clone());
                 spawn(async move {
                     match super::tree::commit_batch_partial(&*api.writes, &plan, &p.reason, &run)
                         .await
@@ -1274,8 +1308,7 @@ pub(crate) fn QueueHost(
                             if let Some(text) = super::tree::kept_toast(&plan, &recorded.decision) {
                                 toast.call((crate::toast::ToastKind::Info, text));
                             }
-                            prompt.set(None);
-                            super::viewer::focus_element(QUEUE_REGION_ID);
+                            close.call(asked);
                             after_write.call(());
                         }
                         // The head's own record stands: close the prompt, arm Undo for it and
@@ -1287,22 +1320,22 @@ pub(crate) fn QueueHost(
                                 p.state,
                                 crate::cockpit::undo_clock::now_ms(epoch),
                             )));
-                            prompt.set(None);
+                            if still_open(&asked) {
+                                prompt.set(None);
+                            }
                             toast.call((crate::toast::ToastKind::Error, failure.message));
                             after_write.call(());
                         }
                         // The place changed under the screen (#1215): say so, close the prompt
                         // and read the queue again.
                         Err(failure) if super::tree::screen_was_out_of_date(&failure.message) => {
-                            prompt.set(None);
+                            if still_open(&asked) {
+                                prompt.set(None);
+                            }
                             toast.call((crate::toast::ToastKind::Error, failure.message));
                             after_write.call(());
                         }
-                        Err(failure) => {
-                            if let Some(open) = prompt.write().as_mut() {
-                                open.error = Some(failure.message);
-                            }
-                        }
+                        Err(failure) => refuse.call((asked, failure.message)),
                     }
                 });
             } else {
@@ -1361,15 +1394,25 @@ pub(crate) fn QueueHost(
     let more_below = use_callback({
         let api = api.clone();
         move |()| {
-            let Some(current) = view.peek().clone() else {
-                return;
-            };
             reading_more.set(true);
             let api = api.clone();
             spawn(async move {
-                match read_more_below(&*api.reads, &current).await {
-                    Ok(v) => view.set(Some(v)),
-                    Err(message) => toast.call((crate::toast::ToastKind::Error, message)),
+                // The page goes under the queue it was asked for. When a decision had the queue
+                // read again meanwhile, the page after the newer one is asked for instead: adding
+                // this one would bring back the queue as it was before the decision.
+                loop {
+                    let Some(current) = view.peek().clone() else {
+                        break;
+                    };
+                    let answer = read_more_below(&*api.reads, &current).await;
+                    if view.peek().as_ref() != Some(&current) {
+                        continue;
+                    }
+                    match answer {
+                        Ok(v) => view.set(Some(v)),
+                        Err(message) => toast.call((crate::toast::ToastKind::Error, message)),
+                    }
+                    break;
                 }
                 reading_more.set(false);
             });

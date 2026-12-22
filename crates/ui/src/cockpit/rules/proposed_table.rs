@@ -129,6 +129,12 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // swallowed the next click, so the modal wouldn't reopen after being closed.
     let mut detail_rule = use_context::<Signal<Option<ProposedRuleView>>>();
     let id_map_click = id_map.clone();
+    // What was ticked when the table was drawn, so a tick or untick made before the saved review
+    // lands can be told from the first draw's own.
+    let first_ticked: std::rc::Rc<std::collections::HashSet<RowId>> = use_hook({
+        let suggested_ids = suggested_ids.clone();
+        move || std::rc::Rc::new(suggested_ids.into_iter().collect())
+    });
     // Switch to INFINITE SCROLL (not paginated) and LOAD EVERY rule so selection/audit
     // cover all domains (paginated select-all only grabbed the first page — that's why
     // whole domains like api-layer were missing from the audit), and PRE-SELECT the
@@ -181,14 +187,17 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             if let Some(saved_ids) = map.get(&selection_key(&view_repo_restore)) {
                 let saved_set: std::collections::HashSet<String> =
                     saved_ids.iter().cloned().collect();
-                // Clear ALL current checkboxes then re-apply only the saved set.
-                let current = handle.selected_ids();
-                for rid in &current {
-                    handle.set_selection(*rid, false);
-                }
+                // Every checkbox takes the saved selection, except one the operator has changed
+                // since the table was drawn: that change is newer than what was saved.
+                let current: std::collections::HashSet<RowId> =
+                    handle.selected_ids().into_iter().collect();
                 for (rid, rule) in &id_map_restore {
-                    if saved_set.contains(&rule.id) {
-                        handle.set_selection(*rid, true);
+                    let ticked = current.contains(rid);
+                    if ticked == first_ticked.contains(rid) {
+                        let saved = saved_set.contains(&rule.id);
+                        if saved != ticked {
+                            handle.set_selection(*rid, saved);
+                        }
                     }
                 }
             }

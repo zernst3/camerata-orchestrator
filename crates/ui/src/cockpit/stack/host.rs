@@ -225,6 +225,9 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
         )
     };
     let focus = stack_focus(prompt.read().is_some());
+    let gate_wait = link
+        .gate
+        .and_then(|g| crate::cockpit::scan::gate_wait_title(*g.read()));
     rsx! {
         StackView {
             label,
@@ -238,6 +241,7 @@ fn StackHost(link: StackLink, open: StackOpen) -> Element {
             reason: reason(),
             undo_entry: link.undo_entry,
             now_ms: link.now_ms,
+            gate_wait,
             on_key,
             on_toggle: Callback::new(move |i: usize| {
                 if !armed() {

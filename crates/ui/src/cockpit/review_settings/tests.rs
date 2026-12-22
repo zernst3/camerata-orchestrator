@@ -624,3 +624,92 @@ async fn a_preview_reply_is_dropped_when_the_draft_is_back_to_what_is_saved() {
     .await;
     assert_eq!(kept, None, "reverting the field cancels the pending answer");
 }
+
+// ── A save of one part leaves the other part as typed ─────────────────────────────────────────
+
+/// The settings host over the fixture source.
+fn host_app() -> Element {
+    let api = use_hook(|| {
+        let fixture = Rc::new(FixtureReviewSource::base());
+        ReviewApi {
+            reads: fixture.clone(),
+            writes: fixture,
+        }
+    });
+    rsx! {
+        ReviewSettingsHost { api, on_applied: move |_| {} }
+    }
+}
+
+/// Saving the sample size answers with the saved settings: a formula typed and not applied yet
+/// stays as typed, as the sample size does when the formula is applied.
+#[tokio::test(flavor = "current_thread")]
+async fn saving_the_sample_size_keeps_a_formula_that_is_not_applied_yet() {
+    use dioxus::dioxus_core::{ElementId, Event, Mutation, Mutations};
+    use dioxus::html::{PlatformEventData, SerializedFormData, SerializedKeyboardData};
+    use std::any::Any;
+
+    fn heard(m: &Mutations, of: &str) -> Vec<ElementId> {
+        m.edits
+            .iter()
+            .filter_map(|e| match e {
+                Mutation::NewEventListener { name, id } if name == of => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+    fn fire(vdom: &VirtualDom, name: &str, id: ElementId, data: Box<dyn Any>) {
+        let data: Rc<dyn Any> = Rc::new(PlatformEventData::new(data));
+        vdom.runtime()
+            .handle_event(name, Event::new(data, true), id);
+    }
+    async fn settle(vdom: &mut VirtualDom) {
+        for _ in 0..4 {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_millis(50), vdom.wait_for_work())
+                    .await;
+            vdom.render_immediate(&mut dioxus::dioxus_core::NoOpMutations);
+        }
+    }
+
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(host_app);
+    vdom.rebuild_in_place();
+    let (mut typed_into, mut keyed) = (Vec::new(), Vec::new());
+    for _ in 0..4 {
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_millis(50), vdom.wait_for_work()).await;
+        let edits = vdom.render_immediate_to_vec();
+        typed_into.extend(heard(&edits, "input"));
+        keyed.extend(heard(&edits, "keydown"));
+    }
+    // The rate is the first field and the sample size the last one.
+    let rate = typed_into[0];
+    let sample = *typed_into.last().expect("the sample field");
+    let typed = |text: &str| Box::new(SerializedFormData::new(text.to_string(), Vec::new()));
+    fire(&vdom, "input", rate, typed("2.75"));
+    settle(&mut vdom).await;
+    fire(&vdom, "input", sample, typed("7"));
+    settle(&mut vdom).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("Press Enter to save"), "{html}");
+    assert!(html.contains("2.75"), "{html}");
+
+    fire(
+        &vdom,
+        "keydown",
+        *keyed.last().expect("the sample field"),
+        Box::new(SerializedKeyboardData::new(
+            dioxus::html::Key::Enter,
+            dioxus::html::Code::Unidentified,
+            dioxus::html::Location::Standard,
+            false,
+            dioxus::html::Modifiers::empty(),
+            false,
+        )),
+    );
+    settle(&mut vdom).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(!html.contains("Press Enter to save"), "saved: {html}");
+    assert!(html.contains("2.75"), "the typed rate stays: {html}");
+}

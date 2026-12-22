@@ -62,6 +62,10 @@ pub(in crate::cockpit) struct StackLink {
     /// The inspected commit per repo, from the report's `audited_refs`.
     pub shas: Arc<HashMap<String, String>>,
     pub project_id: String,
+    /// The release gate's read, when the cards are decided as a group (the Queue's stack): the
+    /// decision buttons wait for its first answer. `None` when each card is a decision of its own
+    /// (the tree's and the Escalations lane's stack).
+    pub gate: Option<Signal<crate::cockpit::export_gate::GateRead>>,
     pub undo_entry: Signal<Option<UndoEntry>>,
     pub now_ms: Signal<u64>,
     pub on_undo: Callback<()>,
@@ -83,6 +87,7 @@ impl PartialEq for StackLink {
             && Arc::ptr_eq(&self.all_findings, &other.all_findings)
             && Arc::ptr_eq(&self.shas, &other.shas)
             && self.project_id == other.project_id
+            && self.gate == other.gate
             && self.undo_entry == other.undo_entry
             && self.now_ms == other.now_ms
             && self.on_undo == other.on_undo

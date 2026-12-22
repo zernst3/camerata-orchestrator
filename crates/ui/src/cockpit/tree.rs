@@ -142,6 +142,49 @@ impl TreePrompt {
             | Self::Site { node, .. } => node,
         }
     }
+
+    /// Whether `other` asks for the same thing, whatever has been typed since: the test a late
+    /// reply makes before it touches the prompt that is open now.
+    pub(crate) fn same_ask(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Batch { node, state, .. },
+                Self::Batch {
+                    node: n, state: s, ..
+                },
+            ) => node == n && state == s,
+            (Self::Summary { node, .. }, Self::Summary { node: n, .. }) => node == n,
+            (
+                Self::Why { node, field, .. },
+                Self::Why {
+                    node: n, field: f, ..
+                },
+            ) => node == n && field == f,
+            (
+                Self::Site {
+                    node, key, state, ..
+                },
+                Self::Site {
+                    node: n,
+                    key: k,
+                    state: s,
+                    ..
+                },
+            ) => node == n && key == k && state == s,
+            _ => false,
+        }
+    }
+
+    /// Show `message` in the prompt, when it is one that is committed.
+    fn refuse(&mut self, message: String) {
+        match self {
+            Self::Batch { error, .. }
+            | Self::Summary { error, .. }
+            | Self::Why { error, .. }
+            | Self::Site { error, .. } => *error = Some(message),
+            Self::Planning { .. } | Self::PlanFailed { .. } => {}
+        }
+    }
 }
 
 /// The undo bar as drawn.
@@ -1563,6 +1606,19 @@ pub(crate) fn TreeHost(
             false
         },
     );
+    // Whether the prompt a write was made under is still the one that is open. A reply can land
+    // after the reviewer has gone on to another prompt: that one is theirs, and stays as it is.
+    let still_open = move |then: &Option<TreePrompt>| matches!((then, prompt.peek().as_ref()), (Some(then), Some(now)) if then.same_ask(now));
+    // A refusal: in the prompt it answers when that is still open, else as a toast.
+    let refuse = use_callback(move |(then, message): (Option<TreePrompt>, String)| {
+        if still_open(&then) {
+            if let Some(open) = prompt.write().as_mut() {
+                open.refuse(message);
+            }
+        } else {
+            toast.call((crate::toast::ToastKind::Error, message));
+        }
+    });
     let decide_site = use_callback({
         let api = api.clone();
         move |(node, key, st, reason): (String, String, TriageState, String)| {
@@ -1572,6 +1628,7 @@ pub(crate) fn TreeHost(
             let row = state.peek().site(&node, &key).cloned();
             let run = run_id();
             let api = api.clone();
+            let asked = prompt.peek().clone();
             spawn(async move {
                 match super::site_detail::post_ruling(
                     &*api.writes,
@@ -1592,8 +1649,9 @@ pub(crate) fn TreeHost(
                             )
                             .with_note(note),
                         ));
-                        prompt.set(None);
-                        let _ = node;
+                        if still_open(&asked) {
+                            prompt.set(None);
+                        }
                         after_write.call(());
                     }
                     Err(message) => {
@@ -1602,11 +1660,7 @@ pub(crate) fn TreeHost(
                         if camerata_ui_core::edits::replaces::read_again_after(&message) {
                             after_write.call(());
                         }
-                        if let Some(TreePrompt::Site { error, .. }) = prompt.write().as_mut() {
-                            *error = Some(message);
-                        } else {
-                            toast.call((crate::toast::ToastKind::Error, message));
-                        }
+                        refuse.call((asked, message));
                     }
                 }
             });
@@ -1681,6 +1735,8 @@ pub(crate) fn TreeHost(
 
     // `C`, `I`, `F` or `T` on a node: read every page of the node, work out the plan, and raise
     // the prompt with its sentence.
+    // One plan is worked out at a time: asking for another gives up the one before.
+    let plans = use_hook(SharedReads::default);
     let open_batch = use_callback({
         let api = api.clone();
         move |(node, st): (String, TriageState)| {
@@ -1704,14 +1760,17 @@ pub(crate) fn TreeHost(
                 total: view.counts.sites,
             }));
             let api = api.clone();
+            let plans = plans.clone();
+            let ticket = plans.borrow_mut().ask("plan");
             spawn(async move {
                 let progress_node = node.clone();
                 let ticked = state.peek().ticked.clone();
                 let planned = plan_batch(&*api.reads, &node, &decision, &ticked, |read, total| {
-                    let still_planning = matches!(
-                        prompt.peek().as_ref(),
-                        Some(TreePrompt::Planning { node: n, .. }) if *n == progress_node
-                    );
+                    let still_planning = plans.borrow().is_latest(&ticket)
+                        && matches!(
+                            prompt.peek().as_ref(),
+                            Some(TreePrompt::Planning { node: n, .. }) if *n == progress_node
+                        );
                     if still_planning {
                         prompt.set(Some(TreePrompt::Planning {
                             node: progress_node.clone(),
@@ -1722,8 +1781,10 @@ pub(crate) fn TreeHost(
                     }
                 })
                 .await;
-                // The reviewer may have closed the prompt while the sites were coming.
-                if !matches!(prompt.peek().as_ref(), Some(TreePrompt::Planning { node: n, .. }) if *n == node)
+                // The reviewer may have closed the prompt, or asked for another decision on the
+                // same node, while the sites were coming.
+                if !plans.borrow().is_latest(&ticket)
+                    || !matches!(prompt.peek().as_ref(), Some(TreePrompt::Planning { node: n, .. }) if *n == node)
                 {
                     return;
                 }
@@ -1789,13 +1850,12 @@ pub(crate) fn TreeHost(
         let api = api.clone();
         move |()| {
             let current = prompt.peek().clone();
+            let asked = current.clone();
             match current {
                 Some(TreePrompt::Batch {
-                    node,
                     state: st,
                     plan,
                     reason,
-                    ruling,
                     ..
                 }) => {
                     let api = api.clone();
@@ -1837,7 +1897,9 @@ pub(crate) fn TreeHost(
                                     toast.call((crate::toast::ToastKind::Info, text));
                                 }
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
-                                prompt.set(None);
+                                if still_open(&asked) {
+                                    prompt.set(None);
+                                }
                                 after_write.call(());
                             }
                             // The head's own record stands: close the prompt (a second press
@@ -1849,25 +1911,22 @@ pub(crate) fn TreeHost(
                                     st,
                                     crate::cockpit::undo_clock::now_ms(epoch),
                                 )));
-                                prompt.set(None);
+                                if still_open(&asked) {
+                                    prompt.set(None);
+                                }
                                 toast.call((crate::toast::ToastKind::Error, failure.message));
                                 after_write.call(());
                             }
                             // The place changed under the screen (#1215): say so, close the
                             // prompt (its plan is out of date) and read the tree again.
                             Err(failure) if screen_was_out_of_date(&failure.message) => {
-                                prompt.set(None);
+                                if still_open(&asked) {
+                                    prompt.set(None);
+                                }
                                 toast.call((crate::toast::ToastKind::Error, failure.message));
                                 after_write.call(());
                             }
-                            Err(failure) => prompt.set(Some(TreePrompt::Batch {
-                                node,
-                                state: st,
-                                plan,
-                                reason,
-                                error: Some(failure.message),
-                                ruling,
-                            })),
+                            Err(failure) => refuse.call((asked, failure.message)),
                         }
                     });
                 }
@@ -1883,7 +1942,9 @@ pub(crate) fn TreeHost(
                     spawn(async move {
                         match commit_summary(&*api.writes, &view, &text, &reason, &run).await {
                             Ok(()) => {
-                                prompt.set(None);
+                                if still_open(&asked) {
+                                    prompt.set(None);
+                                }
                                 toast.call((
                                     crate::toast::ToastKind::Info,
                                     "Summary saved. It replaces the model's summary in the review and the exports."
@@ -1891,12 +1952,7 @@ pub(crate) fn TreeHost(
                                 ));
                                 after_write.call(());
                             }
-                            Err(message) => prompt.set(Some(TreePrompt::Summary {
-                                node,
-                                text,
-                                reason,
-                                error: Some(message),
-                            })),
+                            Err(message) => refuse.call((asked, message)),
                         }
                     });
                 }
@@ -1927,20 +1983,16 @@ pub(crate) fn TreeHost(
                         };
                         match sent {
                             Ok(()) => {
-                                prompt.set(None);
+                                if still_open(&asked) {
+                                    prompt.set(None);
+                                }
                                 toast.call((
                                     crate::toast::ToastKind::Info,
                                     "Saved. The client workbook reads your text.".to_string(),
                                 ));
                                 after_write.call(());
                             }
-                            Err(message) => prompt.set(Some(TreePrompt::Why {
-                                node,
-                                field,
-                                text,
-                                reason,
-                                error: Some(message),
-                            })),
+                            Err(message) => refuse.call((asked, message)),
                         }
                     });
                 }

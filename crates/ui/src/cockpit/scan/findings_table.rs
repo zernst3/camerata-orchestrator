@@ -763,6 +763,10 @@ pub(in crate::cockpit) fn FindingsTable(
     // Bumping it has the export panel read the gate again.
     let gate_refresh = try_use_context::<crate::cockpit::tree::ShellRefresh>();
     let has_held = held_ctx.is_some();
+    // The toolbar's decisions are group decisions, so like the rule header's they are off until
+    // the release gate has answered, and say what they wait for.
+    let gate_wait = held_ctx.and_then(|h| gate_wait_title(*h.read.read()));
+    let decide_title = move |title: &'static str| gate_wait.unwrap_or(title);
     let held_reasons: std::collections::HashMap<String, String> = held_ctx
         .map(|h| camerata_ui_core::tree::export::held_reasons(&h.gate.read()))
         .unwrap_or_default();
@@ -2026,6 +2030,7 @@ pub(in crate::cockpit) fn FindingsTable(
             all_findings: std::sync::Arc::clone(&all_rows),
             shas: std::sync::Arc::new(audited_shas.clone()),
             project_id: project_id.clone(),
+            gate: held_ctx.map(|h| h.read),
             undo_entry,
             now_ms,
             on_undo: undo_action,
@@ -2310,26 +2315,33 @@ pub(in crate::cockpit) fn FindingsTable(
                     // no reason in front of it: confirming makes no claim beyond the finding.
                     button {
                         class: "btn-run triage-confirm",
-                        title: "I read these findings, they are real, and they ship in the report. No reason required. Local to this draft; the export reads it and Process commits nothing for it.",
+                        title: decide_title("I read these findings, they are real, and they ship in the report. No reason required. Local to this draft; the export reads it and Process commits nothing for it."),
                         id: "{toolbar_button_id(TriageState::Confirmed)}",
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Confirmed),
                         "Confirm \u{2192}"
                     }
                     button {
                         class: "btn-restart triage-ignore",
                         id: "{toolbar_button_id(TriageState::Ignored)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Ignored),
                         "Ignore with reason \u{2192}"
                     }
                     button {
                         class: "btn-run",
                         id: "{toolbar_button_id(TriageState::TechDebt)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::TechDebt),
                         "Save as tech debt"
                     }
                     button {
                         class: "btn-restart triage-false-positive",
                         id: "{toolbar_button_id(TriageState::FalsePositive)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::FalsePositive),
                         "Mark false positive \u{2192}"
                     }
@@ -2338,6 +2350,8 @@ pub(in crate::cockpit) fn FindingsTable(
                     button {
                         class: "btn-restart",
                         id: "{toolbar_button_id(TriageState::Unresolved)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Unresolved),
                         "Move to Unresolved"
                     }
@@ -2346,12 +2360,16 @@ pub(in crate::cockpit) fn FindingsTable(
                     button {
                         class: "btn-restart",
                         id: "{toolbar_button_id(TriageState::Unresolved)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Unresolved),
                         "Move to Unresolved"
                     }
                     button {
                         class: "btn-run",
                         id: "{toolbar_button_id(TriageState::TechDebt)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::TechDebt),
                         "Move to Tech debt"
                     }
@@ -2376,6 +2394,8 @@ pub(in crate::cockpit) fn FindingsTable(
                     button {
                         class: "btn-restart",
                         id: "{toolbar_button_id(TriageState::Unresolved)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Unresolved),
                         "Move to Unresolved"
                     }
@@ -2384,6 +2404,8 @@ pub(in crate::cockpit) fn FindingsTable(
                     button {
                         class: "btn-restart",
                         id: "{toolbar_button_id(TriageState::Ignored)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Ignored),
                         "Move to Ignored with reason \u{2192}"
                     }
@@ -2392,6 +2414,8 @@ pub(in crate::cockpit) fn FindingsTable(
                     button {
                         class: "btn-restart",
                         id: "{toolbar_button_id(TriageState::Unresolved)}",
+                        title: gate_wait,
+                        disabled: gate_wait.is_some(),
                         onclick: move |_| toolbar_decide.call(TriageState::Unresolved),
                         "Move to Unresolved"
                     }

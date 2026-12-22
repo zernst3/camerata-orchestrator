@@ -1325,6 +1325,9 @@ fn AddForm(draft: AddDraft, ctx: DetailContext, on_event: Callback<DetailEvent>)
 pub(crate) struct DetailCtl {
     api: Signal<ReviewApi>,
     mode: Signal<DetailMode>,
+    /// Which form is open: a new number each time one opens or closes, so the reply to a commit
+    /// touches only the form it was made in.
+    form_no: Signal<u64>,
     undo: Signal<Option<DetailUndo>>,
     notice: Signal<Option<DetailNotice>>,
     now_ms: Signal<u64>,
@@ -1345,6 +1348,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let api = use_signal(|| from_context.clone());
     let epoch = use_hook(std::time::Instant::now);
     let mode = use_signal(DetailMode::default);
+    let form_no = use_signal(|| 0u64);
     let undo = use_signal(|| Option::<DetailUndo>::None);
     let notice = use_signal(|| Option::<DetailNotice>::None);
     let room = use_hook(PaneRoom::new);
@@ -1367,6 +1371,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     DetailCtl {
         api,
         mode,
+        form_no,
         undo,
         notice,
         now_ms,
@@ -1389,6 +1394,18 @@ impl DetailCtl {
         }
     }
 
+    /// A form is open, so the keyboard is the reviewer's to type with.
+    pub(crate) fn is_form_open(&self) -> bool {
+        self.mode.peek().is_form()
+    }
+
+    /// Another form is open from here on, or none.
+    fn next_form(&self) {
+        let mut form_no = self.form_no;
+        let next = form_no.peek().wrapping_add(1);
+        form_no.set(next);
+    }
+
     /// The pane waits for a field letter (so the lane's keys go to [`Self::chord`] first).
     pub(crate) fn is_picking(&self) -> bool {
         *self.mode.peek() == DetailMode::PickField
@@ -1396,6 +1413,7 @@ impl DetailCtl {
 
     /// Forget the open form and the notice: another site was focused.
     pub(crate) fn reset(&self) {
+        self.next_form();
         let mut mode = self.mode;
         let mut notice = self.notice;
         if *mode.peek() != DetailMode::Viewing {
@@ -1464,6 +1482,7 @@ impl DetailCtl {
                 | DetailAction::BeginSplit
                 | DetailAction::BeginEdit(_)
         ) {
+            self.next_form();
             notice.set(None);
         }
         if opened_snippet && matches!(action, DetailAction::BeginAdd) {
@@ -1482,6 +1501,7 @@ impl DetailCtl {
         match event {
             DetailEvent::Form(action) => self.form(action, row, ctx),
             DetailEvent::Cancel => {
+                self.next_form();
                 let mut mode = self.mode;
                 mode.set(DetailMode::Viewing);
                 self.on_closed.call(());
@@ -1516,6 +1536,7 @@ impl DetailCtl {
         };
         let this = *self;
         let before = row.clone();
+        let asked = *self.form_no.peek();
         spawn(async move {
             let writes = this.api.peek().writes.clone();
             match run_write(&*writes, write.clone()).await {
@@ -1531,14 +1552,22 @@ impl DetailCtl {
                             *message = format!("{message} {note}");
                         }
                     }
-                    let mut mode = this.mode;
                     let mut undo = this.undo;
                     let mut notice = this.notice;
-                    mode.set(DetailMode::Viewing);
                     undo.set(outcome.stamp(this.now()));
-                    notice.set(outcome.notice);
+                    // The reviewer may be in another form by now: it stays open, and what is said
+                    // about this row is not said beside that one.
+                    let still_open = *this.form_no.peek() == asked;
+                    if still_open {
+                        let mut mode = this.mode;
+                        mode.set(DetailMode::Viewing);
+                        this.next_form();
+                        notice.set(outcome.notice);
+                    }
                     this.on_changed.call(());
-                    this.on_closed.call(());
+                    if still_open {
+                        this.on_closed.call(());
+                    }
                 }
                 Err(message) => {
                     // The row's stale decision changed since it was read (a merge over it): the
@@ -1546,9 +1575,21 @@ impl DetailCtl {
                     if camerata_ui_core::edits::replaces::read_again_after(&message) {
                         this.on_changed.call(());
                     }
-                    let mut mode = this.mode;
-                    let shown = mode.peek().clone();
-                    mode.set(shown.with_error(message));
+                    if *this.form_no.peek() == asked {
+                        let mut mode = this.mode;
+                        let shown = mode.peek().clone();
+                        mode.set(shown.with_error(message));
+                    } else {
+                        // Its form is gone, so the refusal names the row it was about.
+                        let mut notice = this.notice;
+                        notice.set(Some(DetailNotice {
+                            warn: true,
+                            text: format!(
+                                "{}:{} was not saved: {message}",
+                                before.path, before.line
+                            ),
+                        }));
+                    }
                 }
             }
         });

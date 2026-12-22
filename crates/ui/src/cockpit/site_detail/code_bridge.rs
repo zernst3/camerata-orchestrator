@@ -287,6 +287,7 @@ pub(crate) fn use_code_bridge(
                 all_findings: all,
                 shas: inspected,
                 project_id: project_id.clone(),
+                gate: None,
                 undo_entry,
                 now_ms,
                 on_undo: Callback::new(|()| {}),

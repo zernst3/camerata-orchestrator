@@ -339,7 +339,12 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                             .await
                             {
                                 Ok(reloaded) => {
-                                    draft.set(Some(SettingsDraft::from_view(&reloaded)));
+                                    // Only the sample size was saved: a formula typed and not
+                                    // applied yet stays as typed.
+                                    draft.set(Some(SettingsDraft {
+                                        sample: SettingsDraft::from_view(&reloaded).sample,
+                                        ..current
+                                    }));
                                     view.set(Some(reloaded));
                                 }
                                 Err(message) => save_error.set(Some(message)),

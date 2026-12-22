@@ -71,6 +71,11 @@ mod bff_tests;
 #[path = "rules/tests/delivery_click.rs"]
 mod delivery_click_tests;
 
+// A rule ticked while the saved review is still being read stays ticked.
+#[cfg(test)]
+#[path = "rules/tests/late_restore.rs"]
+mod late_restore_tests;
+
 // ── Tier-1: component render tests (dioxus-ssr) ────────────────────────────────
 // Render a component headlessly (VirtualDom + dioxus_ssr) and assert its static STRUCTURE
 // via stable class names / labels. No interaction, no async-loaded data (use_resource is

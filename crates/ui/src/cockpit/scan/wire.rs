@@ -1142,13 +1142,20 @@ const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 /// not be read keeps that decision over the one queued here, and a toast says so (#1713).
 pub(super) async fn apply_decision_load(
     queue: camerata_ui_core::decisions::DraftQueue,
-    bridge: std::rc::Rc<std::cell::RefCell<camerata_ui_core::decisions::DecisionBridge>>,
+    sync: DecisionSync,
     mut dispositions: Signal<std::collections::HashMap<String, Disposition>>,
     mut availability: Signal<Option<camerata_ui_core::decisions::Availability>>,
     mut banner: Signal<Option<&'static str>>,
-    mut project_id: Signal<String>,
-    toasts: Signal<Vec<crate::toast::Toast>>,
+    loads: crate::cockpit::tree::SharedReads,
 ) {
+    let DecisionSync {
+        bridge,
+        mut project_id,
+        toasts,
+        ..
+    } = sync;
+    // Retry can be pressed again while a read is out: only the newest one's answer is shown.
+    let ticket = loads.borrow_mut().ask("decisions");
     let before = dispositions.peek().clone();
     let pid = fetch_active_project()
         .await
@@ -1161,6 +1168,9 @@ pub(super) async fn apply_decision_load(
         camerata_ui_core::decision_sync::load_decisions(&HttpDecisions { project_id: pid }, &queue)
             .await
     };
+    if !loads.borrow().is_latest(&ticket) {
+        return;
+    }
     let now = dispositions.peek().clone();
     let mut made = camerata_ui_core::decisions::changes_since(&before, &now);
     if let Some(last_known) = &queue.last_known {

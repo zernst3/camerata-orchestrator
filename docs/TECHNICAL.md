@@ -10950,9 +10950,29 @@ order. Four rules keep a decision safe:
   `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but
   the newest is dropped.
 
+The same holds for the reply to a write and for the smaller reads around it:
+
+- **Every group decision waits for the gate.** The toolbar's decisions over the ticked rows and the
+  stacked view's are off for the same reasons as the header's and say the same words
+  (`gate_wait_title`, read from `HeldRows::read` through `StackLink::gate`).
+- **A reply touches only what it was made in.** The Tree and the Queue compare the prompt a write was
+  made under with the one that is open now (`TreePrompt::same_ask`, `QueuePrompt::same_ask`), the
+  detail pane numbers its forms (`form_no`) and the Engine Check compares the card
+  (`still_viewing`). When the reviewer has gone on, the prompt, form or card they are in stays as it
+  is and a refusal is a toast (in the detail pane, a notice that names the row it was about).
+- **A read made for one thing never lands on another.** A batch plan given up for another, the merge
+  picker's rows (`merge_options` is `None` while they are read, never the card before's), the page of
+  candidates below the line (asked for again when the queue was read again meanwhile) and a Retry of
+  the decision store that was pressed twice each keep the newest answer alone.
+- **What the operator changed since is newer than what was saved.** A rule ticked or unticked before
+  the saved rule review lands stays so (`proposed_table.rs`), and a save of the Engine Check sample
+  size leaves a typed formula as typed (`review_settings.rs`).
+
 Tests: `crates/ui/src/cockpit/scan/decision_load_tests.rs` (each read held back in turn, over a stub
 store that records what it was sent), `crates/ui/src/cockpit/stale_read_tests.rs` (two decisions, the
-older read lands last) and the click-through
+older read lands last), `crates/ui/src/cockpit/late_reply_tests.rs` (each write or read held back
+while the reviewer goes on), `crates/ui/src/cockpit/rules/tests/late_restore.rs`,
+`saving_the_sample_size_keeps_a_formula_that_is_not_applied_yet` and the click-through
 `confirm_all_is_kept_and_stored_when_the_decision_store_answers_late`.
 
 *The pane's prompt is bound to its row.* The pane's reason prompt commits to whichever row the

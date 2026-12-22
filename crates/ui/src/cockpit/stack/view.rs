@@ -45,7 +45,12 @@ pub(in crate::cockpit) fn StackView(
     on_reason: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
+    /// Why the group decisions are off, while the release gate has not answered
+    /// (`gate_wait_title`).
+    #[props(default)]
+    gate_wait: Option<&'static str>,
 ) -> Element {
+    let act_title = move |title: &'static str| gate_wait.unwrap_or(title);
     let strip = key_strip();
     // One derivation for the keys, the claim test above and every mouse door: while a reason
     // prompt owns the keyboard, the controls that act on cards are disabled (and the host's
@@ -123,32 +128,32 @@ pub(in crate::cockpit) fn StackView(
                     button {
                         class: "btn-run sk-act-confirm",
                         id: STACK_CONFIRM_ID,
-                        disabled: !armed,
-                        title: "Confirm every checked card (C). No reason required.",
+                        disabled: !armed || gate_wait.is_some(),
+                        title: act_title("Confirm every checked card (C). No reason required."),
                         onclick: move |_| on_dispose.call(TriageState::Confirmed),
                         "Confirm checked"
                     }
                     button {
                         class: "btn-run sk-act-debt",
                         id: STACK_DEBT_ID,
-                        disabled: !armed,
-                        title: "Save every checked card as tech debt (T).",
+                        disabled: !armed || gate_wait.is_some(),
+                        title: act_title("Save every checked card as tech debt (T)."),
                         onclick: move |_| on_dispose.call(TriageState::TechDebt),
                         "Tech debt"
                     }
                     button {
                         class: "btn-restart sk-act-ignore",
                         id: STACK_IGNORE_ID,
-                        disabled: !armed,
-                        title: "Ignore every checked card, with one reason for all of them (I).",
+                        disabled: !armed || gate_wait.is_some(),
+                        title: act_title("Ignore every checked card, with one reason for all of them (I)."),
                         onclick: move |_| on_dispose.call(TriageState::Ignored),
                         "Ignore with reason"
                     }
                     button {
                         class: "btn-restart sk-act-fp",
                         id: STACK_FP_ID,
-                        disabled: !armed,
-                        title: "Mark every checked card a false positive, with one reason for all of them (F).",
+                        disabled: !armed || gate_wait.is_some(),
+                        title: act_title("Mark every checked card a false positive, with one reason for all of them (F)."),
                         onclick: move |_| on_dispose.call(TriageState::FalsePositive),
                         "False positive with reason"
                     }

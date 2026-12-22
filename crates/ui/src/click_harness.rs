@@ -39,6 +39,7 @@ pub(crate) struct Mounted {
     pub(crate) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
     marks: Rc<RefCell<HashMap<ElementId, String>>>,
+    ids: Rc<RefCell<HashMap<String, ElementId>>>,
 }
 
 impl Mounted {
@@ -50,6 +51,7 @@ impl Mounted {
             vdom,
             listeners: Rc::default(),
             marks: Rc::default(),
+            ids: Rc::default(),
         };
         this.take(&edits);
         this
@@ -65,6 +67,14 @@ impl Mounted {
                     ..
                 } => {
                     self.marks.borrow_mut().insert(*id, text.clone());
+                }
+                Mutation::SetAttribute {
+                    name: "id",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => {
+                    self.ids.borrow_mut().insert(text.clone(), *id);
                 }
                 Mutation::NewEventListener { name, id } => {
                     self.listeners.borrow_mut().push((name.clone(), *id));
@@ -108,6 +118,21 @@ impl Mounted {
             .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
             .map(|(_, id)| *id)
             .unwrap_or_else(|| panic!("no clickable {mark}: {marks:?}"));
+        self.click_element(id);
+    }
+
+    /// Click the element last drawn with this `id` attribute.
+    pub(crate) fn click_id(&self, dom_id: &str) {
+        let id = self
+            .ids
+            .borrow()
+            .get(dom_id)
+            .copied()
+            .unwrap_or_else(|| panic!("no element {dom_id}: {:?}", self.ids.borrow().keys()));
+        self.click_element(id);
+    }
+
+    fn click_element(&self, id: ElementId) {
         let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
             dioxus::html::SerializedMouseData::default(),
         )));

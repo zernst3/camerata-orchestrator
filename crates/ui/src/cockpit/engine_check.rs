@@ -62,7 +62,7 @@ pub(crate) fn EngineScreen(
     focus: PaneFocus,
     /// The rows a merge correction can point at: `(site key, label)`.
     #[props(default)]
-    merge_options: Vec<(String, String)>,
+    merge_options: Option<Vec<(String, String)>>,
     #[props(default)] on_key: Callback<(String, KeyMods)>,
     #[props(default)] on_focus: Callback<PaneFocus>,
     #[props(default)] on_prev: Callback<()>,
@@ -233,7 +233,7 @@ fn EngineCardView(
     index: usize,
     count: usize,
     state: LaneState,
-    merge_options: Vec<(String, String)>,
+    merge_options: Option<Vec<(String, String)>>,
     on_prev: Callback<()>,
     on_next: Callback<()>,
     on_yes: Callback<()>,
@@ -516,7 +516,7 @@ fn WrongList(
 fn CorrectionForm(
     correction: Correction,
     card: EngineCheckCard,
-    merge_options: Vec<(String, String)>,
+    merge_options: Option<Vec<(String, String)>>,
     busy: bool,
     on_field: Callback<EditField>,
     on_value: Callback<String>,
@@ -533,7 +533,8 @@ fn CorrectionForm(
     } else {
         "Why (optional)"
     };
-    let targets = merge_targets(&card, &merge_options);
+    let reading_targets = merge_options.is_none();
+    let targets = merge_targets(&card, &merge_options.unwrap_or_default());
     rsx! {
         div { class: "queue-reason-prompt engine-correction",
             label { class: "rule-modal-label", "No: {wrong}. {title}" }
@@ -552,7 +553,9 @@ fn CorrectionForm(
                         }
                     },
                     CorrectionKind::Merge => rsx! {
-                        if targets.is_empty() {
+                        if reading_targets {
+                            p { class: "pane-empty", "Reading the rows of this rule group" }
+                        } else if targets.is_empty() {
                             p { class: "pane-empty", "No other row in this rule group to merge into. Pick another answer, or press Esc and edit the row in the tree." }
                         } else {
                             label { class: "engine-field", "Merge into"
@@ -758,7 +761,8 @@ pub(crate) fn EngineHost() -> Element {
     let mut loading = use_signal(|| true);
     let mut ls = use_signal(LaneState::default);
     let mut focus = use_signal(|| PaneFocus::Elsewhere);
-    let mut merge_options = use_signal(Vec::<(String, String)>::new);
+    // The rows the merge picker offers for the card it is open on; `None` while they are read.
+    let mut merge_options = use_signal(|| Some(Vec::<(String, String)>::new()));
 
     let toast = use_callback(move |(kind, message): (crate::toast::ToastKind, String)| {
         if let Some(toasts) = toasts {
@@ -767,6 +771,9 @@ pub(crate) fn EngineHost() -> Element {
     });
 
     let reads = use_hook(SharedReads::default);
+    let option_reads = reads.clone();
+    // The writes that are out: `busy` ends with the newest of them.
+    let writes_out = use_hook(SharedReads::default);
     let reload = use_callback({
         let api = api.clone();
         move |()| {
@@ -840,27 +847,36 @@ pub(crate) fn EngineHost() -> Element {
         lane.peek().as_ref()?.cards.get(ls.peek().card).cloned()
     };
 
+    // Whether the reviewer is still on the card a write was made on, with nothing opened since: a
+    // reply that lands after they moved on changes neither the card nor the list they are in.
+    let still_viewing = move |key: &str| {
+        ls.peek().phase == Phase::Viewing && current_card().is_some_and(|c| c.site.site_key == key)
+    };
+
     // Leave the card: a No whose correction was not made is stored first, with no correction.
     let leave = use_callback({
         let api = api.clone();
+        let writes_out = writes_out.clone();
         move |then: Then| {
             let pending = ls.peek().pending_no();
             let key = current_card().map(|c| c.site.site_key);
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
             let api = api.clone();
+            let writes_out = writes_out.clone();
+            let ticket = writes_out.borrow_mut().ask("write");
             ls.write().busy = true;
             spawn(async move {
                 if let (Some(error_kind), Some(key)) = (pending, key) {
                     if let Err(message) = store_pending_no(&*api.writes, &key, error_kind).await {
                         let mut s = ls.write();
-                        s.busy = false;
+                        s.busy &= !writes_out.borrow().is_latest(&ticket);
                         s.error = Some(message);
                         return;
                     }
                     after_write.call(());
                 }
                 let mut s = ls.write();
-                s.busy = false;
+                s.busy &= !writes_out.borrow().is_latest(&ticket);
                 let _ = s.cancel();
                 if let Then::Go(i) = then {
                     s.go(i, count);
@@ -873,15 +889,26 @@ pub(crate) fn EngineHost() -> Element {
         let api = api.clone();
         move |card: EngineCheckCard| {
             let api = api.clone();
+            let reads = option_reads.clone();
+            let ticket = reads.borrow_mut().ask("merge options");
+            // Never the rows of the card before.
+            merge_options.set(None);
             spawn(async move {
-                match read_merge_options(&*api.reads, &card).await {
-                    Ok(o) => merge_options.set(o),
-                    Err(message) => toast.call((
-                        crate::toast::ToastKind::Error,
-                        format!(
-                            "Could not read the rule group's rows for the merge picker: {message}"
-                        ),
-                    )),
+                let answer = read_merge_options(&*api.reads, &card).await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
+                    Ok(o) => merge_options.set(Some(o)),
+                    Err(message) => {
+                        merge_options.set(Some(Vec::new()));
+                        toast.call((
+                            crate::toast::ToastKind::Error,
+                            format!(
+                                "Could not read the rule group's rows for the merge picker: {message}"
+                            ),
+                        ));
+                    }
                 }
             });
         }
@@ -899,15 +926,22 @@ pub(crate) fn EngineHost() -> Element {
 
     let yes = use_callback({
         let api = api.clone();
+        let writes_out = writes_out.clone();
         move |()| {
             let Some(card) = current_card() else {
                 return;
             };
+            // The buttons are off while a write is out; so is the key.
+            if ls.peek().busy {
+                return;
+            }
             if matches!(card_state(&card), CardState::ThrownOutConfirmed { .. }) {
                 return;
             }
             let count = lane.peek().as_ref().map_or(0, |l| l.cards.len());
             let api = api.clone();
+            let writes_out = writes_out.clone();
+            let ticket = writes_out.borrow_mut().ask("write");
             ls.write().busy = true;
             spawn(async move {
                 match api
@@ -916,22 +950,26 @@ pub(crate) fn EngineHost() -> Element {
                     .await
                 {
                     Ok(_) => {
+                        let here = still_viewing(&card.site.site_key);
                         {
                             let mut s = ls.write();
-                            s.busy = false;
-                            let _ = s.cancel();
+                            s.busy &= !writes_out.borrow().is_latest(&ticket);
                             // Yes records the verdict and advances.
                             let next = s.card + 1;
-                            if next < count {
+                            if here && next < count {
                                 s.go(next, count);
                             }
                         }
                         after_write.call(());
                     }
                     Err(e) => {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(e.message);
+                        let here = still_viewing(&card.site.site_key);
+                        ls.write().busy &= !writes_out.borrow().is_latest(&ticket);
+                        if here {
+                            ls.write().error = Some(e.message);
+                        } else {
+                            toast.call((crate::toast::ToastKind::Error, e.message));
+                        }
                     }
                 }
             });
@@ -983,28 +1021,32 @@ pub(crate) fn EngineHost() -> Element {
             else {
                 return;
             };
+            if ls.peek().busy {
+                return;
+            }
             let run = run_id();
             let api = api.clone();
+            let writes_out = writes_out.clone();
+            let ticket = writes_out.borrow_mut().ask("write");
             {
                 let mut s = ls.write();
                 s.busy = true;
                 s.error = None;
             }
             spawn(async move {
-                match commit_correction(&*api.writes, &correction, &card, &run).await {
+                let answer = commit_correction(&*api.writes, &correction, &card, &run).await;
+                ls.write().busy &= !writes_out.borrow().is_latest(&ticket);
+                let here = matches!(ls.peek().phase, Phase::Correcting(_))
+                    && current_card().is_some_and(|c| c.site.site_key == card.site.site_key);
+                match answer {
                     Ok(()) => {
-                        {
-                            let mut s = ls.write();
-                            s.busy = false;
-                            s.phase = Phase::Viewing;
+                        if here {
+                            ls.write().phase = Phase::Viewing;
                         }
                         after_write.call(());
                     }
-                    Err(message) => {
-                        let mut s = ls.write();
-                        s.busy = false;
-                        s.error = Some(message);
-                    }
+                    Err(message) if here => ls.write().error = Some(message),
+                    Err(message) => toast.call((crate::toast::ToastKind::Error, message)),
                 }
             });
         }

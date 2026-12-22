@@ -52,6 +52,9 @@ pub(crate) mod export_gate;
 mod freshness;
 pub(crate) mod help;
 pub(crate) mod inspection_settings;
+/// A reply that lands late never undoes what the reviewer did since.
+#[cfg(test)]
+mod late_reply_tests;
 pub mod live_run;
 #[cfg(feature = "liveview-review")]
 #[path = "liveview.rs"]

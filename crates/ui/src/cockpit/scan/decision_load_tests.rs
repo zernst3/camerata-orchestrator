@@ -172,6 +172,38 @@ impl Stub {
             .await;
     }
 
+    /// Hold the first read of the open project (the screen's own), and answer later ones at once.
+    async fn hold_first_project(&self) {
+        Mock::given(method("GET"))
+            .and(path("/api/projects/active"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({
+                        "id": "p1", "name": "Acme", "client_name": ""
+                    }))
+                    .set_delay(HELD),
+            )
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// The project each request for code named, in order.
+    async fn code_projects(&self) -> Vec<Option<String>> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.url.path() == "/api/onboard/finding-context/batch")
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap_or_default();
+                body["project"].as_str().map(str::to_string)
+            })
+            .collect()
+    }
+
     fn stored(&self) -> Vec<String> {
         let mut keys = self.posted.lock().expect("the post log").clone();
         keys.sort();
@@ -214,7 +246,12 @@ fn screen() -> Element {
 
 /// The opening tag of **Confirm all**, when the rule's header is drawn.
 fn confirm_tag(html: &str) -> Option<&str> {
-    let mark = html.find(&format!("data-control=\"{CONFIRM_ALL}\""))?;
+    tag_with(html, &format!("data-control=\"{CONFIRM_ALL}\""))
+}
+
+/// The opening tag of the first element that carries `attribute`.
+fn tag_with<'a>(html: &'a str, attribute: &str) -> Option<&'a str> {
+    let mark = html.find(attribute)?;
     let open = html[..mark].rfind('<')?;
     let end = mark + html[mark..].find('>')?;
     Some(&html[open..=end])
@@ -465,4 +502,148 @@ async fn with_no_open_project_the_group_decisions_say_so() {
     assert!(!tag.contains("Waiting for the release gate"), "{tag}");
     assert!(tag.contains("No open project"), "{tag}");
     assert!(stub.stored().is_empty() && stub.gate_reads().await.is_empty());
+}
+
+/// A read of the open project that fails does not say there is none: the screen asks again and
+/// goes on to the release gate, instead of calling the project closed until it is opened anew.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_failed_read_of_the_open_project_is_not_no_project() {
+    let stub = Stub::start(Duration::ZERO).await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(4)
+        .with_priority(1)
+        .mount(&stub.server)
+        .await;
+    answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
+    answer(&stub.server, "GET", GATE, gate()).await;
+    let mut page = Mounted::mount_app(screen);
+    let html = page
+        .until("the rule's header", |html| confirm_tag(html).is_some())
+        .await;
+    let tag = confirm_tag(&html).expect("the header is drawn");
+    assert!(!tag.contains("No open project"), "{tag}");
+    let html = page.until("Confirm all can be pressed", can_confirm).await;
+    assert!(!html.contains("No open project"));
+    assert!(!stub.gate_reads().await.is_empty(), "the gate was read");
+}
+
+/// The toolbar's decisions over the ticked rows are group decisions too: they wait for the gate
+/// like the header's, instead of being live and refusing.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_toolbars_decisions_are_off_until_the_release_gate_has_answered() {
+    let stub = Stub::start(Duration::ZERO).await;
+    answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
+    answer(&stub.server, "GET", GATE, gate().set_delay(HELD)).await;
+    let mut page = Mounted::mount_app(screen);
+    let html = page
+        .until("the rule's header", |html| confirm_tag(html).is_some())
+        .await;
+    let button = |html: &str, state| {
+        let id = format!("id=\"{}\"", super::toolbar_button_id(state));
+        tag_with(html, &id).expect("a toolbar button").to_string()
+    };
+    let decisions = [
+        TriageState::Confirmed,
+        TriageState::Ignored,
+        TriageState::TechDebt,
+        TriageState::FalsePositive,
+    ];
+    for state in decisions {
+        let tag = button(&html, state);
+        assert!(tag.contains("disabled"), "{tag}");
+        assert!(tag.contains("Waiting for the release gate"), "{tag}");
+    }
+    let html = page.until("Confirm all can be pressed", can_confirm).await;
+    for state in decisions {
+        let tag = button(&html, state);
+        assert!(!tag.contains("disabled"), "{tag}");
+        assert!(!tag.contains("Waiting for the release gate"), "{tag}");
+    }
+}
+
+/// So do the stacked view's, which is open before the gate has answered: the buttons come on
+/// under the reviewer when it does.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_stacked_views_decisions_are_off_until_the_release_gate_has_answered() {
+    let stub = Stub::start(Duration::ZERO).await;
+    answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
+    answer(&stub.server, "GET", GATE, gate().set_delay(HELD)).await;
+    let mut page = Mounted::mount_app(screen);
+    page.until("the rule's header", |html| confirm_tag(html).is_some())
+        .await;
+    page.click_id(&crate::cockpit::stack::bar_door_id(0));
+    let confirm = format!("id=\"{}\"", crate::cockpit::stack::STACK_CONFIRM_ID);
+    let html = page
+        .until("the stacked view", |html| html.contains(&confirm))
+        .await;
+    let tag = tag_with(&html, &confirm).expect("the stack's Confirm");
+    assert!(tag.contains("disabled"), "{tag}");
+    assert!(tag.contains("Waiting for the release gate"), "{tag}");
+    page.until("the stack's Confirm can be pressed", |html| {
+        tag_with(html, &confirm).is_some_and(|tag| !tag.contains("disabled"))
+    })
+    .await;
+}
+
+/// The Queue can be drawn before the screen's own read of the open project lands (the decisions
+/// are read with a read of their own). The code it asks for still names the project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_stacked_view_asks_for_code_in_the_project_when_the_project_is_known_last() {
+    let stub = Stub::start(Duration::ZERO).await;
+    stub.hold_first_project().await;
+    answer(&stub.server, "GET", DECISIONS, store_of(&[])).await;
+    answer(&stub.server, "GET", GATE, gate()).await;
+    let mut page = Mounted::mount_app(screen);
+    page.until("the rule's header", |html| confirm_tag(html).is_some())
+        .await;
+    page.pump(2 * HELD.as_millis() as u64).await;
+    page.click_id(&crate::cockpit::stack::bar_door_id(0));
+    page.until("the stacked view", |html| html.contains("sk-panel"))
+        .await;
+    page.pump(500).await;
+    let named = stub.code_projects().await;
+    assert!(!named.is_empty(), "the stack asked for its code");
+    assert!(
+        named.iter().all(|p| p.as_deref() == Some("p1")),
+        "{named:?}"
+    );
+}
+
+/// **Retry** pressed twice: the first read fails after the second has answered. The banner stays
+/// away and the decisions stay loaded.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_retry_that_fails_late_does_not_undo_the_retry_that_worked() {
+    let stub = Stub::start(Duration::ZERO).await;
+    stub.fail_first(DECISIONS).await;
+    Mock::given(method("GET"))
+        .and(path(DECISIONS))
+        .respond_with(ResponseTemplate::new(500).set_delay(HELD))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&stub.server)
+        .await;
+    let earlier = [decision("e1", key_of(3), DecisionState::Ignored)];
+    answer(&stub.server, "GET", DECISIONS, store_of(&earlier)).await;
+    answer(&stub.server, "GET", GATE, gate()).await;
+    let mut page = Mounted::mount_app(screen);
+    page.until("the banner", |html| html.contains("Decisions not loaded"))
+        .await;
+    page.click(super::scan_results::DECISIONS_RETRY_CONTROL);
+    page.pump(200).await;
+    page.click(super::scan_results::DECISIONS_RETRY_CONTROL);
+    page.until("the decisions", |html| {
+        !html.contains("Decisions not loaded") && tab_count(html, "Ignored") == Some(1)
+    })
+    .await;
+    page.pump(2 * HELD.as_millis() as u64).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert!(!html.contains("Decisions not loaded"), "{html}");
+    assert_eq!(tab_count(&html, "Ignored"), Some(1), "{html}");
 }

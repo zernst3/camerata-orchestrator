@@ -99,6 +99,20 @@ pub(super) async fn fetch_active_project() -> Option<ProjectView> {
         .flatten()
 }
 
+/// The open project once the server has said which one it is; `None` is its answer that there is
+/// none. A read that fails says neither, so it is asked again: a screen that took it for "no open
+/// project" would keep the group decisions off until it was opened anew.
+pub(super) async fn active_project_once_answered() -> Option<ProjectView> {
+    loop {
+        if let Some(answer) = bff_get_json::<Option<ProjectView>>("/api/projects/active").await {
+            return answer;
+        }
+        tokio::time::sleep(ACTIVE_PROJECT_RETRY).await;
+    }
+}
+
+const ACTIVE_PROJECT_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub(super) async fn create_project(name: &str, repos: Vec<String>) -> Option<ProjectView> {
     let v: serde_json::Value = reqwest::Client::new()
         .post(format!("{}/api/projects", crate::bff_base()))

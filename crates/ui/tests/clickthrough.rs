@@ -53,6 +53,10 @@ mod story_extension;
 #[path = "clickthrough/subfolder_refuse.rs"]
 mod subfolder_refuse;
 
+/// The triage of a large saved inspection, at its real size.
+#[path = "clickthrough/at_size.rs"]
+mod at_size;
+
 /// #834: a local folder saved before #788 that is not its repository's root needs attention.
 #[path = "clickthrough/saved_subfolder.rs"]
 mod saved_subfolder;
