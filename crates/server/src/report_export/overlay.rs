@@ -128,6 +128,12 @@ pub struct ReviewedReport {
     dispositions: HashMap<String, DispositionWire>,
     decided: StoreDecisions,
     records: Vec<Decision>,
+    /// The record in force on each site key, as its place in `records`. Worked out once, with the
+    /// records: the checks ask it for every row of the report, and the map costs all the records
+    /// (#683).
+    in_force: HashMap<String, usize>,
+    /// The ids of the live records made on a Fix or a rule group.
+    on_fixes: HashSet<String>,
     history: Vec<Decision>,
     applied: Vec<AppliedEdit>,
     stale: Vec<StaleEditNote>,
@@ -193,6 +199,16 @@ impl ReviewedReport {
     /// The live decision records the overlay was applied with (revoked ones are left out).
     pub fn records(&self) -> &[Decision] {
         &self.records
+    }
+
+    /// The record in force on the site `key` ([`effective_by_key`] of [`Self::records`]).
+    pub(crate) fn record_in_force(&self, key: &str) -> Option<&Decision> {
+        self.in_force.get(key).map(|&at| &self.records[at])
+    }
+
+    /// Whether `id` is a live record made on a Fix or a rule group.
+    pub(crate) fn is_decision_on_a_fix(&self, id: &str) -> bool {
+        self.on_fixes.contains(id)
     }
 
     /// Every decision record the overlay was given, revoked ones included. The release gate
@@ -515,11 +531,31 @@ pub fn apply_overlay_with_standards(
     });
 
     let levels = compute_levels(report.as_scan_report(), &records, &applied, None);
+    let place_of: HashMap<*const Decision, usize> = records
+        .iter()
+        .enumerate()
+        .map(|(at, d)| (std::ptr::from_ref(d), at))
+        .collect();
+    let in_force = effective_by_key(&records)
+        .into_iter()
+        .map(|(key, d)| (key.to_string(), place_of[&std::ptr::from_ref(d)]))
+        .collect();
+    let on_fixes = records
+        .iter()
+        .filter(|d| {
+            d.is_active()
+                && matches!(&d.scope, camerata_api_types::decisions::Scope::Node(node)
+                    if crate::release_gate::needs_decision::is_fix_scope(node))
+        })
+        .map(|d| d.id.clone())
+        .collect();
     ReviewedReport {
         report,
         dispositions,
         decided: StoreDecisions::from_records(&records),
         records,
+        in_force,
+        on_fixes,
         history: decisions.to_vec(),
         applied,
         stale,

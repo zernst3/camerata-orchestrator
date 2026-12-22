@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
 use super::report::Problem;
+use super::sweeps::{Member, Sweep, Sweeps};
 use crate::client_text::{banned_name, is_banned};
 
 /// The most problems one member reports per kind of character. A member with hundreds of hits
@@ -449,34 +450,50 @@ pub fn pdf_problems_of(file: &str, read: &PdfText) -> Vec<Problem> {
     problems_of(file, &hits)
 }
 
-/// Every member of the archive, by kind. `pdf_text` is the PDF's text when the caller already
+/// Every member of the archive, by kind, each read once per package ([`super::sweeps`]). `pdf_text` is the PDF's text when the caller already
 /// extracted it (the CLI's `release-gate`); otherwise `pdf_pages` holds each PDF member's text as
 /// the archive pass read it, and a member it does not hold is read here.
-pub fn archive_problems(
-    entries: &BTreeMap<String, Vec<u8>>,
+pub(super) fn archive_problems(
+    members: &[Member<'_>],
+    pdf_text: Option<&str>,
+    pdf_pages: &BTreeMap<String, PdfText>,
+    sweeps: &Sweeps,
+) -> Vec<Problem> {
+    members
+        .iter()
+        .flat_map(|member| {
+            sweeps.of(Sweep::TextStyle, member, "", || {
+                member_problems(member.name, member.bytes, pdf_text, pdf_pages)
+            })
+        })
+        .collect()
+}
+
+/// One member, by kind, and its name.
+fn member_problems(
+    name: &str,
+    bytes: &[u8],
     pdf_text: Option<&str>,
     pdf_pages: &BTreeMap<String, PdfText>,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
-    for (name, bytes) in entries {
-        if name.chars().any(is_banned) {
-            problems.extend(text_problems("(archive member name)", name));
-        }
-        if name.ends_with(".xlsx") {
-            problems.extend(xlsx_problems(name, bytes));
-        } else if name.ends_with(".json") {
-            problems.extend(json_bytes_problems(name, bytes));
-        } else if name.ends_with(".csv") {
-            problems.extend(csv_problems(name, bytes));
-        } else if name.ends_with(".pdf") {
-            match (pdf_text, pdf_pages.get(name)) {
-                (Some(text), _) => problems.extend(text_problems(name, text)),
-                (None, Some(read)) => problems.extend(pdf_problems_of(name, read)),
-                (None, None) => problems.extend(pdf_problems(name, bytes)),
-            }
-        } else {
-            problems.extend(text_problems(name, &String::from_utf8_lossy(bytes)));
-        }
+    if name.chars().any(is_banned) {
+        problems.extend(text_problems("(archive member name)", name));
     }
+    problems.extend(if name.ends_with(".xlsx") {
+        xlsx_problems(name, bytes)
+    } else if name.ends_with(".json") {
+        json_bytes_problems(name, bytes)
+    } else if name.ends_with(".csv") {
+        csv_problems(name, bytes)
+    } else if name.ends_with(".pdf") {
+        match (pdf_text, pdf_pages.get(name)) {
+            (Some(text), _) => text_problems(name, text),
+            (None, Some(read)) => pdf_problems_of(name, read),
+            (None, None) => pdf_problems(name, bytes),
+        }
+    } else {
+        text_problems(name, &String::from_utf8_lossy(bytes))
+    });
     problems
 }
