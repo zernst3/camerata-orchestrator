@@ -184,8 +184,7 @@ fn the_input_limit_has_a_default_and_is_stored_like_the_other_chat_settings() {
     // The default sits well above what the app adds to a question: pieces of the guides within the
     // chat context budget, never the whole guides (#1136).
     assert!(
-        crate::settings::DEFAULT_CHAT_INPUT_TOKEN_CAP
-            > 2 * camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET,
+        store.chat_input_token_cap() > 2 * store.chat_context_budget(),
         "the default must not refuse every question"
     );
     store.set_chat_input_token_cap(Some(1_000));

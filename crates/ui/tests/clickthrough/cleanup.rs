@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::support::wait::wait_on;
-use crate::support::watchdog::{spawn_watchdog, watchdog_for, Killed};
+use crate::support::watchdog::{watchdog_for, Killed};
 use crate::support::{kill_9, scratch_prefix, serial};
 
 /// The scratch folders the process `pid` made in the temp folder.
@@ -362,7 +362,7 @@ fn a_watchdog_on_a_machine_without_pkill_still_stops_what_uses_its_folder() {
     let mut using_run = decoy_chrome(&run.join("chrome"));
     let mut using_other = decoy_chrome(&other.join("chrome"));
     let mut parent = Command::new("sleep").arg("300").spawn().expect("a parent");
-    let _watch = spawn_watchdog(
+    let _watch = crate::support::watchdog::spawn_watchdog(
         parent.id(),
         "click-through-watchdog-test",
         &[],
