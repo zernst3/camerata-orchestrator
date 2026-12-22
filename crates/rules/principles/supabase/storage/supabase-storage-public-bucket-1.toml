@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-PUBLIC-BUCKET-1"
-version = 4
+version = 5
 title = "A storage bucket created public bypasses auth/RLS for object retrieval; every public bucket is named and reviewed"
 domain = "supabase:storage"
 layer = "platform"
@@ -19,11 +19,15 @@ max_severity = "high"
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan for bucket-publicness declarations: `insert into storage.buckets (...) values (..., true, ...)` / `update storage.buckets set public = true` in migrations, and `createBucket(name, { public: true })` (or the dashboard-equivalent flag) in application code. A public bucket serves every object inside it to anyone holding or guessing the URL, with no auth check and no RLS evaluation for GET/download. Conformance holds when every public bucket is deliberately, reviewably public (avatars, public assets); it fails (flagged with `needs_review`, not an automatic critical), when a bucket holding what looks like private data (its name or referencing code suggests documents, uploads, invoices, etc.) is public, since public buckets are also a common and legitimate pattern this report must not cry wolf on."
+qualifies = "Enforced by a scan for bucket-publicness declarations: `insert into storage.buckets (...) values (..., true, ...)` / `update storage.buckets set public = true` in migrations, `createBucket(name, { public: true })` (or the dashboard-equivalent flag) in application code, and a bucket declared under `storage.buckets.<name>` with `public` set to true in supabase/config.jsonc or supabase/config.toml. A public bucket serves every object inside it to anyone holding or guessing the URL, with no auth check and no RLS evaluation for GET/download. Conformance holds when every public bucket is deliberately, reviewably public (avatars, public assets); it fails (flagged with `needs_review`, not an automatic critical), when a bucket holding what looks like private data (its name or referencing code suggests documents, uploads, invoices, etc.) is public, since public buckets are also a common and legitimate pattern this report must not cry wolf on."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/buckets/fundamentals"
-title = "Supabase docs: Storage bucket fundamentals: a public bucket bypasses access control for retrieving/serving files"
+title = "Supabase docs: Storage bucket fundamentals: Storage skips access controls when it serves a file from a public bucket"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/local-development/cli/config"
+title = "Supabase CLI config reference: storage.buckets.<name>.public (default false)"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/security/access-control"
@@ -37,31 +41,32 @@ title = "CWE-732: Incorrect Permission Assignment for Critical Resource"
 question = "Is every bucket marked public one whose entire contents are meant to be downloadable by anyone with the link?"
 default = "flag-public-buckets-needs-review"
 why = """
-Supabase's own bucket-fundamentals docs state it directly: "When a bucket is designated as
-'Public,' it effectively bypasses access controls for both retrieving and serving files within the
-bucket." That means every object in a public bucket is downloadable by anyone with (or able to
-guess) its URL. No signed URL, no auth header, no RLS policy evaluation happens on that read
-path, regardless of what storage.objects policies exist (they still gate upload/delete/move, but
-not public reads). This is CWE-732 (Incorrect Permission Assignment for Critical Resource) when the
+Supabase's own bucket-fundamentals docs state it directly: "When a bucket is set to Public, anyone
+with a file's public URL can download it. Storage skips access controls when it serves a file from a
+public bucket." That means every object in a public bucket is downloadable by anyone with (or able
+to guess) its URL. No signed URL, no auth header, no RLS policy evaluation happens on that read
+path, regardless of what storage.objects policies exist (they still gate upload/delete/move, but not
+public reads). This is CWE-732 (Incorrect Permission Assignment for Critical Resource) when the
 bucket's contents are actually sensitive.
 
-The critical honesty point (per the design's public-bucket FP carve-out): public buckets are also
-a completely standard, intentional pattern. Avatar images, public product photos, marketing
-assets. A scanner that flags every public bucket as a vulnerability would be wrong most of the
-time in a typical app and would train the reader to ignore the report. The correct behavior is to
-NAME every public bucket and ASK, using signals available in the repo (the bucket's name,
-referencing code paths) to prioritize which ones look worth a second look, but never assert
-certainty the scanner does not have: `needs_review`, not an automatic critical.
+The critical honesty point (per the design's public-bucket FP carve-out): public buckets are also a
+completely standard, intentional pattern. Avatar images, public product photos, marketing assets. A
+scanner that flags every public bucket as a vulnerability would be wrong most of the time in a
+typical app and would train the reader to ignore the report. The correct behavior is to NAME every
+public bucket and ASK, using signals available in the repo (the bucket's name, referencing code
+paths) to prioritize which ones look worth a second look, but never assert certainty the scanner
+does not have: `needs_review`, not an automatic critical.
 """
 
 [[option]]
 id = "flag-public-buckets-needs-review"
 label = "Every bucket marked public holds only content meant to be downloadable by anyone with the link"
 directive = """
-Marking a bucket public (`public = true` in a `storage.buckets` insert or update, or
-`createBucket(name, { public: true })`) bypasses access control for retrieving and serving its
-files. Every object inside becomes downloadable by anyone who has or can guess its URL: no signed
-URL, no auth header and no RLS evaluation on that read path, whatever policies exist on
+Marking a bucket public (`public = true` in a `storage.buckets` insert or update,
+`createBucket(name, { public: true })` or `public` set to true under `storage.buckets.<name>` in
+`supabase/config.jsonc` or `supabase/config.toml`) bypasses access control for retrieving and
+serving its files. Every object inside becomes downloadable by anyone who has or can guess its URL:
+no signed URL, no auth header and no RLS evaluation on that read path, whatever policies exist on
 `storage.objects` (those still gate upload, delete and move, but not public reads).
 
 So publicness is a per-bucket decision about contents, made deliberately. Avatars, product photos
@@ -71,10 +76,11 @@ policies for the operations the app actually performs and is served through sign
 whose name says `avatars` but holds user documents is private; the contents decide, not the name.
 """
 remediation = """
-Confirm whether every file in the `<bucket>` bucket is meant to be publicly downloadable by
-anyone with the link. If not, set it to private (`update storage.buckets set public = false
-where id = '<bucket>'`) and add owner-scoped storage policies for the operations your app
-actually needs. If the bucket is genuinely public by design (e.g. avatars, public assets), no
+Confirm whether every file in the `<bucket>` bucket is meant to be publicly downloadable by anyone
+with the link. If not, set it to private
+(`update storage.buckets set public = false where id = '<bucket>'`, and the same in the settings
+file if the bucket is declared there) and add owner-scoped storage policies for the operations your
+app actually needs. If the bucket is genuinely public by design (e.g. avatars, public assets), no
 change is needed beyond confirming that intentionally. Verify by confirming an unauthenticated
 request for a file in `<bucket>` is rejected once the bucket is private.
 """

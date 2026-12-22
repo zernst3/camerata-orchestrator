@@ -296,3 +296,27 @@ async fn getsession_server_covers_the_next_proxy_file() {
         assert_never_says(&advice, &["(local signature verification"]);
     }
 }
+
+/// A bucket can be made public in the settings file as well as in SQL and in code.
+#[tokio::test]
+async fn public_bucket_reads_the_settings_file_too() {
+    let rule = rule("SUPABASE-STORAGE-PUBLIC-BUCKET-1").await;
+    let text = required(&rule);
+    // Reported since this correction: public in the settings file.
+    assert_says(
+        &text,
+        &[
+            "`public` set to true under `storage.buckets.<name>` in `supabase/config.jsonc` or \
+             `supabase/config.toml`",
+            "`public = true` in a `storage.buckets` insert or update",
+        ],
+    );
+    // Correct: files meant for everyone.
+    assert_says(
+        &text,
+        &[
+            "Avatars, product photos and marketing assets are genuinely public and belong in a \
+           public bucket",
+        ],
+    );
+}
