@@ -57,8 +57,14 @@ export class Invoice {
 }
 ";
 
-/// `(schema file, its text, [(rule, a line of the schema)])`.
-const SCHEMAS: [(&str, &str, [(&str, &str); 4]); 3] = [
+/// A schema file, its text and for each rule the line of the schema that breaks it.
+type Schema = (
+    &'static str,
+    &'static str,
+    [(&'static str, &'static str); 4],
+);
+
+const SCHEMAS: [Schema; 3] = [
     (
         "prisma/schema.prisma",
         PRISMA,
