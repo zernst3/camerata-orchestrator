@@ -86,10 +86,9 @@ fn a_command_with_an_outside_value_keeps_its_row() {
 #[test]
 fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     let hash = |code: &str| sg("app/a.py", "weak-hash-python", code);
-    assert!(matches!(
-        hash("etag = hashlib.md5(body).hexdigest()  # <-"),
-        Fit::Correct(_)
-    ));
+    assert!(is_unclear(hash(
+        "etag = hashlib.md5(body).hexdigest()  # <-"
+    )));
     assert!(matches!(
         hash("h = hashlib.md5(b, usedforsecurity=False)  # <-"),
         Fit::Correct(_)
@@ -104,10 +103,9 @@ fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     );
     assert!(is_unclear(hash("h = hashlib.md5(body).hexdigest()  # <-")));
     let open = |code: &str| sg("app/a.py", "path-traversal-python", code);
-    assert!(matches!(
-        open("def f(path):\n    with open(path) as f:  # <-\n        pass"),
-        Fit::Correct(_)
-    ));
+    assert!(is_unclear(open(
+        "def f(path):\n    with open(path) as f:  # <-\n        pass"
+    )));
     assert_eq!(
         open("def v(request):\n    return open(\"up/\" + request.GET['n'])  # <-"),
         Fit::Fault
@@ -119,8 +117,6 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
     let py = |code: &str| sg("app/a.py", "taint-log-secret-python", code);
     let js = |code: &str| sg("src/a.ts", "taint-log-secret-js", code);
     for correct in [
-        "logger.info(\"used %s\", total_tokens)  # <-",
-        "logger.info(f\"{usage.input_tokens} tokens\")  # <-",
         "logger.info(\"length %d\", len(password))  # <-",
         "logger.info(\"key %s\", api_key[:4])  # <-",
         "logger.info(\"has token: %s\", bool(token))  # <-",
@@ -129,13 +125,24 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
         assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
     }
     for correct in [
-        "logger.info({ hasSession, maxTokens }); // <-",
-        "logger.info(cookieConsent); // <-",
         "logger.info(`key ${apiKey.slice(-4)}`); // <-",
         "logger.info('token set', !!token); // <-",
         "if (process.env.NODE_ENV === 'development') {\n  console.log(token); // <-\n}",
     ] {
         assert!(matches!(js(correct), Fit::Correct(_)), "{correct}");
+    }
+    // Only the names say so.
+    for open in [
+        "logger.info(\"used %s\", total_tokens)  # <-",
+        "logger.info(f\"{usage.input_tokens} tokens\")  # <-",
+    ] {
+        assert!(is_unclear(py(open)), "{open}");
+    }
+    for open in [
+        "logger.info({ hasSession, maxTokens }); // <-",
+        "logger.info(cookieConsent); // <-",
+    ] {
+        assert!(is_unclear(js(open)), "{open}");
     }
     assert!(is_unclear(js("'use client';\nconsole.log(token); // <-")));
 }
@@ -202,7 +209,6 @@ fn a_loader_is_judged_by_its_kind_and_its_data() {
     let py = |code: &str| floor("app/a.py", LOAD, code);
     for correct in [
         "cfg = yaml.load(  # <-\n    data,\n    Loader=yaml.SafeLoader,\n)",
-        "with open(\"config/app.yml\") as f:\n    cfg = yaml.load(f)  # <-",
         "x = 1  # never call pickle.loads(data) here  # <-",
     ] {
         assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
@@ -220,6 +226,7 @@ fn a_loader_is_judged_by_its_kind_and_its_data() {
     for open in [
         "yaml.load(data, Loader=yaml.FullLoader)  # <-",
         "yaml.load(SafeLoader_data)  # <-",
+        "with open(\"config/app.yml\") as f:\n    cfg = yaml.load(f)  # <-",
         "r = requests.get(url)\nyaml.load(text)  # <-",
         "with open(path) as f:\n    yaml.load(f)  # <-",
         "with open(\"a.yml\") as f, open(path) as g:\n    yaml.load(g)  # <-",

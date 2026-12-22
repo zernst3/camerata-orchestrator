@@ -89,7 +89,7 @@ fn a_file_with_a_secret_name_is_judged_by_its_content() {
     for (path, correct) in [
         (
             ".env",
-            "PORT=3000\nNEXT_PUBLIC_API_KEY=abc\nVITE_URL=https://a.example.com\n",
+            "PORT=3000\nNEXT_PUBLIC_API_KEY=pk_test_abc\nVITE_URL=https://a.example.com\n",
         ),
         (
             ".env.production",
@@ -102,7 +102,7 @@ fn a_file_with_a_secret_name_is_judged_by_its_content() {
         (".env", "#/ public key\nAPI_KEY=\"encrypted:BDqfake\"\n"),
         (
             ".env",
-            "STRIPE_PUBLISHABLE_KEY=pk_live_fake\nSUPABASE_ANON_KEY=eyJfake\n",
+            "STRIPE_PUBLISHABLE_KEY=pk_live_fake\nSUPABASE_ANON_KEY=eyJfake.eyJyb2xlIjoiYW5vbiJ9.fake\n",
         ),
         ("certs/ca.pem", "-----BEGIN CERTIFICATE-----\nMIIfake\n"),
         ("android/app/debug.keystore", ""),
@@ -140,7 +140,7 @@ fn a_file_with_a_secret_name_is_judged_by_its_content() {
         ".env",
         "DATABASE_URL=postgres://app:s3cretpw@db:5432/app\n"
     )));
-    assert!(is_unclear(row(".env", "WEBHOOK=q8Zt4LmX91vBn3KsQ8zT\n")));
+    assert!(is_unclear(row(".env", "MARKER=q8Zt4LmX91vBn3KsQ8zT\n")));
     for path in [
         "store.p12",
         "release.keystore",
@@ -152,6 +152,32 @@ fn a_file_with_a_secret_name_is_judged_by_its_content() {
     }
 }
 
+/// The general secret search also finds the shapes that have a rule of their own.
+#[test]
+fn a_value_with_a_rule_of_its_own_is_judged_by_that_rule_everywhere() {
+    let row = |source: &str| floor("src/a.ts", "SEC-NO-HARDCODED-SECRETS-1", source, 1);
+    let aws = format!("{}{}", "AK", "IA2FAKEFAKEFAKEFA4");
+    let h = header();
+    assert!(matches!(row(&format!("const id = '{aws}';")), Fit::Low(_)));
+    assert!(matches!(
+        row(&format!("const awsKeyId = '{aws}';")),
+        Fit::Low(_)
+    ));
+    assert!(matches!(
+        row(&format!("if (!pem.startsWith('{h}')) throw e;")),
+        Fit::Correct(_)
+    ));
+    for fault in [
+        format!("const id = '{aws}';\nconst s = 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hI6kL9o';"),
+        format!("const id = '{aws}', password = 'correcthorse';"),
+        format!("const id = '{aws}', other = f('q8Zt4LmX91vBn3KsQ8zT');"),
+        format!("const k = '{h}\\n{}';", key_text()),
+        format!("const h = '{h}', token = 'q8Zt4LmX91vBn3KsQ8zT';"),
+    ] {
+        assert_eq!(row(&fault), Fit::Fault, "{fault}");
+    }
+}
+
 #[test]
 fn a_secret_in_an_address_is_judged_by_its_value() {
     let row = |line: &str| floor("src/a.ts", "ARCH-NO-SECRETS-IN-URL-1", line, 1);
@@ -159,10 +185,10 @@ fn a_secret_in_an_address_is_judged_by_its_value() {
         "src=\"https://maps.googleapis.com/maps/api/js?key=${KEY}\"",
         "https://api.example.com/x?api_key=<your key>",
         "`${base}/unsubscribe?token=${token}`",
-        "`${base}/v1?key=${publishable_key}`",
     ] {
         assert!(matches!(row(correct), Fit::Correct(_)), "{correct}");
     }
+    assert!(is_unclear(row("`${base}/v1?key=${publishable_key}`")));
     assert!(is_unclear(row("`${base}/f?signature=${sig}`")));
     assert!(is_unclear(row(
         "new WebSocket(`wss://a.example.com/ws?token=${t}`)"
@@ -186,12 +212,13 @@ fn a_public_value_is_no_secret_and_a_secret_is_never_public() {
     let long = "a1B2c3D4e5F6g7H8i9J0k1L2";
     for correct in [
         format!("const googleClientId = '{long}.apps.googleusercontent.com';"),
-        format!("const cfg = {{ siteKey: '{long}' }};"),
         format!("posthog.init({{ token: 'phc_{long}' }});"),
         "const tokenUrl = 'https://auth.example.com/oauth2/token/issue/now';".to_string(),
     ] {
         assert!(matches!(row(&correct), Fit::Correct(_)), "{correct}");
     }
+    let by_name = format!("const cfg = {{ siteKey: '{long}' }};");
+    assert!(is_unclear(row(&by_name)));
     for hostile in [
         format!("const apiSecret = '{long}';"),
         format!("const clientIdSecret = '{long}';"),

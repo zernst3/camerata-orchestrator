@@ -13,7 +13,9 @@
 
 mod calls;
 mod ecma;
+mod env;
 mod files;
+mod log;
 mod python;
 mod secret_names;
 mod sql;
@@ -135,7 +137,7 @@ impl<'s> FileText<'s> {
         } else if check.starts_with("path-traversal") {
             self.call_row(calls::file_path, line)
         } else if check.starts_with("taint-log-") {
-            return self.call_row(calls::log_line, line);
+            return self.call_row(log::log_line, line);
         } else if check.starts_with("taint-open-redirect") {
             self.call_row(calls::redirect, line)
         } else if check == "yaml-unsafe-load" {
@@ -357,5 +359,7 @@ mod tests_calls;
 mod tests_files;
 #[cfg(test)]
 mod tests_hostile;
+#[cfg(test)]
+mod tests_no_guess;
 #[cfg(test)]
 mod tests_sql;

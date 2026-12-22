@@ -29,10 +29,10 @@ fn is_unclear(fit: Fit) -> bool {
 #[test]
 fn typescript_statements_the_text_calls_correct_make_no_row() {
     for correct in [
-        "const r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
+        "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
         "await prisma.$queryRaw`SELECT * FROM t WHERE id = ${id}`;",
         "const q = Prisma.sql`SELECT * FROM t WHERE id = ${id}`;",
-        "const r = sql<User>`SELECT * FROM t WHERE id = ${id}`;",
+        "import { sql } from 'kysely';\nconst r = sql<User>`SELECT * FROM t WHERE id = ${id}`;",
         "db.query(`SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`, ids);",
         "db.query(`SELECT * FROM t WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})`, ids);",
         "const p = Array(n).fill('?').join(',');\ndb.query(`SELECT * FROM t WHERE id IN (${p})`, ids);",
@@ -58,7 +58,7 @@ fn python_statements_the_text_calls_correct_make_no_row() {
         "cur.execute(f\"SELECT * FROM t LIMIT {n:d}\")",
         "TABLE = \"users\"\ncur.execute(f\"SELECT * FROM {TABLE} WHERE id = %s\", [i])",
         "for table in (\"a\", \"b\"):\n    cur.execute(f\"DELETE FROM {table}\")",
-        "cur.execute(sql.SQL(\"SELECT * FROM {}\").format(sql.Identifier(name)))",
+        "from psycopg2 import sql\ncur.execute(sql.SQL(\"SELECT * FROM {}\").format(sql.Identifier(name)))",
         "where = []\nif a:\n    where.append(\"a = %s\")\ncur.execute(\"SELECT * FROM t WHERE \" + \" AND \".join(where), args)",
         "cur.execute(\"INSERT INTO t (data) VALUES ('{}')\")",
         "ORDER = {\"name\": \"name\", \"age\": \"age\"}\ncur.execute(f\"SELECT * FROM t ORDER BY {ORDER[request.GET['by']]}\")",

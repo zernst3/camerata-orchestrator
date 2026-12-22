@@ -346,12 +346,7 @@ fn a_bare_except_needs_to_raise_again() {
 #[test]
 fn a_label_an_address_or_a_reference_is_no_secret() {
     for correct in [
-        "PASSWORD_MIN_LENGTH = \"8\"  # <-",
         "TOKEN_URL = \"https://auth.example.com/oauth2/token\"  # <-",
-        "def f(token_type=\"bearer\"):  # <-\n    pass",
-        "password_field = \"user_password\"  # <-",
-        "TOKEN_HEADER = \"X-Auth-Token\"  # <-",
-        "PASSWORD_RESET_TEMPLATE = \"account/reset.html\"  # <-",
         "api_secret = \"projects/p/secrets/api/versions/latest\"  # <-",
         "PASSWORD = \"<your-password>\"  # <-",
         "if token == \"(\":  # <-\n    pass",
@@ -359,17 +354,24 @@ fn a_label_an_address_or_a_reference_is_no_secret() {
     ] {
         assert!(matches!(py("S105", correct), Fit::Correct(_)), "{correct}");
     }
-    assert!(is_unclear(py("S105", "CSRF_TOKEN = \"csrf_token\"  # <-")));
+    // The name speaks of a label, the value could still be more.
+    for open in [
+        "PASSWORD_MIN_LENGTH = \"8\"  # <-",
+        "def f(token_type=\"bearer\"):  # <-\n    pass",
+        "password_field = \"user_password\"  # <-",
+        "TOKEN_HEADER = \"X-Auth-Token\"  # <-",
+        "PASSWORD_RESET_TEMPLATE = \"account/reset.html\"  # <-",
+        "CSRF_TOKEN = \"csrf_token\"  # <-",
+    ] {
+        assert!(is_unclear(py("S105", open)), "{open}");
+    }
     assert!(is_unclear(py("S105", "password = \"changeme\"  # <-")));
-    assert!(matches!(
-        at(
-            "tests/test_a.py",
-            "S105",
-            "",
-            "password = \"hunter2\"  # <-"
-        ),
-        Fit::Correct(_)
-    ));
+    assert!(is_unclear(at(
+        "tests/test_a.py",
+        "S105",
+        "",
+        "password = \"hunter2\"  # <-"
+    )));
 }
 
 /// Each tries to pass a working secret as one of the correct cases.
