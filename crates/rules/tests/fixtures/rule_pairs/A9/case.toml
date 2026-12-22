@@ -1,0 +1,46 @@
+entry = "A9"
+
+[[says]]
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+in = "finder"
+silent = ["An id that is text may stay text when it goes as a bound value into the query"]
+reported = ["A number or a date is always parsed before it is used"]
+
+[[says]]
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+in = "option:raw-strings-throughout"
+silent = ["An id that is text stays text and goes as a bound value into the query"]
+reported = ["A number or a date is parsed before it is used"]
+gone = ["parsed wherever the value is eventually consumed"]
+
+[[says]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+in = "finder"
+silent = ["goes only as a bound value into a query"]
+reported = ["A value that ends up in a file path, an address or a command always needs one"]
+
+[[says]]
+rule = "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"
+in = "finder"
+silent = ["goes only as a bound value into a query"]
+reported = ["A value that ends up in a file path, an address or a command always needs one"]
+
+[[app]]
+folder = "a_text_id_in_a_bound_value"
+silent_for = ["ARCH-TYPED-PATH-PARAMS-1", "ARCH-BOUNDARY-VALIDATION-1", "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"]
+
+[[app]]
+folder = "a_file_from_the_address"
+
+[[app.report]]
+rule = "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"
+file = "src/pages.ts"
+at = "path.join(\"pages\", req.params.name)"
+
+[[app]]
+folder = "a_year_as_text"
+
+[[app.report]]
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+file = "src/pages.ts"
+at = "reportsFor(req.params.year)"

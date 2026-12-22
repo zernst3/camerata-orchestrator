@@ -50,6 +50,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a8-1 | A8/a_paid_invoice | ARCH-BOUNDARY-VALIDATION-1<br>JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1 |  |
 | a8-2 | A8/metadata_of_our_own_checkout | ARCH-BOUNDARY-VALIDATION-1<br>JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1 |  |
 | a8-3 | A8/the_reference_of_a_payment_link |  | ARCH-BOUNDARY-VALIDATION-1 at `src/hooks.ts:19` |
+| a9-1 | A9/a_file_from_the_address |  | JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1 at `src/pages.ts:8` |
+| a9-2 | A9/a_text_id_in_a_bound_value | ARCH-TYPED-PATH-PARAMS-1<br>ARCH-BOUNDARY-VALIDATION-1<br>JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1 |  |
+| a9-3 | A9/a_year_as_text |  | ARCH-TYPED-PATH-PARAMS-1 at `src/pages.ts:7` |
 | a10-1 | A10/computed_with_fractions |  | ARCH-EXACT-DECIMALS-1 at `lib/cart.ts:4`<br>ARCH-EXACT-DECIMALS-1 at `lib/fuels.ts:10` |
 | a10-2 | A10/shown_or_turned_into_cents | ARCH-EXACT-DECIMALS-1 |  |
 | a11-1 | A11/one_currency | ARCH-CURRENCY-CONSISTENCY-1<br>ARCH-EXACT-DECIMALS-1<br>SQL-MONEY-FLOAT-1 |  |
