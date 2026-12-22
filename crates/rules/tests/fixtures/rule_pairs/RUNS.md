@@ -119,6 +119,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | c9-2 | C9/page_protected_in_the_component |  | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 at `src/app/billing/billing.page.ts:10` |
 | d1-1 | D1/nobody_asks_whose_record |  | ARCH-FETCH-THEN-AUTHORIZE-1 at `app/api/projects/[id]/route.ts:16` |
 | d1-2 | D1/plain_check_and_limited_query | ARCH-MIDDLEWARE-FIRST-1<br>ARCH-FETCH-THEN-AUTHORIZE-1<br>ARCH-SERVER-AUTHZ-1 |  |
+| d1-3 | D1/policy_for_another_operation |  | ARCH-FETCH-THEN-AUTHORIZE-1 at `app/api/projects/[id]/route.ts:11` |
+| d1-4 | D1/policy_that_applies | ARCH-FETCH-THEN-AUTHORIZE-1<br>ARCH-SERVER-AUTHZ-1 |  |
+| d1-5 | D1/server_key_skips_the_policy |  | ARCH-FETCH-THEN-AUTHORIZE-1 at `app/api/projects/[id]/route.ts:12` |
 | d8-1 | D8/never_expires |  | ARCH-HOT-READ-CACHE-1 at `lib/categories.ts:5` |
 | d8-2 | D8/no_cache | ARCH-HOT-READ-CACHE-1<br>SPIRIT-OPTIMIZE-1 |  |
 | d8-3 | D8/time_limit_only | ARCH-HOT-READ-CACHE-1 |  |

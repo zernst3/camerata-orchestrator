@@ -9,8 +9,8 @@ reported = ["Whether the caller is signed in and holds a role is checked in midd
 [[says]]
 rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
 in = "finder"
-silent = ["A plain check right after the record is loaded is fine", "a query limited to the caller's rows", "A type that marks the record as authorized is the strongest form"]
-reported = ["before anything is done with the record", "A role or a signed in caller alone is not enough"]
+silent = ["A plain check right after the record is loaded is fine", "a query limited to the caller's rows", "by a row level security policy that names the caller, when the query runs as the caller", "A type that marks the record as authorized is the strongest form"]
+reported = ["before anything is done with the record", "A role or a signed in caller alone is not enough", "The policy has to be on this table, for this operation and for the role that the code really uses", "A server key or a database login that skips the policies isn't limited by them"]
 gone = ["Business logic accepts only that authorized-typed value", "produces an authorized-typed value"]
 
 [[says]]
@@ -41,3 +41,23 @@ folder = "nobody_asks_whose_record"
 rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
 file = "app/api/projects/[id]/route.ts"
 at = "if (!project) return"
+
+[[app]]
+folder = "server_key_skips_the_policy"
+
+[[app.report]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+file = "app/api/projects/[id]/route.ts"
+at = "await supabaseAdmin.from(\"projects\").delete().eq(\"id\", parsed.data.id)"
+
+[[app]]
+folder = "policy_for_another_operation"
+
+[[app.report]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+file = "app/api/projects/[id]/route.ts"
+at = "await supabase.from(\"projects\").delete().eq(\"id\", parsed.data.id)"
+
+[[app]]
+folder = "policy_that_applies"
+silent_for = ["ARCH-FETCH-THEN-AUTHORIZE-1", "ARCH-SERVER-AUTHZ-1"]
