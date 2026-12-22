@@ -1310,3 +1310,105 @@ fn a_rule_floor_makes_a_stored_medium_defect_shown_critical() {
             .contains(&floor_key)
     );
 }
+
+// ── what asking every row costs near the end of a review (#683) ─────────────────────────────
+
+/// The budget of asking every one of 4,000 decided rows whether a person decided it, in reference
+/// units of the work meter (`review_view/work_meter.rs`). It costs 1 to 5 units; with the decisions
+/// in force worked out again for each row it cost thousands.
+const ASKED_BUDGET_UNITS: u64 = 60;
+
+/// Every row of a large report decided, by each kind of record: the answer is the rule's and asking
+/// it does not read all the records for each row.
+#[test]
+fn asking_every_decided_row_reads_the_records_once() {
+    use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+    const ROWS: usize = 4_000;
+    let rows = (0..ROWS)
+        .map(|i| {
+            crate::review_view::test_support::row(
+                "SEC-AUTHZ-4",
+                &format!("src/f{i}.rs"),
+                9,
+                "critical",
+            )
+        })
+        .collect();
+    let sealed = crate::review_view::test_support::sealed(rows, |_| {});
+    let record = |id: String, key: &str, scope: Scope, parent: Option<&str>| Decision {
+        ruling_scope: None,
+        id,
+        key: key.to_string(),
+        state: DecisionState::Confirmed,
+        reason: "read in the code".to_string(),
+        scope,
+        applies_to: Vec::new(),
+        except: Vec::new(),
+        inherited_from: parent.map(str::to_string),
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-11-04T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        engine_version: "0.0.0-test".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        confirmed_by_client: None,
+        kept_own: Vec::new(),
+        replaces: None,
+        revoked_at: None,
+    };
+    let keys: Vec<&str> = sealed
+        .findings
+        .iter()
+        .map(|f| f.site_key.as_str())
+        .collect();
+    let node = |id: &str, on: &str, slot: usize| {
+        let mut d = record(id.to_string(), on, Scope::Node(on.to_string()), None);
+        d.applies_to = keys
+            .iter()
+            .skip(slot)
+            .step_by(4)
+            .map(|k| k.to_string())
+            .collect();
+        d
+    };
+    // In fours: decided on the row, with its rule group, with its rule, and not at all.
+    let mut records = vec![
+        node("on-group", "sub:SEC-AUTHZ-4/0", 1),
+        node("on-rule", "rule:SEC-AUTHZ-4", 2),
+    ];
+    for (i, key) in keys.iter().enumerate() {
+        let parent = match i % 4 {
+            0 => None,
+            1 => Some("on-group"),
+            2 => Some("on-rule"),
+            _ => continue,
+        };
+        records.push(record(format!("dec-{i}"), key, Scope::Site, parent));
+    }
+    let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+    let findings = &reviewed.report().findings;
+    let asked = crate::review_view::work_meter::metered(|| {
+        needs_decision::undecided(findings, &reviewed)
+            .map(|(f, _)| f.site_key.as_str())
+            .collect::<std::collections::HashSet<_>>()
+    });
+    for (i, key) in keys.iter().enumerate() {
+        assert_eq!(asked.value.contains(key), i % 4 >= 2, "row {i}");
+    }
+    for f in findings {
+        let in_force = camerata_api_types::decisions::effective_by_key(reviewed.records());
+        assert_eq!(
+            reviewed.record_in_force(&f.site_key).map(|d| &d.id),
+            in_force.get(f.site_key.as_str()).map(|d| &d.id)
+        );
+        if f.path.ends_with("f40.rs") {
+            break;
+        }
+    }
+    eprintln!(
+        "{ROWS} rows asked: {} reference units of a budget of {ASKED_BUDGET_UNITS} ({:?} wall, \
+         not asserted)",
+        asked.units, asked.elapsed
+    );
+    assert!(asked.units <= ASKED_BUDGET_UNITS, "{} units", asked.units);
+}
