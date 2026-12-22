@@ -127,6 +127,7 @@ Eighteen rules change what is reported. Each has a correct and an unsafe case:
 - ARCH-EXACT-DECIMALS-1 (`yen_*`), UI-AUTH-TOKEN-STORAGE-1 (`login_*`) and
   ARCH-TOKEN-REFRESH-ROTATION-1 (`rotation_*`) have the pairs that `corpus_fix_architecture.rs` reads,
   in the same folder. Put a `rotation_*` file in place as `supabase/config.toml`.
+- A comment in a case only names a file, so the code itself has to show why a case is correct.
 - ARCH-STRICT-LAYERING-1, ARCH-HANDLER-NO-DB-1 and ARCH-REPO-PER-AGGREGATE-1 are about a whole app. Their
   cases are the three small apps in `crates/checks/tests/fixtures/database_layer_apps/`: `no_layer` and
   `layer_kept` are silent, `layer_gone_around` is one problem.

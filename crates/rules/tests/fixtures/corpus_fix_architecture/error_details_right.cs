@@ -1,8 +1,10 @@
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddProblemDetails();
+builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+builder.Services.AddScoped<Orders>();
+builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
+    context.ProblemDetails.Extensions["requestId"] = context.HttpContext.TraceIdentifier);
 var app = builder.Build();
 
-// ASPNETCORE_ENVIRONMENT counts as Production when it is not set.
 if (app.Environment.IsDevelopment())
 {
     app.UseDeveloperExceptionPage();

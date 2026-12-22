@@ -1,2 +1,2 @@
-# The requirements.txt that the Python cases stand next to.
+# requirements.txt
 PyYAML==5.3.1

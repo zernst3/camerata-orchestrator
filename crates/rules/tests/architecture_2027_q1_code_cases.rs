@@ -190,3 +190,21 @@ fn every_file_belongs_to_a_case() {
     found.sort();
     assert_eq!(found, wanted);
 }
+
+/// The code has to show why a case is correct. A comment may only name the file that comes next, so
+/// that a model never takes the answer from a sentence no code holds.
+#[test]
+fn a_comment_in_a_case_only_names_a_file() {
+    for entry in std::fs::read_dir(folder()).expect("the folder") {
+        let file = entry.expect("an entry").file_name().into_string().unwrap();
+        for line in read(&file).lines() {
+            let line = format!(" {}", line.trim());
+            for sign in [" // ", " # ", " -- ", " /*", " {/*", " <!--"] {
+                if let Some((_, comment)) = line.split_once(sign) {
+                    let names_a_file = comment.contains('.') && !comment.contains(' ');
+                    assert!(names_a_file, "{file}: `{}`", line.trim());
+                }
+            }
+        }
+    }
+}

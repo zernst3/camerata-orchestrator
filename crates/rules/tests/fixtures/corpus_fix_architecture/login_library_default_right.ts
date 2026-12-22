@@ -1,4 +1,3 @@
-// Supabase's browser client as its documentation shows it. The library keeps the login itself.
 import { createClient } from "@supabase/supabase-js";
 
 export const supabase = createClient(

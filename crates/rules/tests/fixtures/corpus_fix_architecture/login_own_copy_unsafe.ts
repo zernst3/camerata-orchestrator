@@ -1,4 +1,3 @@
-// The app takes the token out of the library and stores its own copies.
 import { supabase } from "./client";
 
 export async function rememberLogin() {

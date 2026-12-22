@@ -1,4 +1,5 @@
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddScoped<Orders>();
 var app = builder.Build();
 
 app.UseExceptionHandler(errors => errors.Run(async context =>
