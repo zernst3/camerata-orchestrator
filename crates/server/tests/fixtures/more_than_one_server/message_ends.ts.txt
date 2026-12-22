@@ -1,0 +1,341 @@
+=== nobody-handles | planted | src/pay.ts
+import { bus } from "./bus";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit("order.paid", orderId);
+}
+=== nobody-handles | right | src/pay.ts
+import { bus } from "./bus";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit("order.paid", orderId);
+}
+=== nobody-handles | right | src/ship.ts
+import { bus } from "./bus";
+import { shipOrder } from "./shipping";
+
+bus.on("order.paid", shipOrder);
+=== nobody-handles | right | src/index.ts
+import "./ship";
+import { server } from "./server";
+
+server.listen(3000);
+=== nobody-sends | planted | src/low-stock.ts
+import { bus } from "./bus";
+import { mailBuyer } from "./mail";
+
+bus.on("stock.low", mailBuyer);
+=== nobody-sends | planted | src/reserve.ts
+import { bus } from "./bus";
+import { takeOne } from "./stock";
+
+export async function reserve(productId: string) {
+  const left = await takeOne(productId);
+  return left;
+}
+=== nobody-sends | right | src/low-stock.ts
+import { bus } from "./bus";
+import { mailBuyer } from "./mail";
+
+bus.on("stock.low", mailBuyer);
+=== nobody-sends | right | src/reserve.ts
+import { bus } from "./bus";
+import { takeOne } from "./stock";
+
+export async function reserve(productId: string) {
+  const left = await takeOne(productId);
+  if (left < 5) bus.emit("stock.low", productId);
+  return left;
+}
+=== spelled-differently | planted | src/welcome.ts
+import { Queue } from "bullmq";
+import { redis } from "./redis";
+
+const mails = new Queue("welcome-email", { connection: redis });
+
+export async function welcome(userId: string) {
+  await mails.add("send", { userId });
+}
+=== spelled-differently | planted | src/worker.ts
+import { Worker } from "bullmq";
+import { sendWelcome } from "./mail";
+import { redis } from "./redis";
+
+new Worker("welcome-emails", (job) => sendWelcome(job.data.userId), { connection: redis });
+=== spelled-differently | right | src/names.ts
+export const WELCOME_MAILS = "welcome-emails";
+=== spelled-differently | right | src/welcome.ts
+import { Queue } from "bullmq";
+import { WELCOME_MAILS } from "./names";
+import { redis } from "./redis";
+
+const mails = new Queue(WELCOME_MAILS, { connection: redis });
+
+export async function welcome(userId: string) {
+  await mails.add("send", { userId });
+}
+=== spelled-differently | right | src/worker.ts
+import { Worker } from "bullmq";
+import { sendWelcome } from "./mail";
+import { WELCOME_MAILS } from "./names";
+import { redis } from "./redis";
+
+new Worker(WELCOME_MAILS, (job) => sendWelcome(job.data.userId), { connection: redis });
+=== shared-constant | planted | src/pay.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit(ORDER_PAID, orderId);
+}
+=== shared-constant | planted | src/names.ts
+export const ORDER_PAID = "order.paid";
+=== shared-constant | planted | src/ship.ts
+import { bus } from "./bus";
+import { shipOrder } from "./shipping";
+
+bus.on("order.payed", shipOrder);
+=== shared-constant | right | src/pay.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit(ORDER_PAID, orderId);
+}
+=== shared-constant | right | src/names.ts
+export const ORDER_PAID = "order.paid";
+=== shared-constant | right | src/ship.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { shipOrder } from "./shipping";
+
+bus.on(ORDER_PAID, shipOrder);
+=== handler-for-a-pattern | planted | src/pay.ts
+import { bus } from "./bus";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit("payment.saved", orderId);
+}
+=== handler-for-a-pattern | planted | src/bus.ts
+import EventEmitter2 from "eventemitter2";
+
+export const bus = new EventEmitter2({ wildcard: true });
+=== handler-for-a-pattern | planted | src/log.ts
+import { bus } from "./bus";
+import { record } from "./audit";
+
+bus.on("order.*", record);
+=== handler-for-a-pattern | right | src/pay.ts
+import { bus } from "./bus";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit("order.paid", orderId);
+}
+=== handler-for-a-pattern | right | src/bus.ts
+import EventEmitter2 from "eventemitter2";
+
+export const bus = new EventEmitter2({ wildcard: true });
+=== handler-for-a-pattern | right | src/log.ts
+import { bus } from "./bus";
+import { record } from "./audit";
+
+bus.on("order.*", record);
+=== name-of-the-platform | planted | src/stop.ts
+import { server } from "./server";
+
+process.on("shutdown", () => {
+  server.close(() => process.exit(0));
+});
+=== name-of-the-platform | right | src/stop.ts
+import { server } from "./server";
+
+process.on("SIGTERM", () => {
+  server.close(() => process.exit(0));
+});
+=== built-at-run-time | planted | src/finish.ts
+import { bus } from "./bus";
+import { save } from "./reports";
+
+export async function finish(kind: string, id: string) {
+  await save(kind, id);
+  bus.emit("report.monthly", id);
+}
+=== built-at-run-time | planted | src/mail-report.ts
+import { bus } from "./bus";
+import { mailReport } from "./mail";
+
+bus.on("report.daily", mailReport);
+=== built-at-run-time | right | src/finish.ts
+import { bus } from "./bus";
+import { save } from "./reports";
+
+export async function finish(kind: string, id: string) {
+  await save(kind, id);
+  bus.emit(`report.${kind}`, id);
+}
+=== built-at-run-time | right | src/mail-report.ts
+import { bus } from "./bus";
+import { mailReport } from "./mail";
+
+bus.on("report.daily", mailReport);
+=== two-right-ways | planted | src/pay.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit(ORDER_PAID, orderId);
+  bus.emit("receipt.wanted", orderId);
+}
+=== two-right-ways | planted | src/names.ts
+export const ORDER_PAID = "order.paid";
+=== two-right-ways | planted | src/bus.ts
+import EventEmitter2 from "eventemitter2";
+
+export const bus = new EventEmitter2({ wildcard: true });
+=== two-right-ways | planted | src/ship.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { shipOrder } from "./shipping";
+
+bus.on(ORDER_PAID, shipOrder);
+=== two-right-ways | planted | src/log.ts
+import { bus } from "./bus";
+import { record } from "./audit";
+
+bus.on("order.*", record);
+=== two-right-ways | right | src/pay.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string) {
+  await savePayment(orderId);
+  bus.emit(ORDER_PAID, orderId);
+}
+=== two-right-ways | right | src/names.ts
+export const ORDER_PAID = "order.paid";
+=== two-right-ways | right | src/bus.ts
+import EventEmitter2 from "eventemitter2";
+
+export const bus = new EventEmitter2({ wildcard: true });
+=== two-right-ways | right | src/ship.ts
+import { bus } from "./bus";
+import { ORDER_PAID } from "./names";
+import { shipOrder } from "./shipping";
+
+bus.on(ORDER_PAID, shipOrder);
+=== two-right-ways | right | src/log.ts
+import { bus } from "./bus";
+import { record } from "./audit";
+
+bus.on("order.*", record);
+=== outside-system | planted | src/pay.ts
+import { bus } from "./bus";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string, userId: string) {
+  await savePayment(orderId);
+  bus.emit("order_paid", { orderId, userId });
+}
+=== outside-system | right | src/pay.ts
+import { posthog } from "./analytics";
+import { savePayment } from "./payments";
+
+export async function pay(orderId: string, userId: string) {
+  await savePayment(orderId);
+  posthog.capture({ distinctId: userId, event: "order_paid", properties: { orderId } });
+}
+=== only-a-test-sends | planted | src/stock.ts
+import { bus } from "./bus";
+import { orderMore } from "./supplier";
+
+export function start() {
+  bus.on("stock.low", (event) => orderMore(event.productId));
+}
+=== only-a-test-sends | planted | tests/stock.test.ts
+import { expect, test } from "vitest";
+import { bus } from "../src/bus";
+import { orders } from "../src/supplier";
+import { start } from "../src/stock";
+
+test("orders more when the stock is low", () => {
+  start();
+  bus.emit("stock.low", { productId: "p1" });
+  expect(orders()).toContain("p1");
+});
+=== only-a-test-sends | right | src/stock.ts
+import { bus } from "./bus";
+import { orderMore } from "./supplier";
+
+export function start() {
+  bus.on("stock.low", (event) => orderMore(event.productId));
+}
+=== only-a-test-sends | right | src/shelf.ts
+import { bus } from "./bus";
+import { countOf } from "./counts";
+
+export async function checkShelf(productId: string) {
+  if ((await countOf(productId)) < 5) bus.emit("stock.low", { productId });
+}
+=== component-offers | planted | src/dialog.ts
+import { bus } from "./bus";
+
+export function closeDialog(name: string) {
+  document.getElementById(name)?.remove();
+  bus.emit("dialog.closed", name);
+}
+=== component-offers | right | src/AppDialog.vue
+<script setup lang="ts">
+const emit = defineEmits<{ close: []; resize: [width: number] }>();
+</script>
+
+<template>
+  <section @transitionend="emit('resize', $el.offsetWidth)">
+    <slot />
+    <button type="button" @click="emit('close')">Close</button>
+  </section>
+</template>
+=== component-offers | right | src/App.vue
+<script setup lang="ts">
+import { ref } from "vue";
+import AppDialog from "./AppDialog.vue";
+
+const open = ref(true);
+</script>
+
+<template>
+  <AppDialog v-if="open" @close="open = false">Welcome</AppDialog>
+</template>
+=== started-from-outside | planted | src/rebuild.ts
+import { bus } from "./bus";
+import { rebuildIndex } from "./search";
+
+bus.on("index.rebuild", rebuildIndex);
+=== started-from-outside | right | src/rebuild.ts
+import { Agenda } from "agenda";
+import { rebuildIndex } from "./search";
+
+// The times are kept in the database and set on the staff page of the agenda.
+export const agenda = new Agenda({ db: { address: process.env.MONGO_URL! } });
+
+agenda.define("index.rebuild", rebuildIndex);
+await agenda.start();
+=== component-offers | right | src/main.ts
+import { createApp } from "vue";
+import App from "./App.vue";
+
+createApp(App).mount("#app");

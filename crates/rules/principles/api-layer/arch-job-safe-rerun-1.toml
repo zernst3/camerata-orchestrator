@@ -1,0 +1,92 @@
+id = "ARCH-JOB-SAFE-RERUN-1"
+version = 1
+title = "A job or a message handler can run twice without doing its work twice"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# Medium to high, from the work order (#1667). The maximum also decides the overlaps with ARCH-
+# WEBHOOK-EVENT-DEDUP-1 and ARCH-IDEMPOTENCY-KEYS-1, which have none: a problem that breaks this
+# rule and one of those is reported there.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to scheduled jobs, background jobs and message handlers that send, charge or add up. The fault is work that is done again when the job runs a second time, overlaps with itself or gets the same message twice. Not a fault: work that nothing runs a second time, a handler whose last step sends one email or notice, work that ends the same however often it runs, a saved mark for each item, a record for the period that stays after the run, a FIFO queue whose handler deletes each message after its work and a workflow tool that saves each step. An idempotency key counts for as long as the provider keeps it. When the code doesn't show whether a mark, a lock or such a setting is there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/kubernetes/website/main/content/en/docs/concepts/workloads/controllers/cron-jobs.md"
+title = "Kubernetes documentation: CronJob: two Jobs might be created for one schedule, so the Jobs you define should be idempotent"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/celery/celery/v5.5.0/docs/userguide/tasks.rst"
+title = "Celery 5.5 documentation: Tasks: with acks_late or a retry a task can run again, and by default a task that has started is never run again after a crash"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/rabbitmq/rabbitmq-website/main/docs/reliability.md"
+title = "RabbitMQ documentation: Reliability Guide: consumers must be prepared to handle deliveries they have seen in the past"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/taskforcesh/bullmq/master/docs/gitbook/patterns/idempotent-jobs.md"
+title = "BullMQ documentation: Idempotent jobs: a job that is retried leaves the system in the same final state"
+
+[[sources]]
+url = "https://docs.stripe.com/api/idempotent_requests"
+title = "Stripe documentation: Idempotent requests: a key can be removed after at least 24 hours, and a request that uses it again is then new"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/awsdocs/amazon-sqs-developer-guide/main/doc_source/FIFO-queues-exactly-once-processing.md"
+title = "Amazon SQS Developer Guide: Exactly-once processing: a message that is sent again within the 5-minute interval isn't added twice"
+
+[decision]
+question = "When the job runs a second time, does the customer notice?"
+default = "a-second-run-finds-nothing-left-to-do"
+why = "A nightly job stops halfway and is started again. A schedule fires twice, a slow run is still going when the next one starts or a queue delivers a message again because the first worker lost its connection. All of this is normal: schedulers and queues promise that work is done at least once and seldom that it is done only once. A job that sends the invoices of all open orders then sends them again, and a job that adds points adds them twice. A mark for each item, saved together with the effect, makes the second run find nothing to do."
+
+[[option]]
+id = "a-second-run-finds-nothing-left-to-do"
+label = "A job or message handler saves what is done for each item, so a second run doesn't repeat it"
+directive = "A scheduled job, a background job or a message handler leaves the same result when it runs a second time. A schedule can fire twice, a run can overlap with the next one and a queue can deliver a message again. The fault is work that can really run twice and that sends, charges or adds up again then, because nothing that it checks says which items are done, or because it saves that only after the whole run. These are correct and not a fault: work that nothing runs a second time, such as an event inside one process (Node's `EventEmitter`, a Django signal) or a queue that by its settings never delivers a started message again (Celery without `acks_late` and without a retry, RabbitMQ with `noAck`); a handler of one queue message that sends one email or notice as its last step (never a charge, an order, points or stock); work that ends the same however often it runs (setting a value, deleting what is expired, computing a total again); a saved mark or claim for each item that the next run checks, also a claim that is only given back in a `catch`; an idempotency key made from the item (not a random one) and handed to a provider that honors it, for as long as the provider keeps it (Stripe may remove a key after 24 hours, so a job that can run again a day later needs a mark of its own as well); a record or a lock for the period that stays after the run, so that a second run for the same period stops; a FIFO queue with a deduplication id whose handler deletes each message after its work and within the queue's own time; a workflow tool that saves each finished step; a notice to the app's own team that may come twice. A lock that is held only while the job runs stops two runs at the same moment and not a second one later. When the code doesn't show whether a mark, a lock or such a setting is there (a helper or a queue defined somewhere else, a FIFO queue whose handler you can't see), the answer is \"not determined\" and no fault is asserted. A payment provider's event that is delivered twice is covered by the convention on recording the provider's event id, and an endpoint that a client calls again by the convention on idempotency keys, not by this one."
+remediation = """
+Save for each item at <path> that it is done and check that before the work. When the effect is in
+the same database, save the mark in one transaction with it. When it is outside, such as an email
+or a charge, claim the item with the time
+(`UPDATE ... SET claimed_at = now() WHERE id = ... AND sent_at IS NULL` and only when `claimed_at`
+is empty or older than the work can take), go on only when a row changed and set `sent_at` after
+the effect. A process that is stopped in between leaves an old claim, which a later run takes, so
+the item isn't lost. Without a key that the provider honors, a stop at the wrong moment can still
+send one item twice. That is usually better than never. Where the provider takes an idempotency
+key, make it from the item. It is kept for a time only, so look a charge up at the provider before
+you repeat it a day later. When the job works on a whole period at once, save the period in one
+transaction with the work and stop when it is already there. A lock or a scheduler setting that
+only stops two runs at the same moment isn't enough. Verify by running the job twice in a row and
+at the same moment and by stopping it between the claim and the effect and confirming that no
+item is missing at the end.
+"""
+effort = "medium"
+why = "A mark that is saved for each item turns a second run into a run that finds nothing to do."
+
+[[option]]
+id = "a-second-run-repeats-the-work"
+violates = true
+label = "A job or message handler sends, charges or adds up again when it runs a second time"
+directive = "A scheduled job, a background job or a message handler sends, charges or adds up with nothing that it checks to say which items are done."
+remediation = """
+Save for each item at <path> that it is done and check that before the work. When the effect is in
+the same database, save the mark in one transaction with it. When it is outside, such as an email
+or a charge, claim the item with the time
+(`UPDATE ... SET claimed_at = now() WHERE id = ... AND sent_at IS NULL` and only when `claimed_at`
+is empty or older than the work can take), go on only when a row changed and set `sent_at` after
+the effect. A process that is stopped in between leaves an old claim, which a later run takes, so
+the item isn't lost. Without a key that the provider honors, a stop at the wrong moment can still
+send one item twice. That is usually better than never. Where the provider takes an idempotency
+key, make it from the item. It is kept for a time only, so look a charge up at the provider before
+you repeat it a day later. When the job works on a whole period at once, save the period in one
+transaction with the work and stop when it is already there. A lock or a scheduler setting that
+only stops two runs at the same moment isn't enough. Verify by running the job twice in a row and
+at the same moment and by stopping it between the claim and the effect and confirming that no
+item is missing at the end.
+"""
+effort = "medium"
+why = "Schedulers and queues do run work twice, so customers get two invoices, are charged twice or collect double points, and someone has to undo it by hand."

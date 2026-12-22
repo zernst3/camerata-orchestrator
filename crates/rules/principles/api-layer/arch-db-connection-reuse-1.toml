@@ -1,0 +1,71 @@
+id = "ARCH-DB-CONNECTION-REUSE-1"
+version = 1
+title = "Database connections are shared and limited"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+# Medium to high, from the work order (#1667). The maximum also decides the overlap with CSHARP-
+# EFCORE-DBCONTEXT-SCOPED-1, which has none: a problem that breaks both is reported there. RUST-
+# SQLX-CONNECTION-POOL-SIZED-1 describes a choice and never reports a fault, so the text sends it
+# nothing and sqlx code is reported here.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that opens its own connections to a database. The fault is a new connection or pool for every request, job or message. It is the same fault when serverless functions connect straight to the database with no pooler and no limit. Not a fault: one shared pool, a client that talks HTTP, a connection the framework manages, a connection borrowed from the pool, a connection for each request through a pooler on serverless or edge hosting, a database in a file and a script or a job on a schedule that opens one and ends. When the code doesn't show where the database address leads or how the app is hosted, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/pooling.mdx"
+title = "node-postgres documentation: Pooling: an application usually needs one pool, and an unbounded number of pools defeats the purpose of pooling"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/runtime-config-connection.html"
+title = "PostgreSQL documentation: Connections and Authentication: max_connections limits the concurrent connections, typically to 100"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/connecting-to-postgres"
+title = "Supabase documentation: Connect to your database: serverless and edge functions use the shared pooler in transaction mode"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/hyperdrive/concepts/connection-lifecycle.mdx"
+title = "Cloudflare documentation: Hyperdrive: a new client inside each handler is right where a pooler keeps the connections"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/ref/databases/"
+title = "Django documentation: Databases: Django opens, keeps and closes the connections itself"
+
+[decision]
+question = "When a thousand requests arrive, how many connections does the database see?"
+default = "connections-come-from-one-limited-pool"
+why = "A database takes a limited number of connections, for PostgreSQL typically one hundred. Opening one takes time, and each one costs the server memory. An app that opens a connection for every request works for a few visitors. On a busy day it reaches the maximum, and then every request fails, also those that have nothing to do with the cause. Serverless hosting gets there sooner, because each instance brings its own connections. A shared pool with a limit lets the requests wait a moment for a free connection."
+
+[[option]]
+id = "connections-come-from-one-limited-pool"
+label = "Database connections come from one shared pool with a limit, and serverless functions go through a pooler"
+directive = "Code that talks to the database over its own connection takes it from one shared pool with a limit. The fault is a new connection, client or pool for every request, job or message, opened in the handler or in a function that it calls, also when it is closed at the end. It is the same fault when serverless functions connect straight to the database with no pooler and no limit on the connections of each instance. These are correct and not a fault: one pool or client that is made once in a module and reused, also when it is kept on the global object so that a reload doesn't add another; a client that talks HTTP, such as the Supabase client, also when it is made for every request; connections that a framework manages, such as Django's or a session handed out from one engine; a connection that is borrowed from the pool and given back; a serverless function that goes through a pooler or limits its instance to a connection or two; on serverless or edge hosting, a connection for each request that goes through a pooler; a database in a file, such as SQLite; a language whose programs end with each request, such as PHP; a script, a migration, a command or a job on a schedule that opens one connection and ends. On a server that keeps running, a pool with no limit of its own is no fault when its library sets one. When the code doesn't show where the database's address leads or how the app is hosted, the answer is \"not determined\" and no fault is asserted. Where the project also follows the convention on the lifetime of the Entity Framework Core context, that convention covers the code written with it."
+remediation = """
+Open one pool when the app starts (in a module that every caller imports) and take each connection
+at <path> from it. Give the pool a limit that fits the number of instances and the database's own
+maximum. For serverless functions, use the provider's pooler address and a small limit for each
+instance. Verify by sending two hundred requests at once and confirming that the number of open
+connections in the database stays at the limit.
+"""
+effort = "medium"
+why = "One pool with a limit keeps the number of connections known, whatever the number of visitors."
+
+[[option]]
+id = "connections-are-opened-per-request"
+violates = true
+label = "A new database connection or pool is opened for every request, or serverless functions connect with no pooler and no limit"
+directive = "The code opens a connection, a client or a pool in the handler or in a function that it calls for every request, or serverless functions connect straight to the database with no pooler and no limit."
+remediation = """
+Open one pool when the app starts (in a module that every caller imports) and take each connection
+at <path> from it. Give the pool a limit that fits the number of instances and the database's own
+maximum. For serverless functions, use the provider's pooler address and a small limit for each
+instance. Verify by sending two hundred requests at once and confirming that the number of open
+connections in the database stays at the limit.
+"""
+effort = "medium"
+why = "The number of connections follows the number of visitors, so the database refuses new ones on the busiest day and the whole app stops."

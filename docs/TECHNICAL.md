@@ -6440,6 +6440,126 @@ never recorded as verified clean, and the piece fails with the reason "rules not
 not completed". The fail is a failed part (class `content`), so the run is incomplete and a resume
 asks again.
 
+### Three rules on saved data, and the older rules beside them (#1664)
+
+`ARCH-MULTI-WRITE-ATOMIC-1` (related records saved in separate calls), `ARCH-ATOMIC-UPDATE-1` (a
+shared value read, checked in the app and written in a separate step) and
+`ARCH-STATUS-TRANSITION-1` (a status that can jump to any value) are in `principles/api-layer`, so
+every repository with a server side language gets them by default. The finder reads them; no code
+checks them. Each directive holds the list of what is not a fault and says that the answer is "not
+determined" when the code doesn't settle it.
+
+Five older rules cover some of the same places: the transaction rules of GORM, sqlx, Entity
+Framework Core and Spring, and `ARCH-WEBHOOK-EVENT-DEDUP-1`. Two things keep a place from being
+reported twice:
+
+* the directive says which places belong to the older rule;
+* a problem cited to both becomes one row of the older rule. The first cited rule is the row's rule
+  and a rule with no `max_severity` comes first (`reply.rs` `citation_map`). The three rules have
+  `max_severity = "high"` and none of the older five has a maximum. Adding a maximum to one of those
+  five, or taking it from one of the three, moves the row to the wrong rule.
+
+`RUST-SEAORM-INTRA-AGGREGATE-TX-1` is not one of the five. It describes a choice and never reports a
+fault, so the directive sends it nothing and a half saved order in a SeaORM app is reported by the
+new rule. If a model cites both all the same, the row still goes to the older rule, because the
+order above doesn't look at the kind of a rule.
+
+The fixes for the Supabase client end in a database function, and any role can call a new function
+until that right is taken away. So the fix texts ask for `security invoker` first. A function with
+more rights checks its caller, sets `search_path` and is closed to `public` and `anon`, and one that
+only the server calls is closed to `authenticated` too. The test
+`the_code_after_our_fix_is_silent_with_every_rule_on` runs the repository's own checkers over that
+code.
+
+Every sentence of the texts about a transaction, an isolation level, a lock or a condition was tried
+on PostgreSQL 16 with two sessions, each one first in turn. Three results are easy to get wrong:
+
+* a condition such as `stock >= 1` around a value the app computed lets both writes through, and the
+  value that was read in the condition (`stock = 10`) stops the second one;
+* repeatable read stops two changes of the same row, and lets two requests that each count the seats
+  and add one both through. Only serializable stops those. The texts name PostgreSQL there, because
+  that is the database it was tried on;
+* a count inside the `INSERT` doesn't help either. The row the seats belong to has to be locked first.
+
+A problem cited only to the new rule is kept under it, in every stack, so no problem is lost
+because an older rule might have covered it. If the model writes one fault as two problems, one for
+each rule, both rows exist and the group review is where they meet.
+
+The samples are in `crates/server/tests/fixtures/data_kept_together/`: for each line of the rule
+texts a planted case and a right twin, in TypeScript and in Python. The test
+(`agent_finder/run/tests/data_kept_together.rs`) proves what the finder is sent and what becomes of
+its answer. It calls no model, so it says nothing about how well a model judges the samples.
+
+### Four rules for an app that runs on more than one server (#1667)
+
+`ARCH-INSTANCE-STATE-1` (a session, a limit, a lock, progress or an upload kept in one server's
+memory or on its disk), `ARCH-DB-CONNECTION-REUSE-1` (a new database connection for every request),
+`ARCH-JOB-SAFE-RERUN-1` (a job that does its work again when it runs again) and
+`ARCH-MESSAGE-BOTH-ENDS-1` (a message nobody handles or a handler nobody calls) are read by the
+finder and on by default, like the three above.
+
+* **Hosting is never guessed.** The first rule asserts a fault only when the repository's own files
+  show serverless hosting or several instances, and in a repository with several apps that file has
+  to belong to the app that keeps the data. An app on one server is not told that it is broken.
+  Its row is a question that says what to check. An edge route counts as a sign of serverless
+  hosting, but not next to a container file or `output: 'standalone'`: with `next start` such a
+  route runs in one process, and a count in a variable is right there (tried with Next.js 16.0.0).
+* **A connection for each request is sometimes right:** through a pooler on serverless or edge
+  hosting (Cloudflare requires it), for a database in a file and in a language whose programs end
+  with each request.
+* **A lock is not a record.** A lock that is held while a job runs stops two runs at the same moment.
+  A run that comes later does the work again, so the period has to be saved together with the work.
+  This was tried on PostgreSQL 16 with two sessions, like the other statements about jobs.
+* **A claim ends by itself.** Work outside the database (an email, a charge) can't be saved together
+  with its mark. The fix stores the time of the claim and marks the item as done after the effect,
+  so a later run takes an item whose process was stopped. Tried with a process that was killed
+  between the steps: with a claim that is only given back in a `catch` the email is never sent, with
+  this one it is sent once, or twice when the stop comes right after the email.
+* **A name is compared within one part of a repository.** The joining step gets the cards of the
+  parts and no rules, so across parts a lost name is found only when a reader wrote it on its card,
+  and that row carries a general label and not yet the rule's id.
+
+`ARCH-RESOURCE-LIFECYCLE-1`, `CSHARP-EFCORE-DBCONTEXT-SCOPED-1`, `ARCH-WEBHOOK-EVENT-DEDUP-1` and
+`ARCH-IDEMPOTENCY-KEYS-1` have no `max_severity`, so a problem cited to one of them and to a new rule
+is their row. A name written differently on both sides also breaks `ARCH-SHARED-CONSTANT-1`. That one
+has a maximum and no minimum, so the row belongs to `ARCH-MESSAGE-BOTH-ENDS-1`.
+`RUST-SQLX-CONNECTION-POOL-SIZED-1` describes a choice and `INTEGRATION-EVENT-WIRING-1` is the opt-in
+check of governed runs, so the texts send neither of them anything.
+
+The samples are in `crates/server/tests/fixtures/more_than_one_server/`, one test file for each rule
+in `agent_finder/run/tests/more_than_one_server/`. Every right twin is also held against the
+repository's own checkers.
+
+### Four rules for calls to other services (#1668)
+
+`ARCH-OUTBOUND-TIMEOUT-1` (a call with no time limit), `ARCH-RETRY-BOUNDED-1` (a repeated try with no
+end or no wait), `ARCH-EXTERNAL-EFFECT-RECORDED-1` (a charge or an order that nothing finds again when
+the save fails) and `ARCH-OPTIONAL-SERVICE-FAILURE-1` (an extra service that can stop the main action)
+are read by the finder and on by default, like the seven above.
+
+* **"No limit" is said only of a library that has none.** Each default in the text was read in the
+  library's own documentation on 2026-12-22 and timed against a local server that accepts the
+  connection and never answers. axios, got, node-fetch, superagent, requests, urllib, smtplib and a
+  `pg` client were still waiting after seven minutes. `fetch` in Node.js and aiohttp gave up after
+  301 seconds, which is a fault only where a person waits for the answer.
+* **A limit counts for each try.** A library that tries again itself waits several times as long:
+  241 seconds for Stripe's Node.js library and 180 for a boto3 call to S3 with nothing set. The text
+  names the limit of one try and reports neither.
+* **Supabase ends a slow query itself,** so its client is not reported. A `pg` client is reported only
+  where the database's own settings are in the code, because the limit can be set there.
+* **What a schedule picks up again is not an endless retry.** The fix of `ARCH-JOB-SAFE-RERUN-1` works
+  that way, and the two texts must not contradict each other.
+
+`GO-CONTEXT-PROPAGATION-1`, `GO-GRPC-CONTEXT-DEADLINES-1`, `RUST-AXUM-TIMEOUT-LIMITS-1`,
+`ARCH-IDEMPOTENCY-KEYS-1`, `ARCH-PAYMENT-RECONCILIATION-1` and `CSHARP-NO-SWALLOWED-EXCEPTIONS-1` have
+no `max_severity`, so a problem cited to one of them and to a new rule is their row.
+`JAVASCRIPT-ASYNC-REJECTION-HANDLED-1` has a higher minimum than `ARCH-OPTIONAL-SERVICE-FAILURE-1` and
+keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are left to
+`AI-APP-MODEL-USE-BOUNDED-1` (#382), which is built in a branch of its own.
+
+The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
+`agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
+
 ### The rule index (experimental, off by default, #787)
 
 Rules load the way skills load: the agent sees a short index and opens a rule's full text only when

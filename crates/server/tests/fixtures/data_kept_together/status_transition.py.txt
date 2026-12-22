@@ -1,0 +1,340 @@
+=== from-the-request | planted | app/orders_api.py
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.auth import require_staff
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter(dependencies=[Depends(require_staff)])
+
+
+class Change(BaseModel):
+    status: Literal["pending", "paid", "shipped", "refunded"]
+
+
+@router.patch("/orders/{order_id}")
+def change_order(order_id: int, change: Change, session=Depends(get_session)):
+    order = session.get(Order, order_id)
+    order.status = change.status
+    session.commit()
+    return {"id": order_id, "status": order.status}
+=== from-the-request | right | app/orders_api.py
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import update
+
+from app.auth import require_staff
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter(dependencies=[Depends(require_staff)])
+COMES_FROM = {
+    "pending": [],
+    "paid": ["pending"],
+    "shipped": ["paid"],
+    "refunded": ["paid", "shipped"],
+}
+
+
+class Change(BaseModel):
+    status: Literal["pending", "paid", "shipped", "refunded"]
+
+
+@router.patch("/orders/{order_id}")
+def change_order(order_id: int, change: Change, session=Depends(get_session)):
+    changed = session.execute(
+        update(Order)
+        .where(Order.id == order_id, Order.status.in_(COMES_FROM[change.status]))
+        .values(status=change.status)
+    )
+    session.commit()
+    if changed.rowcount == 0:
+        raise HTTPException(status_code=409, detail="Not allowed now")
+    return {"id": order_id, "status": change.status}
+=== several-places | planted | app/bookings/cancel.py
+from app.models import Booking
+
+
+def cancel(booking_id):
+    Booking.objects.filter(id=booking_id).update(status="canceled")
+=== several-places | planted | app/bookings/confirm.py
+from app.models import Booking
+
+
+def confirm(booking_id):
+    Booking.objects.filter(id=booking_id).update(status="confirmed")
+=== several-places | right | app/bookings/cancel.py
+from app.models import Booking
+
+
+def cancel(booking_id):
+    changed = Booking.objects.filter(
+        id=booking_id, status__in=["requested", "confirmed"]
+    ).update(status="canceled")
+    if changed == 0:
+        raise ValueError("This booking can't be canceled now")
+=== several-places | right | app/bookings/confirm.py
+from app.models import Booking
+
+
+def confirm(booking_id):
+    changed = Booking.objects.filter(id=booking_id, status="requested").update(status="confirmed")
+    if changed == 0:
+        raise ValueError("This booking can't be confirmed now")
+=== two-values | planted | app/approvals.py
+from app.models import Approval
+
+STATUSES = {"waiting", "approved", "rejected"}
+
+
+def decide(approval_id, status):
+    if status not in STATUSES:
+        raise ValueError("Unknown status")
+    Approval.objects.filter(id=approval_id).update(status=status)
+=== two-values | right | app/articles.py
+from app.models import Article
+
+STATUSES = {"visible", "hidden"}
+
+
+def set_visibility(article_id, status):
+    if status not in STATUSES:
+        raise ValueError("Unknown status")
+    Article.objects.filter(id=article_id).update(status=status)
+=== database-check | planted | app/payments.py
+from app.clients import supabase
+
+
+def set_payment_status(payment_id, status):
+    supabase.table("payments").update({"status": status}).eq("id", payment_id).execute()
+=== database-check | planted | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+=== database-check | right | app/payments.py
+from app.clients import supabase
+
+
+def set_payment_status(payment_id, status):
+    supabase.table("payments").update({"status": status}).eq("id", payment_id).execute()
+=== database-check | right | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+
+create function check_payment_step() returns trigger language plpgsql as $$
+begin
+  if (old.status, new.status) not in (('open', 'paid'), ('paid', 'refunded')) then
+    raise exception 'a payment cannot go from % to %', old.status, new.status;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger payment_step before update of status on payments
+for each row when (old.status is distinct from new.status) execute function check_payment_step();
+=== one-function | planted | app/subscriptions/admin.py
+from app.models import Subscription
+
+
+def change_subscription(request, subscription_id):
+    Subscription.objects.filter(id=subscription_id).update(status=request.POST["status"])
+=== one-function | planted | app/subscriptions/move.py
+from app.models import Subscription
+
+NEXT = {"trial": {"active", "ended"}, "active": {"ended"}, "ended": set()}
+
+
+def move(subscription_id, to):
+    now = Subscription.objects.get(id=subscription_id).status
+    if to not in NEXT[now]:
+        raise ValueError("Not allowed now")
+    Subscription.objects.filter(id=subscription_id, status=now).update(status=to)
+=== one-function | right | app/subscriptions/admin.py
+from app.subscriptions.move import move
+
+
+def change_subscription(request, subscription_id):
+    move(subscription_id, request.POST["status"])
+=== one-function | right | app/subscriptions/move.py
+from app.models import Subscription
+
+NEXT = {"trial": {"active", "ended"}, "active": {"ended"}, "ended": set()}
+
+
+def move(subscription_id, to):
+    now = Subscription.objects.get(id=subscription_id).status
+    if to not in NEXT[now]:
+        raise ValueError("Not allowed now")
+    changed = Subscription.objects.filter(id=subscription_id, status=now).update(status=to)
+    if changed == 0:
+        raise ValueError("Changed by someone else, please try again")
+=== first-status | planted | app/new_order.py
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from app.auth import current_customer
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter()
+
+
+class NewOrder(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=20)
+    status: Literal["pending", "paid"]
+
+
+@router.post("/orders", status_code=201)
+def new_order(new: NewOrder, customer=Depends(current_customer), session=Depends(get_session)):
+    order = Order(
+        customer_id=customer.id,
+        product_id=new.product_id,
+        quantity=new.quantity,
+        status=new.status,
+    )
+    session.add(order)
+    session.commit()
+    return {"id": order.id, "status": order.status}
+=== first-status | right | app/new_order.py
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from app.auth import current_customer
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter()
+
+
+class NewOrder(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=20)
+
+
+@router.post("/orders", status_code=201)
+def new_order(new: NewOrder, customer=Depends(current_customer), session=Depends(get_session)):
+    order = Order(
+        customer_id=customer.id,
+        product_id=new.product_id,
+        quantity=new.quantity,
+        status="pending",
+    )
+    session.add(order)
+    session.commit()
+    return {"id": order.id, "status": order.status}
+=== outside-status | planted | app/billing.py
+from app.models import Subscription
+
+
+def refresh_subscription(account_id, body):
+    Subscription.objects.filter(account_id=account_id).update(status=body["status"])
+=== outside-status | right | app/billing.py
+import stripe
+
+from app.models import Subscription
+
+
+def refresh_subscription(account_id):
+    ours = Subscription.objects.get(account_id=account_id)
+    theirs = stripe.Subscription.retrieve(ours.provider_id)
+    Subscription.objects.filter(account_id=account_id).update(status=theirs.status)
+=== admin-correction | planted | app/admin_orders.py
+from app.auth import require_admin
+from app.models import Order
+
+
+def change_status(request, order_id, to):
+    require_admin(request)
+    Order.objects.filter(id=order_id).update(status=to)
+=== admin-correction | right | app/admin_corrections.py
+from django.db import transaction
+
+from app.auth import require_admin
+from app.models import Order, StatusCorrection
+
+
+def correct_status(request, order_id, before, after, reason):
+    admin = require_admin(request)
+    if after not in Order.Status.values:
+        raise ValueError("Unknown status")
+    with transaction.atomic():
+        changed = Order.objects.filter(id=order_id, status=before).update(status=after)
+        if changed == 0:
+            raise ValueError("The status changed, please look again")
+        StatusCorrection.objects.create(
+            order_id=order_id, admin=admin, before=before, after=after, reason=reason
+        )
+=== free-status | planted | app/parcels.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_staff
+from app.db import get_session
+from app.models import Parcel
+from app.schemas import ParcelStatus
+
+router = APIRouter(dependencies=[Depends(current_staff)])
+
+
+@router.patch("/parcels/{parcel_id}", status_code=204)
+def set_parcel(parcel_id: int, body: ParcelStatus, session=Depends(get_session)):
+    session.query(Parcel).filter_by(id=parcel_id).update({"status": body.status})
+    session.commit()
+=== free-status | right | app/leads.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_user
+from app.db import get_session
+from app.models import Lead
+from app.schemas import LeadStage
+
+router = APIRouter()
+
+
+@router.patch("/leads/{lead_id}", status_code=204)
+def set_stage(
+    lead_id: int, body: LeadStage, user=Depends(current_user), session=Depends(get_session)
+):
+    session.query(Lead).filter_by(id=lead_id, team_id=user.team_id).update({"stage": body.stage})
+    session.commit()
+=== job-progress | planted | app/payouts.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_staff
+from app.db import get_session
+from app.models import Payout
+from app.schemas import PayoutStatus
+
+router = APIRouter(dependencies=[Depends(current_staff)])
+
+
+@router.patch("/payouts/{payout_id}", status_code=204)
+def set_payout(payout_id: int, body: PayoutStatus, session=Depends(get_session)):
+    session.query(Payout).filter_by(id=payout_id).update({"status": body.status})
+    session.commit()
+=== job-progress | right | app/tasks.py
+from app.celery import app
+from app.models import Picture
+from app.pictures import draw
+
+
+@app.task
+def make_picture(picture_id):
+    picture = Picture.objects.filter(id=picture_id)
+    picture.update(status="running")
+    try:
+        draw(picture_id)
+    except Exception:
+        picture.update(status="failed")
+        raise
+    picture.update(status="done")
