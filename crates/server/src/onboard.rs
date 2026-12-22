@@ -6071,6 +6071,24 @@ mod tests {
         assert!(!has_code_ext("lib/rules"));
     }
 
+    /// The pin rule excepts the steps GitHub's workflow lockfile lists, so the lockfile is read
+    /// with the workflows. No other `.lock` file is.
+    #[test]
+    fn the_workflow_lockfile_is_read_with_the_workflows() {
+        assert!(has_code_ext(".github/workflows/actions.lock"));
+        assert!(is_admissible_text(
+            "services/api/.github/workflows/actions.lock"
+        ));
+        assert!(!is_noise_path(".github/workflows/actions.lock", &[]));
+        for other in [
+            "actions.lock",
+            ".github/actions.lock",
+            "x.github/workflows/actions.lock",
+        ] {
+            assert!(!has_code_ext(other), "{other}");
+        }
+    }
+
     #[test]
     fn admissible_text_covers_code_plus_config_plus_dotfiles() {
         // Every has_code_ext path is still admissible.
