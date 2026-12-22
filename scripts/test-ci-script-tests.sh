@@ -8,6 +8,9 @@
 #
 # Leaves nothing behind: the temp folder is removed on exit.
 set -u
+# The job that runs this test sets CI_SCRIPT_TEST_SKIP (or _ONLY) for its own runner; the runners started
+# here must not inherit it (they ran no test at all when they did, on the first run of the workflow).
+unset CI_SCRIPT_TEST_ONLY CI_SCRIPT_TEST_SKIP CI_SCRIPT_TEST_TIMEOUT_SECS
 RUNNER="${1:-$(cd "$(dirname "$0")" && pwd)/ci-script-tests.sh}"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
