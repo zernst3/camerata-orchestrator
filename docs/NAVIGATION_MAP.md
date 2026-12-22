@@ -41,7 +41,7 @@ Status: **planned** means designed and approved but not built. **built** means t
 | Screen | Kind | Holds | Today | Status |
 |---|---|---|---|---|
 | Projects | screen | Every project in one table with a count, search and sort. Row actions: Open, Export, Reset onboarding, Remove from list. Menu: New project, Import project, Docs, Settings, Exit. | "Your projects" home (no search box yet) | planned |
-| New project | overlay | Name, then brownfield (existing repo) or greenfield (new repo: name, folder, starter ruleset, scaffold). Create and open. | "Create a project" form; greenfield is inside Inspection | planned (#1180) |
+| New project | overlay | Name, then brownfield (existing repo) or greenfield (new repo: name, folder, starter ruleset, scaffold). Create and open. | "Create a project" form for an existing repo, and "Create an app" on the Projects home for a new one | planned (#1180) |
 | Import project | overlay | Choose a JSON file, with an overwrite check on a name clash. | "Import project (JSON)" | planned |
 | Docs | screen | User guide, Technical guide. | Home nav | planned |
 | Settings | screen | Cross-project settings only. | Home nav | planned |
@@ -62,10 +62,10 @@ Routines is not on the menu (retired; removal is #288).
 |---|---|---|---|---|
 | Inspection | main screen | Tiles: Project, Rules (shows the selected count and opens the Rules console), Models, Start. Estimate and preflight. Run progress, the spend checkpoint and Stop. A summary of the last inspection. | The top of the long Inspection page and "2. Inspect" | planned (#1178) |
 | Review findings | sub-screen | The one table in its findings views (Tree, Escalations, Engine check, Flat), triage filters, Patterns across services, the detail pane with "Ask about this finding", conventions and not-assessed panels. | The "Findings" block and the Review shell | planned (#1178) |
-| Client package | sub-screen | Client name (required), title, prepared by, summary override, the export (PDF, workbook, JSON), remediation plan, the advisory deep compliance report, operator files. | Export panels at the bottom of the page | planned (#1178) |
+| Client package | sub-screen | Client name (required), title, prepared by, summary override, the export (PDF, workbook, JSON), remediation plan, the advisory Deep security review report, operator files. | Export panels at the bottom of the page | planned (#1178) |
 | Saved inspections | sub-screen | Run what remains, run only these parts, start again on this build, import into a project. | Saved inspections panel | planned (#1178) |
 | Schedule | sub-screen | Schedule health now; scheduled changed-code inspections later (Govern tier). | "Schedule health" toggle | planned |
-| Inspection settings | overlay | Opened from the Models tile: finder and models, where it runs, engagement, each run (checks to run, run mode, spend limit, deep compliance). | "Inspection settings" and "This run" | planned (#1178) |
+| Inspection settings | overlay | Opened from the Models tile: finder and models, where it runs, engagement, each run (checks to run, run mode, spend limit, Deep security review). | "Inspection settings" and "This run" | planned (#1178) |
 | Project quick settings | overlay | Opened from the Project tile: project and source, engagement type, exclusions. | Spread across the page | planned (#1178) |
 
 Choosing rules and choosing repositories are not part of Inspection. Rules live in the Rules console and repositories in Repository Workspace (#1180).

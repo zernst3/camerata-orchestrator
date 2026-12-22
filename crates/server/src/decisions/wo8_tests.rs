@@ -1105,6 +1105,30 @@ pub(super) fn reviewed_members(state: &AppState, pid: &str, node_id: &str) -> Ve
         .unwrap_or_default()
 }
 
+/// The members of a node with the held flag the screen shows, as the review route reads it
+/// (#1215): the reviewed tree's members, each held when the gate with the inspection's rules
+/// lists it as awaiting a ruling.
+pub(super) fn reviewed_seen_members(state: &AppState, pid: &str, node_id: &str) -> Vec<SeenMember> {
+    let latest = state.inspections.latest(pid).expect("an inspection");
+    let (_, reviewed) = crate::edits::routes::review_of(state, pid, &latest);
+    let (corpus, _) =
+        crate::routes::review_corpus_with_problem(state, pid, latest.report.run_id.as_deref());
+    let held =
+        crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_deref()).awaiting_a_ruling;
+    reviewed
+        .report()
+        .tree
+        .as_ref()
+        .map(|t| t.batch_members(node_id))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|key| SeenMember {
+            held: held.contains(&key),
+            key,
+        })
+        .collect()
+}
+
 /// Post a decision as the app does: a node decision carries the members the screen showed, here
 /// read from the reviewed tree at the moment of the call, so a test that does not mean to be
 /// stale is not. A request that already carries a list keeps it.
@@ -1116,7 +1140,7 @@ async fn post_decision(
 ) -> (StatusCode, serde_json::Value) {
     if let Scope::Node(node) = &body.scope {
         if body.seen_members.is_none() {
-            body.seen_members = Some(reviewed_members(state, pid, node));
+            body.seen_members = Some(reviewed_seen_members(state, pid, node));
         }
     }
     post_decision_raw(app, pid, body).await

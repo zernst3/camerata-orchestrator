@@ -136,14 +136,20 @@ fn rows_of(bytes: &[u8]) -> Result<Vec<Value>, String> {
     }
 }
 
-/// A JSON value as one CSV cell: string as is, number/bool as text, `null` or absent as empty, a
-/// nested array/object as compact JSON.
+/// A JSON value as one CSV cell: string as is, number/bool as text, `null` or absent as empty,
+/// `framework_references` as its labels joined with "; " (#488), any other nested array/object
+/// as compact JSON.
 fn cell_text(row: &Value, key: &str) -> String {
     match row.get(key) {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::Number(n)) => n.to_string(),
+        // #488: a finding's framework references are their labels, joined, as the writer puts them.
+        Some(other) if key == crate::framework_refs::FIELD => {
+            crate::framework_refs::csv_cell(other)
+                .unwrap_or_else(|| serde_json::to_string(other).unwrap_or_default())
+        }
         Some(other) => serde_json::to_string(other).unwrap_or_default(),
     }
 }

@@ -186,6 +186,7 @@ states! {
     thrown_out => "detail/thrown-out",
     carrier => "detail/carrier",
     carried => "detail/carried",
+    framework_references => "detail/framework-references",
 }
 
 #[cfg(test)]
