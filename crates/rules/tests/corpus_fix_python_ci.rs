@@ -185,6 +185,19 @@ const FIXES: &[Fix] = &[
             "(strongly recommended for new projects using the src/ layout)",
         ],
     },
+    Fix {
+        rule: "PYTHON-TESTING-FIXTURES-CONFTEST-1",
+        silent: &[
+            "A suite built on `unittest.TestCase` or Django `TestCase` classes keeps its setUp, tearDown and setUpTestData methods",
+        ],
+        reported: &[
+            "in a suite that otherwise shares setup through pytest fixtures",
+            "Shared state is created at module import time",
+        ],
+        gone: &[
+            "directive = \"Tests are organized as unittest.TestCase subclasses with setUp and tearDown methods for setup and cleanup.\"",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
