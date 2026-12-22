@@ -19,13 +19,12 @@
 use serde_json::json;
 
 use super::full_app::{INSPECTION, SETTINGS};
-use super::support::{get_json, made_up_secret, Seed, SeededProject, Stack};
+use super::support::{get_json, made_up_secret, Seed, SeededProject, Stack, PREFLIGHT_START};
 
 const KEY_ROW: &str = "#credential-row-anthropic_api_key";
 const KEY_INPUT: &str = "#credential-input-anthropic_api_key";
 const KEY_MISSING: &str = "#preflight-key-missing";
 const KEY_LINK: &str = "#preflight-key-link";
-const START: &str = "#preflight-start";
 /// The plan's figures: shown only when the pre-flight was made. A pre-flight that failed shows
 /// none, and leaves Start on, so a Start check without them proves nothing.
 const FIGURES: &str = ".preflight-figures";
@@ -47,19 +46,8 @@ fn api_backend_no_key(project: &SeededProject) {
 /// Add the seeded repository, propose rules and press **Inspect code against selected rules**, as
 /// a person does, and wait for the pre-flight to be worked out.
 fn open_the_preflight(stack: &Stack) {
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight to be worked out",
-        "!!document.querySelector('#inspection-preflight') \
-         && !document.querySelector('.preflight-loading')",
-    );
+    stack.propose_rules();
+    open_the_preflight_again(stack);
 }
 
 /// Whether the key's input is the element the page has focus in.
@@ -104,7 +92,9 @@ fn the_key_row_always_shows_and_the_preflight_names_a_missing_key_and_links_to_i
         "the sentence says no model was called: {sentence}"
     );
     assert!(
-        stack.js_bool(&format!("!!document.querySelector('{START}[disabled]')")),
+        stack.js_bool(&format!(
+            "!!document.querySelector('{PREFLIGHT_START}[disabled]')"
+        )),
         "Start inspection is off while the key is missing: {}",
         stack.page_text()
     );
@@ -154,9 +144,7 @@ fn the_key_row_always_shows_and_the_preflight_names_a_missing_key_and_links_to_i
         stack.page_text()
     );
     assert!(
-        stack.js_bool(&format!(
-            "!!document.querySelector('{START}:not([disabled])')"
-        )),
+        stack.start_is_on(),
         "Start inspection is on once the key is saved: {}",
         stack.page_text()
     );
@@ -165,10 +153,7 @@ fn the_key_row_always_shows_and_the_preflight_names_a_missing_key_and_links_to_i
 /// Press **Inspect code against selected rules** again on the Inspection screen, which the app
 /// keeps its repository and proposed rules on, and wait for the pre-flight.
 fn open_the_preflight_again(stack: &Stack) {
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
+    stack.press_inspect_button();
     stack.wait_for(
         "the pre-flight to be worked out",
         "!!document.querySelector('#inspection-preflight') \

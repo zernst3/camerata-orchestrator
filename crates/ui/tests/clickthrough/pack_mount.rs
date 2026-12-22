@@ -7,15 +7,7 @@
 //! in [`the_pack_mount_lists_the_nav_tabs_on_the_seeded_client_project`] once the tab opens it.
 
 use super::pack::{PROJECT, SAMPLE_REPO};
-use super::support::{get_status, js_str, Screen, Seed, Stack};
-
-/// Where the pack's project lands when it is opened: the Inspection tab (the same screen as
-/// `full_app::INSPECTION`, which this test binary does not link).
-const LANDING: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use super::support::{get_status, js_str, Seed, Stack, INSPECTION};
 
 /// The in-project nav of the pack's project, in order. #765 adds `Agent Pack` after `Rules`.
 const PACK_NAV: &[&str] = &[
@@ -46,7 +38,7 @@ const NOT_SERVED: &[&str] = &[
 fn the_pack_mount_lists_the_nav_tabs_on_the_seeded_client_project() {
     let stack = Stack::open_app(Seed::Pack);
     stack.wait_text(".pg-card-name", PROJECT);
-    stack.open_project(PROJECT, &LANDING);
+    stack.open_project(PROJECT, &INSPECTION);
     let tabs =
         stack.js_string("T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')");
     assert_eq!(tabs, PACK_NAV.join("|"), "the pack project's nav, in order");

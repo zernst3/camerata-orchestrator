@@ -38,14 +38,7 @@ use std::path::PathBuf;
 use camerata_server::llm::ModelSession;
 use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
 
-use support::{Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands.
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{Seed, SeededProject, Stack, INSPECTION};
 
 const FIRST: &str = "6f1d2c3a-2222-4222-8333-444455556666";
 const SECOND: &str = "6f1d2c3a-2222-4222-8333-777788889999";
