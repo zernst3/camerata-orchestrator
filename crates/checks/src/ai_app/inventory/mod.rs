@@ -58,7 +58,7 @@ pub use identity::{
     ANONYMOUS, CALLBACK_ARGUMENT_MAX_CHARS, IDENTITY_VERSION,
 };
 pub use inputs::{DataHint, DataInput, InputSource};
-pub use limits::{CallLimits, Setting};
+pub use limits::{CallLimits, Setting, UnsetLimits, WhenUnset};
 pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
 pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};

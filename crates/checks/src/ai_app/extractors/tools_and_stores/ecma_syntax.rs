@@ -10,7 +10,7 @@ use crate::ai_app::inventory::Scope;
 use crate::extract::ecma_walk::{is_function_like, named_children, parse_path};
 use crate::model_calls::table::SdkLang;
 
-pub(super) struct Ecma;
+pub(crate) struct Ecma;
 
 /// Wrappers that keep the value inside them.
 const WRAPPERS: &[&str] = &[

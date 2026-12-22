@@ -20,7 +20,7 @@ const ENTRY_FILES: &[&str] = &[
 /// The SDK module of an import specifier: `npm:openai@4`, `jsr:@openai/openai@^4`,
 /// `https://esm.sh/v135/openai@4.20.0?target=deno` and `https://deno.land/x/openai@v4/mod.ts`
 /// are all `openai`.
-pub(super) fn module_of(specifier: &str) -> String {
+pub(crate) fn module_of(specifier: &str) -> String {
     let mut s = specifier.trim();
     let mut jsr = false;
     if let Some(rest) = s.strip_prefix("npm:") {

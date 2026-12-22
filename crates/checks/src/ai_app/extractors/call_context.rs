@@ -9,7 +9,10 @@
 //!   and TypeScript files read their directive, a queue worker signal, their path inside their
 //!   package and their importers; Python files are server code or a queue worker.
 //!
-//! The entrypoints and the limits stay "not extracted" until the next parts of #786 fill them.
+//! - **limits** (`CallSite::limits`, #382): the output limit, the time limit and the step limit
+//!   each call runs under, and what the library does when the code sets none ([`limits`]).
+//!
+//! The entrypoints stay "not extracted" until the next part of #786 fills them.
 //!
 //! # How it runs
 //!
@@ -21,6 +24,8 @@ use crate::ai_app::inventory::AiInventory;
 use crate::ai_app::patterns::runtime::RepoRuntimes;
 use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
+
+pub(crate) mod limits;
 
 /// This file's registration slot.
 pub fn register() -> Option<Box<dyn AiExtractor>> {
@@ -37,8 +42,8 @@ impl AiExtractor for CallContextExtractor {
     }
 }
 
-/// Fill the runtime of every call site in `map` from the files of `repo`. A map with no call
-/// site reads nothing.
+/// Fill the runtime and the limits of every call site in `map` from the files of `repo`. A map
+/// with no call site reads nothing.
 pub fn fill_context(repo: &RepoView<'_>, map: &mut AiInventory) {
     if map.call_sites().is_empty() {
         return;
@@ -47,6 +52,7 @@ pub fn fill_context(repo: &RepoView<'_>, map: &mut AiInventory) {
     for site in map.call_sites_mut() {
         site.context.runtime = runtimes.runtime_of(site.location().file.as_str());
     }
+    limits::fill(repo, map);
 }
 
 #[cfg(test)]

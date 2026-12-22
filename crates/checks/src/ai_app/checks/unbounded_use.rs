@@ -1,11 +1,259 @@
-//! Slot for #382: A model call with no output cap or timeout, and an agent run with no step limit.
+//! `AI-APP-MODEL-USE-BOUNDED-1` (#382): a model call with no limit on the answer's length or no
+//! time limit, and an agent that calls the model again and again with no limit on the steps.
 //!
-//! Empty until #382 lands. Write the check in this file and return it from `register`; see
-//! [`crate::ai_app::registry`].
+//! A deterministic check over the map: it reads only [`CallSite::limits`], which the limits
+//! extractor fills ([`crate::ai_app::extractors::call_context`]). For each limit there are three
+//! answers:
+//!
+//! - **Set**, in the code or by the library's own documented default: nothing is reported.
+//! - **Not set**, and the library documents that there is no limit then (or the code turns it
+//!   off): part of the finding.
+//! - **Anything else** (a value the caller passes in, a client made in a file the map did not
+//!   follow, a default that was not read): one coverage note at the call, never a finding.
+//!
+//! One finding per call, whichever limits are missing (PO ruling on #374, 2026-12-22). The limit
+//! on how often one user can call an endpoint is its own rule (#1625).
+//!
+//! # No double report
+//!
+//! In browser code that `AI-APP-NO-BROWSER-PROVIDER-CALLS-1` reports, that finding stays and
+//! this rule adds nothing in the file: moving the call to the server replaces it.
 
-use crate::ai_app::registry::AiMapCheck;
+use std::collections::BTreeSet;
+
+use crate::ai_app::inventory::{
+    AiInventory, CallLimits, CallSite, Fact, LineRef, Reason, Runtime, Setting, WhenUnset,
+};
+use crate::ai_app::patterns::browser_provider::BrowserProviderChecker;
+use crate::ai_app::registry::{AiCheckReport, AiMapCheck, CoverageNote};
+use crate::arch_checker::{
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_LOW, SEVERITY_MEDIUM,
+};
+
+/// The rule this check answers.
+pub const RULE_MODEL_USE_BOUNDED: &str = "AI-APP-MODEL-USE-BOUNDED-1";
 
 /// This file's registration slot.
 pub fn register() -> Option<Box<dyn AiMapCheck>> {
-    None
+    Some(Box::new(UnboundedUseCheck))
 }
+
+/// The check in the registry's shape.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnboundedUseCheck;
+
+impl AiMapCheck for UnboundedUseCheck {
+    fn rule_ids(&self) -> &'static [&'static str] {
+        &[RULE_MODEL_USE_BOUNDED]
+    }
+
+    fn check(&self, map: &AiInventory, repo: &RepoView<'_>) -> AiCheckReport {
+        let mut report = AiCheckReport::default();
+        let taken = files_of_the_browser_rule(map, repo);
+        for site in map.call_sites() {
+            let in_browser = site.context.runtime.value() == Some(&Runtime::Browser);
+            if in_browser && taken.contains(site.location().file.as_str()) {
+                continue;
+            }
+            let answers = answers(&site.limits);
+            if let Some(violation) = finding(site, &answers) {
+                report.violations.push(violation);
+            }
+            if let Some(reason) = open_questions(&answers) {
+                report.coverage_notes.push(CoverageNote {
+                    rule_id: RULE_MODEL_USE_BOUNDED.to_string(),
+                    entry: Some(site.id().clone()),
+                    reason,
+                });
+            }
+        }
+        report
+    }
+}
+
+/// The files in which the browser rule reports a defect. Read only when the map holds a call in
+/// browser code.
+fn files_of_the_browser_rule(map: &AiInventory, repo: &RepoView<'_>) -> BTreeSet<String> {
+    let any_browser = map
+        .call_sites()
+        .iter()
+        .any(|s| s.context.runtime.value() == Some(&Runtime::Browser));
+    if !any_browser {
+        return BTreeSet::new();
+    }
+    BrowserProviderChecker
+        .check(repo)
+        .into_iter()
+        .filter(|v| v.grade == ViolationGrade::Defect)
+        .map(|v| v.file)
+        .collect()
+}
+
+/// The three limits, in the order the text names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Limit {
+    Output,
+    Time,
+    Steps,
+}
+
+/// What the map says about one limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Answer {
+    /// Set, by the code or by the library, or not needed for this kind of call.
+    Fine,
+    /// Nothing limits it. `off` is the line that turns the library's own limit off.
+    Missing { off: Option<LineRef> },
+    /// The map does not settle it.
+    Open(Reason),
+}
+
+fn answers(limits: &CallLimits) -> [(Limit, Answer); 3] {
+    [
+        (
+            Limit::Output,
+            answer(&limits.output_cap, &limits.unset.output_cap),
+        ),
+        (Limit::Time, answer(&limits.timeout, &limits.unset.timeout)),
+        (
+            Limit::Steps,
+            answer(&limits.step_limit, &limits.unset.step_limit),
+        ),
+    ]
+}
+
+fn answer(setting: &Fact<Setting>, unset: &WhenUnset) -> Answer {
+    if *unset == WhenUnset::NotNeeded {
+        return Answer::Fine;
+    }
+    match (setting, unset) {
+        (Fact::NotDetermined { reason }, _) => Answer::Open(reason.clone()),
+        (
+            Fact::Determined {
+                value: Setting::Set { .. },
+            },
+            _,
+        ) => Answer::Fine,
+        (_, WhenUnset::NoLimit) => Answer::Missing { off: None },
+        (_, WhenUnset::TurnedOff { at }) => Answer::Missing {
+            off: Some(at.clone()),
+        },
+        (_, WhenUnset::LibraryLimit { .. } | WhenUnset::NotNeeded) => Answer::Fine,
+        (_, WhenUnset::NotRead) => Answer::Open(
+            Reason::new(
+                "the code sets none, and what the library does then was not confirmed in its \
+                 documentation",
+            )
+            .unwrap_or_else(|_| Reason::not_extracted()),
+        ),
+    }
+}
+
+/// The one finding of a call that lacks a limit.
+fn finding(site: &CallSite, answers: &[(Limit, Answer)]) -> Option<ArchViolation> {
+    let missing: Vec<(Limit, Option<&LineRef>)> = answers
+        .iter()
+        .filter_map(|(limit, answer)| match answer {
+            Answer::Missing { off } => Some((*limit, off.as_ref())),
+            _ => None,
+        })
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = missing.iter().map(|(limit, _)| absent(*limit)).collect();
+    let mut message = format!("This model call has {}.", joined(&names));
+    for (limit, off) in &missing {
+        message.push(' ');
+        message.push_str(&consequence(*limit, site));
+        if let Some(at) = off {
+            message.push_str(&format!(
+                " The code turns the limit off at {}:{}.",
+                at.file.as_str(),
+                at.line
+            ));
+        }
+    }
+    let severity = if missing.iter().any(|(limit, _)| *limit == Limit::Steps) {
+        SEVERITY_MEDIUM
+    } else {
+        SEVERITY_LOW
+    };
+    Some(ArchViolation {
+        grade: ViolationGrade::Defect,
+        rule_id: RULE_MODEL_USE_BOUNDED.to_string(),
+        file: site.location().file.as_str().to_string(),
+        line: site.location().line as usize,
+        object: Some(site.id().to_string()),
+        message,
+        severity,
+    })
+}
+
+fn absent(limit: Limit) -> &'static str {
+    match limit {
+        Limit::Output => "no limit on the length of the answer",
+        Limit::Time => "no time limit",
+        Limit::Steps => "no limit on the number of steps",
+    }
+}
+
+fn consequence(limit: Limit, site: &CallSite) -> String {
+    match limit {
+        Limit::Output => "One answer can run to the longest the model allows. Every part of it \
+                          is billed."
+            .to_string(),
+        Limit::Time => "When the provider is slow or down, the request waits with no end and the \
+                        user sees nothing."
+            .to_string(),
+        Limit::Steps => {
+            let place = match &site.limits.agent_loop {
+                Some(at) if at.line != site.location().line => format!(
+                    "The loop at {}:{} calls the model again",
+                    at.file.as_str(),
+                    at.line
+                ),
+                _ => "The library calls the model again".to_string(),
+            };
+            format!(
+                "{place} after every tool result, until the model stops asking for tools. One \
+                 request that keeps going runs up the bill."
+            )
+        }
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn joined(parts: &[&str]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// The one coverage note of a call whose limits the map does not settle, naming each.
+fn open_questions(answers: &[(Limit, Answer)]) -> Option<Reason> {
+    let parts: Vec<String> = answers
+        .iter()
+        .filter_map(|(limit, answer)| match answer {
+            Answer::Open(reason) => Some(format!("{}: {reason}", label(*limit))),
+            _ => None,
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    Reason::new(parts.join("; ")).ok()
+}
+
+fn label(limit: Limit) -> &'static str {
+    match limit {
+        Limit::Output => "limit on the length of the answer",
+        Limit::Time => "time limit",
+        Limit::Steps => "limit on the number of steps",
+    }
+}
+
+#[cfg(test)]
+mod tests;

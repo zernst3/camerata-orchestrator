@@ -116,7 +116,7 @@ mod python_writes;
 mod receiver;
 mod resolve;
 mod scoped;
-mod specifier;
+pub(crate) mod specifier;
 pub(crate) mod table;
 
 #[cfg(test)]

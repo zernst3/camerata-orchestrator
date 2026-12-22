@@ -34,11 +34,12 @@ pub struct RepoView<'a> {
 
 /// The severity vocabulary a violation carries — matches the existing `Finding.severity`
 /// string vocabulary (`crates/server/src/onboard.rs`) so the adapter is a direct copy, not
-/// a re-mapping. `low` is reserved for down-ranking elsewhere (test-scope); a checker never
-/// emits it directly.
+/// a re-mapping. `low` is used for down-ranking elsewhere (test-scope); a checker emits it only
+/// where its rule's corpus floor is `low`, by a product ruling on that rule (#382).
 pub const SEVERITY_CRITICAL: &str = "critical";
 pub const SEVERITY_HIGH: &str = "high";
 pub const SEVERITY_MEDIUM: &str = "medium";
+pub const SEVERITY_LOW: &str = "low";
 /// Informational: a true observation that is NOT a live defect — a suggestion honestly
 /// bucketed out of the actionable matrix (do_now/do_next/plan) but still surfaced in the
 /// report so it is never hidden (the over-tell rule). A checker emits this for a
