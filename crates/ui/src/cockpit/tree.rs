@@ -1980,7 +1980,7 @@ pub(crate) fn TreeHost(
             }
             TreeCommand::RowLeft => toast.call((
                 crate::toast::ToastKind::Info,
-                after_decision::ROW_LEFT.to_string(),
+                state.peek().why_no_key().to_string(),
             )),
             TreeCommand::OpenCode => open_code.call(()),
             TreeCommand::OpenStack => open_stack.call(()),

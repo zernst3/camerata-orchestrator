@@ -73,6 +73,10 @@ mod queue_headers;
 /// #1137: the review surface's duplicate jump, kept column widths and header fit.
 #[path = "clickthrough/review_one_table.rs"]
 mod review_one_table;
+
+// #1714: a rule's own text as the headline leaves the table readable on a laptop.
+#[path = "clickthrough/headline_room.rs"]
+mod headline_room;
 // #1588: the old Queue's controls in the one table.
 #[path = "clickthrough/review_queue_parity.rs"]
 mod review_queue_parity;
@@ -1427,6 +1431,43 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     );
     assert_eq!(stack.js("T.count('.site-detail-undo')"), 0);
     stack.assert_no_model_calls();
+}
+
+/// The code around a row is read after its detail is open. Its place is kept, so the decision
+/// buttons stand still when it comes: a button that moves under the pointer decides the row wrongly.
+#[test]
+fn the_code_arriving_in_the_pane_does_not_move_the_decision_buttons() {
+    let model = Model::load();
+    // The code is held back on its way, so the buttons are measured before and after it.
+    let stack = Stack::open_holding(
+        Seed::Moved,
+        "/api/onboard/finding-context/batch",
+        std::time::Duration::from_secs(4),
+    );
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    stack.click(".site-row .col-loc", &moved_place(&model, "sql-03"));
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    let top = "T.count('[data-pane-context]') + ':' + (e => e.getBoundingClientRect().top - e.closest('.tree-right').getBoundingClientRect().top)(T.find('.site-detail-actions .pane-dispose', 'Confirmed'))";
+    let before = stack.js_string(top);
+    let before = before
+        .strip_prefix("0:")
+        .expect("measured before the code came");
+    stack.wait_for("the code", "T.count('[data-pane-context]') === 1");
+    assert_eq!(
+        stack.js_string(top),
+        format!("1:{before}"),
+        "the code moved the decision buttons"
+    );
 }
 
 /// A live undo dock above the columns: its window is still open.

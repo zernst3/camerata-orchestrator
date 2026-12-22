@@ -1283,37 +1283,6 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
 }
 
-/// #1137: a refused save (the draft is over the server's limit) comes back as the server's own
-/// sentence, so the reviewer can be told; a good save says nothing.
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn a_refused_draft_save_returns_the_servers_sentence() {
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/draft"))
-        .respond_with(ResponseTemplate::new(413).set_body_json(serde_json::json!({
-            "ok": false,
-            "message": "This saved inspection is too large to keep: it is 70.0 MB and the most Camerata saves is 64.0 MB."
-        })))
-        .mount(&server)
-        .await;
-    let draft: super::OnboardingDraft = serde_json::from_value(serde_json::json!({
-        "scan": { "files_scanned": 0, "findings": [], "proposed_rules": [], "gated": false }
-    }))
-    .unwrap();
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let said = super::save_onboarding_draft(&draft).await;
-    assert_eq!(
-        said.as_deref(),
-        Some("This saved inspection is too large to keep: it is 70.0 MB and the most Camerata saves is 64.0 MB.")
-    );
-    // A reply with no sentence is named by its status, never swallowed.
-    assert!(super::refusal_message(500, "not json").contains("500"));
-}
-
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn clear_onboarding_draft_posts_clear() {

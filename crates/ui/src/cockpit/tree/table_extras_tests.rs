@@ -267,6 +267,12 @@ async fn the_pane_cites_the_standard_and_shows_the_code_around_the_row() {
         !first.contains("data-pane-context"),
         "the code comes when the cursor rests"
     );
+    // Its place is kept from the start: code that made room for itself when it came would push the
+    // decision buttons down under a reviewer's pointer (#779).
+    assert!(
+        first.contains("pane-ctx-slot"),
+        "the code's place is kept: {first}"
+    );
 
     // The cursor rests: the request goes out and its answer is drawn. A loaded machine is given
     // up to ten seconds; nothing here moves the cursor, so a longer wait cannot add a request.

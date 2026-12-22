@@ -14709,10 +14709,12 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   scrolls the table sideways inside itself, so no drag (of a flexible column, or a wide drag of Kind
   or Stage 2) and no saved width in a narrower window squeezes a column that has no width of its own
   under its floor. The script does not cap a drag: the minimum already holds the floors, and a cap
-  would stop File:line and Headline from widening in a box that scrolls. Line limit for an ordinary
-  headline at 1440 (the EM ruling of round 16): at most three lines with overlay scrollbars and at most
-  four with classic always-shown scrollbars (15px less room); both are click-through tests with the
-  scrollbar state forced. The Headline text keeps the cell's 4px padding (chorale draws a 2px outline
+  would stop File:line and Headline from widening in a box that scrolls. A headline is clamped to two
+  lines with an ellipsis at every width (#1714, which replaces the three and four line limits of
+  round 16): a deterministic rule's own text is its headline and made one row 330px tall. The room for
+  it: the pane is `clamp(380px, 50% - 210px, 520px)` and the table takes the rest of the lane, and the
+  Inspection page (`.onboard`, 1180px for its forms) opens to 1800px while the review shell is in it.
+  `clickthrough/headline_room.rs` measures this in the whole app at 1280, 1440 and 1920. The Headline text keeps the cell's 4px padding (chorale draws a 2px outline
   on a clicked cell, and the text stays under its header).
 - **Fallback font.** The widths above are measured in Inter. A machine without Inter (the Linux test
   image has only DejaVu Sans, Noto CJK and Noto Color Emoji) would draw the page in DejaVu Sans, which
@@ -14726,6 +14728,9 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   and draws as before. A
   gallery unit test pins the faces and both orders; the click-throughs in `review_one_table` check the
   layout itself.
+- **The code around the row.** It is read once the cursor rests, after the pane is open. Its place
+  (`.pane-ctx-slot`) has one height from the start, so the decision buttons below it do not move when
+  it comes (the fault of #779).
 - **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
   the shell in `review_shell.rs`).
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
@@ -14769,19 +14774,6 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   leads the Markers column (it is first in `marker_chips`' precedence) with the hold reason as its
   hover, the Held tab shows only held rows, and `row-held` marks the row.
 
-
-### The onboarding draft's size limit (#1137)
-
-`POST /api/onboard/draft` is the one route that reads its own body (`onboard_draft_save` in
-`crates/server/src/routes/onboarding.rs`), up to `ONBOARD_DRAFT_BODY_LIMIT_BYTES` (64 MiB). No layer
-was added and no other route's limit moved (`another_route_keeps_the_ordinary_limit` proves it). A
-declared `Content-Length` over the limit is refused before the body is read; a body with none is cut
-at the limit. Both answer 413 with `{"ok": false, "message": ...}`, the sentence from
-`draft_too_large_sentence` (the size when known, the limit, what to do). A body that is not JSON is a
-400 with words. Nothing is kept on either refusal. The app's `save_onboarding_draft` returns the
-reply's `message` on any non-success status (`refusal_message` names the status when there is none),
-and the draft's auto-save shows it once as an error toast, so a draft that will not be restored is
-not lost without a word. A network failure stays quiet; the next save tries again.
 
 ### How the Tree lane reads its sites (#1137, #1587)
 

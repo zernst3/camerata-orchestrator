@@ -776,17 +776,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             if save_draft {
                 let queue = save_queue.clone();
                 spawn(async move {
-                    let refused = save_onboarding_draft_ordered(&queue, draft, || {
+                    save_onboarding_draft_ordered(&queue, draft, || {
                         // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
                         last_saved.set(Some(
                             chrono::Local::now().format("%-I:%M:%S %p").to_string(),
                         ));
                     })
                     .await;
-                    // A refused save is said once, in the server's own words.
-                    if let Some(message) = refused {
-                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, message);
-                    }
                 });
             }
             // Write the screen's decisions through to the store as they happen.

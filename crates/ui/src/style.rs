@@ -1344,6 +1344,14 @@ html, body {
    the stored snippet. Reuses the finding modal's `.finding-ctx-*` line styling; only the frame
    differs, to sit tight under the snippet it extends. */
 .pane-ctx { margin: -4px 0 8px; font-size: 11px; line-height: 1.5; border-radius: 3px; }
+/* The review pane's code comes after the pane is open, so its place has one height from the start: seven
+   lines and a scroll bar. Code that made room for itself pushed the decision buttons down (#779). */
+.pane-ctx-slot { flex: none; height: 164px; margin: 2px 0 6px; box-sizing: border-box; }
+.pane-ctx-slot .pane-ctx { height: 100%; margin: 0; box-sizing: border-box; overflow: auto; }
+.pane-ctx-none {
+  height: 100%; margin: 0; padding: 8px 10px; box-sizing: border-box; font-size: 11.5px;
+  border: 1px dashed var(--line); border-radius: 8px; color: var(--ink-faint);
+}
 /* Absorbed sites (design §6) — the full-disclosure surface C5 lacked. A consequence site is
    visually subordinated rather than hidden: it IS a place the defect reaches, it just has no
    independently-fixable code of its own. */
@@ -7165,6 +7173,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-carried-rule .carried-stage1, .site-detail-carried-rule .carried-escalation { color: var(--ink-soft); }
 
 .review-shell { width: 100%; max-width: 1440px; padding: 0 16px; box-sizing: border-box; }
+/* The Inspection page keeps to 1180px for its forms. With the review open its table and pane need
+   the window (#1714): at 1180px the table was narrower than its own columns. */
+.onboard:has(.review-shell) { max-width: 1800px; }
+.onboard .review-shell { max-width: none; padding: 0; }
 .review-shell .triage-tab[disabled] { opacity: .55; cursor: default; }
 .lane-note { font-size: 11px; color: var(--ink-faint); margin-left: 4px; }
 .review-strip { margin: 0 0 10px; }
@@ -7189,9 +7201,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .tree-undo-dock { display: flex; gap: 8px; }
 .tree-undo-dock > .pane-undo { flex: 1 1 0; min-width: 0; }
 .tree-lane { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
-.tree-left { flex: 0 0 55%; min-width: 0; box-sizing: border-box; }
+/* The pane has a width that reads well; the table takes all the rest (#1714), so a wider window gives
+   its Headline column more room. In a 1280px window the pane is at about 400px, at 1440px about 480px. */
+.tree-left { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
 .tree-right {
-  flex: 1 1 0; min-width: 0; position: sticky; top: 8px; max-height: calc(100vh - 120px);
+  flex: 0 0 clamp(380px, 50% - 210px, 520px); min-width: 0; position: sticky; top: 8px; max-height: calc(100vh - 120px);
   overflow-y: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--surface); font-size: 12.5px; line-height: 1.5; box-sizing: border-box;
 }
@@ -7282,6 +7296,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* The review table's side padding (chorale's is 16px a side) is 4px, so a chip or a button has the
    room of its column: the widths are the room a cell needs, not a cell's padding. */
 .review-table .col-tick input { margin: 0; }
+/* A headline is two lines at most, then an ellipsis (#1714): a deterministic rule's own text is its
+   headline and can be a paragraph. The full text is the hover and is in the pane. */
+.review-table .col-headline {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
 /* A marker chip wraps between words inside its column rather than being cut ("Possible false positive"). */
 .review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
 .review-table thead th,
@@ -7291,6 +7310,8 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-table tbody tr[data-chorale-index] > td { height: 40px; white-space: nowrap; overflow: hidden; }
 .review-table .chorale-group-header > td { white-space: normal !important; }
 .review-table .chorale-group-header-content { max-height: none !important; }
+/* Ten rows and more fit the table's own 500px box (#1714): 4px above and below a row, not chorale's 8. */
+.review-table tr.site-row > td { padding-top: 4px !important; padding-bottom: 4px !important; }
 /* A group header keeps its content on the chevron's line, like the Queue's (#800): chorale sets the
    content `inline-block` with an inline max-width, so the width is bound here with `!important`. What
    does not fit the line wraps inside the node's own box; nothing is clipped. */
@@ -7640,6 +7661,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-edit { flex: none; margin-left: auto; padding: 1px 8px; font-size: 11px; }
 .site-detail-meta {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; margin: 2px 0;
+}
+/* Beside the table in a small window the pane is about 400px (#1714): one fact a line, so no name is
+   broken inside a word. */
+@media (min-width: 1101px) and (max-width: 1320px) {
+  .tree-right .site-detail-meta { grid-template-columns: minmax(0, 1fr); }
 }
 .site-detail-item { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 6px; min-width: 0; }
 .site-detail-item .site-detail-label { width: auto; flex: none; }

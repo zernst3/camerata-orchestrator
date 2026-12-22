@@ -213,7 +213,7 @@ pub(super) fn TreePage(props: PageProps) -> Element {
     } else {
         crate::cockpit::tree::TABLE_HEIGHT
     };
-    rsx! {
+    let page = rsx! {
         ReviewShell { status: (&shell).into(), active: Lane::Tree,
             TreeScreen {
                 table_height,
@@ -229,6 +229,20 @@ pub(super) fn TreePage(props: PageProps) -> Element {
                 export_waiting: props.id == "tree/loading-rest",
             }
         }
+    };
+    // #1714 was the Inspection page's own width limit, so these two are drawn inside that page. A
+    // gallery state is photographed at 1440 and 1000 wide and at no third width (spec U6), so the
+    // smaller laptop window is a box of its width.
+    match props.id.as_str() {
+        "tree/rule-text" => rsx! {
+            div { class: "onboard", {page} }
+        },
+        "tree/rule-text-1280" => rsx! {
+            div { style: "width: 1280px",
+                div { class: "onboard", {page} }
+            }
+        },
+        _ => page,
     }
 }
 
@@ -259,6 +273,8 @@ states! {
     not_group_reviewed => "tree/not-group-reviewed",
     narrow => "tree/narrow",
     place => "tree/place",
+    rule_text => "tree/rule-text",
+    rule_text_1280 => "tree/rule-text-1280",
 }
 
 #[cfg(test)]

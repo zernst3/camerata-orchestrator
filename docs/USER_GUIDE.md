@@ -1595,13 +1595,15 @@ of whatever the cursor is on (a node or a place).
   button shows whole, and a header is never cut. The other columns have the width their content
   needs, and **File:line** and **Headline** share the room that is left, so a wider window gives
   both more. In a window too narrow for all the columns (with the detail beside the table, from
-  1101 up to about 1240 pixels wide, and up to about 1265 with always-shown scroll bars) the table
+  1101 up to about 1140 pixels wide) the table
   scrolls sideways inside its own box; it never runs under the detail and no column is cut off.
   A column you drag wider takes room from **Headline** and **File:line**, which never get narrower
   than their header and about 67 pixels: when a drag (or a saved width in a smaller window) leaves
   them no more room, the table scrolls sideways inside its box instead. **Reset widths** puts the
-  table back to its first size. At 1440 pixels wide an ordinary headline takes up to three lines (four
-  where the window always shows scroll bars); a longer headline takes more lines, and none is cut.
+  table back to its first size. A headline takes two lines at most and then ends in an ellipsis; hover
+  it for the whole text, or open the row and read it in the detail. The detail beside the table is
+  380 to 520 pixels wide and the table takes the rest of the window, so at least ten rows fit the
+  table at 1280 and at 1440 pixels wide.
   On a Linux machine without the Inter font, the page uses DejaVu Sans scaled to Inter's size, so
   the columns, headers and line counts stay the same.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,

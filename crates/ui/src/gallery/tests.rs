@@ -20,6 +20,8 @@ const SPEC_STATES: &[&str] = &[
     "tree/not-group-reviewed",
     "tree/narrow",
     "tree/place",
+    "tree/rule-text",
+    "tree/rule-text-1280",
     "queue/empty",
     "queue/loading",
     "queue/error",

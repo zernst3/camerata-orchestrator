@@ -322,8 +322,12 @@ fn LiveviewApp(project_id: String, inspection: Option<String>) -> Element {
     rsx! {
         style { dangerous_inner_html: crate::style::GLOBAL_CSS }
         div { class: "app-root", "data-liveview": "review",
-            ReviewShellHost { project_id: project_id.clone(),
-                super::tree::FlatLanePointer {}
+            // As wide as the window, as the Inspection page is: a box sized by its content would grow
+            // with a dragged column, which the app's never does.
+            div { style: "width: 100%",
+                ReviewShellHost { project_id: project_id.clone(),
+                    super::tree::FlatLanePointer {}
+                }
             }
             // The export panel acts on the inspection the lanes show (#790): drawn afresh when
             // **Open latest** changes it, so its gate and its export never hold the other one's.

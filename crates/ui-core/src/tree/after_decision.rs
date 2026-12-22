@@ -9,12 +9,16 @@ use camerata_api_types::decisions::Decision;
 use camerata_api_types::review_view::DecisionView;
 
 use super::state::{TreeRef, TreeState};
-use super::views::visible_in;
+use super::views::{visible_in, StateTab};
 use crate::triage::TriageState;
 
 /// What a decision key says when the row under the cursor has left the table.
 pub const ROW_LEFT: &str =
     "That row has left this tab. Press Down for the next one, or click a row.";
+
+/// What it says when the row's decision is saved and the row has not been read again yet.
+pub const ROW_SAVED: &str =
+    "That row's decision is saved and the row is being read again. Press Down for the next one.";
 
 /// The decision as the row shows it until the page that carries the server's own view lands.
 fn view_of(d: &Decision) -> DecisionView {
@@ -33,15 +37,58 @@ fn view_of(d: &Decision) -> DecisionView {
 }
 
 impl TreeState {
-    /// Whether the cursor is on a row the view no longer shows. The row stays in the side pane;
-    /// no key decides it.
+    /// Whether the cursor is on a row the view no longer shows, or may stop showing as soon as
+    /// the row is read again. The row stays in the side pane; no key decides it.
     pub fn cursor_row_left(&self) -> bool {
+        self.cursor_row_hidden() || self.cursor_row_settling()
+    }
+
+    fn cursor_row_hidden(&self) -> bool {
         match &self.cursor {
             Some(TreeRef::Site { node, key }) => self
                 .site(node, key)
                 .is_some_and(|r| !visible_in(&self.view, r)),
             _ => false,
         }
+    }
+
+    /// The decision is on the row, but the hold and the marks that keep it under the Held tab or a
+    /// chip are the server's to change. Under a state tab, or with nothing narrowed, the decision
+    /// alone says whether the row stays.
+    fn cursor_row_settling(&self) -> bool {
+        (self.view.tab == StateTab::Held || !self.view.chips.is_empty())
+            && matches!(&self.cursor, Some(TreeRef::Site { key, .. }) if self.settling.contains(key))
+    }
+
+    /// What to tell the reviewer when a key decides nothing because the row has left.
+    pub fn why_no_key(&self) -> &'static str {
+        if self.cursor_row_hidden() {
+            ROW_LEFT
+        } else {
+            ROW_SAVED
+        }
+    }
+
+    /// A page brought `rows`, or the read of their group failed: they are what they are now.
+    pub(super) fn settled<'a>(&mut self, rows: impl IntoIterator<Item = &'a String>) {
+        for key in rows {
+            self.settling.remove(key);
+        }
+    }
+
+    /// The rows of `node` that are waiting to be read again.
+    pub(super) fn settle_group(&mut self, node: &str) {
+        if self.settling.is_empty() {
+            return;
+        }
+        let keys: Vec<String> = self
+            .loaded
+            .get(node)
+            .into_iter()
+            .flat_map(|l| l.rows.iter())
+            .map(|r| r.site_key.clone())
+            .collect();
+        self.settled(&keys);
     }
 
     /// The server saved `decision` on the row `key`: the row says so at once, and leaves the view
@@ -52,6 +99,7 @@ impl TreeState {
                 Arc::make_mut(row).decision = Some(view_of(decision));
             }
         }
+        self.settling.insert(key.to_string());
         self.untick_hidden();
     }
 
