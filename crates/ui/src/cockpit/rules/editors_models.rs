@@ -1,4 +1,13 @@
 use super::*;
+use crate::cockpit::inspection_settings::{ChangeModelDialog, HttpInspectionIo, InspectionIo};
+use camerata_api_types::model_lock::{InspectionModelLock, InspectionRole};
+use camerata_ui_core::inspection_settings::{lock_line, SaveFailure};
+
+/// The line beside a row of [`StepModelsEditor`] whose model the project is locked to (#1612):
+/// `None` for a step no inspection model comes from, and for a project with no lock.
+fn step_lock_line(lock: Option<&InspectionModelLock>, step_key: &str) -> Option<String> {
+    lock_line(lock, InspectionRole::from_step_key(step_key)?)
+}
 
 /// Model Efficiency Profile selector + Apply button with confirm popup.
 ///
@@ -759,6 +768,7 @@ pub(in crate::cockpit) fn StepModelsEditor(project: ProjectView) -> Element {
                         hint,
                         unset_label,
                         models: models.clone(),
+                        locked_line: step_lock_line(project.inspection_models.as_ref(), step_key),
                     }
                 }
             }
@@ -779,10 +789,66 @@ pub(in crate::cockpit) fn StepModelRow(
     hint: String,
     unset_label: Option<&'static str>,
     models: Option<AuditModelsResp>,
+    locked_line: Option<String>,
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut selected = use_signal(|| current.clone());
     let mut saving = use_signal(|| false);
+    // What the project holds, which a cancelled change goes back to.
+    let mut held = use_signal(|| current.clone());
+    let mut line = use_signal(|| locked_line.clone());
+    // A change to a locked model waiting for the answer: the value picked, old and new model.
+    let mut pending = use_signal(|| None::<(String, String, String)>);
+    // Rebuilds the select after a cancel, so it shows the held model and not the pick.
+    let mut epoch = use_signal(|| 0u32);
+    let role_step = InspectionRole::from_step_key(step_key).is_some();
+
+    // One write of an inspection role's model; a locked one asks first.
+    let write_project = project_id.clone();
+    let write_role = use_callback(move |(model, confirmed): (String, bool)| {
+        let pid = write_project.clone();
+        saving.set(true);
+        spawn(async move {
+            match HttpInspectionIo
+                .set_step(&pid, step_key, &model, confirmed)
+                .await
+            {
+                Ok(updated) => {
+                    let stored = match step_key {
+                        "audit" => updated.step_models.audit.clone(),
+                        "calibration" => updated.step_models.calibration.clone(),
+                        _ => updated.step_models.fix.clone(),
+                    };
+                    selected.set(stored.clone());
+                    held.set(stored);
+                    line.set(step_lock_line(updated.inspection_models.as_ref(), step_key));
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Info,
+                        format!("{label} model saved."),
+                    );
+                }
+                Err(SaveFailure::ConfirmNeeded {
+                    old_model,
+                    new_model,
+                }) if !confirmed => {
+                    pending.set(Some((model, old_model, new_model)));
+                }
+                Err(_) => {
+                    selected.set(held());
+                    epoch += 1;
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Error,
+                        format!("Could not save {label} model."),
+                    );
+                }
+            }
+            saving.set(false);
+        });
+    });
+    // A locked row always holds an exact model, so it offers no unset choice.
+    let unset_label = unset_label.filter(|_| line().is_none() || held().is_empty());
 
     rsx! {
         div { class: "tier-map-row step-model-row",
@@ -796,12 +862,18 @@ pub(in crate::cockpit) fn StepModelRow(
             }
             if let Some(m) = models {
                 select {
+                    key: "{step_key}-{epoch}",
+                    id: "helper-model-{step_key}",
                     class: "tier-map-input run-model-select",
                     value: "{selected}",
-                    disabled: saving(),
+                    disabled: saving() || pending().is_some(),
                     onchange: move |e| {
                         let model = e.value();
                         selected.set(model.clone());
+                        if role_step {
+                            write_role.call((model, false));
+                            return;
+                        }
                         let pid = project_id.clone();
                         saving.set(true);
                         spawn(async move {
@@ -827,6 +899,24 @@ pub(in crate::cockpit) fn StepModelRow(
                             }
                         }
                     }
+                }
+            }
+            if let Some(text) = line() {
+                span { class: "audit-model-hint step-model-lock", "{text}" }
+            }
+            if let Some((model, old_model, new_model)) = pending() {
+                ChangeModelDialog {
+                    old_model,
+                    new_model,
+                    on_confirm: move |_| {
+                        pending.set(None);
+                        write_role.call((model.clone(), true));
+                    },
+                    on_cancel: move |_| {
+                        pending.set(None);
+                        selected.set(held());
+                        epoch += 1;
+                    },
                 }
             }
         }

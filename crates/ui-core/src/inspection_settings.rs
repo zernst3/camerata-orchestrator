@@ -12,6 +12,7 @@
 //! [`camerata_api_types::project::model_display_name`] of the SAME constant the engine resolves,
 //! so the screen cannot drift from the engine.
 
+use camerata_api_types::model_lock::{InspectionModelLock, InspectionRole};
 use camerata_api_types::project::{
     is_anthropic_model_id, model_display_name, ProjectBackend, ProjectFinder, ReviewSettings,
     StepModels, CLONE_JUDGE_DEFAULT_MODEL, DEFAULT_MODEL, DUP_CHECK_DEFAULT_MODEL,
@@ -199,6 +200,11 @@ impl Stage {
         }
     }
 
+    /// The inspection role this row sets, `None` for a row no inspection model comes from.
+    pub fn role(self) -> Option<InspectionRole> {
+        InspectionRole::from_step_key(self.step_key())
+    }
+
     /// Whether the row holds a model id (every row without fixed choices).
     pub fn is_model(self) -> bool {
         self.choices().is_none()
@@ -235,9 +241,17 @@ pub struct InspectionValues {
     pub chat: String,
     pub backend: ProjectBackend,
     pub client_engagement: bool,
+    /// The mark of a project locked to the models of its first inspection (#1612).
+    pub lock: Option<InspectionModelLock>,
 }
 
 impl InspectionValues {
+    /// The values with the project's model lock, when it has one.
+    pub fn with_lock(mut self, lock: Option<InspectionModelLock>) -> Self {
+        self.lock = lock;
+        self
+    }
+
     /// The values of a project's review settings, step models, backend and engagement flag.
     pub fn of_project(
         review: &ReviewSettings,
@@ -259,6 +273,7 @@ impl InspectionValues {
             chat: review.chat_model.clone(),
             backend,
             client_engagement,
+            lock: None,
         }
     }
 
@@ -308,6 +323,66 @@ pub struct RowSpec {
     pub unset_option: Option<String>,
     /// Set on a row the finder in effect does not use, shown only after the reveal button.
     pub unused_note: Option<String>,
+    /// On a locked row: who set the model, or when it was changed by hand (#1612).
+    pub lock_line: Option<String>,
+}
+
+/// A model as a person reads it: the display name of an Anthropic id, any other id as it is.
+fn model_name(id: &str) -> String {
+    if is_anthropic_model_id(id) {
+        model_display_name(id)
+    } else {
+        id.to_string()
+    }
+}
+
+/// The line beside a locked row (#1612): the latest change by hand, else that the first
+/// inspection set it. `None` for a project that has no lock.
+pub fn lock_line(lock: Option<&InspectionModelLock>, role: InspectionRole) -> Option<String> {
+    let lock = lock?;
+    Some(match lock.latest_change(role) {
+        Some(change) => {
+            let used = if change.inspections_used.is_empty() {
+                &change.old_model
+            } else {
+                &change.inspections_used
+            };
+            format!(
+                "Changed on {}. Earlier inspections used {}.",
+                change.changed_on,
+                model_name(used)
+            )
+        }
+        None => format!("Set by the first inspection on {}.", lock.set_on),
+    })
+}
+
+/// The title of the confirmation of a change to a locked model.
+pub const CHANGE_MODEL_TITLE: &str = "Change the model for this project?";
+/// The button that confirms the change.
+pub const CHANGE_MODEL_CONFIRM: &str = "Change model";
+/// The button that keeps the model.
+pub const CHANGE_MODEL_CANCEL: &str = "Cancel";
+
+/// The body of the confirmation: what the inspections used and what the next one will use.
+pub fn change_model_body(old_model: &str, new_model: &str) -> String {
+    format!(
+        "This project's inspections used {}. The next inspection will use {}, so its results may \
+         differ from earlier ones.",
+        model_name(old_model),
+        model_name(new_model)
+    )
+}
+
+/// The models of the server's 409 for an unconfirmed change (the first change it names), `None`
+/// when the answer is not one.
+pub fn confirm_needed(body: &serde_json::Value) -> Option<(String, String)> {
+    if body.get("confirm_required")?.as_bool()? {
+        let change = body.get("changes")?.get(0)?;
+        let model = |key: &str| change.get(key).and_then(|m| m.as_str()).map(str::to_string);
+        return Some((model("old_model")?, model("new_model")?));
+    }
+    None
 }
 
 /// The rows the screen draws, in order. The rows the finder in effect does not use are left out
@@ -320,12 +395,21 @@ pub fn rows(values: &InspectionValues, show_unused: bool) -> Vec<RowSpec> {
             if !used && !show_unused {
                 return None;
             }
+            let current = values.current(stage).to_string();
+            let lock_line = stage
+                .role()
+                .and_then(|role| lock_line(values.lock.as_ref(), role));
+            // A locked row always holds an exact model, so it offers no "(not set)".
+            let unset_option = stage
+                .unset_option()
+                .filter(|_| lock_line.is_none() || current.is_empty());
             Some(RowSpec {
                 stage,
                 label: stage.label(),
                 hint: stage.hint(),
-                current: values.current(stage).to_string(),
-                unset_option: stage.unset_option(),
+                current,
+                unset_option,
+                lock_line,
                 unused_note: (!used)
                     .then(|| format!("not used by the {} finder", finder_word(values.finder))),
             })
@@ -345,6 +429,12 @@ pub enum SaveFailure {
     Unconfirmed,
     /// The server said it saved, but the project it sent back could not be read.
     SavedUnreadable,
+    /// The project is locked to the models of its first inspection (#1612) and the change was not
+    /// confirmed: nothing was saved, and the operator is asked.
+    ConfirmNeeded {
+        old_model: String,
+        new_model: String,
+    },
 }
 
 /// The plain reason for a server refusal. Known refusals have their own words; any other refusal
@@ -384,6 +474,12 @@ pub fn save_failure_line(stage: Stage, failure: &SaveFailure) -> String {
             "{}: saved, but the server's answer could not be read. Reload to see the new value.",
             stage.label()
         ),
+        SaveFailure::ConfirmNeeded { .. } => {
+            format!(
+                "{}: the change was not confirmed, so nothing changed.",
+                stage.label()
+            )
+        }
     }
 }
 

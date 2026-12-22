@@ -17,6 +17,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
 use crate::gallery::inspection_settings_states::{page_props, render};
+use camerata_api_types::model_lock::InspectionRole;
 
 // ── The states, as the operator reads them ──────────────────────────────────────────────
 
@@ -328,6 +329,52 @@ fn apply_step(project: &mut Value, step: &str, model: &str) {
     }
 }
 
+/// The lock's half of one write: the question for an unconfirmed change to a locked role, else the
+/// change recorded on the mark. `None` when the write goes ahead.
+fn locked_change(
+    project: &mut Value,
+    step: &str,
+    model: &str,
+    confirmed: bool,
+) -> Option<SaveFailure> {
+    let role = InspectionRole::from_step_key(step)?;
+    let key = serde_json::to_value(role).ok()?;
+    let used = project["inspection_models"]["inspected_with"][key.as_str()?]
+        .as_str()?
+        .to_string();
+    if !confirmed {
+        return Some(SaveFailure::ConfirmNeeded {
+            old_model: used,
+            new_model: model.to_string(),
+        });
+    }
+    let change = json!({
+        "role": key, "old_model": used, "new_model": model,
+        "inspections_used": used, "changed_on": "2026-12-22",
+    });
+    let changes = &mut project["inspection_models"]["changes"];
+    match changes.as_array_mut() {
+        Some(list) => list.push(change),
+        None => *changes = json!([change]),
+    }
+    None
+}
+
+/// A project its first inspection locked: every inspection row holds an exact model.
+fn locked_project_json() -> Value {
+    let mut project = new_project_json();
+    let mut inspected_with = serde_json::Map::new();
+    for role in InspectionRole::ALL {
+        apply_step(&mut project, role.step_key(), "claude-opus-5-5");
+        let key = serde_json::to_value(role).unwrap();
+        inspected_with.insert(key.as_str().unwrap().to_string(), json!("claude-opus-5-5"));
+    }
+    project["inspection_models"] = json!({
+        "set_by": "run-1", "set_on": "2026-12-20", "inspected_with": inspected_with,
+    });
+    project
+}
+
 /// A new project as the server stores it.
 fn new_project_json() -> Value {
     json!({
@@ -365,6 +412,8 @@ struct Fake {
     refuse: Cell<Option<&'static str>>,
     /// A failure other than a refusal (unconfirmed, saved but unreadable).
     fail: RefCell<Option<SaveFailure>>,
+    /// The steps written with the operator's confirmation (#1612).
+    confirmed: RefCell<Vec<String>>,
 }
 
 impl Fake {
@@ -374,6 +423,7 @@ impl Fake {
             writes: RefCell::new(Vec::new()),
             refuse: Cell::new(None),
             fail: RefCell::new(None),
+            confirmed: RefCell::new(Vec::new()),
         })
     }
 }
@@ -388,8 +438,12 @@ impl InspectionIo for Fake {
         id: &'a str,
         step: &'a str,
         model: &'a str,
+        confirmed: bool,
     ) -> IoFuture<'a, Result<ProjectView, SaveFailure>> {
         Box::pin(async move {
+            if confirmed {
+                self.confirmed.borrow_mut().push(step.to_string());
+            }
             self.writes
                 .borrow_mut()
                 .push((id.to_string(), step.to_string(), model.to_string()));
@@ -398,6 +452,12 @@ impl InspectionIo for Fake {
             }
             if let Some(failure) = self.fail.borrow().clone() {
                 return Err(failure);
+            }
+            // A project locked to its models asks before a change, as the server's route does.
+            if let Some(change) =
+                locked_change(&mut self.project.borrow_mut(), step, model, confirmed)
+            {
+                return Err(change);
             }
             apply_step(&mut self.project.borrow_mut(), step, model);
             serde_json::from_value(self.project.borrow().clone())
@@ -728,6 +788,120 @@ async fn clearing_group_review_sends_a_blank_model_and_the_row_names_the_default
         select_of(&html, "is-model-group_review").contains("value=\"\" selected"),
         "{html}"
     );
+}
+
+// ── The model lock (#1612) ──────────────────────────────────────────────────────────────
+
+fn locked_fake() -> Rc<Fake> {
+    let fake = Fake::new();
+    *fake.project.borrow_mut() = locked_project_json();
+    fake
+}
+
+const SET_BY_LINE: &str = "Set by the first inspection on 2026-12-20.";
+
+/// Every row an inspection calls a model in says who set it, shows the exact model and offers no
+/// "(not set)". The chat row is not an inspection row.
+#[tokio::test]
+async fn every_locked_row_says_the_first_inspection_set_it() {
+    let fake = locked_fake();
+    let mut screen = mounted(&fake, false).await;
+    screen.click(REVEAL_ID);
+    screen.pump(100).await;
+    let html = screen.html();
+    assert_eq!(
+        html.matches(SET_BY_LINE).count(),
+        InspectionRole::ALL.len(),
+        "{html}"
+    );
+    for role in InspectionRole::ALL {
+        let select = select_of(&html, &format!("is-model-{}", role.step_key()));
+        assert!(
+            !select.contains("(not set"),
+            "{}: {select}",
+            role.row_label()
+        );
+    }
+    assert!(
+        select_of(&html, "is-model-chat").contains("(not set"),
+        "{html}"
+    );
+}
+
+/// A pick on a locked row asks first. Cancel keeps the model; the same pick confirmed saves it and
+/// the row says when it changed and what the inspections used.
+#[tokio::test]
+async fn a_pick_on_a_locked_row_asks_and_cancel_keeps_the_model() {
+    let fake = locked_fake();
+    let mut screen = mounted(&fake, false).await;
+    screen.pick("is-model-group_review", "claude-sonnet-5-5");
+    screen.pump(200).await;
+    let html = screen.html();
+    assert!(
+        html.contains("Change the model for this project?"),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "This project&#39;s inspections used Claude Opus 5.5. The next inspection will use \
+             Claude Sonnet 5.5, so its results may differ from earlier ones."
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("Change model") && html.contains(">Cancel<"),
+        "{html}"
+    );
+
+    screen.click(CHANGE_CANCEL_ID);
+    screen.pump(200).await;
+    let html = screen.html();
+    assert!(
+        !html.contains("Change the model for this project?"),
+        "{html}"
+    );
+    assert_eq!(
+        fake.project.borrow()["review"]["group_review_model"],
+        "claude-opus-5-5"
+    );
+    assert!(fake.confirmed.borrow().is_empty());
+
+    screen.pick("is-model-group_review", "claude-sonnet-5-5");
+    screen.pump(200).await;
+    screen.click(CHANGE_CONFIRM_ID);
+    screen.pump(200).await;
+    assert_eq!(*fake.confirmed.borrow(), ["group_review"]);
+    assert_eq!(
+        fake.project.borrow()["review"]["group_review_model"],
+        "claude-sonnet-5-5"
+    );
+    let html = screen.html();
+    assert!(
+        !html.contains("Change the model for this project?"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Changed on 2026-12-22. Earlier inspections used Claude Opus 5.5."),
+        "{html}"
+    );
+}
+
+/// The server's 409 is read as the question, and the confirmed write says so.
+#[test]
+fn the_409_of_a_locked_row_is_read_as_the_question() {
+    let answer = json!({
+        "ok": false, "confirm_required": true, "message": "confirm",
+        "changes": [{ "role": "fix", "row": "Fix model", "old_model": "a", "new_model": "b" }],
+    });
+    assert_eq!(
+        read_step_answer(&answer).err(),
+        Some(SaveFailure::ConfirmNeeded {
+            old_model: "a".to_string(),
+            new_model: "b".to_string(),
+        })
+    );
+    assert!(step_body("fix", "b", false).get("confirmed").is_none());
+    assert_eq!(step_body("fix", "b", true)["confirmed"], true);
 }
 
 #[test]

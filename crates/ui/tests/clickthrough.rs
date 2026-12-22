@@ -108,6 +108,10 @@ mod anchor;
 #[path = "clickthrough/anthropic_key.rs"]
 mod anthropic_key;
 
+/// #1612: a project keeps the models of its first inspection.
+#[path = "clickthrough/model_lock.rs"]
+mod model_lock;
+
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
