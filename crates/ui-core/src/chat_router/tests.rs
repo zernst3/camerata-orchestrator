@@ -131,60 +131,6 @@ fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
 }
 
 #[test]
-fn the_note_of_dropped_pieces_never_pushes_the_prompt_past_the_budget() {
-    // Almost every piece is dropped (little room is left), so the note names them all: with a doc
-    // of many sections that list is far longer than the room the assembler keeps for it. The
-    // prompt stays under the budget and the note says how many it left out of the list (#1066:
-    // a few more doc sections once tipped the chat over its budget by one token).
-    let mut r = Registry::new();
-    r.add_source(Source::new(
-        "technical",
-        "Technical reference",
-        true,
-        false,
-        split_markdown("technical", "TECHNICAL.md", &doc(300), MAX_PIECE_TOKENS),
-    ))
-    .unwrap();
-    let ids: Vec<String> = r.sources()[0]
-        .pieces()
-        .iter()
-        .map(|p| p.id().to_string())
-        .collect();
-    let got = r.fetch(&ids, true);
-    let directory = r.directory_for_budget(true, 4_000);
-    let used = estimate_tokens(&format!("fixed\n\n{directory}\n"));
-    let budget = used + 150;
-    let out = assemble(&directory, "fixed", got.pieces(), budget);
-    assert!(out.dropped.len() > 100, "{} dropped", out.dropped.len());
-    assert_eq!(out.dropped.len() + out.included.len(), ids.len());
-    assert!(
-        estimate_tokens(&out.system) <= budget,
-        "{} tokens over the {budget} budget",
-        estimate_tokens(&out.system)
-    );
-    assert!(out.system.contains("not included"));
-    assert!(out.system.contains(" more"), "{}", out.system);
-}
-
-#[test]
-fn a_short_note_names_every_dropped_piece_and_no_count_of_more() {
-    // The twin: a few dropped pieces are all named, as before.
-    let r = registry_with(false);
-    let ids: Vec<String> = r
-        .sources()
-        .iter()
-        .flat_map(|s| s.pieces().iter().map(|p| p.id().to_string()))
-        .collect();
-    let got = r.fetch(&ids, true);
-    let out = assemble(&r.directory(true), "fixed", got.pieces(), 400);
-    assert!(!out.dropped.is_empty());
-    for id in &out.dropped {
-        assert!(out.system.contains(id.as_str()), "{id} not named");
-    }
-    assert!(!out.system.contains(" more"), "{}", out.system);
-}
-
-#[test]
 fn many_dropped_pieces_cannot_push_the_note_past_the_budget() {
     // #1538: the note naming dropped pieces once listed every id, so with hundreds dropped it
     // outgrew its reserve and the prompt went over the budget.
