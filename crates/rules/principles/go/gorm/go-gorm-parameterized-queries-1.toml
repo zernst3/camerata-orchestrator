@@ -1,5 +1,5 @@
 id = "GO-GORM-PARAMETERIZED-QUERIES-1"
-version = 3
+version = 4
 title = "All SQL queries use parameterized arguments, never string interpolation or fmt.Sprintf; GORM query builder is preferred over raw SQL"
 domain = "go:gorm"
 layer = "library"
@@ -27,12 +27,12 @@ title = "GORM: SQL Builder"
 [decision]
 question = "How should variables be included in SQL queries?"
 default = "parameterized-queries"
-why = "SQL injection is a critical vulnerability: a query built by concatenating strings or using fmt.Sprintf with user input allows an attacker to inject SQL that alters the query logic. GORM's query builder (db.Where(...), db.Order(...)) automatically parameterizes arguments and escapes strings. Raw SQL queries also support parameterization: db.Raw(\"SELECT * FROM users WHERE id = ?\", userID) uses ?-placeholders for parameters, and GORM passes userID separately so it cannot be interpreted as SQL syntax. A raw query built with fmt.Sprintf(\"SELECT * FROM users WHERE id = %d\", userID) is vulnerable if userID is attacker-controlled. The GORM query builder is preferred because it is harder to misuse; parameterized raw SQL is acceptable when the builder cannot express the query, but requires careful review. Queries must be audited: a string that contains user input and is interpolated into SQL is a red flag, even if the specific case seems safe."
+why = "SQL injection is a critical vulnerability: a query built by concatenating strings or using fmt.Sprintf with user input allows an attacker to inject SQL that alters the query logic. GORM's query builder binds the arguments that stand for a ? in db.Where(...). It does not escape the query string itself and it writes a string given to db.Order(...) into the SQL unchanged. Raw SQL queries also support parameterization: db.Raw(\"SELECT * FROM users WHERE id = ?\", userID) uses ?-placeholders for parameters, and GORM passes userID separately so it cannot be interpreted as SQL syntax. A raw query built with fmt.Sprintf(\"SELECT * FROM users WHERE id = %d\", userID) is the wrong habit: it becomes an injection as soon as the value is a string. The GORM query builder is preferred because it is harder to misuse; parameterized raw SQL is acceptable when the builder cannot express the query, but requires careful review. Queries must be audited: a string that contains user input and is interpolated into SQL is a red flag, even if the specific case seems safe."
 
 [[option]]
 id = "parameterized-queries"
 label = "Parameterized queries: builder preferred, raw SQL with ? placeholders acceptable"
-directive = "The codebase uses GORM's query builder (db.Where(\"age > ?\", 30).Find(&users)) for queries the builder can express. When raw SQL is necessary, it uses parameterized placeholders (db.Raw(\"SELECT * FROM users WHERE age > ?\", 30).Scan(&users)). User input, request parameters and any untrusted values are always passed as parameters, never interpolated into the SQL string. A linting rule or code review practice flags fmt.Sprintf in query contexts as a violation."
+directive = "The codebase uses GORM's query builder (db.Where(\"age > ?\", 30).Find(&users)) for queries the builder can express. When raw SQL is necessary, it uses parameterized placeholders (db.Raw(\"SELECT * FROM users WHERE age > ?\", 30).Scan(&users)). User input, request parameters and any untrusted values are always passed as parameters, never interpolated into the SQL string. A string given to db.Order, Select, Group, Having, Table or Joins can reach the SQL as it is and so can an inline condition such as db.First(&user, input). A column name or sort direction that comes from a request is therefore picked from a fixed list first. A review or a project's own check flags fmt.Sprintf and concatenation in GORM calls, because gosec G201 and G202 look only at database/sql calls."
 remediation = """
 Replace the string-concatenated or fmt.Sprintf-built query with GORM's query builder where possible, or with db.Raw using ? placeholders and bound arguments when raw SQL is necessary. Verify by passing a value containing a single quote or SQL metacharacter and confirming it is bound as a parameter rather than concatenated into the query string.
 """
@@ -50,4 +50,4 @@ why = "Any user-controlled value that reaches the interpolated string can change
 id = "builder-no-raw-sql"
 label = "Only the GORM query builder is used; raw SQL is forbidden entirely"
 directive = "All queries must use db.Where(...), db.Select(...), etc.; raw SQL is not permitted."
-why = "Strongest safety guarantee; trades flexibility for security. Some queries the builder cannot express require redesign."
+why = "Removes hand-written statements but not the raw string that db.Order accepts; trades flexibility for security. Some queries the builder cannot express require redesign."

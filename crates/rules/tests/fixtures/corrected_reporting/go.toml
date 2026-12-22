@@ -104,3 +104,11 @@ correct_text = "Any function, other than a Test function or a closure given to t
 unsafe = "func assertUser(t *testing.T, got, want User) { if got != want { t.Fatal(\"...\") } }"
 unsafe_text = "calls t.Helper() as its first line"
 gone = ["*testing.TB"]
+
+[[case]]
+rule = "GO-GORM-PARAMETERIZED-QUERIES-1"
+correct = "db.Where(\"age > ?\", input).Order(clause.OrderByColumn{Column: clause.Column{Name: allowed[input]}}).Find(&users)"
+correct_text = "A column name or sort direction that comes from a request is therefore picked from a fixed list first."
+unsafe = "db.Order(r.URL.Query().Get(\"sort\")).Find(&users)"
+unsafe_text = "A string given to db.Order, Select, Group, Having, Table or Joins can reach the SQL as it is and so can an inline condition such as db.First(&user, input)."
+gone = ["automatically parameterizes arguments and escapes strings", "Strongest safety guarantee"]
