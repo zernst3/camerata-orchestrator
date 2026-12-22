@@ -28,9 +28,16 @@ fn init_tracing() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    camerata_server::crash_text::keep_off_the_console();
     init_tracing();
-    // Auto-load the gitignored .env (standalone-server path).
-    let _ = dotenvy::dotenv();
+    // Auto-load the gitignored .env (standalone-server path), the documented names only.
+    let from_file = dotenvy::dotenv_iter().into_iter().flatten();
+    let (allowed, left_out) =
+        camerata_api_types::env_file::documented_part(from_file.map_while(Result::ok));
+    let _ = dotenvy::from_read(allowed.as_bytes());
+    if let Some(message) = camerata_api_types::env_file::left_out_message(left_out) {
+        eprintln!("{message}");
+    }
     let addr =
         std::env::var("CAMERATA_SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".to_string());
     camerata_server::serve(&addr).await

@@ -225,7 +225,7 @@ pub fn classify_statement(text: &str) -> Option<ParsedStmt> {
 
 // ── shared lexical helpers ──────────────────────────────────────────────────────────
 
-fn skip_ws(chars: &[char], mut i: usize) -> usize {
+pub(super) fn skip_ws(chars: &[char], mut i: usize) -> usize {
     while i < chars.len() && chars[i].is_whitespace() {
         i += 1;
     }
@@ -238,7 +238,7 @@ fn skip_ws(chars: &[char], mut i: usize) -> usize {
 /// `TABLESPACE` is never mistaken for `TABLE`, and a keyword embedded in a longer
 /// identifier is never matched mid-scan (used by [`contains_kw_seq`]). Returns the index
 /// just past the last matched word, or `None`.
-fn match_kw_seq(chars: &[char], mut i: usize, words: &[&str]) -> Option<usize> {
+pub(super) fn match_kw_seq(chars: &[char], mut i: usize, words: &[&str]) -> Option<usize> {
     for (wi, w) in words.iter().enumerate() {
         if wi > 0 {
             let before = i;
@@ -276,7 +276,7 @@ fn match_kw_seq(chars: &[char], mut i: usize, words: &[&str]) -> Option<usize> {
 /// Whether `words` (as a whitespace/boundary-respecting sequence) occurs ANYWHERE in
 /// `chars`, scanning every start offset. Used for the CREATE FUNCTION signature scan, where
 /// the clause can appear at an arbitrary position among the function's other options.
-fn contains_kw_seq(chars: &[char], words: &[&str]) -> bool {
+pub(super) fn contains_kw_seq(chars: &[char], words: &[&str]) -> bool {
     (0..chars.len()).any(|i| match_kw_seq(chars, i, words).is_some())
 }
 
@@ -285,7 +285,7 @@ fn contains_kw_seq(chars: &[char], words: &[&str]) -> bool {
 /// lowercase, matching Postgres's own unquoted-identifier case-folding). Returns the
 /// identifier text and the index just past it. `None` if `i` is not at an identifier start
 /// (EOF, or a character that can't begin one).
-fn parse_ident(chars: &[char], i: usize) -> Option<(String, usize)> {
+pub(super) fn parse_ident(chars: &[char], i: usize) -> Option<(String, usize)> {
     let mut i = skip_ws(chars, i);
     let c = *chars.get(i)?;
     if c == '"' {
@@ -330,7 +330,7 @@ fn parse_ident(chars: &[char], i: usize) -> Option<(String, usize)> {
 /// schema to `public` when unqualified — the Postgres default `search_path` for an
 /// unqualified DDL target in the vast majority of Supabase migrations). Returns
 /// `((schema, name), index_just_past_the_name)`.
-fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), usize)> {
+pub(super) fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), usize)> {
     let (first, j) = parse_ident(chars, i)?;
     let k = skip_ws(chars, j);
     if chars.get(k) == Some(&'.') {
@@ -344,7 +344,7 @@ fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), u
 /// If a dollar-quote (`$$` or `$tag$`) begins anywhere at or after `from`, return its start
 /// index; else `None`. Delegates the actual tag grammar to the splitter's own parser so the
 /// two modules agree on what counts as a dollar-quote open.
-fn first_dollar_quote_start(chars: &[char], from: usize) -> Option<usize> {
+pub(super) fn first_dollar_quote_start(chars: &[char], from: usize) -> Option<usize> {
     (from..chars.len())
         .find(|&i| chars[i] == '$' && super::splitter::parse_dollar_tag(chars, i).is_some())
 }

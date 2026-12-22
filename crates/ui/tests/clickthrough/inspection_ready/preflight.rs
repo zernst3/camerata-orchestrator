@@ -6,11 +6,13 @@
 //! Nothing is started: the test ends with no inspection job and no model call.
 
 use crate::full_app::INSPECTION;
-use crate::support::{Seed, Stack};
+use crate::support::{Seed, Stack, PREFLIGHT_START};
 
 /// Whether Start is switched off on the pre-flight.
 fn start_is_off(stack: &Stack) -> bool {
-    stack.js_bool("document.querySelector('#preflight-start').disabled")
+    stack.js_bool(&format!(
+        "document.querySelector('{PREFLIGHT_START}').disabled"
+    ))
 }
 
 #[test]
@@ -136,10 +138,7 @@ fn the_preflight_shows_the_estimate_the_spend_limit_and_every_refusal_before_sta
         "the exclusion to be saved",
         "T.has('.scan-exclusions-editor .review-settings-bad', 'matches no file')",
     );
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
+    stack.press_inspect_button();
     stack.wait_for(
         "the pre-flight's own refusal",
         "T.has('#inspection-preflight .preflight-failed', 'Excluded by agreement')",

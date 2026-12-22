@@ -126,8 +126,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
     stack.open_preflight();
     stack.start_and_finish();
 
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
+    stack.open_review();
     stack.wait_for(
         "the review to load",
         "!T.has('.review-shell', 'Loading the')",

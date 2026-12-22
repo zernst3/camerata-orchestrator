@@ -18,6 +18,7 @@ fn a_run_with_no_report_is_listed_and_cannot_be_opened() {
             origin: RunOrigin::Cockpit,
             remaining_parts: 2,
             estimate_usd: 0.0,
+            estimate_kind: camerata_api_types::inspection_estimate::EstimateKind::NotKnown,
             resumable_here: true,
             reasons: Vec::new(),
             started_on_build: None,
@@ -26,6 +27,7 @@ fn a_run_with_no_report_is_listed_and_cannot_be_opened() {
             build_refusal: None,
             can_delete_source: false,
             can_import: false,
+            spend_limit_usd: None,
         }
     }
     let listed = rows(

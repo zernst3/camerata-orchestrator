@@ -68,6 +68,8 @@ pub const PDF_MAX_SKIPPED_FILES: usize = 10;
 pub const PDF_MAX_FAILED_PASS_NOTES: usize = 5;
 /// The most dependency advisories the PDF names; the Dependencies sheet holds the rest.
 pub const PDF_MAX_DEPENDENCIES: usize = 5;
+/// The most dependency upgrades the PDF lists, one line each; the Fix plan sheet holds the rest.
+pub const PDF_MAX_DEPENDENCY_UPGRADES: usize = 150;
 /// The most rules the PDF names in the cross-service comparison.
 pub const PDF_MAX_CROSS_SERVICE_LINES: usize = 10;
 /// The most departures the PDF names in "Your conventions".
@@ -80,6 +82,10 @@ pub struct PatternJson {
     pub group: String,
     /// Whether the Fix is a dependency upgrade.
     pub is_dependency: bool,
+    /// The versions a dependency upgrade moves and the advisories it closes (#1609); none of the
+    /// keys is written for any other Fix.
+    #[serde(flatten)]
+    pub upgrade: Option<crate::dep_upgrade_groups::UpgradeJson>,
     /// What the Fix covers in plain words, as the Fix plan's Covers column states it.
     #[serde(default)]
     pub covers: String,
@@ -743,30 +749,16 @@ pub const AUDIT_REPORT_DISCLAIMER: &str =
 /// A [`crate::RULE_CORPUS_COVERAGE_TOOL`] note (a rule file that did not load) gets no line: the
 /// export refuses an inspection that carries one (#628) and no run starts on a short rule library
 /// (#816), so a client never reads a report short of a rule.
-/// The sentence a client reads for selected checks no preview tool was wired for. The release
-/// gate looks for it by this text, so the producer and the check cannot drift.
+/// The sentence a client reads for selected checks no preview tool was wired for and the ledger
+/// shows as not run. The release gate looks for it by this text, so the producer and the check
+/// cannot drift.
 pub(crate) const NO_PREVIEW_TOOL_LINE: &str =
-    "Some selected checks had no preview tool available in this inspection; they are not \
-     reflected in this report and enforce once wired into CI.";
+    "Some selected checks were not checked in this inspection: no tool here checks them and the \
+     AI review did not run on them.";
 
-/// The notes whose claim the ledger backs: an "unrouted" note names a selected rule no preview
-/// tool is wired for, and says the check is not reflected in the report. A rule with no such
-/// tool is judged by the model instead, and the ledger records it as run, so the claim is false
-/// for it and the note is dropped from what a client reads. A rule the ledger does not show as
-/// run keeps its note. Every other note passes through unchanged.
-pub(crate) fn notes_the_ledger_backs(
-    notes: &[crate::onboard::CoverageNote],
-    ledger: &crate::scan_ledger::ScanLedger,
-) -> Vec<crate::onboard::CoverageNote> {
-    notes
-        .iter()
-        .filter(|n| match crate::scan_tools::unrouted_note_rule(n) {
-            Some(rule) => !ledger.rules().any(|e| e.rule_id == rule && e.ran),
-            None => true,
-        })
-        .cloned()
-        .collect()
-}
+/// The notes whose claim the ledger backs. The one filter lives with the note it filters; the
+/// report the app receives applies it at the seal, so the two agree.
+pub(crate) use crate::scan_tools::notes_the_ledger_backs;
 
 /// [`tool_coverage_disclosures`] over the notes `ledger` backs.
 pub(crate) fn tool_coverage_disclosures_for(

@@ -1,0 +1,220 @@
+//! #1558, clicked through on the whole app (#757): the chat assistant panel.
+//!
+//! 1. "What this assistant can see" with its see-more list is bounded inside the panel at every
+//!    window size: the list scrolls in place, the see-less control and the input stay on screen,
+//!    and the control collapses the list again.
+//! 2. A new chat's model picker shows the router, and the requests the server receives for a
+//!    question name the router's model first and then the answering model the app falls back to,
+//!    never the registry's first (and priciest) model. An explicit pick still wins.
+//!
+//! The chat backend is set to the API with no key saved, so the server refuses every chat call
+//! before any model is reached: the requests are read off the proxy's log, and no model is called.
+
+use serde_json::{json, Value};
+
+use super::support::{get_json, js_str, post_json, Seed, Stack};
+
+const TOGGLE: &str = "[data-test='chat-context-toggle']";
+const INPUT: &str = "[data-test='chat-input']";
+const SEND: &str = "[data-test='chat-send']";
+const PICKER: &str = ".chat-model";
+const FABLE: &str = "claude-fable-5-2";
+
+/// Whether the element is wholly inside the window and inside the chat panel.
+fn on_screen(stack: &Stack, selector: &str) -> bool {
+    stack.js_bool(&format!(
+        "(() => {{ const e = document.querySelector({sel}); const p = document.querySelector('.chat-panel'); \
+         if (!e || !p) return false; const r = e.getBoundingClientRect(); const q = p.getBoundingClientRect(); \
+         return r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 \
+           && r.bottom <= window.innerHeight && r.right <= window.innerWidth \
+           && r.top >= q.top - 1 && r.bottom <= q.bottom + 1; }})()",
+        sel = js_str(selector)
+    ))
+}
+
+fn open_panel(stack: &Stack) {
+    stack.click(".chat-fab", "");
+    stack.wait_for(
+        "the chat panel to draw",
+        "!!document.querySelector('.chat-panel .chat-model')",
+    );
+}
+
+#[test]
+fn the_context_list_stays_inside_the_panel_with_its_control_and_the_input_on_screen() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.open_project("Acme Portal", &super::full_app::INSPECTION);
+    for (width, height) in [(1000, 700), (1440, 1000), (1000, 520)] {
+        stack.set_window(width, height);
+        open_panel(&stack);
+        stack.wait_for(
+            "the see-more control",
+            &format!("!!document.querySelector({})", js_str(TOGGLE)),
+        );
+        stack.click(TOGGLE, "see more");
+        stack.wait_text(TOGGLE, "see less");
+        let window = format!("{width}x{height}");
+        assert!(
+            on_screen(&stack, TOGGLE),
+            "{window}: the see-less control is not on screen"
+        );
+        assert!(
+            on_screen(&stack, INPUT),
+            "{window}: the chat input is not on screen"
+        );
+        assert!(
+            on_screen(&stack, SEND),
+            "{window}: the Send button is not on screen"
+        );
+        assert!(
+            on_screen(&stack, ".chat-context"),
+            "{window}: the context box leaves the panel"
+        );
+        // Typing still reaches the input while the list is open.
+        stack.type_into(INPUT, "", "hello");
+        assert_eq!(
+            stack.js_string(&format!("document.querySelector({}).value", js_str(INPUT))),
+            "hello",
+            "{window}: the input did not take the text"
+        );
+        // The control collapses the list.
+        stack.click(TOGGLE, "see less");
+        stack.wait_text(TOGGLE, "see more");
+        assert!(
+            on_screen(&stack, INPUT),
+            "{window}: the input is off screen once collapsed"
+        );
+        // Close the panel for the next size.
+        stack.click(".chat-fab", "");
+        stack.wait_for(
+            "the chat panel to close",
+            "!document.querySelector('.chat-panel')",
+        );
+    }
+    stack.assert_no_model_calls();
+}
+
+/// The chat requests since `mark`, as JSON bodies, oldest first.
+fn chat_bodies(stack: &Stack, mark: usize) -> Vec<Value> {
+    stack
+        .requests_since(mark)
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.path() == "/api/chat")
+        .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
+        .collect()
+}
+
+fn ask(stack: &Stack, question: &str) {
+    stack.type_into(INPUT, "", question);
+    stack.click(SEND, "Send");
+}
+
+fn picker_value(stack: &Stack) -> String {
+    stack.js_string(&format!("document.querySelector({}).value", js_str(PICKER)))
+}
+
+fn choose(stack: &Stack, id: &str) {
+    stack.js(&format!(
+        "(() => {{ const s = document.querySelector({}); s.value = {}; \
+         s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()",
+        js_str(PICKER),
+        js_str(id)
+    ));
+}
+
+fn saved_chat_model(stack: &Stack) -> Value {
+    get_json(&format!("{}/api/settings", stack.server))["chat_model"].clone()
+}
+
+#[test]
+fn a_new_chat_uses_the_router_unless_a_model_is_picked() {
+    let stack = Stack::open_app(Seed::Base);
+    // The API with no key: every chat call is refused by the server before a model is reached.
+    let (status, _) = post_json(
+        &format!("{}/api/settings/chat-backend", stack.server),
+        &json!({ "backend": "api" }),
+    );
+    assert_eq!(status, 200);
+    open_panel(&stack);
+    stack.wait_for(
+        "the registry's models in the picker",
+        &format!(
+            "!!document.querySelector({})",
+            js_str(&format!("{PICKER} option[value='{FABLE}']"))
+        ),
+    );
+    assert_eq!(
+        picker_value(&stack),
+        "router",
+        "a new chat starts on the router"
+    );
+    assert!(
+        stack
+            .text(&format!("{PICKER} option[value='router']"))
+            .contains("Router"),
+        "the router is named in the picker"
+    );
+    assert!(saved_chat_model(&stack).is_null());
+
+    // A question: the router's call, then the answer on the app's fallback model.
+    let mark = stack.mark();
+    ask(&stack, "How do I add a rule?");
+    stack.wait_for(
+        "the answer to land",
+        "document.querySelectorAll('.chat-turn.ai').length >= 1",
+    );
+    let bodies = chat_bodies(&stack, mark);
+    assert!(
+        bodies.len() >= 2,
+        "expected the router call and the answer call: {bodies:?}"
+    );
+    assert_eq!(
+        bodies[0]["model"], "claude-haiku-5-5",
+        "the router model is asked first"
+    );
+    assert!(
+        bodies[0]["system"]
+            .as_str()
+            .unwrap_or("")
+            .contains("route questions"),
+        "the first call is the router's"
+    );
+    assert_eq!(
+        bodies[1]["model"], "claude-sonnet-5-5",
+        "with the router naming no model the answer is on the app's default, not the first listed"
+    );
+    assert!(
+        bodies.iter().all(|b| b["model"] != FABLE),
+        "no call may name the first-listed model: {bodies:?}"
+    );
+
+    // An explicit pick still wins, and is remembered.
+    choose(&stack, FABLE);
+    let start = std::time::Instant::now();
+    while saved_chat_model(&stack) != FABLE {
+        assert!(start.elapsed().as_secs() < 30, "the pick was not saved");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mark = stack.mark();
+    ask(&stack, "And another question?");
+    stack.wait_for(
+        "the second answer",
+        "document.querySelectorAll('.chat-turn.ai').length >= 2",
+    );
+    let bodies = chat_bodies(&stack, mark);
+    assert!(
+        bodies.iter().any(|b| b["model"] == FABLE),
+        "the picked model answers: {bodies:?}"
+    );
+
+    // Back to the router: the saved pick is cleared.
+    choose(&stack, "router");
+    let start = std::time::Instant::now();
+    while !saved_chat_model(&stack).is_null() {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "the router choice did not clear the pick"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}

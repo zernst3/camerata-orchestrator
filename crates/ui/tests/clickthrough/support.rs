@@ -795,6 +795,9 @@ pub struct Req {
     pub method: String,
     /// Path and query, as sent.
     pub target: String,
+    /// The first 2 MiB of the request's body (all of it when shorter), as text: enough to read the
+    /// small fields of a JSON body, such as the model a chat request names.
+    pub body: String,
 }
 
 impl Req {
@@ -817,8 +820,9 @@ struct Proxy {
 }
 
 /// A read the proxy holds back before it reaches the server (and the log): the path it ends with
-/// and how long to hold it. A test uses it to make a boot read land late on purpose.
-type Hold = Option<(String, Duration)>;
+/// how long to hold it, and whether only the first such read is held (the later ones, such as a
+/// poll, pass at once). A test uses it to make a boot read land late on purpose.
+type Hold = Option<(String, Duration, bool)>;
 
 /// The reads the app repeats on a timer while it is open (the usage meter, the connection and
 /// notification watchers). They are logged like any other, but the proxy does not count them in
@@ -915,6 +919,8 @@ fn pump_requests(
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
+    // A request whose body is still going by: kept apart until its first bytes are in.
+    let mut partial: Option<(Req, usize)> = None;
     let mut chunk = [0u8; 16 * 1024];
     loop {
         let n = match client.read(&mut chunk) {
@@ -927,10 +933,18 @@ fn pump_requests(
         loop {
             if body_left > 0 {
                 let take = body_left.min(buf.len());
+                if let Some((req, need)) = partial.as_mut() {
+                    let want = need.saturating_sub(req.body.len()).min(take);
+                    req.body.push_str(&String::from_utf8_lossy(&buf[..want]));
+                }
                 buf.drain(..take);
                 body_left -= take;
                 if body_left > 0 {
                     break;
+                }
+                // The whole body went by: the head is logged with what was kept of it.
+                if let Some((req, _)) = partial.take() {
+                    heads.push(req);
                 }
             }
             let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
@@ -950,15 +964,32 @@ fn pump_requests(
                 .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, v)| v.trim().parse().ok())
                 .unwrap_or(0);
-            heads.push(Req { method, target });
+            let req = Req {
+                method,
+                target,
+                body: String::new(),
+            };
+            if body_left > 0 {
+                partial = Some((req, body_left.min(2 * 1024 * 1024)));
+            } else {
+                heads.push(req);
+            }
         }
         // A background poll is not waited on: its response clears nothing it did not set.
         let waited_on = heads.iter().any(|r| !is_background_poll(r));
         if waited_on && !waiting.swap(true, Ordering::SeqCst) {
             inflight.fetch_add(1, Ordering::SeqCst);
         }
-        if let Some((ends_with, delay)) = hold {
-            if heads.iter().any(|r| r.path().ends_with(ends_with.as_str())) {
+        if let Some((ends_with, delay, first_only)) = hold {
+            let matches = heads.iter().any(|r| r.path().ends_with(ends_with.as_str()));
+            // The log holds every read sent up before this one.
+            let seen_before = *first_only
+                && log
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .any(|r| r.path().ends_with(ends_with.as_str()));
+            if matches && !seen_before {
                 std::thread::sleep(*delay);
             }
         }
@@ -1140,6 +1171,65 @@ pub const PROJECTS_HOME: Screen = Screen {
     boot_reads: &["/api/projects"],
 };
 
+/// The Inspection tab: the setup screen of an inspection, where a project with nothing onboarded
+/// lands. The one copy (#1509): a test reaches the places on it with [`Stack::open_inspection`].
+#[allow(dead_code)]
+pub const INSPECTION: Screen = Screen {
+    tab: "Inspection",
+    shows: (".onboard-title", "Inspection"),
+    boot_reads: &["/api/inspections", "/api/corpus-rules"],
+};
+
+/// The places of the Inspection page, by the names of the navigation map (#1178). Today they are
+/// sections of one long page; when a story moves one to a screen or an overlay of its own, only
+/// [`Stack::open_inspection`] learns the new way there.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectionPlace {
+    Main,
+    ReviewFindings,
+    ClientPackage,
+    SavedInspections,
+    Schedule,
+    ChooseRules,
+    InspectionSettings,
+    ProjectSettings,
+}
+
+impl InspectionPlace {
+    /// A selector, and a text an element it matches contains, that says the place shows.
+    #[allow(dead_code)]
+    pub fn shows(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Main => INSPECTION.shows,
+            Self::ReviewFindings => (".triage-tab", "Tree"),
+            Self::ClientPackage => (".audit-export-panel", "Prepared by"),
+            Self::SavedInspections => (".saved-inspections", ""),
+            Self::Schedule => (SCHEDULE_SHOWS, ""),
+            Self::ChooseRules => ("[data-tour='rules']", "1. Choose rules"),
+            Self::InspectionSettings => (".onboard-inspection-settings", "Inspection settings"),
+            Self::ProjectSettings => (".onboard-repo-block", "Repositories"),
+        }
+    }
+}
+
+/// The Schedule health view's first row.
+const SCHEDULE_SHOWS: &str = "[data-control='scheduler-entry-sentence']";
+const SCHEDULE_TOGGLE: &str = "[data-control='inspection-view-schedule-health']";
+const RUN_INSPECTION: &str = "[data-tour='run-inspection']";
+
+/// The **Propose rules** button.
+const PROPOSE_RULES: &str = ".onboard-cta";
+/// The pre-flight's **Start inspection**, for a test that reads how it looks or what it says. A
+/// test presses it with [`Stack::press_start`].
+#[allow(dead_code)]
+pub const PREFLIGHT_START: &str = "#preflight-start";
+
+/// A switched-off Start is `disabled`, or `aria-disabled` when it must still say why on focus.
+fn start_is_on_js() -> String {
+    format!("!!document.querySelector('{PREFLIGHT_START}:not([aria-disabled]):not([disabled])')")
+}
+
 // ── The stack ─────────────────────────────────────────────────────────────────────────────
 
 /// What the page serves.
@@ -1254,6 +1344,14 @@ impl Stack {
         Self::open_with(seed, None, prepare, Mount::App)
     }
 
+    /// [`Self::open`], with `prepare` run over the seeded data folder before the server starts, as
+    /// [`Self::open_app_with`] does for the whole app: for rows the seed's fixture does not have
+    /// (#1609).
+    #[allow(dead_code)]
+    pub fn open_prepared(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(seed, None, prepare, Mount::Review)
+    }
+
     /// [`Self::open_app`], with the proxy holding every request whose path ends with `ends_with`
     /// for `delay` before it reaches the server, as [`Self::open_holding`] does for the review
     /// lanes.
@@ -1261,7 +1359,19 @@ impl Stack {
     pub fn open_app_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
         Self::open_with(
             seed,
-            Some((ends_with.to_string(), delay)),
+            Some((ends_with.to_string(), delay, false)),
+            |_| {},
+            Mount::App,
+        )
+    }
+
+    /// [`Self::open_app_holding`], for the first such read only: later reads of the same path (a
+    /// poll) pass at once (#1394).
+    #[allow(dead_code)]
+    pub fn open_app_holding_first(seed: Seed, ends_with: &str, delay: Duration) -> Self {
+        Self::open_with(
+            seed,
+            Some((ends_with.to_string(), delay, true)),
             |_| {},
             Mount::App,
         )
@@ -1273,7 +1383,7 @@ impl Stack {
     pub fn open_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
         Self::open_with(
             seed,
-            Some((ends_with.to_string(), delay)),
+            Some((ends_with.to_string(), delay, false)),
             |_| {},
             Mount::Review,
         )
@@ -1638,6 +1748,120 @@ impl Stack {
         self.settle(before, screen.boot_reads);
     }
 
+    /// Open the review shell on the inspection that has just finished (the **Review** button of
+    /// the finished run) and wait for its tree to draw (#1192).
+    pub fn open_review(&self) {
+        self.open_review_even_empty();
+        self.wait_for("the review tree", "T.count('.tree-node') > 0");
+    }
+
+    /// [`Self::open_review`] for an inspection that may have found nothing: its tree has been
+    /// read, and may hold no row.
+    #[allow(dead_code)]
+    pub fn open_review_even_empty(&self) {
+        let before = self.mark();
+        self.click("#review-open", "Review");
+        self.wait_text(".triage-tab", "Tree");
+        self.settle(before, &["/review/tree"]);
+    }
+
+    /// Add the seeded repository and propose rules, as a person does (#1193): browse to the
+    /// repository's folder (the folder dialog answers with the seed's clone) and press **Propose
+    /// rules**. The Inspection screen must be showing. The "This run" block comes up with the
+    /// proposed rules.
+    #[allow(dead_code)]
+    pub fn propose_rules(&self) {
+        self.add_repository();
+        self.press_propose_rules();
+        self.wait_for(
+            "the rules to be proposed",
+            "T.has('[data-tour=\\'run-inspection\\']', 'Inspect code against selected rules')",
+        );
+    }
+
+    /// Browse to the seeded repository's folder (the folder dialog answers with the seed's clone)
+    /// and wait for the repository to be listed: the first half of [`Self::propose_rules`].
+    #[allow(dead_code)]
+    pub fn add_repository(&self) {
+        self.script_platform(&json!({ "folders": [self.clone] }));
+        self.click("[data-tour='repo-add']", "");
+        self.wait_text(".onboard-repo-chip-name", "acme/portal");
+    }
+
+    /// Press **Propose rules** and wait for nothing: for a test whose proposal fails.
+    #[allow(dead_code)]
+    pub fn press_propose_rules(&self) {
+        self.click(PROPOSE_RULES, "Propose rules");
+    }
+
+    /// Wait for **Propose rules** to be there and switched on: no proposal is running.
+    #[allow(dead_code)]
+    pub fn wait_for_propose_on(&self) {
+        self.wait_for(
+            "Propose rules to be offered",
+            &format!("T.has('{PROPOSE_RULES}:not([disabled])', 'Propose rules')"),
+        );
+    }
+
+    /// Whether proposed rules are on screen: **Inspect code against selected rules** comes with
+    /// them.
+    #[allow(dead_code)]
+    pub fn rules_are_proposed(&self) -> bool {
+        self.js_bool(&format!("T.count({}) > 0", js_str(RUN_INSPECTION)))
+    }
+
+    /// Mark the findings table's **Export CSV** as `[data-test='<mark>']` for a click, and say
+    /// whether it is there. The proposed rules above it have an Export CSV of their own, in the
+    /// toolbar that holds the Inspect button.
+    #[allow(dead_code)]
+    pub fn mark_findings_export(&self, mark: &str) -> bool {
+        self.js_bool(&format!(
+            "(() => {{ const bar = [...document.querySelectorAll('.findings-toolbar')]\
+             .find(b => !b.querySelector({})); if (!bar) return false; \
+             const btn = [...bar.querySelectorAll('button')]\
+             .find(b => b.textContent.trim() === 'Export CSV'); if (!btn) return false; \
+             btn.setAttribute('data-test', {}); return true; }})()",
+            js_str(RUN_INSPECTION),
+            js_str(mark)
+        ))
+    }
+
+    /// Press **Inspect code against selected rules** and wait for the pre-flight to show its
+    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]).
+    #[allow(dead_code)]
+    pub fn press_inspect(&self) {
+        self.click(
+            "[data-tour='run-inspection']",
+            "Inspect code against selected rules",
+        );
+        self.wait_for(
+            "the pre-flight to show its figures",
+            "T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
+        );
+    }
+
+    /// [`Self::propose_rules`], then [`Self::press_inspect`]: the Inspection screen walked to its
+    /// pre-flight, up to but not including the Start press.
+    #[allow(dead_code)]
+    pub fn open_preflight(&self) {
+        self.propose_rules();
+        self.press_inspect();
+    }
+
+    /// Press **Start inspection** on the pre-flight and wait for the run to end on its results,
+    /// with the actual cost the run's own meter recorded (#1193). The estimate before the run
+    /// uses the same value class, so the wait reads the label: the estimate is on screen from the
+    /// start and would not wait for the run at all.
+    #[allow(dead_code)]
+    pub fn start_and_finish(&self) {
+        self.click("#preflight-start", "Start inspection");
+        self.wait_for(
+            "the run's actual cost on the results",
+            "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+             e.textContent.trim() === 'Actual cost')",
+        );
+    }
+
     /// The in-process server of a whole-app stack: what the recorded judgments were asked.
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
@@ -1686,9 +1910,166 @@ impl Stack {
             .expect("the press helpers install");
     }
 
+    // ── Reaching the inspection (#1509) ──
+    //
+    // Every move on the Inspection page is one of these or of the flow helpers above. No other
+    // file names the selectors they press (scripts/check-clickthrough-nav-seam.sh).
+
+    /// Go to `place` of the Inspection page of the open project, from any of its tabs, and wait
+    /// for the place to show. A place that already shows is left as it is.
+    ///
+    /// Some places are there only once the inspection got to them: [`InspectionPlace::ChooseRules`]
+    /// after [`Self::propose_rules`], [`InspectionPlace::ReviewFindings`] and
+    /// [`InspectionPlace::ClientPackage`] after a run, [`InspectionPlace::SavedInspections`] when
+    /// the project has a saved run and no results open.
+    #[allow(dead_code)]
+    pub fn open_inspection(&self, place: InspectionPlace) {
+        if !self.js_bool("T.has('.cockpit-nav-tab.on', 'Inspection')") {
+            self.open_screen(&INSPECTION);
+        }
+        self.wait_for_screen(&INSPECTION);
+        let schedule_shows = self.js_bool(&format!("T.count({}) > 0", js_str(SCHEDULE_SHOWS)));
+        match place {
+            // The Schedule health view is the one place that opens over the page: leaving it is
+            // its own button pressed again.
+            InspectionPlace::Main if schedule_shows => {
+                self.click(SCHEDULE_TOGGLE, "Schedule health");
+                self.wait_for(
+                    "the Schedule health view to close",
+                    &format!("T.count({}) === 0", js_str(SCHEDULE_SHOWS)),
+                );
+            }
+            InspectionPlace::Schedule if !schedule_shows => {
+                self.click(SCHEDULE_TOGGLE, "Schedule health");
+            }
+            InspectionPlace::ReviewFindings if !self.js_bool("T.has('.triage-tab', 'Tree')") => {
+                self.open_review();
+            }
+            _ => {}
+        }
+        let (selector, text) = place.shows();
+        self.wait_text(selector, text);
+    }
+
+    /// Press **Inspect code against selected rules** and wait for nothing: for a test whose
+    /// pre-flight shows something other than its figures. [`Self::press_inspect`] waits for them.
+    #[allow(dead_code)]
+    pub fn press_inspect_button(&self) {
+        self.click(RUN_INSPECTION, "Inspect code against selected rules");
+    }
+
+    /// Whether **Inspect code against selected rules** is there and switched on.
+    #[allow(dead_code)]
+    pub fn inspect_is_on(&self) -> bool {
+        self.js_bool(&format!(
+            "!!document.querySelector({})",
+            js_str(&format!("{RUN_INSPECTION}:not([disabled])"))
+        ))
+    }
+
+    /// Wait for **Inspect code against selected rules** to be there and switched on (`on`), or
+    /// there and switched off. `what` names the wait in its failure.
+    #[allow(dead_code)]
+    pub fn wait_for_inspect(&self, what: &str, on: bool) {
+        let state = if on { ":not([disabled])" } else { "[disabled]" };
+        self.wait_for(
+            what,
+            &format!(
+                "!!document.querySelector({})",
+                js_str(&format!("{RUN_INSPECTION}{state}"))
+            ),
+        );
+    }
+
+    /// Focus **Inspect code against selected rules** and press Enter.
+    #[allow(dead_code)]
+    pub fn press_inspect_with_the_keyboard(&self) {
+        self.focus_and_enter(RUN_INSPECTION);
+    }
+
+    /// Focus the pre-flight's **Start inspection** and press Enter.
+    #[allow(dead_code)]
+    pub fn press_start_with_the_keyboard(&self) {
+        self.focus_and_enter(PREFLIGHT_START);
+    }
+
+    fn focus_and_enter(&self, selector: &str) {
+        self.js(&format!(
+            "document.querySelector({}).focus()",
+            js_str(selector)
+        ));
+        self.key("Enter");
+    }
+
+    /// Whether the pre-flight's **Start inspection** is there and switched on.
+    #[allow(dead_code)]
+    pub fn start_is_on(&self) -> bool {
+        self.js_bool(&start_is_on_js())
+    }
+
+    /// Wait for the pre-flight's **Start inspection** to be switched on.
+    #[allow(dead_code)]
+    pub fn wait_for_start_on(&self) {
+        self.wait_for("the pre-flight's Start to be on", &start_is_on_js());
+    }
+
+    /// Press **Start inspection** and wait for nothing: for a test that looks at the run while it
+    /// goes, or at a Start that is switched off. [`Self::start_and_finish`] waits for the end.
+    #[allow(dead_code)]
+    pub fn press_start(&self) {
+        self.click(PREFLIGHT_START, "Start inspection");
+    }
+
+    /// Wait for the run to end with **Review** offered on its results; when it never is, the
+    /// failure ends with `report` ([`Self::wait_for_reporting`]).
+    #[allow(dead_code)]
+    pub fn wait_for_review_reporting(&self, report: impl FnOnce(&Self) -> String) {
+        self.wait_for_reporting(
+            "the run to end and Review to show",
+            "T.has('#review-open', 'Review')",
+            report,
+        );
+    }
+
+    /// Wait for the results' **Queue** tab and press it.
+    #[allow(dead_code)]
+    pub fn open_queue_tab(&self) {
+        self.wait_for(
+            "the results' Queue tab",
+            "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
+        );
+        self.click(".kind-tab", "Queue");
+    }
+
     // ── What the page says ──
 
     /// Evaluate JS and return its value.
+    /// Size the window the page is drawn in, in CSS pixels (a short or a narrow window).
+    pub fn set_window(&self, width: u32, height: u32) {
+        self.tab
+            .call_method(Emulation::SetDeviceMetricsOverride {
+                width,
+                height,
+                device_scale_factor: 1.0,
+                mobile: false,
+                scale: None,
+                screen_width: None,
+                screen_height: None,
+                position_x: None,
+                position_y: None,
+                dont_set_visible_size: None,
+                screen_orientation: None,
+                viewport: None,
+                display_feature: None,
+                device_posture: None,
+            })
+            .unwrap_or_else(|e| panic!("sizing the window to {width}x{height} failed: {e}"));
+        self.wait_for(
+            &format!("the window to be {width}x{height}"),
+            &format!("window.innerWidth === {width} && window.innerHeight === {height}"),
+        );
+    }
+
     pub fn js(&self, expr: &str) -> Value {
         let obj = self
             .tab

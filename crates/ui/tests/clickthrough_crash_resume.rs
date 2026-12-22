@@ -51,14 +51,7 @@ use std::time::{Duration, Instant};
 use camerata_server::run_store::{liveness_of, Liveness};
 use serde_json::{json, Value};
 
-use support::{get_json, Screen, Seed, Stack};
-
-/// The Inspection tab, where the seeded project lands (`full_app.rs` holds the same screen).
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{get_json, Seed, Stack, INSPECTION};
 
 /// How many finder pieces run, and are stored, before the cut.
 const PIECES_BEFORE_THE_CUT: usize = 2;
@@ -130,18 +123,9 @@ fn a_repository_of_several_pieces(project: &support::SeededProject) {
 /// Browse to the seeded repository, propose rules, inspect and read the pre-flight, up to the
 /// point where **Start inspection** is on. The same clicks as the live scan view's click-through.
 fn up_to_start(stack: &Stack) {
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([aria-disabled]):not([disabled])')",
-    );
+    stack.propose_rules();
+    stack.press_inspect_button();
+    stack.wait_for_start_on();
 }
 
 /// The id of the newest job the page has followed, from the request log.
@@ -300,13 +284,7 @@ fn on_screen(stack: &Stack) -> OnScreen {
 /// in the toolbar that has no Inspect button.)
 fn exported_rows(stack: &Stack, file: &Path) -> Vec<String> {
     assert!(
-        stack.js_bool(
-            "(() => { const bar = [...document.querySelectorAll('.findings-toolbar')]\
-             .find(b => !b.querySelector('#run-inspection')); if (!bar) return false; \
-             const btn = [...bar.querySelectorAll('button')]\
-             .find(b => b.textContent.trim() === 'Export CSV'); if (!btn) return false; \
-             btn.setAttribute('data-test', 'export-findings-csv'); return true; })()"
-        ),
+        stack.mark_findings_export("export-findings-csv"),
         "the findings table has an Export CSV"
     );
     let before = stack.platform_calls().len();
@@ -467,7 +445,7 @@ fn whole() -> &'static Whole {
         let stack = Stack::open_app_process(SEVERAL_PIECES);
         stack.open_project("Acme Portal", &INSPECTION);
         up_to_start(&stack);
-        stack.click("#preflight-start", "Start inspection");
+        stack.press_start();
         wait_for_results(&stack);
         let screen = settled_on_screen(&stack);
         assert!(
@@ -509,7 +487,7 @@ fn cut_short_then_finish(cut: Cut, propose_fails_once: bool) {
     // The finder starts the first pieces and holds the rest, so those are stored and the run is
     // still working.
     first.app_process().hold_after(PIECES_BEFORE_THE_CUT);
-    first.click("#preflight-start", "Start inspection");
+    first.press_start();
     first.wait_for(
         "the running inspection",
         "!!document.querySelector('.det-tool') && !!document.querySelector('.det-progress-count')",

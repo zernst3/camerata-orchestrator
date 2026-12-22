@@ -48,9 +48,7 @@ const FORCED: [Case; 3] = [
 fn with_the_repository_added() -> Stack {
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
+    stack.add_repository();
     stack
 }
 
@@ -141,7 +139,7 @@ fn each_failed_propose_says_why_and_retry_proposes_the_rules() {
 
     for case in &FORCED {
         faults.fail_next(case.status, case.body);
-        stack.click(".onboard-cta", "Propose rules");
+        stack.press_propose_rules();
         stack.wait_text(".propose-failure-text", case.says);
         let (cause, text) = notice(&stack);
         assert_eq!(cause, case.cause, "{text}");
@@ -150,20 +148,14 @@ fn each_failed_propose_says_why_and_retry_proposes_the_rules() {
             "a plain sentence with a next step, in the word inspection: {text}"
         );
         // Nothing was proposed, and the button is not stuck on Proposing.
-        stack.wait_text(".onboard-cta", "Propose rules");
-        assert_eq!(
-            stack.js_string("String(T.count('[data-tour=\"run-inspection\"]'))"),
-            "0"
-        );
+        stack.wait_for_propose_on();
+        assert!(!stack.rules_are_proposed(), "nothing was proposed");
         assert_eq!(faults.pending(), 0, "the forced answer was used");
     }
 
     // Retry, with the server answering for real now: the failure goes and the rules are proposed.
     stack.click(".propose-retry", "Retry");
-    stack.wait_for(
-        "the proposed rules",
-        "T.count('[data-tour=\"run-inspection\"]') > 0",
-    );
+    stack.wait_for_inspect("the proposed rules", true);
     assert_eq!(
         stack.js_string("String(T.count('.propose-failure'))"),
         "0",
@@ -179,7 +171,7 @@ fn a_repository_folder_that_is_gone_is_refused_for_real_and_retry_works_once_it_
     let gone = stack.clone.with_extension("moved-away");
     std::fs::rename(&stack.clone, &gone).expect("the clone moves away");
 
-    stack.click(".onboard-cta", "Propose rules");
+    stack.press_propose_rules();
     stack.wait_text(".propose-failure-text", "is not a local git clone");
     let (cause, text) = notice(&stack);
     assert_eq!(cause, "refused", "{text}");
@@ -188,11 +180,7 @@ fn a_repository_folder_that_is_gone_is_refused_for_real_and_retry_works_once_it_
         "the sentence names the repository: {text}"
     );
     assert!(text.contains("press Retry"), "{text}");
-    assert_eq!(
-        stack.js_string("String(T.count('[data-tour=\"run-inspection\"]'))"),
-        "0",
-        "nothing was proposed"
-    );
+    assert!(!stack.rules_are_proposed(), "nothing was proposed");
 
     // Retry while it is still gone: the same refusal, never silence.
     stack.click(".propose-retry", "Retry");
@@ -201,10 +189,7 @@ fn a_repository_folder_that_is_gone_is_refused_for_real_and_retry_works_once_it_
     // The folder is back: Retry proposes the rules and the notice goes.
     std::fs::rename(&gone, &stack.clone).expect("the clone is put back");
     stack.click(".propose-retry", "Retry");
-    stack.wait_for(
-        "the proposed rules",
-        "T.count('[data-tour=\"run-inspection\"]') > 0",
-    );
+    stack.wait_for_inspect("the proposed rules", true);
     assert_eq!(stack.js_string("String(T.count('.propose-failure'))"), "0");
     stack.assert_no_model_calls();
 }
@@ -219,11 +204,8 @@ fn saved_draft(stack: &Stack) -> serde_json::Value {
 fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retry() {
     let stack = with_the_repository_added();
     let first_press = stack.mark();
-    stack.click(".onboard-cta", "Propose rules");
-    stack.wait_for(
-        "the proposed rules",
-        "T.count('[data-tour=\"run-inspection\"]') > 0",
-    );
+    stack.press_propose_rules();
+    stack.wait_for_inspect("the proposed rules", true);
     // The screen saves the draft as the operator works: wait for the save that holds the proposal.
     let before = saved_draft_with_selection(&stack, first_press);
     assert!(
@@ -235,10 +217,10 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
     // Propose again, and it fails: the notice shows and nothing the operator had is lost.
     stack.app_server().scan_faults.fail_next(503, "{}");
     let failed_press = stack.mark();
-    stack.click(".onboard-cta", "Propose rules");
+    stack.press_propose_rules();
     stack.wait_text(".propose-failure-text", "could not be reached");
     assert!(
-        stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"),
+        stack.rules_are_proposed(),
         "the proposed rules are still on screen"
     );
     // The handler clears the draft (if it ever does) before it asks the server, so by the time the
@@ -257,11 +239,9 @@ fn the_rules_on_screen_and_the_saved_draft_survive_a_failed_propose_and_its_retr
     // Retry succeeds, and the draft still holds what was chosen.
     let retry_press = stack.mark();
     stack.click(".propose-retry", "Retry");
-    stack.wait_for(
-        "the notice to go",
-        "T.count('.propose-failure') === 0 && !document.querySelector('.onboard-cta[disabled]')",
-    );
-    assert!(stack.js_bool("T.count('[data-tour=\"run-inspection\"]') > 0"));
+    stack.wait_for("the notice to go", "T.count('.propose-failure') === 0");
+    stack.wait_for_propose_on();
+    assert!(stack.rules_are_proposed());
     assert_eq!(
         draft_clears_since(&stack, retry_press),
         0,

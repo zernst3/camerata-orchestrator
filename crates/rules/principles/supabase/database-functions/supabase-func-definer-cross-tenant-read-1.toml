@@ -1,6 +1,6 @@
 id = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1"
-version = 7
-title = "A SECURITY DEFINER function that returns rows filtered only by its own caller-supplied parameter, and is granted EXECUTE to anon/public/authenticated, must check that id against the caller's identity"
+version = 8
+title = "A SECURITY DEFINER function that returns rows filtered only by its own caller-supplied parameter, and can be called by anon/public/authenticated, must check that id against the caller's identity"
 domain = "supabase:database-functions"
 # General Postgres/PostgREST, not just Supabase: a SECURITY DEFINER function that reads data
 # filtered by a caller-controlled key, with no check tying that key to the caller's own identity,
@@ -25,15 +25,15 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (the DEFINER clause, the parameter filter, the identity check (and any helper function it calls) and the GRANT EXECUTE are all routine statements); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_routines" }
-# Severity floor. Rationale: this is IDOR inside the database — a broadly-granted SECURITY DEFINER
+# Severity floor. Rationale: this is IDOR inside the database: a broadly callable SECURITY DEFINER
 # read whose filtering id comes from the caller, with the RLS that would have constrained it
-# bypassed by the DEFINER privileges. Any caller matching the grant substitutes another tenant's
+# bypassed by the DEFINER privileges. Anyone who can call it substitutes another tenant's
 # id and reads their rows (CWE-639). A floor of high, and deliberately NO ceiling: nothing about
 # this shape forbids a critical where reachability or data sensitivity warrants it.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-splitter-aware scan over CREATE FUNCTION/PROCEDURE bodies correlated against GRANT EXECUTE statements anywhere in the same scanned SQL corpus (the same cross-file correlation SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 and SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 already depend on): a function declared SECURITY DEFINER, with at least one declared parameter, whose body contains no standalone INSERT/UPDATE/DELETE/TRUNCATE/MERGE statement (the sibling SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 owns that WRITE shape), that is GRANTed EXECUTE to anon/public/authenticated, whose body contains an equality comparison between a column and one of the function's OWN declared parameters, and whose body contains none of the recognized authorization-predicate idioms (auth.uid()/auth.jwt()/current_user/session_user/a JWT-claims read, a role-or-ownership-check function CALL or a shared-secret/signature CALL-or-comparison) is flagged. This is deterministic once a function body is isolated as a whole and its signature/parameters/grants are known facts about the same scanned corpus, and the match-set has a documented, bounded false-negative surface (a predicate's mere presence anywhere in the body is accepted as evidence of gating, without verifying it actually guards the specific read; no attempt to infer whether the matched parameter is specifically a tenant/parent/owner id as opposed to some other caller-supplied filter) rather than an unbounded false-positive one, making this a floor-tier candidate on the same statement-splitter infrastructure its siblings already depend on. Conformance holds when every SECURITY DEFINER function that returns rows filtered by a caller-supplied parameter, reachable by a broad grant, also checks that parameter against the caller's own identity, role, or a shared secret before returning rows."
+qualifies = "Enforced by a statement-splitter-aware check over CREATE FUNCTION/PROCEDURE bodies: a function declared SECURITY DEFINER, with at least one declared parameter, whose body contains no standalone INSERT/UPDATE/DELETE/TRUNCATE/MERGE statement (the sibling SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 owns that WRITE shape), that anon, public or authenticated can call, whose body contains an equality comparison between a column and one of the function's OWN declared parameters, and whose body contains none of the recognized authorization-predicate idioms (auth.uid()/auth.jwt()/auth.role()/a JWT-claims read, a role-or-ownership-check function CALL or a shared-secret/signature CALL-or-comparison) is flagged. PostgreSQL grants EXECUTE to every role on a new function, so no GRANT is needed. It counts as closed only when `public`, `anon` and `authenticated` have each lost the right. The CREATE, GRANT, REVOKE, ALTER DEFAULT PRIVILEGES, DROP and ALTER FUNCTION statements of all SQL files of one Supabase project are replayed in order and the last one wins. Two projects in one repository don't share their rights. A default revoke limited to one schema leaves the global default in force. Some Supabase projects also grant EXECUTE to anon and authenticated by name on every new function in the schema public, which no migration shows, so after a revoke from public alone the finding says it can't tell. A function in a schema that the list in `supabase/config.toml` leaves out is not reachable and a trigger function can't be called at all. Without such a list a grant by name still counts in every schema and the finding says that the exposed schemas are unknown. The default right counts in the schema public alone then. Outside a Supabase or PostgREST project only a named GRANT to one of the three roles counts. A function that RETURNS boolean (the usual role helper that access policies call) is flagged only when a statement grants it to one of the three roles by name. A comparison with current_user or session_user is not a check on the caller. The match-set has a documented, bounded false-negative surface: a predicate's mere presence anywhere in the body is accepted as evidence of gating, and no attempt is made to infer whether the matched parameter is specifically a tenant/parent/owner id. Conformance holds when every SECURITY DEFINER function that returns rows filtered by a caller-supplied parameter, and that a broad role can call, also checks that parameter against the caller's own identity, role or a shared secret before returning rows."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/639.html"
@@ -47,21 +47,34 @@ title = "CWE-863: Incorrect Authorization"
 url = "https://supabase.com/docs/guides/database/functions#security-definer-vs-invoker"
 title = "Supabase docs: Database Functions: SECURITY DEFINER runs with the privileges of the user that created it, bypassing the caller's own row-level security"
 
+[[sources]]
+url = "https://supabase.com/docs/guides/api/securing-your-api"
+title = "Supabase docs: Securing your API: which roles may call a new function by default and how to revoke it"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/functions-info.html"
+title = "PostgreSQL docs: session information functions: current_user changes while a SECURITY DEFINER function runs"
+
 [decision]
-question = "Must a SECURITY DEFINER function that returns rows filtered only by a caller-supplied parameter, and is granted EXECUTE to anon/public/authenticated, check that parameter against the caller's own identity before returning rows?"
+question = "Must a SECURITY DEFINER function that returns rows filtered only by a caller-supplied parameter, and can be called by anon/public/authenticated, check that parameter against the caller's own identity before returning rows?"
 default = "require-caller-identity-check-in-privileged-cross-tenant-reads"
 why = """
 A SECURITY DEFINER function bypasses Row Level Security exactly the same way whether it reads or
-writes: Supabase's own documentation is explicit that it "runs with the privileges of the user
-that created it," regardless of who calls it. SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 already covers
-the WRITE half of that: a mutating, broadly-granted SECURITY DEFINER function with no identity
-check. The READ half is the same defect in a different shape and CWE's own taxonomy names it
+writes: Supabase's own documentation is explicit that it "runs with its creator's privileges",
+whoever calls it. SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 already covers the WRITE half of that: a
+mutating SECURITY DEFINER function that a broad role can call, with no identity check. The READ half is the same defect in a different shape and CWE's own taxonomy names it
 separately: CWE-639 (Authorization Bypass Through User-Controlled Key) describes exactly a
 function that uses a caller-supplied key (here, a tenant/parent/owner id passed as a plain
 parameter) to select a resource, without verifying the caller is entitled to that specific key.
 Because the function runs as SECURITY DEFINER, the RLS policies that would otherwise constrain
-which rows a direct table query could return never run. The function's own body is the only place such a check can happen, and if it's absent, any caller who can invoke the function at all (granted via `anon`, `public`, or `authenticated`, which are Supabase/PostgREST's own broad roles) can
+which rows a direct table query could return never run. The function's own body is the only place
+such a check can happen, and if it's absent, any caller who can invoke the function at all can
 substitute ANY id and read another tenant's, owner's or user's rows.
+
+No GRANT is needed for that. PostgreSQL lets every role call a new function until the right is
+revoked from `public`, and Supabase's documentation says so of its own projects: "Any role can call
+it by default, including anon". Some projects also grant it to `anon` and `authenticated` by name,
+so a revoke from `public` alone does not close the function.
 
 This is functionally identical to the IDOR (Insecure Direct Object Reference) class of defect in
 application code, except the bypass happens INSIDE the database rather than in a web handler,
@@ -73,7 +86,9 @@ The same three authorization-predicate shapes the WRITE-shape sibling rule accep
 here for the identical reason. They are genuine server-side checks that make the caller-supplied
 id's relationship to the caller provable before data is returned: a session/JWT identity read
 compared against an owner/tenant column, a role/ownership/permission-check function CALL, or a
-caller-supplied shared secret/signature compared against a stored value.
+caller-supplied shared secret/signature compared against a stored value. A comparison with
+`current_user` is not among them. PostgreSQL changes `current_user` while a SECURITY DEFINER
+function runs, so there it is the owner of the function and never the caller.
 """
 
 [[option]]
@@ -81,40 +96,41 @@ id = "require-caller-identity-check-in-privileged-cross-tenant-reads"
 label = "A SECURITY DEFINER function that filters rows by a caller-supplied id checks that id against the caller"
 directive = """
 A SECURITY DEFINER function runs with its creator's privileges, so the Row Level Security that would
-normally decide which rows a caller may see never runs. When such a function is granted EXECUTE to
-`anon`, `public` or `authenticated`, and selects rows by matching a column against one of its own
+normally decide which rows a caller may see never runs. PostgreSQL lets every role call a new
+function, so without a revoke from `public`, `anon` and `authenticated` it is open to anyone who can
+reach the API. When such a function selects rows by matching a column against one of its own
 parameters, the function body is the only place entitlement can be established, and it establishes
-it, before returning anything. A session or JWT identity read (`auth.uid()`, `auth.jwt()`,
-`current_user`, `session_user`, a `request.jwt` claims read) compared against the owner or tenant
-column, a call to a role/ownership-check function or a caller-supplied shared secret compared
-against a stored value all satisfy this; any of the three makes the supplied id's relationship to
-the caller provable. Where the function is only ever meant to return the caller's OWN rows, the
-better shape is to derive the id from `auth.uid()` and not accept it as a parameter at all.
+it, before returning anything. A session or JWT identity read (`auth.uid()`, `auth.jwt()` or a
+`request.jwt` claims read) compared against the owner or tenant column, a call to a
+role/ownership-check function or a caller-supplied shared secret compared against a stored value all
+satisfy this; any of the three makes the supplied id's relationship to the caller provable.
+`current_user` is the owner of the function here and never identifies the caller. Where the function
+is only ever meant to return the caller's OWN rows, the better shape is to derive the id from
+`auth.uid()` and not accept it as a parameter at all.
 
-Without that check, any caller matching the grant substitutes another tenant's id and reads their
-rows: IDOR, with the bypass happening inside the database rather than in a web handler. A UI that
-declines to render the button is not a substitute: the PostgREST RPC endpoint reaches the function
-directly regardless of what the interface shows.
+Without that check, any caller substitutes another tenant's id and reads their rows: IDOR, with the
+bypass happening inside the database rather than in a web handler. A UI that declines to render the
+button is not a substitute: the PostgREST RPC endpoint reaches the function directly regardless of
+what the interface shows.
 """
 remediation = """
 For `<function-name>`, add a server-side identity check as the FIRST statement in the function
-body, before returning any rows: compare `auth.uid()` (or `current_user`/`session_user`, or a
-custom JWT claim read via `current_setting('request.jwt.claims', true)`) against the row's
-owner/tenant column for the id supplied and `raise exception` on mismatch, or call a role-check
-helper (e.g. `has_role(auth.uid(), 'admin')`) and `raise exception` when it returns false. If the
-function is only ever meant to return the CALLER's own data, consider deriving the id from
-`auth.uid()` directly instead of accepting it as a parameter, removing the substitution risk
-entirely. A UI-only disable/hide of the triggering control is never sufficient: the function is
-still reachable directly via the PostgREST RPC endpoint regardless of what the UI renders. Verify
-by confirming a direct RPC call supplying an id the caller does not own is rejected before any row
-is returned.
+body, before returning any rows: compare `auth.uid()` (or a custom JWT claim read via
+`current_setting('request.jwt.claims', true)`) against the row's owner/tenant column for the id
+supplied and `raise exception` on mismatch, or call a role-check helper (e.g. `has_role(auth.uid(),
+'admin')`) and `raise exception` when it returns false. If the function is only ever meant to
+return the CALLER's own data, consider deriving the id from `auth.uid()` directly instead of
+accepting it as a parameter, removing the substitution risk entirely. A UI-only disable/hide of the
+triggering control is never sufficient: the function is still reachable directly via the PostgREST
+RPC endpoint regardless of what the UI renders. Verify by confirming a direct RPC call supplying an
+id the caller does not own is rejected before any row is returned.
 """
 effort = "medium"
-why = "Postgres already has the primitives this fix needs (auth.uid()/current_user/session_user, a role-check function, or deriving the id from the caller's own claims). The fix is adding one guard clause (or removing the parameter entirely), not introducing new infrastructure."
+why = "Postgres already has the primitives this fix needs (auth.uid(), a role-check function, or deriving the id from the caller's own claims). The fix is adding one guard clause (or removing the parameter entirely), not introducing new infrastructure. A check on current_user is no substitute: here it is the owner of the function."
 
 [[option]]
 id = "definer-read-trusts-caller-supplied-id"
 violates = true
-label = "A broadly-granted SECURITY DEFINER read filters rows by a caller-supplied id with no check tying it to the caller"
-directive = "A SECURITY DEFINER function that returns rows filtered by one of its own caller-supplied parameters, granted to anon/public/authenticated, performs no check tying that parameter to the caller's own identity, role or a validated secret."
-why = "Rejected: SECURITY DEFINER bypasses the caller's RLS, so the function body is the only place the ownership check can live. Without it, the broad grant lets any caller substitute any id and read another tenant's rows."
+label = "A SECURITY DEFINER read that any caller can reach filters rows by a caller-supplied id with no check tying it to the caller"
+directive = "A SECURITY DEFINER function that returns rows filtered by one of its own caller-supplied parameters, and that anon, public or authenticated can call, performs no check tying that parameter to the caller's own identity, role or a validated secret."
+why = "Rejected: SECURITY DEFINER bypasses the caller's RLS, so the function body is the only place the ownership check can live. Without it, any caller can substitute any id and read another tenant's rows."

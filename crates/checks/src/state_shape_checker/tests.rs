@@ -9,6 +9,7 @@ fn run(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {
     StateShapeChecker.check(&RepoView {
         spec: "test/repo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

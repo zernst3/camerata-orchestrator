@@ -28,7 +28,7 @@ pub enum LinkState {
     Ok,
     /// Answered 2xx after a redirect.
     Redirected,
-    /// The server said the page is gone.
+    /// The server said the page is gone, or its publisher closed the site.
     Dead,
     /// No usable answer this run (never stored: an unreachable run leaves the record alone).
     Unreachable,

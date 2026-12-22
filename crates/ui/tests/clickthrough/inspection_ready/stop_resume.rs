@@ -26,7 +26,7 @@ fn start_a_run_the_limit_will_stop(stack: &Stack) {
         "!document.querySelector('#inspection-preflight .preflight-refusal')",
     );
     stack.app_server().finder.spend.set_price(500);
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
 }
 
 #[test]

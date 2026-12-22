@@ -44,23 +44,11 @@ fn run_inspection(stack: &Stack, start_over: bool) {
     } else {
         stack.open_project("Acme Portal", &INSPECTION);
     }
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
-    let before_start = stack.mark();
-    stack.click("#preflight-start", "Start inspection");
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
-    stack.settle(before_start, &["/review/tree"]);
+    stack.propose_rules();
+    stack.press_inspect_button();
+    stack.wait_for_start_on();
+    stack.press_start();
+    stack.open_review();
 }
 
 /// Rule on every row the export gate holds, through the app's own decision route, so the first

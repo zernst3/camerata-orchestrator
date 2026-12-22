@@ -283,7 +283,7 @@ async fn checkout_detached(dest: &std::path::Path, sha: &str) -> Result<(), Stri
     let (dest, sha) = (dest.to_path_buf(), sha.to_string());
     tokio::task::spawn_blocking(move || checkout_detached_blocking(&dest, &sha))
         .await
-        .map_err(|e| format!("the checkout stopped: {e}"))?
+        .map_err(|e| format!("the checkout stopped: {}", crate::crash_text::of_join(&e)))?
 }
 
 /// The checkout itself. It is for a fresh clone only, and guards what it cannot see:
@@ -481,7 +481,8 @@ fn untracked_in_the_way(
     None
 }
 
-/// `GET /api/projects/:id/repos/:repo/source/remote` — the dialog's probe.
+/// `POST /api/projects/:id/repos/:repo/source/remote`: the dialog's probe. A POST because it
+/// contacts the repository's host with the operator's token, which reading a page never does.
 pub async fn remote_probe(
     State(state): State<AppState>,
     Path((id, repo)): Path<(String, String)>,

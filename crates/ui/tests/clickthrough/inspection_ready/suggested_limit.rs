@@ -28,8 +28,5 @@ fn the_spend_limit_the_preflight_suggests_is_accepted_by_the_preflight() {
         "the pre-flight refuses the limit it suggested: {}",
         stack.text("#inspection-preflight")
     );
-    assert!(
-        !stack.js_bool("document.querySelector('#preflight-start').disabled"),
-        "Start is on under the suggested limit"
-    );
+    assert!(stack.start_is_on(), "Start is on under the suggested limit");
 }

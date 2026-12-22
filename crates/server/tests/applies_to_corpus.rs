@@ -68,6 +68,7 @@ impl Family {
             ],
             Family::CiPipelines => vec![
                 (".github/workflows/ci.yml", ""),
+                (".github/workflows/actions.lock", ""),
                 (".github/actions/setup/action.yml", ""),
                 (".gitea/workflows/ci.yaml", ""),
                 (".forgejo/workflows/ci.yaml", ""),

@@ -55,8 +55,7 @@ const BANNER_HELD: &str =
 ///
 /// The run must have finished and left rows held.
 pub fn clear_the_gate_in_the_tree(stack: &Stack) {
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
+    stack.open_review();
     stack.wait_for(
         "the review to load",
         "!T.has('.review-shell', 'Loading the')",

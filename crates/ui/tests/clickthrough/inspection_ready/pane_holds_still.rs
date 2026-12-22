@@ -28,8 +28,7 @@ fn the_decision_buttons_stay_where_they_were_when_the_focus_leaves_the_tree() {
     stack.open_preflight();
     stack.start_and_finish();
 
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
+    stack.open_review();
     stack.wait_for(
         "the review to load",
         "!T.has('.review-shell', 'Loading the')",

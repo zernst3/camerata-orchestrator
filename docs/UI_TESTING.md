@@ -211,8 +211,10 @@ Two mounts:
   scope around every request: when a test clicks **Start inspection**, the job runs on the recorded
   judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
   finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
-  to its scripted model behind a fake Message Batches API. The scripted replies never reach the
-  usage meter, and the developer's provider keys are taken out of the environment. Every
+  to its scripted model behind a fake Message Batches API. A step that asks a model once and has no
+  seam (the chat, a mockup) gets the reply a test records with `stack.app_server().reply_to(...)`:
+  the server answers that path with it and the step does not run (`markdown_text.rs`). The scripted
+  replies never reach the usage meter, and the developer's provider keys are taken out of the environment. Every
   Anthropic, OpenRouter and OpenAI URL goes to the test rig's dead local address (#887, #914) and
   every other provider client to the harness's own proxy (`Refusals`); each refuses every request
   and keeps what it asked for: a call that went around the seams never succeeds, so the meter alone
@@ -221,6 +223,25 @@ Two mounts:
   in the seed makes the app read that provider's model list, which is listed but allowed).
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
   start an inspection and land on Review.
+
+**Reaching the inspection (#1509).** The Inspection page becomes a main screen with sub-screens
+(#1178), so a test never presses the page's own navigation: it calls a helper of `support.rs`, and
+a story that moves something changes that helper only.
+
+| To | Call |
+|---|---|
+| go to a place of the page (`Main`, `ReviewFindings`, `ClientPackage`, `SavedInspections`, `Schedule`, `ChooseRules`, `InspectionSettings`, `ProjectSettings`) | `Stack::open_inspection(InspectionPlace::Schedule)`; `Main` also leaves the place that shows |
+| open a project on the tab | `Stack::open_project(name, &INSPECTION)`, the one copy of that screen |
+| add the seeded repository and propose rules | `Stack::propose_rules`; its halves are `add_repository` and `press_propose_rules` (waits for nothing, for a proposal that fails), with `wait_for_propose_on` and `rules_are_proposed` |
+| press **Inspect code against selected rules** | `Stack::press_inspect` (waits for the figures), `press_inspect_button` (waits for nothing), `open_preflight` (from the empty page) and `inspect_is_on` |
+| start the inspection | `Stack::start_and_finish` (waits for the end) or `wait_for_start_on` with `press_start`; `support::PREFLIGHT_START` to read the button |
+| press the findings table's **Export CSV** | `Stack::mark_findings_export`, which tells it from the proposed rules' one, then a click on the mark |
+| see the results | `Stack::open_review` (waits for the tree's rows), `open_review_even_empty` (a run that may find nothing), `wait_for_review_reporting`, `open_queue_tab` |
+
+`scripts/check-clickthrough-nav-seam.sh` fails when any other file under `crates/ui/tests` names one
+of those selectors or copies the `INSPECTION` screen, and says which helper to use. Its own test,
+`scripts/test-check-clickthrough-nav-seam.sh`, runs it on the repository in the script tests job.
+`clickthrough/inspection_places.rs` opens every place through the helper.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,
@@ -351,6 +372,11 @@ change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked ex
   view shares. `full_app.rs` holds the screens of every tab the cockpit has today, with their reads.
   `open_screen` opens a screen that is not showing: a tab that is already open reads nothing again.
 
+**A saved inspection from before #924: `--variant clean-before-key-values` (#1005).** The `clean`
+project with the key-value record taken out of its saved inspection file, as a build before #924
+saved it: every export is refused until **Check this inspection for key values** makes the record
+from the seeded clone (`clickthrough/key_value_check.rs`).
+
 **A lane with its own test binary: the Agent Pack (#773).** The pack's tests live in
 `crates/ui/tests/clickthrough_pack.rs` (target `clickthrough_pack`), which links the same harness
 (`support.rs`, `app_server.rs`, the rehearsal kit) and none of the other lanes' tests, so the
@@ -442,9 +468,9 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
 - **Inspection ready: the steps that work today (#1193, epic #1190).** One file per step in
   `crates/ui/tests/clickthrough/inspection_ready/`, each walked as the operator does in the whole
   app, with the recorded judgments (no model is called), asserting the text, the counts and the
-  buttons the operator sees. Navigation they share lives in `clickthrough/inspection_steps.rs`
-  (`Stack::create_project`, `propose_rules`, `press_inspect`, `open_preflight`,
-  `inspect_with_limit`, `set_spend_limit` and `start_and_finish`) and `clickthrough/site_detail.rs`
+  buttons the operator sees. Navigation they share lives in `clickthrough/support.rs` (see
+  "Reaching the inspection" above), `clickthrough/inspection_steps.rs` (`Stack::create_project`,
+  `inspect_with_limit` and `set_spend_limit`) and `clickthrough/site_detail.rs`
   (`open_site_detail`), not copied into the tests. The export check needs Typst on the path, as the
   other export tests do (`scripts/ci-install-typst.sh`).
 
@@ -587,15 +613,66 @@ actual and diff images as `visual-diff`. A green result shows only that the capt
 one render to the next; it cannot show that a screen changed, because the baselines come from the
 same commit. The committed macOS set is never read or rewritten by that step.
 
-**The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
-`feat/audit-report-export` and `main` and after each merge to either. It is **not a required
-check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
-become blocking only after about three green gates, a later owner call. It builds or loads the
-image, builds the server, the
-liveview binary and the test binaries inside it, runs `scripts/clickthrough.sh --no-fail-fast`
-there (**a red click-through fails the job**; a click-through that fails only in the container
-gets a fix or an issue of its own, never a skip or a looser wait) and then the report-only visual
-check.
+**The CI job** is `.github/workflows/ui-checks.yml` (workflow name `UI checks (Linux)`). It runs for
+every pull request into `feat/audit-report-export` and `main` and after each merge to either. It is
+**not a required check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the
+click-throughs become blocking only after about three green gates, a later owner call. It runs on
+four machines (next section). **A red click-through fails the run** (a click-through that fails
+only in the container gets a fix or an issue of its own, never a skip or a looser wait); the visual
+check is report only.
+
+**UI checks on four machines (owner, 2026-12-22).** On one arm64 runner the run took 95 minutes in
+a row (run 50904459501: image load 1, build 11, click-throughs 64, visual check 17). The workflow
+now has four jobs and compiles once:
+
+| Job | What it does |
+|---|---|
+| `build` | Loads the image, builds the server, the liveview binary and every test binary once, lists the click-through tests (`scripts/ui-shard.sh list`), and packs `target/test-image` with `scripts/ui-build-artifact.sh pack` into one artifact of the run (`ui-build-output`, one day of retention). Its size and sha256 are job outputs. |
+| `clickthrough` (shard 1 to 3) | Loads the image, downloads the artifact, **checks size and digest before it extracts anything**, unpacks it at the same path and runs its third of the list: `scripts/ui-shard.sh run`. |
+| `visual` | Same artifact, runs `scripts/ci-visual-linux.sh`. Report only, as before. Same artifacts, same names (`visual-linux-baselines`, `visual-diff`). |
+| `verify` | Always runs last. `scripts/ui-shard.sh verify` proves that the tests the shards RAN equal the full list minus the `#[ignore]`d ones, each exactly once; a shard that left no result (failed to start, cancelled, empty) fails it by name. It also fails when the build or a shard did not succeed. It keeps the old single job's name. |
+
+Never more than four machines run at once, and every job counts against the account's pool of 20
+concurrent jobs.
+
+**How the list is split.** The built binaries print their own test list
+(`cargo test --test 'clickthrough*' -- --list`), sorted; shard *k* of *n* takes the lines whose
+number leaves the remainder *k-1* when divided by *n*. The list is made at run time, so a new test
+(or a new `clickthrough_*.rs` file) lands in exactly one shard with no edit, and no hand-kept list
+exists that could go stale. Tests of one module sit next to each other in the sorted list, so
+the rule spreads them across the shards and balances the time without a table of timings. Each
+shard then runs, per binary, `cargo test --test <binary> -- --exact <its names>`: the same libtest
+runner as `scripts/clickthrough.sh`. A red binary does not stop the next one (as `--no-fail-fast`
+before), and the shard exits 1 at the end. Tests that are `#[ignore]`d stay reported as ignored.
+
+**Why the tests run one at a time inside a machine, and still do.** Every click-through takes
+`support::serial()`, a process-wide lock: the tests share one machine and one Chrome install, and
+a page drawn on a loaded machine is what `CAMERATA_CLICK_CPU_SLOWDOWN` simulates. Running two at
+once would change what they prove, so the split is across machines only. This is also why the shard
+runner uses libtest and not `cargo nextest` (one process per test, which would run them all at once
+and make the lock useless).
+
+**What the proof catches.** `scripts/test-ui-shard.sh` is red-first for each case: a shard list
+that misses a test, a test run twice, a shard result that is missing or empty, a test run that is
+not in the list, an ignored test that is not ignored and a new test that appears in exactly one
+shard. `scripts/test-ui-build-artifact.sh` covers the size and digest check, and
+`scripts/test-ui-checks-workflow.sh` pins the workflow's shape (name, matrix equals the shard
+count, pinned actions, `contents: read`, no secret, no `pull_request_target`, one compile, no cache
+save of the build output).
+
+**The build output travels as an artifact, never in the Actions cache** (the caches are near
+GitHub's limit). Two things make it usable on another machine. The test binaries hold absolute
+paths (`env!("CARGO_BIN_EXE_*")`), and the image mounts the checkout at `/work` on every machine, so
+they run where they were built. And the harness runs `cargo build` itself, so cargo must find the
+build fresh: every tracked source file gets the same fixed old file time (`touch -d 2020-01-01`) in
+the build job and in every job that unpacks it, and the archive keeps the build files' own times.
+The image itself comes from the cache when there is a hit; on a miss the build job hands its
+archive to the others as an artifact of the run, so four machines do not each build it.
+
+**Running the click-throughs locally is unchanged:** `scripts/clickthrough.sh` and
+`scripts/in-test-image.sh clickthrough` still run every `clickthrough*` binary in one go. To run one
+shard by hand: `scripts/in-test-image.sh run scripts/ui-shard.sh list target/ui-shard/lists`, then
+`scripts/in-test-image.sh run scripts/ui-shard.sh run target/ui-shard/lists/all.txt 3 1 target/ui-shard/results`.
 
 **The image cache.** The built image is kept as a tar archive in `$RUNNER_TEMP/test-image-archive`
 (outside `target/`, which cache actions clean) by `actions/cache`, keyed on the image's tag, the
@@ -603,7 +680,7 @@ hash of every file it is built from. A run with a cache hit prints `in-test-imag
 skips the build. The repository's Actions caches are near GitHub's 10 GB limit and the archive is
 about 1.3 GB, so a **pull request only restores** the cache: it is saved on a push to `main` or
 `feat/audit-report-export`, or on a run started by hand (`workflow_dispatch`). A pull request
-therefore builds the image itself until the integration branch has saved one. The build output
+therefore has the build job build the image (once) until the integration branch has saved one. The build output
 (`target/test-image`) is not cached.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:
@@ -690,7 +767,7 @@ hash of every file it is built from. A run with a cache hit prints `in-test-imag
 skips the build. The repository's Actions caches are near GitHub's 10 GB limit and the archive is
 about 1.3 GB, so a **pull request only restores** the cache: it is saved on a push to `main` or
 `feat/audit-report-export`, or on a run started by hand (`workflow_dispatch`). A pull request
-therefore builds the image itself until the integration branch has saved one. The build output
+therefore has the build job build the image (once) until the integration branch has saved one. The build output
 (`target/test-image`) is not cached.
 
 **What stays outside the container, and why.** Only things outside the click-through harness:

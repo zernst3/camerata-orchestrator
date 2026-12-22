@@ -78,12 +78,21 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #1609: a dependency upgrade in Review names its versions, its advisories and a major version.
+#[path = "clickthrough/dependency_upgrade.rs"]
+mod dependency_upgrade;
+
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
 // #1189: the saved inspections of a project, opened after the app was quit and opened again.
 #[path = "clickthrough/inspection_history.rs"]
 mod inspection_history;
+
+/// #1005: a saved inspection with no key-value record, checked from the export refusal.
+#[path = "clickthrough/key_value_check.rs"]
+mod key_value_check;
+
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
@@ -98,6 +107,12 @@ mod project_import_limits;
 #[path = "clickthrough/import_overwrite_toast.rs"]
 mod import_overwrite_toast;
 
+/// #1558: the chat panel's context list stays bounded; a new chat uses the router.
+#[path = "clickthrough/chat_panel.rs"]
+mod chat_panel;
+/// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
+#[path = "clickthrough/inspection_places.rs"]
+mod inspection_places;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
@@ -120,6 +135,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/estimate_effort.rs"]
 mod estimate_effort;
 
+/// The pre-flight, the Inspection estimate, the saved offer and the resume plan show one number.
+#[path = "clickthrough/estimate_agreement.rs"]
+mod estimate_agreement;
+
 /// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
 /// leaves after a round trip moves a control under the pointer.
 #[path = "clickthrough/anchor.rs"]
@@ -127,6 +146,10 @@ mod anchor;
 
 #[path = "clickthrough/anthropic_key.rs"]
 mod anthropic_key;
+
+/// #1591: Start is held and released as before from its own panel; ticks come back per repository.
+#[path = "clickthrough/start_panel.rs"]
+mod start_panel;
 
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
@@ -143,6 +166,13 @@ mod inspection_ready;
 /// #1550: the key hint under Escalations and Engine Check keeps one height, armed or off.
 #[path = "clickthrough/key_hint_height.rs"]
 mod key_hint_height;
+
+/// Markdown a person or a model wrote shows as text and links, and builds nothing else.
+#[path = "clickthrough/markdown_text.rs"]
+mod markdown_text;
+/// #927: Start again on this build takes a new spend limit.
+#[path = "clickthrough/restart_limit.rs"]
+mod restart_limit;
 
 use support::{Seed, Stack};
 
