@@ -10036,6 +10036,20 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
 
+## 6z4. The app and its server, side by side (#1640)
+
+`camerata_checks::client_server` maps the calls an app makes to its own server, so they can be compared with the addresses that server answers. The design and the PO's answers are in `docs/design/2026-12-22_client-server-contract.md`. No rule, no ledger entry and no report uses the map yet: nothing calls it outside its tests and its count.
+
+**The app side** (`client_server::app_calls`, folder `client_server/app/`). One `AppCall` for each call: its place, the request inside the wrapper, the addresses it may go to, the methods, the fields sent, the query names and the fields read from the answer. It reads `fetch`, `new Request`, axios, ky, ofetch, got, `supabase.functions.invoke` and `useSWR` with a fetcher of the repository, with the base address of an instance or of `defaults.baseURL`. A function whose parameter reaches the address is a wrapper: the code that calls it is the call, followed through imports, aliases and workspace packages, at most 3 wrappers deep. Calls the compiler checks (a generated client, Hono's client, tRPC, server actions) are counted by kind.
+
+**What is not shown stays visible.** An address from a variable, one a wrapper or an interceptor changes and one with a broken `%` code are `Base::NotShown` with the reason. A base from a setting keeps the setting's name and its written fallback. A method that is not shown is `None`. A field list has `complete: false` when it may hold more. An address written in a form that is not read (`EventSource`, a form's `action`, `sendBeacon`, `XMLHttpRequest`) is in `AppSide::written`. Files that could not be read, only in part or not at all, are in `AppMap::unread` with the reason, `.vue`, `.svelte` and `.astro` among them.
+
+**Try it.** `cargo run -p camerata-checks --example client_server_count -- <folder>` prints counts for a folder on this machine. It reads files and runs nothing. `--list` prints every call, for a check by hand.
+
+**Bounded work.** The limits are in `client_server/limits.rs` and count steps, never time, so a repository gives the same map on every machine. The syntax is kept as a flat list (`syntax/tree.rs`), so no walk recurses with the depth of the code. A lookup has one allowance of steps shared by all its branches.
+
+**Names across files.** `extract::resolver::NameResolver` resolves one specifier by the graph's own rules plus three forms the graph drops: `./orders.js` for `orders.ts`, an alias in a config with comments or under another name (`tsconfig.app.json`, `jsconfig.json`) and a name below `baseUrl` with no `paths` entry (`src/lib/api`). The import graph itself is unchanged.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.

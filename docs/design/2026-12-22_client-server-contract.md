@@ -1,8 +1,8 @@
 # The app and its server are checked against each other (#1640)
 
-Status: proposal for the Product Owner. No code and no rule file exist yet.
+Status: answered by the Product Owner on 2026-12-22 (the comment on PR 1662). The answers are in 7.3 and are worked into the text below. The map of both sides and the matching are being built (steps 1 to 4 of 7.1, see `crates/checks/src/client_server/`). No rule file, no block in `json/inspection.json` and no ledger field exist: they wait for the owner's yes.
 
-Page one is for the PO. Everything after it is the detail behind it: patterns (2), matching (3), the rule text (4), the field comparison (5), the test samples (6), the build and the open questions (7).
+Page one is for the PO. Everything after it is the detail behind it: patterns (2), matching (3), the rule text (4), the field comparison (5), the test samples (6), the build and the answered questions (7).
 
 ## 1. Page one
 
@@ -59,7 +59,7 @@ Checked at `36022cce0` (integration branch) and at `6bce24912` (head of PR 1626,
 | The AI call map reads the syntax tree, names what it cannot read and reads files in parallel | `crates/checks/src/model_calls/mod.rs:234` (`locate`), `:176` (every source file named unread when the map is refused) | The shape to copy: `Fact` (`crates/checks/src/ai_app/inventory/fact.rs:74`), the unread list and the reasons |
 | Tree helpers: parse with a depth guard, walk without recursion | `crates/checks/src/extract/ecma_walk.rs:30` and `:45`, depth limit 400 at `extract/nesting.rs:41` | Reused as they are |
 | Import resolver with `tsconfig` aliases, never a guess | `crates/checks/src/extract/resolver.rs:498` (`EcmaResolver`), `:59` (`build_import_graph`) | Reused to follow a wrapper or a router into another file |
-| Where a file runs (browser, server, edge function), per package | `crates/checks/src/ai_app/patterns/runtime.rs:156` (`RepoRuntimes`) | Reused to know the app side and the package. The package list itself is private (`runtime/packages.rs:126`) and must be opened inside the crate |
+| Where a file runs (browser, server, edge function), per package | `crates/checks/src/ai_app/patterns/runtime.rs:156` (`RepoRuntimes`) | **Not needed.** Whether a call runs in the browser does not change which server it goes to: the proof in 3.2 decides that. The packages come from the manifests themselves |
 | PR 1626: the request shapes of `fetch`, axios, ky, got and ofetch | `model_calls/http_ecma.rs:37`, `:49` and `:649` | The tables and the argument positions are reused |
 | PR 1626: a URL expression as text with holes, the options object, the request body | `http_ecma.rs:869`, `:606` and `:617` | Reused after they move to a shared place |
 
@@ -72,7 +72,7 @@ What PR 1626 does **not** give us:
 - It knows no server routes.
 - ky's readme now documents `prefix` and `baseUrl`. The PR reads only `prefixUrl` and `prefixURL`. We need all of them.
 
-So the plan is to move the shape table, the URL reader and the body reader to `crates/checks/src/extract/http/` with no change in behavior, then build on them. That move waits until PR 1626 has landed.
+So the plan is to move the shape table, the URL reader and the body reader to `crates/checks/src/extract/http/` with no change in behavior, then build on them. That move waits until PR 1626 has landed. Steps 2 to 4 do not wait: they start at the request and not at a provider's name, so they have readers of their own (`client_server/text.rs`, `app/request.rs`). Step 1 then puts the two together.
 
 ### 2.2 Server side
 
@@ -157,7 +157,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 | Address | The folder name in `supabase/functions/<name>/`, without folders that start with `_`, plus `[functions.<name>]` with an `entrypoint` in `supabase/config.toml` |
 | Methods | All of them, unless a plain guard shows otherwise. `OPTIONS` is always fine |
 | Inner routes | Hono routes, which start with the function's name. Else the function is one address and what follows the name is not compared |
-| Not determined | A function that is not in the folder may still exist, because the dashboard can create one with no file. See open question 6 |
+| Not determined | A function that is not in the folder may still exist, because the dashboard can create one with no file. See answer 6 in 7.3 |
 
 **Servers we recognize and do not read.** Koa, hapi, h3 and Nuxt `server/`, SvelteKit `+server.ts`, Remix and React Router routes, Astro endpoints, Vercel's root `api/` folder, Netlify and Cloudflare functions, Firebase functions, Django, Flask and any server in Go, Ruby, Java, C#, PHP or Rust. Their presence makes every call that is not proven to go to a server we read "not compared", with the server's name as the reason.
 
@@ -231,7 +231,23 @@ All read on 2026-12-21. The date in the third column is the page's own, where it
 | tRPC in Next.js | https://trpc.io/docs/client/nextjs/setup | none |
 | zod: properties are required by default | https://zod.dev/api | none |
 
-Not confirmed by a publisher page: the Express 4 path signs as such (only the migration guide's list), `api_route` and `add_api_route` of FastAPI, FastAPI's `{x:path}` form, Nest's array and object forms of a path and `RouterModule`, `fastify-plugin` details and `ofetch.create`. The builder confirms each before its test is written.
+The points this document first listed as not confirmed, read on the publisher's page on 2026-12-22 before their tests were written:
+
+| Fact | Address |
+|---|---|
+| Express 4: `ab?cd`, `ab+cd`, `ab*cd` and `ab(cd)?e` are patterns, a hyphen and a dot are plain text | https://expressjs.com/en/4x/guide/routing/ |
+| Express 5: `/*splat`, `{.:ext}` and `/{*splat}` replace `/*` and `:ext?`. `/*splat` does not match the root | https://expressjs.com/en/guide/migrating-5.html |
+| FastAPI: `api_route` and `add_api_route` take `methods`, and none given means GET | https://github.com/fastapi/fastapi/blob/master/fastapi/routing.py |
+| FastAPI: `{file_path:path}` matches slashes | https://fastapi.tiangolo.com/tutorial/path-params/ |
+| Nest: `@Controller` takes a text, a list or an object with `path`, `host` and `version` | https://github.com/nestjs/nest/blob/master/packages/common/decorators/core/controller.decorator.ts |
+| Nest: `@Get` and the others take a text or a list, `/` when nothing is given | https://github.com/nestjs/nest/blob/master/packages/common/decorators/http/request-mapping.decorator.ts |
+| Nest: `RouterModule.register([{ path, module, children }])` joins the paths downwards | https://docs.nestjs.com/recipes/router-module |
+| Nest: the global prefix, its `exclude` list and how it meets the version in the address | https://docs.nestjs.com/faq/global-prefix and https://docs.nestjs.com/http/versioning |
+| Fastify: a plugin wrapped in `fastify-plugin` ignores the prefix, `encapsulate: true` keeps it | https://github.com/fastify/fastify-plugin and https://fastify.dev/docs/latest/Reference/Routes/ |
+| ofetch: `ofetch.create({ baseURL })`, `query` and its other name `params` | https://github.com/unjs/ofetch |
+| ky: `prefix` is put in front, `baseUrl` is resolved as a browser resolves a link | https://github.com/sindresorhus/ky |
+| Hono: `*` is one segment inside `route(...)`, `:type?` matches with and without | https://hono.dev/docs/api/routing |
+| Supabase: `entrypoint` in `config.toml` or `config.jsonc`, written from the settings file's folder | https://supabase.com/docs/guides/functions/function-configuration |
 
 ## 3. The matching rules
 
@@ -266,7 +282,7 @@ If one of them fails, the call is counted with that reason.
 | Same origin | A relative address in the browser code of a Next.js package | That package's routes |
 | Development proxy | `server.proxy: { "/api": "http://localhost:3001" }` in the app's Vite settings and exactly one server in the repository | That server. A `rewrite` that only strips the prefix is applied. Any other one: not determined |
 | Local base address | `process.env.API_URL ?? "http://localhost:3001"` and exactly one server, or a server that listens on that port | That server, with the path part of the base as a prefix |
-| Matches prove the base | The base has no value in the code, but at least 3 different addresses on the same base fit the same server with the same leftover prefix, and they outnumber the ones that do not fit | That server |
+| Matches prove the base | The base has no value in the code, but at least 3 different addresses on the same base fit the same server with the same leftover prefix, and they outnumber the ones that do not fit | That server. A problem that rests on this proof is **medium** and its text says how many other calls fit. The count of step 4 decides whether it may become high |
 | Another host | `https://api.example.com/x` | Outside the app. Listed in the count of outside calls, not in "not compared" |
 | None of these | `${API_URL}/orders` and only one other call | "the base address is not shown and could not be proven" |
 
@@ -287,7 +303,7 @@ Errs towards: missed. Without a proof there is no missing-address finding. A cal
 | Several apps, one server | Each app is compared by its own proof | Missed | none |
 | One app, several servers | The proof picks the server. A call that fits exactly one server by full path and method counts for it | Missed | "the code does not show which server is called" |
 | Several repositories | Out of scope. One side is missing in each of them | Missed | "no server code for this app is in the inspected code" |
-| Dead code and test code | Test files are not read (`crates/checks/src/extract/paths.rs:12`). A call in a file nobody imports is still reported | Reported | none |
+| Dead code and test code | Test files are not read (`crates/checks/src/extract/paths.rs:12`). A call in a file no other file imports and no framework loads makes no problem: ARCH-DEAD-CODE-1 reports the file | Missed | Counted as "in code that is not used" |
 
 **The brake.** On a server that is not the app's own origin, when more than half of at least 4 calls find no address, no single one is reported. One line says: "Not compared: most addresses the app calls do not fit this server, so the code does not show where the app is pointed." It protects against a base address we read wrongly. For a Next.js app that calls itself there is no brake, because there is nothing to misread.
 
@@ -442,8 +458,8 @@ Against the finder's own estimate for a repository of 20,000 lines in 4 parts (`
 | Variants of one address (a ternary, a mount twice) | 8 | "not determined" |
 | Calls and routes in one repository | 20,000 and 5,000 | The rest is counted as "over the limit" |
 | Matching | Routes sit in a tree by segment, so a call never walks the whole list. At most 1,000 steps a call | "not determined" |
-| Time for the map | 30 seconds a repository, read in parallel | Files not reached are named, no missing address is reported |
-| Pairs sent | 200 a repository, 20 a call, 6,000 bytes a pair | "over the limit", counted. Calls that write come first |
+| Work for the map | 20,000,000 syntax nodes a repository and 2,000 steps a value, read in parallel. Steps and not seconds, so the same code gives the same result on every machine | Files not reached are named, no missing address is reported |
+| Pairs sent | 200 a repository (a setting, this is its default), 20 a call, 6,000 bytes a pair | "over the limit", counted. Calls that write come first |
 
 ## 6. The test samples
 
@@ -529,22 +545,23 @@ Order: 1, 2 and 3a in parallel, 3b, 4, 5, 6, 7. If time is short, step 5 can shi
 - **For #1641.** The record of counts, the reasons, the pair format and the finder's step take "two sides" in general. The database story adds a second map and its own reasons, not a second pipeline.
 - **For Engineering to confirm** (hard to reverse): the new module and its public types, the new ledger field and the new block in `json/inspection.json`.
 
-### 7.3 Open questions for the PO
+### 7.3 The questions and the PO's answers
 
-| # | Question | Recommendation |
+Answered on 2026-12-22 in PR 1662. The third column is the answer.
+
+| # | Question | Answer |
 |---|---|---|
-| 1 | Many apps keep the server's base address in a setting we cannot see. May we report a missing address there once at least 3 other calls on the same base fit the server? | **Yes.** Without it, most apps with a separate Express or FastAPI server get no missing-address problem. The brake covers the risk. |
+| 1 | Many apps keep the server's base address in a setting we cannot see. May we report a missing address there once at least 3 other calls on the same base fit the server? | **Yes.** Without it, most apps with a separate Express or FastAPI server get no missing-address problem. The brake covers the risk. The severity stays medium for these and the text says how many other calls fit. The count of step 4 decides whether it may become high. |
 | 2 | Who compares the fields: the finder in a step of its own, or inside each part it reads? | **A step of its own.** Both places are always side by side, every pair gets an answer and the measured parts stay as they are. It adds about a tenth to the cost of a mid-sized repository for each 100 calls. |
-| 3 | Is a limit of 200 pairs for each repository fine, with the rest counted in the report? | **Yes.** Calls that save data come first. |
+| 3 | Is a limit of 200 pairs for each repository fine, with the rest counted in the report? | **Yes**, as a setting with that default. Calls that save data come first. |
 | 4 | The issue says "on by default when a repository has both sides". It also wants "not compared" when one side is missing. May the rule be on for every JavaScript, TypeScript and FastAPI repository, with problems only when both sides are there? | **Yes.** A rule that is off cannot say "not compared". |
 | 5 | Severity: high for a missing address, a wrong method and a required field left out, medium for a field that is never sent? | **Yes.** The first three always fail. The last one may be an optional value on the screen. |
 | 6 | A Supabase function can be made in the dashboard and never be in the code. When do we report a function that is not in the folder? | **Only when at least 2 other called functions are in the folder and they outnumber the missing ones.** Otherwise one line: "some functions the app calls are not in the inspected code". Medium severity, unlike other missing addresses. |
 | 7 | Should version 1 read calls in `.vue`, `.svelte` and `.astro` files? | **No.** Count them as not read and name the file type. Add them when a client has one. |
-| 8 | Field spelling: the server sends `created_at` and the app reads `createdAt`. Is that a problem? | **Yes, unless the code shows a conversion.** It is one of the most common causes of an empty value. The finder is told to look for a conversion first. |
+| 8 | Field spelling: the server sends `created_at` and the app reads `createdAt`. Is that a problem? | **Yes, unless the code shows a conversion.** It is one of the most common causes of an empty value. The finder is told to look for a conversion first, in the shared client as well. |
 
 ### 7.4 What could not be checked
 
 - How often real client apps hide the base address. Question 1 rests on experience, not on a count. Step 4 measures it on open source apps.
 - The token figures in 5.4. They are calculated.
-- The points listed at the end of 2.4.
-- No test was run for this proposal. The statements about today's code come from reading it.
+- The statements about the code before this work come from reading it.

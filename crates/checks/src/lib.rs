@@ -75,6 +75,11 @@ pub mod architecture_config;
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §1's "no shared enriched model" stance.
 pub mod extract;
 
+/// The app and its server, side by side (#1640): the calls the app makes, read from the code
+/// alone. See `client_server/mod.rs` and
+/// `docs/design/2026-12-22_client-server-contract.md`.
+pub mod client_server;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`, `ARCH-API-DTOS-1`, and the import facet of
