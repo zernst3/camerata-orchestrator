@@ -223,6 +223,11 @@ pub struct StageSettings {
     pub max_body_bytes: usize,
     /// The projected input dollars of one item, for the spend-limit gate on a batch.
     pub per_item_usd: Option<f64>,
+    /// How long a cancelled job waits for the provider to answer the cancel of one live batch
+    /// ([`crate::operator_stop::CANCEL_TIMEOUT`] by default). The job's body, and so the run's
+    /// lock, waits on it: after a Stop the job reads "stopping" until the body has ended (#947),
+    /// so a provider that never answers must not hold it there.
+    pub cancel_timeout: Duration,
 }
 
 impl Default for StageSettings {
@@ -233,8 +238,43 @@ impl Default for StageSettings {
             rate_limit_pause: DEFAULT_RATE_LIMIT_PAUSE,
             max_body_bytes: max_batch_body_bytes(),
             per_item_usd: None,
+            cancel_timeout: stage_cancel_timeout(),
         }
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+tokio::task_local! {
+    static STAGE_CANCEL_TIMEOUT: Duration;
+}
+
+/// The stage's bound on one cancel at the provider: [`crate::operator_stop::CANCEL_TIMEOUT`], or
+/// what [`with_stage_cancel_timeout`] put in scope (test support).
+fn stage_cancel_timeout() -> Duration {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Ok(bound) = STAGE_CANCEL_TIMEOUT.try_with(|b| *b) {
+        return bound;
+    }
+    crate::operator_stop::CANCEL_TIMEOUT
+}
+
+/// TEST SUPPORT: run `fut` with every stage's cancel bound ([`StageSettings::cancel_timeout`]) set
+/// to `bound`: long, for a test that holds the provider's cancel open until it lets it answer;
+/// short, for one whose provider never answers. An app inspection reads it when it is started and
+/// carries it into its own task (task-locals do not cross `tokio::spawn`). Never compiled into
+/// production.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn with_stage_cancel_timeout<F: std::future::Future>(
+    bound: Duration,
+    fut: F,
+) -> F::Output {
+    STAGE_CANCEL_TIMEOUT.scope(bound, fut).await
+}
+
+/// TEST SUPPORT: the bound [`with_stage_cancel_timeout`] put in scope here, if any.
+#[cfg(any(test, feature = "test-support"))]
+pub fn stage_cancel_timeout_in_scope() -> Option<Duration> {
+    STAGE_CANCEL_TIMEOUT.try_with(|b| *b).ok()
 }
 
 /// How a post-scan stage (detail rewrites, fix generation, alternatives) sends a round, and the
@@ -831,18 +871,34 @@ async fn cancel_live_batch<Id>(
     cancel_at_provider(ctx, api, batch_id).await;
 }
 
-/// Ask the provider to cancel `batch_id`; when it cannot be cancelled, say so on the ledger.
+/// Ask the provider to cancel `batch_id`; when it cannot be cancelled, say so on the ledger. The
+/// ask is bounded by [`StageSettings::cancel_timeout`]: a provider that does not answer in time is
+/// treated as a cancel that failed, so a stopped job's body never waits on it (#947).
 async fn cancel_at_provider(ctx: &StageCtx<'_>, api: &dyn BatchApi, batch_id: &str) {
-    if let Err(e) = api.cancel_batch(batch_id).await {
-        let note = format!(
-            "The job was cancelled but batch {batch_id} could not be cancelled at the provider \
-             ({}); it may still run and be billed. Cancel it in the Anthropic console.",
-            disclosable_error(&format!("{e:#}"))
-        );
-        crate::print::errln!("[camerata-server] {note}");
-        if let Some(m) = ctx.meter {
-            m.record_note(note);
-        }
+    let bound = ctx.settings.cancel_timeout;
+    let reason = match tokio::time::timeout(bound, api.cancel_batch(batch_id)).await {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => disclosable_error(&format!("{e:#}")),
+        Err(_elapsed) => format!(
+            "the provider did not answer the cancel within {}",
+            whole_seconds(bound)
+        ),
+    };
+    let note = format!(
+        "The job was cancelled but batch {batch_id} could not be cancelled at the provider \
+         ({reason}); it may still run and be billed. Cancel it in the Anthropic console."
+    );
+    crate::print::errln!("[camerata-server] {note}");
+    if let Some(m) = ctx.meter {
+        m.record_note(note);
+    }
+}
+
+/// `bound` in whole seconds, as a person reads it ("1 second", "7 seconds").
+fn whole_seconds(bound: Duration) -> String {
+    match bound.as_secs() {
+        1 => "1 second".to_string(),
+        n => format!("{n} seconds"),
     }
 }
 
