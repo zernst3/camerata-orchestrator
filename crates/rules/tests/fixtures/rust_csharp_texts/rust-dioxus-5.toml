@@ -19,3 +19,7 @@ because = "Data fetching does NOT belong in an effect"
 [[reported]]
 code = "fn Page() -> Element { track_view(); rsx! { ... } }"
 because = "run inside the framework's effect hook"
+
+[[reported]]
+code = "use_effect(use_reactive!(|(count,)| save(count))); // count is a signal, the read of page is not tracked"
+because = "signals need no dependency list"

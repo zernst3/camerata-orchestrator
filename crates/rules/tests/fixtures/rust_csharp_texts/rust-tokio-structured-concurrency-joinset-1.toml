@@ -11,3 +11,7 @@ because = "A JoinHandle that is kept and awaited, or aborted, is fine too"
 [[reported]]
 code = "tokio::spawn(async move { send_mail(order).await }); // handle dropped"
 because = "the JoinHandle is dropped, so nothing awaits, aborts or tracks them"
+
+[[reported]]
+code = "let mut set = JoinSet::new(); set.spawn(send_mail(order)); return Ok(()); // the mail is aborted"
+because = "dropping the set aborts what is left"
