@@ -47,3 +47,11 @@ correct_text = "must call `.includes(:association)` or `.preload(:association)`"
 unsafe = "User.limit(5).each { |u| u.address.city }"
 unsafe_text = "Calling `.association` on each record in a loop"
 gone = ["with includes or eager_load at the query site", "without a corresponding `.includes` at the query site"]
+
+[[case]]
+rule = "RUBY-RAILS-SKINNY-CONTROLLERS-1"
+correct = "def index; @posts = Post.all; end"
+correct_text = "A plain model call such as Post.all, Post.find or @post.save may stay in the action."
+unsafe = "an action that runs hand-written SQL, charges a card through an HTTP call and mails a receipt"
+unsafe_text = "Inline SQL, multi-step workflows and external HTTP calls inside a controller action are the patterns to eliminate."
+gone = ["the modern consensus", "no direct database query", "business rules, database queries and"]
