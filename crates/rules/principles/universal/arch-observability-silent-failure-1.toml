@@ -1,5 +1,5 @@
 id = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
-version = 5
+version = 6
 title = "A caught or inspected error is never discarded with zero action; it is logged, rethrown, transformed, shown to the person or its silence is explicitly justified"
 domain = "universal"
 layer = "universal"
@@ -15,7 +15,7 @@ inspectable = true
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Whether a given empty catch/except/rescue block or ignored error value is a real defect or a deliberate, locally justified no-op is a repo-relative judgment call that cannot be verified mechanically. Unlike CSHARP-NO-SWALLOWED-EXCEPTIONS-1 (a C#-specific, full-severity rule backed by Roslyn and Sonar analyzers, which stays authoritative wherever it applies), this rule has no detector and is checked by an AI review of the code. Its findings are capped at Low severity and kept out of the report's action tiers (do now, do next, plan) regardless of the severity the model proposes: this class of finding must never occupy an action tier on its own. Conformance holds when every catch/except/rescue block that does not rethrow or return the error upward, and every explicit error-value check (Go's `if err != nil`, Rust's `Err(e)` match arm) that does not propagate it, does one of these: it calls the project's logger with the error, in browser code shows the person that the action failed or carries an inline comment that gives the reason for the silence. The comment is enough only where no person waits for the result and never for a write (a save, a delete, a payment, an upload). On the server an unexpected failure is also logged when the caller gets an error answer. It is flagged when a block is empty (or equivalent to empty: a bare `pass`, a comment that gives no reason, a `_ = err`/discarded binding with none of these)."
+qualifies = "Whether a given empty catch/except/rescue block or ignored error value is a real defect or a deliberate, locally justified no-op is a repo-relative judgment call that cannot be verified mechanically. Unlike CSHARP-NO-SWALLOWED-EXCEPTIONS-1 (a C#-specific, full-severity rule backed by Roslyn and Sonar analyzers, which stays authoritative wherever it applies), this rule has no detector and is checked by an AI review of the code. Its findings are capped at Low severity and kept out of the report's action tiers (do now, do next, plan) regardless of the severity the model proposes: this class of finding must never occupy an action tier on its own. Conformance holds when every catch/except/rescue block that does not rethrow or return the error upward, and every explicit error-value check (Go's `if err != nil`, Rust's `Err(e)` match arm) that does not propagate it, does one of these: it calls the project's logger with the error, in browser code shows the person that the action failed or carries an inline comment that gives the reason for the silence. The comment is enough only where no person waits for the result and never for a write (a save, a delete, a payment, an upload). On the server an unexpected failure is also logged when the caller gets an error answer. Logging the whole error object on the server is fine when no customer data can be in it. The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it. It is flagged when a block is empty (or equivalent to empty: a bare `pass`, a comment that gives no reason, a `_ = err`/discarded binding with none of these)."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/390.html"
@@ -49,15 +49,18 @@ Low rather than letting a model's rating inflate it.
 [[option]]
 id = "log-or-justify-every-caught-error"
 label = "Every caught/inspected error is logged, rethrown, transformed, shown to the person or explicitly justified; no empty catch/except/rescue bodies"
-directive = "A caught or inspected error is never discarded with zero action. Every catch/except/rescue block that does not rethrow or return the error upward, and every explicit error-value check (Go's `if err != nil`, a Rust `Err(e)` match arm) that does not propagate it, does one of three things. It calls the project's logger with the error; in browser code it shows the person that the action failed, and logging it as well is advice; or it carries an inline comment that gives the reason for the silence (a best-effort cleanup step, a known-benign race). Such a comment is enough only where no person waits for the result and never for a write (a save, a delete, a payment, an upload). On the server an error answer to the caller is not enough: an unexpected failure is also logged. A block that is empty, holds only a comment that gives no reason or merely discards the error binding (a bare `pass`, `_ = err`, a caught variable never referenced) is exactly the lost-signal case this forbids; a block that logs the error or propagates it satisfies this rule whatever else it does."
+directive = "A caught or inspected error is never discarded with zero action. Every catch/except/rescue block that does not rethrow or return the error upward, and every explicit error-value check (Go's `if err != nil`, a Rust `Err(e)` match arm) that does not propagate it, does one of three things. It calls the project's logger with the error; in browser code it shows the person that the action failed, and logging it as well is advice; or it carries an inline comment that gives the reason for the silence (a best-effort cleanup step, a known-benign race). Such a comment is enough only where no person waits for the result and never for a write (a save, a delete, a payment, an upload). On the server an error answer to the caller is not enough: an unexpected failure is also logged. Logging the whole error object on the server is fine when no customer data can be in it. The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it. There a block that logs the error's code and its stack without the message satisfies this rule as well. A block that is empty, holds only a comment that gives no reason or merely discards the error binding (a bare `pass`, `_ = err`, a caught variable never referenced) is exactly the lost-signal case this forbids; a block that logs the error or propagates it satisfies this rule whatever else it does."
 remediation = """
-Add a call to the project's existing logger (passing the caught error/exception so its message and
-stack trace are captured) inside the empty block, OR rethrow/return the error (or a wrapped, more
-specific version of it) to the caller, OR, in browser code, show the person that the action failed, OR,
-if the silence is genuinely intentional, add a short inline comment that gives the reason (e.g.
-"intentionally ignored: best-effort cache invalidation"). A comment is enough only where no person waits
-for the result and never for a write. On the server, log an unexpected failure even when the caller gets
-an error answer. Verify by
+Add a call to the project's existing logger inside the empty block. Or rethrow or return the error (or a wrapped, more
+specific version of it) to the caller. In browser code you can show the person that the action failed instead. If the
+silence is intentional, add a short inline comment that gives the reason (e.g. "intentionally ignored: best-effort
+cache invalidation"). A comment is enough only where no person waits for the result and never for a write. On the
+server, log an unexpected failure even when the caller gets an error answer.
+
+Logging the whole error object on the server is fine when no customer data can be in it.
+The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it.
+There, pass the error's code and its stack without the message instead of the object.
+Verify by
 triggering the failure path in a test and confirming the error now appears in the logs, propagates to
 the caller, is shown to the person or is visibly, deliberately justified in the code; it never silently vanishes.
 """

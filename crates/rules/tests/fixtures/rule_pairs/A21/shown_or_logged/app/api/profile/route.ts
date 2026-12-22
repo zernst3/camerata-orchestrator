@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { log } from "@/lib/log";
+import { logFailure } from "@/lib/log-failure";
 import { updateProfile } from "@/lib/profiles";
 import { signedInUser, signInFirst } from "@/lib/session";
 
@@ -19,7 +19,7 @@ export async function PATCH(request: Request) {
     await updateProfile(user.id, input.data);
     return new Response(null, { status: 204 });
   } catch (error) {
-    log.error({ code: "PROFILE_UPDATE_FAILED", stack: (error as Error).stack }, "profile update");
+    logFailure("could not save the profile", error);
     return Response.json(
       { error: { code: "INTERNAL", message: "Please try again." } },
       { status: 500 },

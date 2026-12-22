@@ -6,10 +6,12 @@ in = "finder"
 silent = [
     "The log gets the error's code, the constraint name and the stack",
     "with a correlation id that is also returned in the response",
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
 ]
 reported = [
     "never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint` text (`.details` in the Supabase client) into the response body",
-    "It gets no request headers, no request body and no `detail` field (`details` in the Supabase client)",
+    "The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it.",
+    "for an error of a database call or of a request that was sent, the log gets named fields and never the whole object: no request headers, no request body, no `detail` field",
     "the stack without the lines that repeat the message",
     "the message only when the code is known to carry no value",
 ]
@@ -18,18 +20,76 @@ gone = ["full raw detail"]
 [[says]]
 rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
 in = "qualifies"
-reported = ["without request headers, request bodies and the `detail` or `details` field"]
+silent = ["logging the whole error object on the server is fine when no customer data can be in it"]
+reported = [
+    "without request headers, request bodies and the `detail` or `details` field",
+    "it also fails when the whole error of a database call or of a sent request goes to the log",
+]
 gone = ["full raw detail"]
 
 [[says]]
 rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
 in = "fix"
-reported = ["Do not log the whole error object", "the stack without the lines that repeat the message"]
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+]
+reported = [
+    "The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it.",
+    "log named fields and not the whole object",
+    "the stack without the lines that repeat the message",
+]
 gone = ["raw\nexception's full detail"]
+
+# The same words in the rule on silent failures: following one never breaks the other.
+[[says]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+in = "finder"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "a block that logs the error's code and its stack without the message satisfies this rule as well",
+]
+reported = [
+    "The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it.",
+]
+
+[[says]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+in = "qualifies"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+]
+reported = [
+    "The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it.",
+]
+
+[[says]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+in = "fix"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "pass the error's code and its stack without the message instead of the object",
+]
+reported = [
+    "The `detail` field of a database error (`details` in the Supabase client) can hold such data, and the message can repeat it.",
+]
+gone = ["passing the caught error/exception so its message"]
 
 [[app]]
 folder = "after_the_fix"
 all_rules = true
+
+[[app]]
+folder = "whole_error_without_customer_data"
+silent_for = ["ARCH-NO-LEAKY-ERROR-DETAILS-1", "ARCH-OBSERVABILITY-SILENT-FAILURE-1"]
+
+[[app]]
+folder = "whole_database_error"
+silent_for = ["ARCH-OBSERVABILITY-SILENT-FAILURE-1"]
+
+[[app.report]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+file = "app/api/members/route.ts"
+at = "console.error(error);"
 
 [[app]]
 folder = "raw_error"
