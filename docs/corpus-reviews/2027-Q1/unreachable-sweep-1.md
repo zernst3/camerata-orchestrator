@@ -1,23 +1,33 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 41 addresses on 24 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 82 addresses on 40 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
 ```
 api.rubyonrails.org
+blog.cleancoder.com
 cheatsheetseries.owasp.org
+datatracker.ietf.org
 developer.mozilla.org
+developer.paypal.com
+docs.python.org
 docs.rs
 docs.ruby-lang.org
+docs.stripe.com
 endoflife.date
 eslint.org
+expressjs.com
+fastapi.tiangolo.com
 flask.palletsprojects.com
 github.com
+google.aip.dev
 guides.rubyonrails.org
 handlebarsjs.com
 jinja.palletsprojects.com
+lexi-lambda.github.io
 llvm.org
+martinfowler.com
 mozilla.github.io
 nvd.nist.gov
 owasp.org
@@ -25,10 +35,16 @@ postgrest.org
 pugjs.org
 react.dev
 supabase.com
+www.amazon.com
 www.cisa.gov
 www.cognitect.com
+www.manning.com
+www.pcisecuritystandards.org
+www.postgresql.org
+www.prisma.io
 www.rfc-editor.org
 www.w3.org
+www.wiley.com
 ```
 
 ## Addresses and the rules that cite them
@@ -38,32 +54,63 @@ www.w3.org
 - https://api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html: SEC-NO-UNSAFE-HTML-SINK-1
 - https://api.rubyonrails.org/classes/String.html: SEC-NO-UNSAFE-HTML-SINK-1
 
+### blog.cleancoder.com
+
+- https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html: ARCH-NO-CROSS-BOUNDARY-IMPORTS-1
+
 ### cheatsheetseries.owasp.org
 
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html: SEC-CSRF-SERVER-RENDERED-FORMS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html: SEC-NO-UNSAFE-HTML-SINK-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html: SEC-NO-WEAK-TOKEN-RANDOMNESS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html: SEC-NO-UNSAFE-DESERIALIZATION-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html: ARCH-OBSERVABILITY-CORRELATION-ID-1 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 ARCH-OBSERVABILITY-SILENT-FAILURE-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html: ARCH-NO-LEAKY-ERROR-DETAILS-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html: ARCH-BOUNDARY-VALIDATION-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html: ARCH-OBSERVABILITY-CORRELATION-ID-1 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 ARCH-OBSERVABILITY-SILENT-FAILURE-1 ARCH-PAYMENT-RECONCILIATION-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html: ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html: SEC-NO-COMMAND-INJECTION-1
-- https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
+- https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html: SEC-NO-RAW-SQL-CONCAT-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
+
+### datatracker.ietf.org
+
+- https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/: ARCH-IDEMPOTENCY-KEYS-1
 
 ### developer.mozilla.org
 
 - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS: SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
+- https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control#no-store: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
+
+### developer.paypal.com
+
+- https://developer.paypal.com/api/rest/webhooks/rest/: ARCH-WEBHOOK-EVENT-DEDUP-1
+
+### docs.python.org
+
+- https://docs.python.org/3/library/decimal.html: ARCH-EXACT-DECIMALS-1
 
 ### docs.rs
 
+- https://docs.rs/axum/latest/axum/extract/struct.Path.html: ARCH-TYPED-PATH-PARAMS-1
 - https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.kill_on_drop: ARCH-RESOURCE-LIFECYCLE-1
 
 ### docs.ruby-lang.org
 
 - https://docs.ruby-lang.org/en/master/ERB.html: SEC-NO-UNSAFE-HTML-SINK-1
+
+### docs.stripe.com
+
+- https://docs.stripe.com/api/idempotent_requests: ARCH-IDEMPOTENCY-KEYS-1
+- https://docs.stripe.com/api/versioning: ARCH-API-VERSIONING-1
+- https://docs.stripe.com/currencies#zero-decimal: ARCH-CURRENCY-CONSISTENCY-1
+- https://docs.stripe.com/payments/accept-a-payment?platform=web&ui=elements: ARCH-SERVER-COMPUTED-AMOUNT-1
+- https://docs.stripe.com/webhooks#best-practices: ARCH-PAYMENT-RECONCILIATION-1
+- https://docs.stripe.com/webhooks#handle-duplicate-events: ARCH-WEBHOOK-EVENT-DEDUP-1
+- https://docs.stripe.com/webhooks#verify-official-libraries: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1
 
 ### endoflife.date
 
@@ -73,6 +120,14 @@ www.w3.org
 
 - https://eslint.org/docs/latest/rules/max-lines: SPIRIT-FILE-SIZE-1
 
+### expressjs.com
+
+- https://expressjs.com/en/5x/guide/using-middleware/: ARCH-MIDDLEWARE-FIRST-1
+
+### fastapi.tiangolo.com
+
+- https://fastapi.tiangolo.com/tutorial/path-params/: ARCH-TYPED-PATH-PARAMS-1
+
 ### flask.palletsprojects.com
 
 - https://flask.palletsprojects.com/en/stable/templating/: SEC-NO-UNSAFE-HTML-SINK-1
@@ -81,6 +136,11 @@ www.w3.org
 
 - https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js: SEC-NO-UNSAFE-HTML-SINK-1
 - https://github.com/mde/ejs/blob/main/README.md: SEC-NO-UNSAFE-HTML-SINK-1
+- https://github.com/microsoft/api-guidelines/blob/master/Guidelines.md: ARCH-API-VERSIONING-1
+
+### google.aip.dev
+
+- https://google.aip.dev/158: ARCH-CURSOR-PAGINATION-1
 
 ### guides.rubyonrails.org
 
@@ -95,9 +155,24 @@ www.w3.org
 - https://jinja.palletsprojects.com/en/stable/api/: SEC-NO-UNSAFE-HTML-SINK-1
 - https://jinja.palletsprojects.com/en/stable/templates/: SEC-NO-UNSAFE-HTML-SINK-1
 
+### lexi-lambda.github.io
+
+- https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/: ARCH-BOUNDARY-VALIDATION-1
+
 ### llvm.org
 
 - https://llvm.org/docs/DeveloperPolicy.html: PROC-REGRESSION-TEST-1
+
+### martinfowler.com
+
+- https://martinfowler.com/articles/injection.html: ARCH-SERVICE-DI-1
+- https://martinfowler.com/bliki/LocalDTO.html: ARCH-API-DTOS-1
+- https://martinfowler.com/eaaCatalog/: ARCH-STRICT-LAYERING-1
+- https://martinfowler.com/eaaCatalog/dataTransferObject.html: ARCH-API-DTOS-1
+- https://martinfowler.com/eaaCatalog/money.html: ARCH-EXACT-DECIMALS-1
+- https://martinfowler.com/eaaCatalog/repository.html: ARCH-REPO-PER-AGGREGATE-1 ARCH-REPO-RETURNS-DOMAIN-1
+- https://martinfowler.com/eaaCatalog/serviceLayer.html: ARCH-HANDLER-NO-DB-1
+- https://martinfowler.com/eaaCatalog/unitOfWork.html: ARCH-EXPLICIT-TX-1
 
 ### mozilla.github.io
 
@@ -109,8 +184,11 @@ www.w3.org
 
 ### owasp.org
 
+- https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/: ARCH-REFUND-AUTHORIZATION-1
+- https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/: ARCH-BOUNDED-LIST-READS-1
 - https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/: SEC-NO-END-OF-LIFE-RUNTIME-1 SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
 - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data: SEC-NO-UNSAFE-DESERIALIZATION-1
+- https://owasp.org/www-project-api-security/: ARCH-RESPONSE-FIELD-PROJECTION-1
 
 ### postgrest.org
 
@@ -129,6 +207,11 @@ www.w3.org
 
 - https://supabase.com/docs/guides/api/api-keys: SEC-NO-VENDOR-TOKEN-1
 - https://supabase.com/docs/guides/database/connecting-to-postgres: SEC-NO-VENDOR-TOKEN-1
+- https://supabase.com/docs/reference/javascript/range: ARCH-BOUNDED-LIST-READS-1
+
+### www.amazon.com
+
+- https://www.amazon.com/Implementing-Domain-Driven-Design-Vaughn-Vernon/dp/0321834577: ARCH-REPO-PER-AGGREGATE-1
 
 ### www.cisa.gov
 
@@ -138,10 +221,32 @@ www.w3.org
 
 - https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions: SPIRIT-DOC-DECISIONS-1
 
+### www.manning.com
+
+- https://www.manning.com/books/dependency-injection-principles-practices-patterns: ARCH-SERVICE-DI-1
+
+### www.pcisecuritystandards.org
+
+- https://www.pcisecuritystandards.org/document_library/: ARCH-NO-PAN-STORAGE-1
+
+### www.postgresql.org
+
+- https://www.postgresql.org/docs/current/datatype-datetime.html: ARCH-UTC-TIMESTAMPS-1
+
+### www.prisma.io
+
+- https://www.prisma.io/docs/orm/prisma-client/queries/pagination: ARCH-BOUNDED-LIST-READS-1
+
 ### www.rfc-editor.org
 
+- https://www.rfc-editor.org/rfc/rfc3339.html: ARCH-UTC-TIMESTAMPS-1
 - https://www.rfc-editor.org/rfc/rfc9110.html#section-17.9: ARCH-NO-SECRETS-IN-URL-1
+- https://www.rfc-editor.org/rfc/rfc9457.html: ARCH-STRUCTURED-ERRORS-1
 
 ### www.w3.org
 
 - https://www.w3.org/TR/trace-context/: ARCH-OBSERVABILITY-CORRELATION-ID-1
+
+### www.wiley.com
+
+- https://www.wiley.com/en-us/Pattern+Oriented+Software+Architecture,+Volume+1,+A+System+of+Patterns-p-9780471958697: ARCH-STRICT-LAYERING-1

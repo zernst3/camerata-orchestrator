@@ -1,0 +1,1038 @@
+# Corpus review Q1 2027: api-layer. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
+#
+# COUNTS: 29 rules. CURRENT 10, SHIFTED 2, UNCERTAIN 17
+# (of the UNCERTAIN: 14 need a decision and 3 only wait for a source not reachable from here).
+# CURRENT rules with a side remark: 9.
+#
+# ===== SHIFTED (2) =====
+#
+# ARCH-HOT-READ-CACHE-1 (v4)
+#   The rule tells teams to cache "RBAC and permission resolutions". Its own source now lists
+#   sensitive or security related data as a case where the pattern may not fit and says to
+#   "always retrieve this type of data from the primary source". The same guide describes
+#   write-through caching as an alternative the options do not know.
+#   Replaced by: Cache-aside for ordinary read-heavy data only. Security data is read from the
+#   primary store and write-through is an accepted alternative.
+#   Since: current text of the Azure page, see the version date. The date of that change is
+#   unknown
+#   Proposed change, option, directive:
+#     - Apply to directory listings, profile lookups, RBAC and permission resolutions and
+#     - similar read-heavy endpoints.
+#     + Apply to directory listings, profile lookups and similar read-heavy endpoints. Read
+#     + permissions and other security data from the primary store.
+#   Proposed change, decision.why:
+#     - the speedup is on the order of 20 to 50 times for the common path, free per request once
+#     - warmed.
+#     + the gain depends on the workload, so measure it before and after.
+#   Also: "20 to 50 times" has no source. The option without a cache is marked as a fault,
+#   although the text says it "works fine at low volume". Measured need should decide.
+#
+# ARCH-WEBHOOK-EVENT-DEDUP-1 (v4)
+#   The rule records the event id first and applies the effect afterwards. If the process stops
+#   in between, the provider's next delivery is dropped as a duplicate and the payment effect is
+#   lost. The current pattern commits the id and the effect in one transaction.
+#   Replaced by: The Idempotent Consumer pattern with an inbox table: id and effect in one
+#   transaction, and a two-step status record for effects outside the database.
+#   Since: Azure Architecture Center pattern page dated 2026-08-13
+#   Proposed change, option, directive:
+#     - If the insert succeeds, the handler proceeds to apply the event's side effect.
+#     + The handler applies the event's side effect in the same database transaction as the
+#     + insert. For an effect outside the database it first stores the id as in progress and
+#     + marks it completed afterwards, so that a stale entry is retried or checked.
+#   Also: This is the only finding in this domain where following the rule can lose money for a
+#   client.
+#
+# ===== UNCERTAIN: a decision for the owner (14) =====
+#
+# ARCH-API-DTOS-1 (v4)
+#   The rule treats three answers as equal. The pages opened today support only the first:
+#   Microsoft's web API tutorial says production apps typically limit the returned data to a
+#   subset of the model and its OWASP API guide says to avoid "binding API contracts directly to
+#   data contracts". No opened page supports the other two.
+#   Question: Should returning domain types directly stay a neutral choice, or be limited to
+#   internal APIs with one consumer? The Fowler pages that may support it could not be opened.
+#
+# ARCH-BOUNDARY-VALIDATION-1 (v4)
+#   Validation at the boundary is still right. The absolute "Services and repositories never
+#   re-validate" is not: Microsoft's API and domain model guides place business rule checks
+#   inside the domain entities, so that an entity can never exist in an invalid state.
+#   Question: Limit the ban to repeated format checks? As written, a client whose domain model
+#   protects its own invariants can be told that this is a fault.
+#   Proposed change, option, directive:
+#     - Services and repositories never re-validate; they trust the types they receive.
+#     + Services and repositories do not repeat format checks. Business rules and invariants are
+#     + still enforced in the domain model.
+#
+# ARCH-EXACT-DECIMALS-1 (v5)
+#   No binary floats for money is still the consensus (Python and PostgreSQL documentation). The
+#   rule contradicts itself on whole cents: the default says integer cents "are not
+#   substitutes", while another option accepts them. Stripe's API takes integers in the smallest
+#   unit.
+#   Question: Accept integer minor units as an equal answer? SQL-MONEY-FLOAT-1 and
+#   ARCH-CURRENCY-CONSISTENCY-1 already accept them.
+#   Proposed change, option, directive:
+#     - Strings or integer-cents representations are not substitutes; they remove the ability to
+#     - do arithmetic at the type level.
+#     + Integers in the smallest currency unit are an accepted alternative for money. Strings
+#     + are not.
+#
+# ARCH-EXPLICIT-TX-1 (v5)
+#   The rule is stored as a free decision, yet its default says that ambient transactions are
+#   "forbidden". Microsoft still documents the ambient TransactionScope as recommended for its
+#   framework and EF Core's automatic transaction per save as sufficient for most applications.
+#   Question: Should the default lose the word forbidden, since three of the four options do
+#   what it forbids?
+#   Proposed change, option, directive:
+#     - is forbidden, because the boundary then becomes invisible at the call site and
+#     - unreliable under concurrency or async re-entry.
+#     + is not used, because the boundary then becomes invisible at the call site.
+#
+# ARCH-HANDLER-NO-DB-1 (v4)
+#   The rule calls every database call in a handler a defect. Microsoft's architecture guide
+#   says a data context "can be used directly from your code, such as from" a controller and
+#   that this gives the simplest code for simple services. The sibling rule
+#   ARCH-STRICT-LAYERING-1 accepts vertical slices, where the handler side owns its queries.
+#   Question: Turn this into a decision or report it only when the project has chosen layers? As
+#   written, one inspection can accept vertical slices in one rule and report the same code as a
+#   defect in this one.
+#   Proposed change, kind:
+#     - defect
+#     + default_with_exceptions
+#   Also: Contradicts ARCH-STRICT-LAYERING-1 (option vertical-slice).
+#
+# ARCH-IDEMPOTENCY-KEYS-1 (v3)
+#   Protection against repeated effects is still the consensus. The key on every PUT and DELETE
+#   is not: HTTP defines both as idempotent and Microsoft's newer pattern page says to prefer
+#   naturally idempotent operations and to deduplicate only the rest. The IETF draft could not
+#   be opened, so its present state is unknown.
+#   Question: Limit the key to operations that are not idempotent by nature?
+#   Proposed change, option, directive:
+#     - POST, PUT, PATCH and DELETE endpoints that produce external side effects
+#     + Endpoints that produce external side effects and are not idempotent by nature, mostly
+#     + POST and PATCH,
+#
+# ARCH-MIDDLEWARE-FIRST-1 (v5)
+#   Microsoft and the rule agree on what middleware is. No opened page says that every shared
+#   concern must be middleware and Microsoft's page on resource-based authorization says the
+#   opposite for access to one record: it must be checked inside the handler after loading.
+#   Question: Take authorization for a single record out of this rule? As written, a helper call
+#   in each handler is a fault here and the required answer in ARCH-FETCH-THEN-AUTHORIZE-1.
+#   Proposed change, option, directive:
+#     - authentication, authorization gates, request logging
+#     + authentication, role checks that need no record, request logging
+#   Also: Contradicts ARCH-FETCH-THEN-AUTHORIZE-1. The rule is marked as project policy.
+#
+# ARCH-NO-LEAKY-ERROR-DETAILS-1 (v5)
+#   Hiding details from outside users is still the consensus. The rule also calls it a fault to
+#   show them in development. CWE-209 only says debugging information should not reach a
+#   production release and ASP.NET Core turns its detailed error page on by default in
+#   development.
+#   Question: Accept details behind a development-only check? Every default ASP.NET Core project
+#   would otherwise be reported.
+#
+# ARCH-NO-STORE-SENSITIVE-RESPONSES-1 (v5)
+#   The option is still right: RFC 9111 defines no-store as the directive that forbids storing.
+#   The check text is wrong where it accepts "private, no-cache, max-age=0, must-revalidate" as
+#   equal, because RFC 9111 lets a private cache store such a response.
+#   Question: Remove the equivalence? Otherwise a client whose browser keeps a token response on
+#   disk passes the check.
+#   Proposed change, qualifies:
+#     - set a Cache-Control header including no-store (or an equivalent private, no-cache,
+#     - max-age=0, must-revalidate combination at minimum)
+#     + set a Cache-Control header including no-store
+#   Proposed change, qualifies, last sentence:
+#     - sets no-store (or equivalently strict directives)
+#     + sets no-store
+#   Proposed change, decision.why:
+#     - Browsers and intermediate caches are permitted to cache ANY response with no explicit
+#     - instruction not to
+#     + Caches may store many responses without an explicit instruction, such as a 200 answer to
+#     + a GET
+#   Also: RFC 9111 also says that no-store is "not a reliable or sufficient mechanism" for
+#   privacy. The text calls it unambiguous for every cache.
+#
+# ARCH-REPO-PER-AGGREGATE-1 (v5)
+#   Microsoft's guide still recommends one repository per aggregate for domain-driven design. It
+#   also says repositories are not critical and to use the pattern "or not, as you see fit". The
+#   rule marks a project without repositories as a fault.
+#   Question: Report a missing repository layer only where the client says it follows
+#   domain-driven design?
+#   Also: Pulls against ARCH-STRICT-LAYERING-1, which accepts vertical slices.
+#
+# ARCH-REPO-RETURNS-DOMAIN-1 (v5)
+#   The rule wants a mapping step between a stored row and a domain type. Microsoft's guide
+#   reaches the same goal without one: EF Core saves plain domain classes directly and the
+#   mapping lives in configuration. The Fowler page could not be opened.
+#   Question: Say clearly that a plain class saved by an ORM counts as a domain type? If not,
+#   most EF Core projects are reported.
+#
+# ARCH-STRICT-LAYERING-1 (v5)
+#   Layers are still a common and documented choice. The rule marks missing separation "by lint
+#   enforcement" as a fault, which no opened page asks for. Microsoft lists a single-layer
+#   design as valid for simple services. The vertical slice option has no source among the
+#   listed ones.
+#   Question: Accept a single layer for simple services and drop the lint wording?
+#   Proposed change, option no layer separation:
+#     - controllers, services and repositories are not separated by lint enforcement, and DB
+#     - access can happen from any layer regardless of role
+#     + controllers, services and repositories are declared but database access happens from any
+#     + of them
+#   Also: The vertical slice option contradicts ARCH-HANDLER-NO-DB-1, ARCH-REPO-PER-AGGREGATE-1
+#   and ARCH-SERVICE-DI-1.
+#
+# ARCH-TYPED-PATH-PARAMS-1 (v2)
+#   Typed extraction before the handler is still what axum and ASP.NET Core do. The rule offers
+#   raw strings passed through the application as a neutral choice, while
+#   ARCH-BOUNDARY-VALIDATION-1 calls the same thing a defect and names this rule as its special
+#   case.
+#   Question: Which of the two rules decides? One request path can be reported as consistent and
+#   as a defect at once.
+#   Proposed change, kind:
+#     - decision
+#     + default_with_exceptions
+#   Proposed addition, option pass raw parameter strings through the app:
+#     + violates = true
+#
+# ARCH-UTC-TIMESTAMPS-1 (v3)
+#   UTC in storage is still documented by PostgreSQL. For the type in code Microsoft gives
+#   another default than the rule: it advises to consider DateTimeOffset, a type that carries an
+#   offset, as the default. The rule rules out such types in its preferred option.
+#   Question: Accept a type with an offset as equal, since it names one point in time without
+#   doubt?
+#   Proposed change, option, directive:
+#     - use the language's UTC-anchored type, never an offset-bearing or naive type
+#     + use a type that names one point in time (UTC-anchored or with an offset), never a naive
+#     + type
+#   Also: Future local events, such as a meeting at 9:00 in one city, need the zone name as
+#   well. The rule does not mention them.
+#
+# ===== UNCERTAIN: source not reachable from here (3) =====
+#
+# ARCH-NO-PAN-STORAGE-1 (v5)
+#   Source not reachable from here. The rule names PCI DSS v4.0 and requirement 3.3.1 and the
+#   standard's own site is blocked, so neither the edition in force nor the wording could be
+#   checked. Stripe's current SDK still works with tokens and payment method ids.
+#   Also: MITRE discourages CWE-311 for findings. For a card number in clear text CWE-312 is the
+#   narrower entry. Check whether edition 4.0.1 has replaced 4.0. For card data in logs this
+#   rule says critical and SEC-NO-SENSITIVE-DATA-IN-LOGS-1 says medium.
+#
+# ARCH-PAYMENT-RECONCILIATION-1 (v5)
+#   Source not reachable from here. The rule rests on one Stripe page. No other opened page says
+#   that local payment state must be corrected by webhooks or a scheduled job.
+#   Also: The second source, the OWASP Logging Cheat Sheet, does not fit the subject by its
+#   title.
+#
+# ARCH-STRUCTURED-ERRORS-1 (v5)
+#   Source not reachable from here: RFC 9457 could not be opened. Its predecessor RFC 7807 and
+#   Microsoft's current page support the format. RFC 7807 has no required members, while the
+#   rule speaks of "the required members".
+#   Proposed change, option RFC 9457, directive:
+#     - are added alongside the required members rather than replacing them
+#     + are added alongside the standard members rather than replacing them
+#   Also: Confirm in RFC 9457 that the members stayed optional.
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (9) =====
+#
+# ARCH-BOUNDED-LIST-READS-1 (v5)
+#   The severity medium is this project's own. The opened pages give no level.
+#
+# ARCH-CURRENCY-CONSISTENCY-1 (v5)
+#   The demand for a recorded exchange rate and timestamp has no source. MITRE lets CWE-704 be
+#   used only after review.
+#
+# ARCH-CURSOR-PAGINATION-1 (v4)
+#   The option without pagination is safe only within ARCH-BOUNDED-LIST-READS-1, which calls an
+#   unbounded growing list a defect. A cross reference would prevent two different answers for
+#   one endpoint.
+#
+# ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 (v5)
+#   The opened pages support the direction. None asks for an automated import check, which is
+#   this project's own addition.
+#
+# ARCH-REFUND-AUTHORIZATION-1 (v5)
+#   Stripe rejects a refund above the remaining amount by itself. The second check is therefore
+#   a safeguard and not a hole when the provider enforces it, so a missing local amount check
+#   deserves a lower severity than a missing owner check.
+#
+# ARCH-RESPONSE-FIELD-PROJECTION-1 (v4)
+#   The title of the first source carries a long quotation about "shiny new gadgets". It could
+#   not be checked and does not read like a standard. Remove it. The address points to the
+#   project home page and not to API3.
+#   Proposed change, sources, title of the first entry:
+#     - (formerly API3:2019 Excessive Data Exposure): 'Looking forward to shiny new gadgets...
+#     - developers tend to expose all object properties without considering their individual
+#     - sensitivity, relying on clients to filter the data'
+#     + (it includes the former API3:2019 Excessive Data Exposure)
+#
+# ARCH-SERVER-COMPUTED-AMOUNT-1 (v5)
+#   The title says that quantity is computed on the server. The option says that the client
+#   supplies it. The title should name price and discount only.
+#   Proposed change, title:
+#     - A charge's price, quantity and discount are computed server-side
+#     + A charge's price, discount and total are computed server-side
+#
+# ARCH-SERVICE-DI-1 (v4)
+#   The guidelines support injection. They do not demand an interface for every repository.
+#
+# ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 (v5)
+#   The rule accepts any HMAC comparison. GitHub says never to use a plain == operator for it.
+#   Proposed change, option, directive:
+#     - or an equivalent raw HMAC comparison against
+#     + or an equivalent raw HMAC check with a constant-time comparison against
+#
+
+[[entry]]
+rule = "ARCH-API-DTOS-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The rule treats three answers as equal. The pages opened today support only the first: Microsoft's web API tutorial says production apps typically limit the returned data to a subset of the model and its OWASP API guide says to avoid \"binding API contracts directly to data contracts\". No opened page supports the other two."
+
+[[entry.sources]]
+title = "Microsoft Learn: Tutorial: Create a controller-based web API with ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/tutorials/first-web-api?view=aspnetcore-11.0"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Mitigate OWASP API security top 10 in Azure API Management"
+address = "https://learn.microsoft.com/en-us/azure/api-management/mitigate-owasp-api-threats"
+version = "2026-10-08"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/dataTransferObject.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/bliki/LocalDTO.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-API-VERSIONING-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Microsoft's API design guide still describes the version in the path, the query string, a header or the media type and also no versioning, each with its own trade-offs. GitHub still runs date based versions through a header."
+
+[[entry.sources]]
+title = "Microsoft Learn: Web API Design Best Practices"
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design"
+version = "2026-10-23"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Versions in Azure API Management"
+address = "https://learn.microsoft.com/en-us/azure/api-management/api-management-versions"
+version = "2026-09-11"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: API Versions"
+address = "https://docs.github.com/en/rest/about-the-rest-api/api-versions"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Versioning, support and breaking change policies for Microsoft Graph"
+address = "https://learn.microsoft.com/en-us/graph/versioning-and-support"
+version = "2025-08-06"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://github.com/microsoft/api-guidelines/blob/master/Guidelines.md"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/api/versioning"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Validation at the boundary is still right. The absolute \"Services and repositories never re-validate\" is not: Microsoft's API and domain model guides place business rule checks inside the domain entities, so that an entity can never exist in an invalid state."
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing validations in the domain model layer"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-model-layer-validations"
+version = "2026-04-28"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: RESTful Web API Implementation Best Practices"
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-implementation"
+version = "2026-11-24"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "CWE-770 and API4:2023 still ask for limits on what one request can consume. GitHub's REST API caps pages in the same way and the Supabase client still offers range for it."
+
+[[entry.sources]]
+title = "MITRE CWE-770: Allocation of Resources Without Limits or Throttling"
+address = "https://cwe.mitre.org/data/definitions/770.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Mitigate OWASP API security top 10 in Azure API Management"
+address = "https://learn.microsoft.com/en-us/azure/api-management/mitigate-owasp-api-threats"
+version = "2026-10-08"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Using pagination in the REST API"
+address = "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "npm package @supabase/postgrest-js: documentation comments of range"
+address = "https://registry.npmjs.org/@supabase/postgrest-js/-/postgrest-js-2.121.0.tgz"
+version = "2.121.0"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://supabase.com/docs/reference/javascript/range"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.prisma.io/docs/orm/prisma-client/queries/pagination"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Stripe's current SDK still documents amounts as an integer in the smallest currency unit, with 100 for one US dollar and also 100 for 100 yen because yen has no decimals."
+
+[[entry.sources]]
+title = "npm package stripe: documentation comments of PaymentIntent.amount"
+address = "https://registry.npmjs.org/stripe/-/stripe-23.4.0.tgz"
+version = "23.4.0"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-704: Incorrect Type Conversion or Cast"
+address = "https://cwe.mitre.org/data/definitions/704.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/currencies#zero-decimal"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-CURSOR-PAGINATION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Both shapes are still in use. Microsoft's EF Core page recommends keyset paging and keeps offset paging for jumps to a given page. GitHub's API uses page numbers on some endpoints and before or after cursors on others."
+
+[[entry.sources]]
+title = "Microsoft Learn: Pagination"
+address = "https://learn.microsoft.com/en-us/ef/core/querying/pagination"
+version = "2026-06-24"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Using pagination in the REST API"
+address = "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://google.aip.dev/158"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-EXACT-DECIMALS-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "No binary floats for money is still the consensus (Python and PostgreSQL documentation). The rule contradicts itself on whole cents: the default says integer cents \"are not substitutes\", while another option accepts them. Stripe's API takes integers in the smallest unit."
+
+[[entry.sources]]
+title = "Python 3.12 documentation: decimal (read from the python3.12-doc package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-doc_3.12.3-1ubuntu0.19_all.deb"
+version = "3.12.3"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 8.1 Numeric Types (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "npm package stripe: documentation comments of PaymentIntent.amount"
+address = "https://registry.npmjs.org/stripe/-/stripe-23.4.0.tgz"
+version = "23.4.0"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.python.org/3/library/decimal.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/money.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-EXPLICIT-TX-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "The rule is stored as a free decision, yet its default says that ambient transactions are \"forbidden\". Microsoft still documents the ambient TransactionScope as recommended for its framework and EF Core's automatic transaction per save as sufficient for most applications."
+
+[[entry.sources]]
+title = "Microsoft Learn: Transactions"
+address = "https://learn.microsoft.com/en-us/ef/core/saving/transactions"
+version = "2026-08-31"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Implementing an Implicit Transaction using Transaction Scope - .NET Framework"
+address = "https://learn.microsoft.com/en-us/dotnet/framework/data/transactions/implementing-an-implicit-transaction-using-transaction-scope"
+version = "2026-10-27"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/unitOfWork.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-HANDLER-NO-DB-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The rule calls every database call in a handler a defect. Microsoft's architecture guide says a data context \"can be used directly from your code, such as from\" a controller and that this gives the simplest code for simple services. The sibling rule ARCH-STRICT-LAYERING-1 accepts vertical slices, where the handler side owns its queries."
+
+[[entry.sources]]
+title = "Microsoft Learn: Implementing the infrastructure persistence layer with Entity Framework Core"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/infrastructure-persistence-layer-implementation-entity-framework-core"
+version = "2026-04-28"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing the infrastructure persistence layer"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/infrastructure-persistence-layer-design"
+version = "2023-02-21"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Common web application architectures"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2026-12-04"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/serviceLayer.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-HOT-READ-CACHE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule tells teams to cache \"RBAC and permission resolutions\". Its own source now lists sensitive or security related data as a case where the pattern may not fit and says to \"always retrieve this type of data from the primary source\". The same guide describes write-through caching as an alternative the options do not know."
+replaced_by = "Cache-aside for ordinary read-heavy data only. Security data is read from the primary store and write-through is an accepted alternative."
+since = "current text of the Azure page, see the version date. The date of that change is unknown"
+
+[[entry.sources]]
+title = "Microsoft Learn: Cache-Aside Pattern - Azure Architecture Center"
+address = "https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside"
+version = "2026-11-24"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Caching Guidance"
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/caching"
+version = "2026-11-24"
+read_on = "2026-12-22"
+
+[[entry]]
+rule = "ARCH-IDEMPOTENCY-KEYS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+reason = "Protection against repeated effects is still the consensus. The key on every PUT and DELETE is not: HTTP defines both as idempotent and Microsoft's newer pattern page says to prefer naturally idempotent operations and to deduplicate only the rest. The IETF draft could not be opened, so its present state is unknown."
+
+[[entry.sources]]
+title = "Microsoft Learn: Idempotent Consumer Pattern"
+address = "https://learn.microsoft.com/en-us/azure/architecture/patterns/idempotent-consumer"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: RESTful Web API Implementation Best Practices"
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-implementation"
+version = "2026-11-24"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Web API Design Best Practices"
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design"
+version = "2026-10-23"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "IETF RFC 9110: HTTP Semantics, section 9.2.2 Idempotent Methods (read from the doc-rfc-std package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std_20230121-1_all.deb"
+version = "2022-06"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/api/idempotent_requests"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Microsoft and the rule agree on what middleware is. No opened page says that every shared concern must be middleware and Microsoft's page on resource-based authorization says the opposite for access to one record: it must be checked inside the handler after loading."
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core middleware"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Resource-based authorization in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resource-based?view=aspnetcore-11.0"
+version = "2026-12-08"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://expressjs.com/en/5x/guide/using-middleware/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Microsoft's architecture guide still describes clean architecture with dependencies that point only inward and says that layers let an application restrict which part may talk to which."
+
+[[entry.sources]]
+title = "Microsoft Learn: Common web application architectures"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2026-12-04"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing a DDD-oriented microservice"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice"
+version = "2022-04-13"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Hiding details from outside users is still the consensus. The rule also calls it a fault to show them in development. CWE-209 only says debugging information should not reach a production release and ASP.NET Core turns its detailed error page on by default in development."
+
+[[entry.sources]]
+title = "MITRE CWE-209: Generation of Error Message Containing Sensitive Information"
+address = "https://cwe.mitre.org/data/definitions/209.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Handle errors in ASP.NET Core APIs"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/error-handling-api?view=aspnetcore-11.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-NO-PAN-STORAGE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Source not reachable from here. The rule names PCI DSS v4.0 and requirement 3.3.1 and the standard's own site is blocked, so neither the edition in force nor the wording could be checked. Stripe's current SDK still works with tokens and payment method ids."
+
+[[entry.sources]]
+title = "Microsoft Learn: PCI DSS"
+address = "https://learn.microsoft.com/en-us/azure/compliance/offerings/offering-pci-dss"
+version = "2024-10-10"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-311: Missing Encryption of Sensitive Data"
+address = "https://cwe.mitre.org/data/definitions/311.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.pcisecuritystandards.org/document_library/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-NO-STORE-SENSITIVE-RESPONSES-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "The option is still right: RFC 9111 defines no-store as the directive that forbids storing. The check text is wrong where it accepts \"private, no-cache, max-age=0, must-revalidate\" as equal, because RFC 9111 lets a private cache store such a response."
+
+[[entry.sources]]
+title = "IETF RFC 9111: HTTP Caching, sections 3, 5.2.2.4, 5.2.2.5 and 5.2.2.7 (read from the doc-rfc-std package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std_20230121-1_all.deb"
+version = "2022-06"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-525: Use of Web Browser Cache Containing Sensitive Information"
+address = "https://cwe.mitre.org/data/definitions/525.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Response caching in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/performance/caching/response?view=aspnetcore-11.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control#no-store"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-PAYMENT-RECONCILIATION-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Source not reachable from here. The rule rests on one Stripe page. No other opened page says that local payment state must be corrected by webhooks or a scheduled job."
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/webhooks#best-practices"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-REFUND-AUTHORIZATION-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "CWE-639 and API1:2023 still ask for a check that the caller may act on the very record a request names. Stripe's SDK documents that a charge cannot be refunded beyond what is left on it."
+
+[[entry.sources]]
+title = "MITRE CWE-639: Authorization Bypass Through User-Controlled Key"
+address = "https://cwe.mitre.org/data/definitions/639.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Mitigate OWASP API security top 10 in Azure API Management"
+address = "https://learn.microsoft.com/en-us/azure/api-management/mitigate-owasp-api-threats"
+version = "2026-10-08"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "npm package stripe: documentation comments of refunds.create"
+address = "https://registry.npmjs.org/stripe/-/stripe-23.4.0.tgz"
+version = "23.4.0"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Microsoft's guide still recommends one repository per aggregate for domain-driven design. It also says repositories are not critical and to use the pattern \"or not, as you see fit\". The rule marks a project without repositories as a fault."
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing the infrastructure persistence layer"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/infrastructure-persistence-layer-design"
+version = "2023-02-21"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Implementing the infrastructure persistence layer with Entity Framework Core"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/infrastructure-persistence-layer-implementation-entity-framework-core"
+version = "2026-04-28"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.amazon.com/Implementing-Domain-Driven-Design-Vaughn-Vernon/dp/0321834577"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/repository.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "The rule wants a mapping step between a stored row and a domain type. Microsoft's guide reaches the same goal without one: EF Core saves plain domain classes directly and the mapping lives in configuration. The Fowler page could not be opened."
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing a DDD-oriented microservice"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice"
+version = "2022-04-13"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Implementing the infrastructure persistence layer with Entity Framework Core"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/infrastructure-persistence-layer-implementation-entity-framework-core"
+version = "2026-04-28"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/repository.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "API3:2023 still covers responses that carry more fields than the consumer needs. Microsoft's guide to it says an interface should contain only the fields its consumers require."
+
+[[entry.sources]]
+title = "Microsoft Learn: Mitigate OWASP API security top 10 in Azure API Management"
+address = "https://learn.microsoft.com/en-us/azure/api-management/mitigate-owasp-api-threats"
+version = "2026-10-08"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: RESTful Web API Implementation Best Practices"
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-implementation"
+version = "2026-11-24"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-213: Exposure of Sensitive Information Due to Incompatible Policies"
+address = "https://cwe.mitre.org/data/definitions/213.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://owasp.org/www-project-api-security/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "CWE-602 still says that a check made only on the client can be bypassed and must be repeated on the server. A price taken from the request is that case."
+
+[[entry.sources]]
+title = "MITRE CWE-602: Client-Side Enforcement of Server-Side Security"
+address = "https://cwe.mitre.org/data/definitions/602.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/payments/accept-a-payment?platform=web&ui=elements"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-SERVICE-DI-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Microsoft's dependency injection guidelines still advise against creating dependencies inside a service and against the service locator pattern. Both are the faults the rule names."
+
+[[entry.sources]]
+title = "Microsoft Learn: Dependency injection guidelines"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/guidelines"
+version = "2026-12-08"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Dependency injection"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/overview"
+version = "2026-04-23"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/articles/injection.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.manning.com/books/dependency-injection-principles-practices-patterns"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-STRICT-LAYERING-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Layers are still a common and documented choice. The rule marks missing separation \"by lint enforcement\" as a fault, which no opened page asks for. Microsoft lists a single-layer design as valid for simple services. The vertical slice option has no source among the listed ones."
+
+[[entry.sources]]
+title = "Microsoft Learn: Common web application architectures"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2026-12-04"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing a microservice-oriented application"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/multi-container-microservice-net-applications/microservice-application-design"
+version = "2023-12-08"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.wiley.com/en-us/Pattern+Oriented+Software+Architecture,+Volume+1,+A+System+of+Patterns-p-9780471958697"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-STRUCTURED-ERRORS-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Source not reachable from here: RFC 9457 could not be opened. Its predecessor RFC 7807 and Microsoft's current page support the format. RFC 7807 has no required members, while the rule speaks of \"the required members\"."
+
+[[entry.sources]]
+title = "IETF RFC 7807: Problem Details for HTTP APIs, section 3 (read from the doc-rfc-std-proposed package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
+version = "2016-03"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Handle errors in ASP.NET Core APIs"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/error-handling-api?view=aspnetcore-11.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.rfc-editor.org/rfc/rfc9457.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-TYPED-PATH-PARAMS-1"
+rule_version = 2
+verdict = "UNCERTAIN"
+reason = "Typed extraction before the handler is still what axum and ASP.NET Core do. The rule offers raw strings passed through the application as a neutral choice, while ARCH-BOUNDARY-VALIDATION-1 calls the same thing a defect and names this rule as its special case."
+
+[[entry.sources]]
+title = "Rust crate axum: documentation and rejections of extract::Path"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Parameter binding in Minimal API applications"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding?view=aspnetcore-11.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://fastapi.tiangolo.com/tutorial/path-params/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/extract/struct.Path.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-UTC-TIMESTAMPS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+reason = "UTC in storage is still documented by PostgreSQL. For the type in code Microsoft gives another default than the rule: it advises to consider DateTimeOffset, a type that carries an offset, as the default. The rule rules out such types in its preferred option."
+
+[[entry.sources]]
+title = "Microsoft Learn: Compare types related to date and time"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/datetime/choosing-between-datetime"
+version = "2026-03-30"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 8.5 Date/Time Types (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "IETF RFC 3339: Date and Time on the Internet, section 4 (read from the doc-rfc-std-proposed package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
+version = "2002-07"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.rfc-editor.org/rfc/rfc3339.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/datatype-datetime.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-WEBHOOK-EVENT-DEDUP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule records the event id first and applies the effect afterwards. If the process stops in between, the provider's next delivery is dropped as a duplicate and the payment effect is lost. The current pattern commits the id and the effect in one transaction."
+replaced_by = "The Idempotent Consumer pattern with an inbox table: id and effect in one transaction, and a two-step status record for effects outside the database."
+since = "Azure Architecture Center pattern page dated 2026-08-13"
+
+[[entry.sources]]
+title = "Microsoft Learn: Idempotent Consumer Pattern"
+address = "https://learn.microsoft.com/en-us/azure/architecture/patterns/idempotent-consumer"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Best practices for using webhooks"
+address = "https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/webhooks#handle-duplicate-events"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://developer.paypal.com/api/rest/webhooks/rest/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Stripe's current SDK still requires the raw request body for its signature check. GitHub gives the same advice for its webhooks: check the signature before processing."
+
+[[entry.sources]]
+title = "npm package stripe: README, section Webhook signing"
+address = "https://registry.npmjs.org/stripe/-/stripe-23.4.0.tgz"
+version = "23.4.0"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Validating webhook deliveries"
+address = "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.stripe.com/webhooks#verify-official-libraries"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
