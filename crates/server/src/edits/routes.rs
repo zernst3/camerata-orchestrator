@@ -417,6 +417,38 @@ pub(crate) async fn post_split(
     }
 }
 
+/// Whether `edit` is a split whose sub-group carries a live node decision, so discarding it would
+/// leave that decision under a node the tree no longer has.
+fn split_carries_live_node_decision(state: &AppState, id: &str, edit: &Edit) -> bool {
+    if edit.field != EditField::Subgroup || !edit.is_active() {
+        return false;
+    }
+    let Some(latest) = state.inspections.latest(id) else {
+        return false;
+    };
+    let (_, reviewed) = review_of(state, id, &latest);
+    let Some(tree) = reviewed.report().tree.as_ref() else {
+        return false;
+    };
+    let Some(rule_node) = tree
+        .nodes
+        .iter()
+        .find(|n| {
+            n.level == crate::review_tree::NodeLevel::Subgroup
+                && n.members.iter().any(|m| m == &edit.key)
+        })
+        .and_then(|n| n.parent.as_deref())
+    else {
+        return false;
+    };
+    let node_id = crate::report_export::overlay::split_subgroup_id(rule_node, &edit.new);
+    state
+        .decisions
+        .active(id)
+        .iter()
+        .any(|d| matches!(&d.scope, Scope::Node(node) if node == &node_id))
+}
+
 /// `POST /api/projects/:id/edits/:edit_id/discard`.
 pub(crate) async fn discard_edit(
     State(state): State<AppState>,
@@ -434,6 +466,19 @@ pub(crate) async fn discard_edit(
         if let Err(e) = serde_json::from_slice::<DiscardReq>(&body) {
             return refusal(StatusCode::UNPROCESSABLE_ENTITY, "bad_body", e.to_string());
         }
+    }
+    if state
+        .edits
+        .list(&id)
+        .into_iter()
+        .find(|e| e.id == edit_id)
+        .is_some_and(|edit| split_carries_live_node_decision(&state, &id, &edit))
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "split_has_decision",
+            "Undo the decision on this group first.",
+        );
     }
     match state.edits.discard(&id, &edit_id, &now()) {
         Ok(edit) => Json(EditDiscarded { edit }).into_response(),

@@ -1789,7 +1789,9 @@ matches. Open its rule group in the tree first."
 
 **Move to a rule group (key U).** "Move this site to a rule group" lets the operator pick another
 group of the same rule or **New rule group** (give its label, which is also its cause, for example
-"test fixtures"). A reason is required. Both groups then have new member counts.
+"test fixtures"). A reason is required. Both groups then have new member counts. If you then
+decide the new group, **Undo edit** on the move is refused until you undo the decision on that
+group: the message says "Undo the decision on this group first." Nothing is revoked automatically.
 
 **Add finding (key A).** "Add a finding the engine missed". Fields: Repo, File (or **Choose file**),
 Line, **Load code** (the code at that line is read-only and the finding quotes it), Rule, Kind,
@@ -5807,6 +5809,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
 | "A rule group needs a name." / "The site is already in that rule group." / "A new rule group needs a label." | A move was refused. | Fix the name or pick another group. |
+| "Undo the decision on this group first." | The move made a rule group that now carries a live decision. | Undo the decision on that group, then undo the move. |
 | "A merge needs a reason. Say why these are one problem." / "A site cannot be merged into itself." / "Pick the site to merge into." / "No loaded site matches. Open its rule group in the tree first." | A merge was refused. | Open the target's group, pick it, give a reason. |
 | "A finding needs a repo and a file path" / "a line number" / "a headline and an explanation" / "Load the code at that line first: the finding quotes it." / "That line is blank or past the end of the file." / "A finding the engine missed needs a reason." | An added finding is incomplete. | Fill the field; press **Load code**. |
 | "Finding added, but the evidence check held it..." | The quoted code was not found at that line. | Decide the row; it stays out of every export until then. |
