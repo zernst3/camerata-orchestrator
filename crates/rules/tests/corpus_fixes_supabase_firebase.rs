@@ -267,3 +267,32 @@ async fn service_role_bypass_covers_secret_keys_and_the_admin_client() {
         &["confirm that user is entitled to the exact row or action requested"],
     );
 }
+
+/// Next.js 16 renamed `middleware.ts` to `proxy.ts`, the usual place for this check.
+#[tokio::test]
+async fn getsession_server_covers_the_next_proxy_file() {
+    let rule = rule("SUPABASE-AUTH-GETSESSION-SERVER-1").await;
+    let text = required(&rule);
+    // Reported since this correction: the same call in `proxy.ts`.
+    assert_says(
+        &text,
+        &[
+            "`proxy.ts`, or `middleware.ts` before Next.js 16",
+            "`getSession()` is not used for any authorization decision on the server",
+        ],
+    );
+    // Correct: verified on the server, or read in the browser.
+    assert_says(
+        &text,
+        &[
+            "`getClaims()` (verifies the JWT signature, locally when the project uses asymmetric \
+             signing keys and through the Auth server otherwise)",
+            "Client-side `getSession()` is correct and unaffected",
+        ],
+    );
+    // The advice says the same as the rule: the check is local only with asymmetric keys.
+    for option in &rule.options {
+        let advice = flat(option.remediation.as_deref().unwrap_or_default());
+        assert_never_says(&advice, &["(local signature verification"]);
+    }
+}
