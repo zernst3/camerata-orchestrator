@@ -536,10 +536,11 @@ pub(super) fn ProjectsHome() -> Element {
                                                             // If this project has an in-progress onboarding
                                                             // draft (server scopes the draft to the now-active
                                                             // project), ask before entering instead of silently
-                                                            // resuming. Otherwise go straight in.
+                                                            // resuming. Otherwise go straight in: with no draft,
+                                                            // or onto a finished inspection (#1556).
                                                             match load_onboarding_draft().await {
-                                                                Ok(Some(_)) => resume_prompt.set(true),
-                                                                Ok(None) => screen.set(CockpitScreen::InProject),
+                                                                Ok(Some(draft)) if draft.asks_to_continue() => resume_prompt.set(true),
+                                                                Ok(_) => screen.set(CockpitScreen::InProject),
                                                                 Err(message) => {
                                                                     // A draft that cannot be read is said out
                                                                     // loud, then the project opens as it would

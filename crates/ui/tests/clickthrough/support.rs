@@ -508,7 +508,8 @@ impl SeededProject<'_> {
 
 /// Set the seeded project up the way an inspection started in the app needs it: the API backend,
 /// a made-up Anthropic key saved in the app, and the maintainer's own engagement (so Start asks
-/// for no spend limit). Its repository is already linked: the base seed writes a real git clone of
+/// for no spend limit), started over after the seed's own inspection so it opens on the setup
+/// screen (#1556). Its repository is already linked: the base seed writes a real git clone of
 /// `acme/portal` under the data folder and records it as the checkout. In a whole-app stack the
 /// recorded judgments answer every model pass, so the key is never sent anywhere.
 pub fn ready_to_inspect(project: &SeededProject) {
@@ -526,6 +527,16 @@ pub fn ready_to_inspect(project: &SeededProject) {
         &format!("/api/projects/{id}/client-engagement"),
         &json!({ "client_engagement": false }),
     );
+    start_over(project);
+}
+
+/// Start over after the seed's own finished inspection, as an operator does before a fresh one
+/// (Start over's own route, on the project, the way the app's dialog calls it). The base seed holds
+/// a finished inspection, and a project with one opens on its results (#1556); a test of an
+/// inspection started by a click starts from the setup screen.
+pub fn start_over(project: &SeededProject) {
+    project.post("/api/projects/active", &json!({ "id": project.project }));
+    project.post("/api/onboard/draft/clear", &json!({}));
 }
 
 /// A value shaped like a secret, `<prefix parts joined by '-'>-<32 hex digits>`, made up when the

@@ -950,7 +950,8 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
     // the draft (the screen was closed while it ran, or the app restarted). Not while a run for
     // this project is in flight: the screen has cleared its review to take the new run's, and
     // the run adopts its own result when it finishes.
-    if !state.jobs.has_running_for_project(&pid) {
+    let running = state.jobs.has_running_for_project(&pid);
+    if !running {
         if let Some(report) = state.get_last_scan(&pid) {
             state
                 .draft
@@ -959,7 +960,24 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
                 });
         }
     }
-    Json(state.draft.load(&pid)).into_response()
+    if let Some(draft) = state.draft.load(&pid) {
+        return Json(Some(draft)).into_response();
+    }
+    // No draft (#1556): a project whose inspection finished opens on that inspection, the latest
+    // one saved, with its review. Before this the answer was "no draft", so a data folder with a
+    // finished inspection and no draft (a command line run, another build's state folder, a lost
+    // draft) opened on the empty setup screen with no way to its findings or Review. Not while a
+    // run is in flight, for the same reason as above, and not over a Start over.
+    if !running {
+        if let Some(entry) = state.inspections.latest(&pid) {
+            if let Some(opening) = state.draft.opening_draft(&pid, &entry.finished_at, || {
+                crate::draft::draft_from_inspection(&entry.id, &entry.report)
+            }) {
+                return Json(Some(opening)).into_response();
+            }
+        }
+    }
+    Json(None::<serde_json::Value>).into_response()
 }
 
 /// Save/replace the active project's onboarding draft (opaque blob; the UI owns its shape).

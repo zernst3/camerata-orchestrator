@@ -89,3 +89,42 @@ async fn a_draft_with_a_readable_audit_loads_it_and_a_null_audit_stays_none() {
     let draft = load_onboarding_draft().await.unwrap().expect("a draft");
     assert!(draft.audit.is_none());
 }
+
+/// #1556: the draft the server answers for a project with a finished inspection and no draft
+/// names the inspection, and such a draft opens straight onto it; a draft the operator's own scan
+/// began still asks "Continue where you left off".
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_draft_opened_from_a_saved_inspection_does_not_ask_to_continue() {
+    let server = serve(
+        200,
+        serde_json::json!({ "scan": scan(), "audit": scan(), "audit_adopted": true,
+            "from_inspection": "insp-p-1" }),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let draft = load_onboarding_draft().await.unwrap().expect("a draft");
+    assert_eq!(draft.from_inspection.as_deref(), Some("insp-p-1"));
+    assert!(!draft.asks_to_continue());
+    drop(_env);
+
+    let mine = serve(200, serde_json::json!({ "scan": scan(), "audit": null })).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", mine.uri());
+    let draft = load_onboarding_draft().await.unwrap().expect("a draft");
+    assert_eq!(draft.from_inspection, None);
+    assert!(draft.asks_to_continue());
+}
+
+#[test]
+fn the_saved_draft_keeps_the_inspection_mark_and_leaves_it_out_when_there_is_none() {
+    let mut draft: OnboardingDraft =
+        serde_json::from_value(serde_json::json!({ "scan": scan() })).expect("a draft");
+    let saved = serde_json::to_value(&draft).unwrap();
+    assert!(
+        saved.get("from_inspection").is_none(),
+        "an operator's draft is saved as before: {saved}"
+    );
+    draft.from_inspection = Some("insp-p-1".to_string());
+    let saved = serde_json::to_value(&draft).unwrap();
+    assert_eq!(saved["from_inspection"], "insp-p-1");
+}

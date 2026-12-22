@@ -112,6 +112,10 @@ mod anthropic_key;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// #1556: a finished inspection with no draft opens on its results, and Review reaches the Tree.
+#[path = "clickthrough/open_finished_inspection.rs"]
+mod open_finished_inspection;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;
