@@ -1682,6 +1682,11 @@ async fn development_context_emits_client_expected_field_names() {
     let body = body_json(resp).await;
 
     assert_eq!(body["ok"], true);
+    assert_eq!(
+        body["project_id"],
+        serde_json::json!(p.id),
+        "the response names the active project the units were read for (#1218)"
+    );
     let items = body["units_of_work"]
         .as_array()
         .expect("units_of_work array");
@@ -1725,6 +1730,41 @@ async fn development_context_emits_client_expected_field_names() {
         item.get("has_gate_provenance").is_none(),
         "stale boolean `has_gate_provenance` must be replaced by `gate_provenance`"
     );
+}
+
+/// With no active project, `GET /api/development/context` still carries the `project_id` field,
+/// as `null`, and keeps `ok` and `units_of_work` in their existing shapes (#1218).
+#[tokio::test]
+async fn development_context_names_no_project_when_none_is_active() {
+    let state = AppState::new(std::sync::Arc::new(InMemoryStoryStore::new()));
+    assert!(
+        state.projects.active().is_none(),
+        "the fixture starts with no active project"
+    );
+
+    let app = router(state.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/development/context")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+
+    assert_eq!(body["ok"], true);
+    assert!(
+        body.get("project_id").is_some(),
+        "the field must be present even when no project is active: {body}"
+    );
+    assert!(
+        body["project_id"].is_null(),
+        "no active project must name none: {body}"
+    );
+    assert_eq!(body["units_of_work"], serde_json::json!([]));
 }
 
 /// A project export is a backup file Zach moves between machines, not a client deliverable,

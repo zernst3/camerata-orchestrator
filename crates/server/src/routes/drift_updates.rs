@@ -61,6 +61,7 @@ pub(crate) struct StoryDevContext {
 /// ```json
 /// {
 ///   "ok": true,
+///   "project_id": "proj-abc",
 ///   "units_of_work": [
 ///     {
 ///       "story_id": "S-42",
@@ -81,12 +82,16 @@ pub(crate) struct StoryDevContext {
 ///   ]
 /// }
 /// ```
+///
+/// `project_id` is the active project the units were read for, or `null` when no project is
+/// active (#1218).
 pub(crate) async fn development_context(State(state): State<AppState>) -> Json<serde_json::Value> {
     use camerata_worktracker::investigation::decisions_approved_for_development;
 
     let Some(p) = state.projects.active() else {
         return Json(serde_json::json!({
             "ok": true,
+            "project_id": serde_json::Value::Null,
             "units_of_work": [],
         }));
     };
@@ -117,6 +122,7 @@ pub(crate) async fn development_context(State(state): State<AppState>) -> Json<s
 
     Json(serde_json::json!({
         "ok": true,
+        "project_id": p.id,
         "units_of_work": items,
     }))
 }

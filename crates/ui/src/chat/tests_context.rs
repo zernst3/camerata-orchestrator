@@ -443,8 +443,9 @@ async fn fetch_rules_catalog_returns_none_for_empty_corpus() {
 }
 
 // ── Tier-2: fetch_uow_snapshot prefers the object-wrapped context endpoint ──
-// The dedicated endpoint returns {"ok":true,"units_of_work":[...]}; the helper must parse the
-// OBJECT wrapper (parsing it as a bare array was the bug that silently emptied dev-state).
+// The dedicated endpoint returns {"ok":true,"project_id":"p-1","units_of_work":[...]}; the helper
+// must parse the OBJECT wrapper (parsing it as a bare array was the bug that silently emptied
+// dev-state) and check the returned project id in the same read (#1218).
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn fetch_uow_snapshot_parses_object_wrapper_from_context_endpoint() {
@@ -456,18 +457,20 @@ async fn fetch_uow_snapshot_parses_object_wrapper_from_context_endpoint() {
         .and(path("/api/development/context"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "ok": true,
+            "project_id": "p-1",
             "units_of_work": [
                 { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
             ]
         })))
         .mount(&server)
         .await;
-
+    // The matching project is confirmed by the context response itself: no second read.
     Mock::given(method("GET"))
         .and(path("/api/projects/active"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "id": "p-1", "name": "n", "memory": []
         })))
+        .expect(0)
         .mount(&server)
         .await;
 
@@ -518,20 +521,117 @@ async fn fetch_uow_snapshot_falls_back_to_legacy_uow_endpoint() {
     assert_eq!(snaps[0].story_id, "CAM-9");
 }
 
-// ── #1168: the development state is added only when the active project is the chat's project ──
+// ── #1218: the development context names its project, checked in the same read ──
 
-/// Serve the development context (one story, CAM-1) and name `active_project` as the active one.
-async fn mount_uow_and_active(server: &wiremock::MockServer, active: serde_json::Value) {
+/// Serve `GET /api/development/context` with one story, CAM-1. When `project_id` is `Some`, the
+/// response carries it next to `ok` and `units_of_work`; `None` omits the field (an older server).
+async fn mount_development_context(
+    server: &wiremock::MockServer,
+    project_id: Option<serde_json::Value>,
+) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let mut body = serde_json::json!({
+        "ok": true,
+        "units_of_work": [
+            { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
+        ]
+    });
+    if let Some(id) = project_id {
+        body["project_id"] = id;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/development/context"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
+/// Mount `GET /api/projects/active` answering project `id`, expecting no call.
+async fn mount_unused_active_project(server: &wiremock::MockServer, id: &str) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": id, "name": "n", "memory": []
+        })))
+        .expect(0)
+        .mount(server)
+        .await;
+}
+
+/// The context names project p-1, the project the chat context names: the state is added from the
+/// one read, with no second read of the active project.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_of_the_same_project_is_added_in_one_read() {
+    let server = wiremock::MockServer::start().await;
+    mount_development_context(&server, Some(serde_json::json!("p-1"))).await;
+    mount_unused_active_project(&server, "p-1").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let snaps = super::fetch_uow_snapshot("p-1")
+        .await
+        .expect("the same project must yield Some");
+    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps[0].story_id, "CAM-1");
+}
+
+/// The context names project p-2 while the chat context names p-1: the state is refused from the
+/// one read, with no second read of the active project.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_of_another_project_is_refused_in_one_read() {
+    let server = wiremock::MockServer::start().await;
+    mount_development_context(&server, Some(serde_json::json!("p-2"))).await;
+    mount_unused_active_project(&server, "p-1").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(
+        super::fetch_uow_snapshot("p-1").await,
+        None,
+        "another project's development state must not be added"
+    );
+}
+
+/// A context response with no project id (an older server) confirms nothing: fail closed, with no
+/// second read.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_is_refused_when_the_context_names_no_project() {
+    let server = wiremock::MockServer::start().await;
+    mount_development_context(&server, None).await;
+    mount_unused_active_project(&server, "p-1").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
+}
+
+/// No project is active, so the context answers `project_id: null`: fail closed, with no second
+/// read.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn uow_state_is_refused_when_the_context_project_is_null() {
+    let server = wiremock::MockServer::start().await;
+    mount_development_context(&server, Some(serde_json::Value::Null)).await;
+    mount_unused_active_project(&server, "p-1").await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
+}
+
+/// Mount the legacy fallback: the context endpoint is unavailable (404), `GET /api/uow` answers
+/// one story, CAM-9, and `GET /api/projects/active` answers `active`.
+async fn mount_legacy_uow_with_active(server: &wiremock::MockServer, active: serde_json::Value) {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
     Mock::given(method("GET"))
         .and(path("/api/development/context"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "ok": true,
-            "units_of_work": [
-                { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
-            ]
-        })))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/uow"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "story_id": "CAM-9", "stage": "intake" }
+        ])))
         .mount(server)
         .await;
     Mock::given(method("GET"))
@@ -541,51 +641,48 @@ async fn mount_uow_and_active(server: &wiremock::MockServer, active: serde_json:
         .await;
 }
 
-/// The active project changed between the development read and the check: the state belongs to
-/// project p-2 while the chat context names p-1, so none is added and the reason is logged.
+/// The legacy `/api/uow` fallback keeps its second read (PO ruling, 2026-12-16): when the active
+/// project is another, the state is refused.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn uow_state_of_a_different_active_project_is_refused() {
+async fn legacy_uow_state_of_another_active_project_is_refused() {
     let server = wiremock::MockServer::start().await;
-    mount_uow_and_active(
+    mount_legacy_uow_with_active(
         &server,
-        serde_json::json!({ "id": "p-2", "name": "other", "memory": [] }),
+        serde_json::json!({
+            "id": "p-2", "name": "other", "memory": []
+        }),
     )
     .await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot("p-1").await;
-    assert_eq!(
-        snaps, None,
-        "another project's development state must not be added"
-    );
-}
-
-/// The twin: the active project is the one the chat context names, so the state is added.
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn uow_state_of_the_same_active_project_is_added() {
-    let server = wiremock::MockServer::start().await;
-    mount_uow_and_active(
-        &server,
-        serde_json::json!({ "id": "p-1", "name": "n", "memory": [] }),
-    )
-    .await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let snaps = super::fetch_uow_snapshot("p-1")
-        .await
-        .expect("the same project must yield Some");
-    assert_eq!(snaps.len(), 1);
-    assert_eq!(snaps[0].story_id, "CAM-1");
-}
-
-/// No project is active (the endpoint answers null), so nothing confirms the project: fail closed.
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn uow_state_is_refused_when_no_project_is_active() {
-    let server = wiremock::MockServer::start().await;
-    mount_uow_and_active(&server, serde_json::Value::Null).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
+}
+
+/// The legacy `/api/uow` fallback keeps its second read (PO ruling, 2026-12-16): when no project
+/// is active (`GET /api/projects/active` answers null), the state is refused.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn legacy_uow_state_is_refused_when_no_project_is_active() {
+    let server = wiremock::MockServer::start().await;
+    mount_legacy_uow_with_active(&server, serde_json::Value::Null).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert_eq!(super::fetch_uow_snapshot("p-1").await, None);
+}
+
+/// The reason the context check logs names both project ids, and is absent when they match.
+#[test]
+fn context_project_mismatch_refuses_missing_empty_and_other_projects() {
+    use super::context_layers::context_project_mismatch;
+    assert_eq!(context_project_mismatch("p-1", Some("p-1")), None);
+    let other = context_project_mismatch("p-1", Some("p-2")).expect("a mismatch has a reason");
+    assert!(other.contains("p-2") && other.contains("p-1"), "{other}");
+    let missing = context_project_mismatch("p-1", None).expect("a missing id is refused");
+    assert!(missing.contains("p-1"), "{missing}");
+    let empty = context_project_mismatch("p-1", Some("")).expect("an empty id is refused");
+    assert!(empty.contains("p-1"), "{empty}");
+    let no_project =
+        context_project_mismatch("", Some("p-1")).expect("an empty chat project is refused");
+    assert!(!no_project.is_empty());
 }
 
 /// The reason the guard logs names both project ids, and is absent when they match.
@@ -621,9 +718,9 @@ fn project_mismatch_words_a_failed_read_and_no_active_project_differently() {
     assert!(!failed.contains("no project is active"), "{failed}");
 }
 
-/// Mount the open project's context (naming `named`), the active project (`active`) and the
-/// development state of one story, CAM-1.
-async fn mount_send_path(server: &wiremock::MockServer, named: &str, active: &str) {
+/// Mount the open project's context (naming `named`), `GET /api/projects/active` answering
+/// `named` (for the learnings read) and the development context naming `state_project`.
+async fn mount_send_path(server: &wiremock::MockServer, named: &str, state_project: &str) {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
     Mock::given(method("GET"))
@@ -636,7 +733,7 @@ async fn mount_send_path(server: &wiremock::MockServer, named: &str, active: &st
     Mock::given(method("GET"))
         .and(path("/api/projects/active"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": active, "name": "n", "memory": []
+            "id": named, "name": "n", "memory": []
         })))
         .mount(server)
         .await;
@@ -644,6 +741,7 @@ async fn mount_send_path(server: &wiremock::MockServer, named: &str, active: &st
         .and(path("/api/development/context"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "ok": true,
+            "project_id": state_project,
             "units_of_work": [
                 { "story_id": "CAM-1", "stage": "development", "updated": "2026-06-24T00:00:00Z" }
             ]
@@ -691,10 +789,10 @@ async fn on_dioxus_runtime<T: 'static>(fut: impl std::future::Future<Output = T>
 }
 
 /// The send path (`build_send_context`, what a message is built from): the context names p-1 and
-/// the active project is p-2, so no development state rides the send (#1168).
+/// the development context names p-2, so no development state rides the send (#1218).
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn send_context_adds_no_uow_state_when_the_active_project_is_another() {
+async fn send_context_adds_no_uow_state_when_the_development_context_names_another() {
     let server = wiremock::MockServer::start().await;
     mount_send_path(&server, "p-1", "p-2").await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -714,7 +812,7 @@ async fn send_context_adds_no_uow_state_when_the_active_project_is_another() {
 /// The twin on the send path: both name p-1, so the story's state is in the send.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn send_context_adds_the_uow_state_when_the_active_project_is_the_named_one() {
+async fn send_context_adds_the_uow_state_when_the_development_context_names_the_same_project() {
     let server = wiremock::MockServer::start().await;
     mount_send_path(&server, "p-1", "p-1").await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -858,13 +956,19 @@ fn chat_reply_text_flags_empty_success() {
 #[test]
 fn development_context_response_parses_object_wrapper_not_bare_array() {
     // Locks the server contract: /api/development/context is an OBJECT
-    // {"ok":true,"units_of_work":[...]} — parsing it as a bare array was the bug.
-    let body = r#"{"ok":true,"units_of_work":[{"story_id":"CAM-1","stage":"development","updated":"2026-06-24T00:00:00Z"}]}"#;
+    // {"ok":true,"project_id":"p-1","units_of_work":[...]}: parsing it as a bare array was the bug.
+    let body = r#"{"ok":true,"project_id":"p-1","units_of_work":[{"story_id":"CAM-1","stage":"development","updated":"2026-06-24T00:00:00Z"}]}"#;
     let parsed: DevelopmentContextResponse =
         serde_json::from_str(body).expect("object wrapper must deserialize");
     assert!(parsed.ok);
+    assert_eq!(parsed.project_id.as_deref(), Some("p-1"));
     assert_eq!(parsed.units_of_work.len(), 1);
     assert_eq!(parsed.units_of_work[0].story_id, "CAM-1");
+    // A response with no project_id still parses, and names no project.
+    let legacy = r#"{"ok":true,"units_of_work":[]}"#;
+    let parsed: DevelopmentContextResponse =
+        serde_json::from_str(legacy).expect("an absent project_id must deserialize");
+    assert_eq!(parsed.project_id, None);
     // And the old bare-array assumption must NOT parse the object (the original bug).
     assert!(
         serde_json::from_str::<Vec<UowSnapshot>>(body).is_err(),
