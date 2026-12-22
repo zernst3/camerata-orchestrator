@@ -575,7 +575,7 @@ async fn gate_verb_directives_never_leak_into_any_client_facing_field() {
         "fixture's raw gate-voiced detail must not survive verbatim into either artifact"
     );
     assert!(
-        combined.contains("credential value hardcoded directly in the source"),
+        combined.contains("credential value written directly in the source"),
         "the rule's authored finding_headline/finding_detail template must have replaced \
              the raw detail for this gate to mean anything: {combined}"
     );
@@ -649,13 +649,37 @@ async fn zero_width_and_bom_codepoints_never_survive_into_any_export_field() {
 fn find_period_space_corruption(field: &str) -> Option<&str> {
     let corruption =
         regex::Regex::new(r"[A-Za-z0-9]\. [a-z0-9]").expect("static regex must compile");
+    // The next step of a numbered fix ("... works. 4. Switch the old value off") is authored text:
+    // its number has a period of its own and a capital letter after it. A number inside a file
+    // name or a version ("v2. 4.1") has neither.
+    let next_step =
+        regex::Regex::new(r"^\. [0-9]{1,2}\.\s+[A-Z]").expect("static regex must compile");
     for m in corruption.find_iter(field) {
         let period_idx = m.start() + 1;
-        if !ends_with_known_abbreviation(&field[..=period_idx]) {
+        if !ends_with_known_abbreviation(&field[..=period_idx])
+            && !next_step.is_match(&field[period_idx..])
+        {
             return Some(m.as_str());
         }
     }
     None
+}
+
+#[test]
+fn a_numbered_step_is_no_corruption_and_a_split_version_is() {
+    for fine in [
+        "Check that each part works. 4. Switch the old value off.",
+        "Read `config/settings.toml` first.",
+    ] {
+        assert_eq!(find_period_space_corruption(fine), None, "{fine}");
+    }
+    for broken in [
+        "use v2. 4.1 of it",
+        "0002_pricing. sql",
+        "client. billing.total()",
+    ] {
+        assert!(find_period_space_corruption(broken).is_some(), "{broken}");
+    }
 }
 
 #[tokio::test]
