@@ -1039,6 +1039,21 @@ impl Stack {
         }
     }
 
+    /// Restart the in-process server of a whole-app stack on the same data folder and port, then
+    /// load the page again.
+    #[allow(dead_code)]
+    pub fn restart_server(&mut self) {
+        match &mut self._server {
+            Server::InProcess(server) => server.restart(),
+            Server::Process(_) => panic!("only a whole-app stack (Stack::open_app) restarts"),
+        }
+        wait_until(PATIENCE, || {
+            reqwest_ok(&format!("{}/api/health", self.server))
+        })
+        .unwrap_or_else(|()| panic!("the restarted server did not come up"));
+        self.load_page();
+    }
+
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
     /// read from the server again.
     pub fn reload(&self) {

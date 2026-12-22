@@ -344,6 +344,9 @@ pub struct AppServer {
     dead_at_start: usize,
     dead_at_open: AtomicUsize,
     runtime: Option<tokio::runtime::Runtime>,
+    /// What [`Self::restart`] builds the server again from.
+    judgments: Judgments,
+    data_dir: std::path::PathBuf,
     _tools: FakeTools,
     /// Every Anthropic call of this process goes to a local address that refuses it at once,
     /// naming it (#887): the seeds save a made-up key and the API backend.
@@ -418,43 +421,9 @@ impl AppServer {
         // run offline and report a fixed, seeded rate of findings.
         let tools = FakeTools::with_ruff_findings(TOOL_FINDING_EVERY, TOOL_FINDING_SEED);
         let scheduler = SchedulerRig::new();
-        let state = AppState::from_data_dir(&data_dir.join("camerata"))
-            .with_tool_env(tools.env.clone())
-            .with_scheduler_host(scheduler.host());
-        // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
-        // own (#889), beside the state folder the run lives in. No other lane sets it, so their
-        // server keeps no storage roots, as before.
-        let state = match std::env::var_os(CLAUDE_DIR_ENV) {
-            Some(claude) => {
-                state.with_storage_roots(camerata_server::client_source::storage::StorageRoots {
-                    cli_state_dir: Some(camerata_server::scan_cache::state_dir::dir()),
-                    claude_projects_dir: Some(claude.into()),
-                    ..Default::default()
-                })
-            }
-            None => state,
-        };
-        let app = camerata_server::router(state)
-            .layer(middleware::from_fn_with_state(judgments, in_scope));
-
         let listener = TcpListener::bind("127.0.0.1:0").expect("the server binds");
         let port = listener.local_addr().expect("an address").port();
-        listener
-            .set_nonblocking(true)
-            .expect("a non-blocking listener");
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .thread_name("click-through-server")
-            .enable_all()
-            .build()
-            .expect("the server's runtime");
-        {
-            let _entered = runtime.enter();
-            let listener = tokio::net::TcpListener::from_std(listener).expect("a tokio listener");
-            runtime.spawn(async move {
-                let _ = axum07::serve(listener, app).await;
-            });
-        }
+        let runtime = serve(listener, data_dir, &tools, &scheduler, judgments.clone());
         Self {
             port,
             scheduler,
@@ -466,6 +435,8 @@ impl AppServer {
             dead_at_start,
             dead_at_open: AtomicUsize::new(dead_at_start),
             runtime: Some(runtime),
+            judgments,
+            data_dir: data_dir.to_path_buf(),
             _tools: tools,
             _dead_api: camerata_server::api_base::DeadApiGuard::set(),
             _env: env,
@@ -473,7 +444,70 @@ impl AppServer {
     }
 }
 
+/// The router over the stores under `data_dir`, served on `listener` by a runtime of its own.
+fn serve(
+    listener: TcpListener,
+    data_dir: &Path,
+    tools: &FakeTools,
+    scheduler: &SchedulerRig,
+    judgments: Judgments,
+) -> tokio::runtime::Runtime {
+    let state = AppState::from_data_dir(&data_dir.join("camerata"))
+        .with_tool_env(tools.env.clone())
+        .with_scheduler_host(scheduler.host());
+    // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
+    // own (#889), beside the state folder the run lives in. No other lane sets it, so their
+    // server keeps no storage roots, as before.
+    let state = match std::env::var_os(CLAUDE_DIR_ENV) {
+        Some(claude) => {
+            state.with_storage_roots(camerata_server::client_source::storage::StorageRoots {
+                cli_state_dir: Some(camerata_server::scan_cache::state_dir::dir()),
+                claude_projects_dir: Some(claude.into()),
+                ..Default::default()
+            })
+        }
+        None => state,
+    };
+    let app =
+        camerata_server::router(state).layer(middleware::from_fn_with_state(judgments, in_scope));
+
+    listener
+        .set_nonblocking(true)
+        .expect("a non-blocking listener");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_name("click-through-server")
+        .enable_all()
+        .build()
+        .expect("the server's runtime");
+    {
+        let _entered = runtime.enter();
+        let listener = tokio::net::TcpListener::from_std(listener).expect("a tokio listener");
+        runtime.spawn(async move {
+            let _ = axum07::serve(listener, app).await;
+        });
+    }
+    runtime
+}
+
 impl AppServer {
+    /// Stop the server and serve the same data folder again on the same port, as a restarted
+    /// server does: every store is read from disk again and every run in memory is gone.
+    #[allow(dead_code)]
+    pub fn restart(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_timeout(Duration::from_secs(10));
+        }
+        let listener = TcpListener::bind(("127.0.0.1", self.port)).expect("the port is free again");
+        self.runtime = Some(serve(
+            listener,
+            &self.data_dir,
+            &self._tools,
+            &self.scheduler,
+            self.judgments.clone(),
+        ));
+    }
+
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
     /// seed's. (Saving a provider key in the seed makes the app read that provider's model list.)
     pub fn opened(&self) {

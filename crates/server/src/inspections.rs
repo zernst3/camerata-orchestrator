@@ -375,6 +375,23 @@ impl InspectionStore {
         Ok(false)
     }
 
+    /// Read `project_id`'s entries, oldest first, under the lock and without cloning them or
+    /// their reports. `f` must not call this store.
+    pub(crate) fn read_entries<R>(
+        &self,
+        project_id: &str,
+        f: impl FnOnce(&[InspectionEntry]) -> R,
+    ) -> R {
+        f(self.lock().get(project_id).map_or(&[], Vec::as_slice))
+    }
+
+    /// Whether the project's saved history did not parse and was set aside: it was inspected, and
+    /// what it ran on cannot be read.
+    pub fn history_set_aside(&self, project_id: &str) -> bool {
+        self.file_for(project_id)
+            .is_some_and(|file| file.with_extension("json.corrupt").exists())
+    }
+
     /// The newest entry for a project.
     pub fn latest(&self, project_id: &str) -> Option<InspectionEntry> {
         self.lock().get(project_id).and_then(|l| l.last()).cloned()

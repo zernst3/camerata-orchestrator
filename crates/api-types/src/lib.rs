@@ -81,6 +81,7 @@ pub mod inspection_estimate;
 pub mod lifecycle;
 pub mod limits;
 pub mod llm;
+pub mod model_lock;
 pub mod model_registry;
 pub mod not_checked;
 pub mod package_paths;

@@ -3,13 +3,16 @@
 //! alone, under a heading, in the cockpit's card: the same component the inspection start screen,
 //! Settings > This project and Review > Settings mount.
 
+use camerata_api_types::model_lock::{
+    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange,
+};
 use camerata_api_types::project::{ProjectBackend, ProjectFinder, ReviewSettings, StepModels};
 use camerata_ui_core::inspection_settings::{save_error_line, Stage};
 use camerata_ui_core::models::{ModelOption, ModelsResp};
 use dioxus::prelude::*;
 
-use crate::cockpit::inspection_settings::InspectionSettingsView;
-use crate::cockpit::ProjectView;
+use crate::cockpit::inspection_settings::{InspectionSettingsView, PendingChange};
+use crate::cockpit::{ProjectView, StepModelRowsPicture};
 
 use crate::test_harness;
 
@@ -66,6 +69,40 @@ fn recipe() -> ProjectView {
     })
 }
 
+/// The recipe project after its first inspection: every model row is locked. `changed` adds one
+/// change by hand.
+fn locked(changed: bool) -> ProjectView {
+    let mut lock = InspectionModelLock {
+        set_by: LockingInspectionId("run-1".to_string()),
+        set_on: "2026-12-20".to_string(),
+        ..InspectionModelLock::default()
+    };
+    if changed {
+        lock.changes.push(ModelChange {
+            role: InspectionRole::GroupReview,
+            old_model: "claude-fable-5-2".to_string(),
+            new_model: "claude-opus-5-5".to_string(),
+            inspections_used: "claude-fable-5-2".to_string(),
+            changed_on: "2026-12-22".to_string(),
+        });
+    }
+    let mut value = serde_json::to_value(recipe()).expect("a project serializes");
+    value["step_models"] = serde_json::json!({
+        "audit": "claude-sonnet-5-5",
+        "calibration": "claude-opus-5-5",
+        "fix": "claude-haiku-5-5",
+    });
+    // A locked row is never blank.
+    value["review"]["rule_fit_model"] = serde_json::json!("claude-sonnet-5-5");
+    value["review"]["clone_judge_model"] = serde_json::json!("claude-haiku-5-5");
+    value["inspection_models"] = serde_json::json!(lock);
+    serde_json::from_value(value).expect("a locked project")
+}
+
+/// A model id far longer than any display name, for the dialog's wrapping.
+const LONG_MODEL: &str =
+    "acme-lab/very-long-model-name-with-many-parts-128e-instruct-2026-preview:extended";
+
 /// What one page draws.
 #[derive(Clone, PartialEq, Props)]
 pub(crate) struct PageProps {
@@ -75,11 +112,22 @@ pub(crate) struct PageProps {
     pub saved: Option<Stage>,
     pub save_error: Option<String>,
     pub show_unused: bool,
+    pub pending: Option<PendingChange>,
+    /// Also draw the model rows of the Rules view below.
+    pub rules_rows: bool,
 }
 
 #[component]
 pub(crate) fn InspectionSettingsStatePage(props: PageProps) -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    if props.rules_rows {
+        return rsx! {
+            div { class: "card review-settings-page",
+                h2 { class: "panel-h", "Rules view: models per step" }
+                StepModelRowsPicture { project: props.project }
+            }
+        };
+    }
     rsx! {
         div { class: "card review-settings-page",
             h2 { class: "panel-h", "Inspection settings" }
@@ -93,6 +141,7 @@ pub(crate) fn InspectionSettingsStatePage(props: PageProps) -> Element {
                 saved: props.saved,
                 save_error: props.save_error,
                 show_unused: props.show_unused,
+                pending: props.pending,
                 on_event: move |_| {},
             }
         }
@@ -108,8 +157,34 @@ pub(crate) fn page_props(id: &str) -> Option<PageProps> {
         saved: None,
         save_error: None,
         show_unused: false,
+        pending: None,
+        rules_rows: false,
     };
     Some(match id {
+        "inspection-settings/locked" => PageProps {
+            project: locked(false),
+            show_unused: true,
+            ..base
+        },
+        "inspection-settings/locked-changed" => PageProps {
+            project: locked(true),
+            ..base
+        },
+        "inspection-settings/change-model-dialog" => PageProps {
+            project: locked(false),
+            pending: Some(PendingChange {
+                stage: Stage::GroupReview,
+                value: LONG_MODEL.to_string(),
+                old_model: "claude-opus-5-5".to_string(),
+                new_model: LONG_MODEL.to_string(),
+            }),
+            ..base
+        },
+        "inspection-settings/locked-rules-rows" => PageProps {
+            project: locked(true),
+            rules_rows: true,
+            ..base
+        },
         "inspection-settings/agent-opus" => PageProps {
             saved: Some(Stage::GroupReview),
             ..base
@@ -201,4 +276,8 @@ states! {
     registry_missing => "inspection-settings/registry-missing",
     non_anthropic_warning => "inspection-settings/non-anthropic-warning",
     exclusions_listed => "inspection-settings/exclusions-listed",
+    locked_rows => "inspection-settings/locked",
+    locked_changed => "inspection-settings/locked-changed",
+    change_model_dialog => "inspection-settings/change-model-dialog",
+    locked_rules_rows => "inspection-settings/locked-rules-rows",
 }

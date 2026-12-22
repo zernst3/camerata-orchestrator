@@ -1,4 +1,7 @@
 use super::*;
+use camerata_api_types::model_lock::{
+    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange, RowOrigin,
+};
 use camerata_api_types::project::{ReviewSettings, StepModels};
 
 fn values(finder: ProjectFinder) -> InspectionValues {
@@ -153,6 +156,7 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
         chat: "f".into(),
         backend: ProjectBackend::Cli,
         client_engagement: false,
+        lock: None,
     };
     let current: Vec<&str> = Stage::ALL.iter().map(|s| v.current(*s)).collect();
     assert_eq!(
@@ -432,4 +436,168 @@ fn the_rule_index_row_is_an_agent_switch_that_is_off_by_default() {
         save_error_line(Stage::RuleIndex, "The rule index must be on or off."),
         "Not saved. Rule index: the rule index must be On or Off. The previous value was kept."
     );
+}
+
+// ── The model lock (#1612) ──────────────────────────────────────────────────────────────
+
+fn lock() -> InspectionModelLock {
+    InspectionModelLock {
+        set_by: LockingInspectionId("run-1".to_string()),
+        set_on: "2026-12-20".to_string(),
+        ..InspectionModelLock::default()
+    }
+}
+
+#[test]
+fn a_locked_row_says_who_set_it_and_then_when_it_changed() {
+    let mut lock = lock();
+    assert_eq!(lock_line(None, InspectionRole::Fix), None);
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+        Some("Set by the first inspection on 2026-12-20.")
+    );
+    lock.changes.push(ModelChange {
+        role: InspectionRole::Fix,
+        old_model: "claude-sonnet-5-5".to_string(),
+        new_model: "claude-opus-5-5".to_string(),
+        // Two changes with no inspection between them: the line names what inspections used.
+        inspections_used: "claude-haiku-5-5".to_string(),
+        changed_on: "2026-12-22".to_string(),
+    });
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+        Some("Changed on 2026-12-22. Earlier inspections used Claude Haiku 5.5.")
+    );
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Finder).as_deref(),
+        Some("Set by the first inspection on 2026-12-20.")
+    );
+}
+
+#[test]
+fn a_row_the_first_inspection_did_not_set_never_says_it_did() {
+    let mut lock = lock();
+    for (origin, said) in [
+        (
+            RowOrigin::Inspection {
+                on: "2026-12-21".to_string(),
+            },
+            "Taken from the inspection of 2026-12-21.",
+        ),
+        (
+            RowOrigin::Settings,
+            "The latest inspection recorded no model here. The project's own pick was kept.",
+        ),
+        (
+            RowOrigin::Calibration,
+            "The latest inspection recorded no model here. It is the calibration model.",
+        ),
+        (
+            RowOrigin::BuiltInDefault,
+            "The latest inspection recorded no model here. It is the built-in default.",
+        ),
+    ] {
+        lock.origins.insert(InspectionRole::Fix, origin);
+        assert_eq!(
+            lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+            Some(said)
+        );
+    }
+    // The clean twin: a row with no origin of its own, and a change by hand wins over one.
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Finder).as_deref(),
+        Some("Set by the first inspection on 2026-12-20.")
+    );
+    lock.origins.remove(&InspectionRole::Fix);
+    lock.changes.push(ModelChange {
+        role: InspectionRole::Fix,
+        old_model: "claude-haiku-5-5".to_string(),
+        new_model: "claude-opus-5-5".to_string(),
+        inspections_used: "claude-haiku-5-5".to_string(),
+        changed_on: "2026-12-22".to_string(),
+    });
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+        Some("Changed on 2026-12-22. Earlier inspections used Claude Haiku 5.5.")
+    );
+    // No inspection is known to have used a model on a row none recorded.
+    lock.origins
+        .insert(InspectionRole::Fix, RowOrigin::BuiltInDefault);
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+        Some("Changed on 2026-12-22. It was Claude Haiku 5.5 before.")
+    );
+}
+
+#[test]
+fn a_change_that_was_taken_back_is_passed_over_by_the_line() {
+    let change = |old: &str, new: &str, used: &str, on: &str| ModelChange {
+        role: InspectionRole::Fix,
+        old_model: old.to_string(),
+        new_model: new.to_string(),
+        inspections_used: used.to_string(),
+        changed_on: on.to_string(),
+    };
+    let line = |changes: Vec<ModelChange>| {
+        let mut lock = lock();
+        lock.changes = changes;
+        lock_line(Some(&lock), InspectionRole::Fix)
+    };
+    let haiku = "claude-haiku-5-5";
+    let opus = "claude-opus-5-5";
+    let sonnet = "claude-sonnet-5-5";
+    let away = change(haiku, opus, haiku, "2026-12-21");
+    let further = change(opus, sonnet, haiku, "2026-12-21");
+    let back = change(sonnet, haiku, haiku, "2026-12-22");
+    assert_eq!(
+        line(vec![away.clone(), further, back.clone()]).as_deref(),
+        Some("Set by the first inspection on 2026-12-20.")
+    );
+    // An earlier change, an inspection on it, then a change and its undoing: the earlier stands.
+    let taken = change(opus, sonnet, opus, "2026-12-22");
+    let undone = change(sonnet, opus, opus, "2026-12-22");
+    assert_eq!(
+        line(vec![away.clone(), taken, undone]).as_deref(),
+        Some("Changed on 2026-12-21. Earlier inspections used Claude Haiku 5.5.")
+    );
+    // The clean twin: an inspection ran in between, so going back is a change.
+    let after_a_run = change(opus, haiku, opus, "2026-12-22");
+    assert_eq!(
+        line(vec![away, after_a_run]).as_deref(),
+        Some("Changed on 2026-12-22. Earlier inspections used Claude Opus 5.5.")
+    );
+}
+
+#[test]
+fn only_inspection_rows_carry_a_lock_line_and_a_locked_row_offers_no_unset_choice() {
+    let mut v = values(ProjectFinder::Agent).with_lock(Some(lock()));
+    v.finder_model = "claude-opus-5-5".to_string();
+    for row in rows(&v, true) {
+        assert_eq!(
+            row.lock_line.is_some(),
+            row.stage.role().is_some(),
+            "{}",
+            row.label
+        );
+        if row.stage == Stage::FinderModel {
+            assert_eq!(row.unset_option, None);
+        }
+        if row.stage == Stage::Chat {
+            assert!(row.unset_option.is_some());
+        }
+    }
+    assert!(rows(&values(ProjectFinder::Agent), true)
+        .iter()
+        .all(|r| r.lock_line.is_none()));
+}
+
+#[test]
+fn the_question_before_a_change_names_both_models() {
+    assert_eq!(CHANGE_MODEL_TITLE, "Change the model for this project?");
+    assert_eq!(
+        change_model_body("claude-opus-5-5", "vendor/model-x"),
+        "This project's inspections used Claude Opus 5.5. The next inspection will use \
+         vendor/model-x, so its results may differ from earlier ones."
+    );
+    assert_eq!(confirm_needed(&serde_json::json!({ "ok": true })), None);
 }

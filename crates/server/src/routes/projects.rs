@@ -2,6 +2,7 @@
 //! model profiles, VCS gate bypass and reconcile.
 
 use crate::*;
+use camerata_api_types::model_lock::InspectionRole;
 
 /// Which work-tracker provider is active, and whether it is a live external tracker.
 pub(crate) async fn provider_info(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -16,7 +17,15 @@ pub(crate) async fn provider_info(State(state): State<AppState>) -> Json<serde_j
 pub(crate) async fn list_projects(
     State(state): State<AppState>,
 ) -> Json<Vec<crate::project::Project>> {
-    Json(state.projects.list())
+    // #1612: every screen reads the models an inspection would use.
+    Json(
+        state
+            .projects
+            .list()
+            .into_iter()
+            .map(|p| state.inspection_view(p))
+            .collect(),
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -75,7 +84,7 @@ pub(crate) async fn create_app(
 pub(crate) async fn active_project(
     State(state): State<AppState>,
 ) -> Json<Option<crate::project::Project>> {
-    Json(state.projects.active())
+    Json(state.projects.active().map(|p| state.inspection_view(p)))
 }
 
 /// Delete a project.
@@ -328,6 +337,20 @@ pub(crate) async fn import_project(
         .and_then(serde_json::Value::as_u64)
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or_else(crate::project::default_max_iterations);
+    // #1612: a project inspected before the lock has no mark yet. It is locked from its own
+    // record before an overwrite, so the file's models never replace the ones it was inspected on.
+    if req.overwrite {
+        let existing = state
+            .projects
+            .list()
+            .into_iter()
+            .find(|p| p.name == req.name);
+        if let Some(existing) = existing {
+            if state.lock_inspected_project(&existing.id).is_err() {
+                return not_saved();
+            }
+        }
+    }
     let name = req.name.clone();
     let imported_routines = req.routines;
     let import = ProjectImport {
@@ -869,6 +892,9 @@ pub(crate) struct SetStepModelReq {
     /// [`fix_step_model`]); `group_review` clears the same way; every other step refuses a blank
     /// model.
     pub(crate) model: String,
+    /// The operator confirmed a change of a model the project is locked to (#1612).
+    #[serde(default)]
+    pub(crate) confirmed: bool,
 }
 
 /// Parse a step key from the request body into a [`StepKind`]. Tolerant of dash/space
@@ -901,37 +927,150 @@ pub(crate) async fn set_step_model(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<SetStepModelReq>,
-) -> Json<serde_json::Value> {
+) -> (StatusCode, Json<serde_json::Value>) {
+    // #1612: an inspection role of an inspected project changes only with a confirmation.
+    if let Some(role) = InspectionRole::from_step_key(&req.step) {
+        match state.lock_inspected_project(&id) {
+            Ok(Some(project)) if project.inspection_models.is_some() => {
+                return change_locked_model(
+                    &state,
+                    &project,
+                    role,
+                    req.model.trim(),
+                    req.confirmed,
+                );
+            }
+            Ok(_) => {}
+            Err(_) => return (StatusCode::OK, not_saved()),
+        }
+    }
+    let mut body = set_unlocked_step_model(&state, &id, &req);
+    // The project in the answer reads as every other screen reads it.
+    if let Some(project) = state.projects.get(&id) {
+        if body["ok"] == true {
+            body["project"] = serde_json::json!(state.inspection_view(project));
+        }
+    }
+    (StatusCode::OK, Json(body))
+}
+
+/// The answer when the project's models could not be written.
+fn not_saved() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "ok": false, "message": "the project could not be saved" }))
+}
+
+/// The 409 of a change to locked models that was not confirmed: what would change, and from
+/// which model the project's inspections used.
+fn confirm_needed(
+    project: &crate::project::Project,
+    changes: &[(InspectionRole, String, String)],
+) -> (StatusCode, Json<serde_json::Value>) {
+    let lock = project.inspection_models.as_ref();
+    let changes: Vec<_> = changes
+        .iter()
+        .map(|(role, old, new)| {
+            serde_json::json!({
+                "role": role,
+                "row": role.row_label(),
+                "old_model": lock.and_then(|l| l.used(*role)).unwrap_or(old),
+                "new_model": new,
+            })
+        })
+        .collect();
+    (
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({
+            "ok": false,
+            "confirm_required": true,
+            "message": "this project's inspections used another model; confirm the change",
+            "changes": changes,
+        })),
+    )
+}
+
+/// Change one locked role of `project`. Unconfirmed, nothing changes and the answer is 409.
+/// A blank model means the built-in default, saved as its id: a locked row is never blank.
+fn change_locked_model(
+    state: &AppState,
+    project: &crate::project::Project,
+    role: InspectionRole,
+    model: &str,
+    confirmed: bool,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let model = if !model.is_empty() {
+        model.to_string()
+    } else if matches!(role, InspectionRole::Audit | InspectionRole::Calibration) {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": false, "message": "model must not be empty" })),
+        );
+    } else {
+        crate::model_lock::blank_pick_model(project, &state.projects.inspection_defaults(), role)
+    };
+    let mut after = project.clone();
+    crate::model_lock::set_role_model(&mut after, role, &model);
+    let changes = crate::model_lock::changes_between(project, &after);
+    if changes.is_empty() {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "project": project })),
+        );
+    }
+    if !confirmed && crate::model_lock::changes_need_confirmation(project, &changes) {
+        return confirm_needed(project, &changes);
+    }
+    // What changed is read under the store's lock, so two windows never record a stale model.
+    let saved = state.projects.update_checked(&project.id, |p| {
+        let before = p.clone();
+        crate::model_lock::set_role_model(p, role, &model);
+        let changes = crate::model_lock::changes_between(&before, p);
+        crate::model_lock::record_changes(p, &changes, &crate::model_lock::today());
+    });
+    match saved {
+        Ok(Some(p)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "project": p })),
+        ),
+        Ok(None) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+        ),
+        Err(_) => (StatusCode::OK, not_saved()),
+    }
+}
+
+/// The step-models write for a row that is not locked.
+fn set_unlocked_step_model(state: &AppState, id: &str, req: &SetStepModelReq) -> serde_json::Value {
     // The group reviewer (stage 2) is not a per-step model: it lives with the project's review
     // settings, beside the escalation formula (review spec section 9).
     if req.step.trim().eq_ignore_ascii_case("group_review") {
-        return set_group_review_model(&state, &id, req.model.trim());
+        return set_group_review_model(state, id, req.model.trim()).0;
     }
     // The possible-duplicate check's, the agent finder's and the clone judge's models live with
     // the review settings too; a blank model clears them back to the built-in default.
     if let Some(step) = ReviewModelStep::parse(&req.step) {
-        return set_review_model(&state, &id, step, req.model.trim());
+        return set_review_model(state, id, step, req.model.trim()).0;
     }
     // The finder is a word (`agent` or `engine`), not a model; it lives with the review settings
     // and rides the same route as the group reviewer's model.
     if req.step.trim().eq_ignore_ascii_case("finder") {
-        return set_project_finder(&state, &id, req.model.trim());
+        return set_project_finder(state, id, req.model.trim()).0;
     }
     // The agent finder's rule index (#787) is a switch (`on` or `off`), not a model; it lives
     // with the review settings beside the finder and rides the same route.
     if req.step.trim().eq_ignore_ascii_case("finder_rule_index") {
-        return set_finder_rule_index(&state, &id, req.model.trim());
+        return set_finder_rule_index(state, id, req.model.trim()).0;
     }
     let Some(step) = parse_step_kind(&req.step) else {
-        return Json(serde_json::json!({ "ok": false, "message": "unknown step" }));
+        return serde_json::json!({ "ok": false, "message": "unknown step" });
     };
     let model = req.model.trim().to_string();
     if model.is_empty() && step != crate::project::StepKind::Fix {
-        return Json(serde_json::json!({ "ok": false, "message": "model must not be empty" }));
+        return serde_json::json!({ "ok": false, "message": "model must not be empty" });
     }
-    match state.projects.set_step_model(&id, step, model) {
-        Some(p) => Json(serde_json::json!({ "ok": true, "project": p })),
-        None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+    match state.projects.set_step_model(id, step, model) {
+        Some(p) => serde_json::json!({ "ok": true, "project": p }),
+        None => serde_json::json!({ "ok": false, "message": "no such project" }),
     }
 }
 
@@ -1305,8 +1444,15 @@ pub(crate) async fn rescan_alternatives_handler(
     Path(id): Path<String>,
     Json(req): Json<RescanAlternativesReq>,
 ) -> Json<serde_json::Value> {
-    let Some(project) = state.projects.get(&id) else {
-        return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
+    // #1612: the rescan calls models, so a project inspected before the lock is locked first.
+    let project = match state.lock_inspected_project(&id) {
+        Ok(Some(project)) => project,
+        Ok(None) => return Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+        Err(_) => {
+            return Json(
+                serde_json::json!({ "ok": false, "message": crate::model_lock::NOT_SAVED }),
+            )
+        }
     };
     // Intel Macs are not supported (the owner's ruling on #587): one plain line, before the
     // corpus or the source is read and before any model call.
@@ -1880,28 +2026,37 @@ pub(crate) async fn preview_model_profile(
 pub(crate) struct ApplyModelProfileReq {
     /// The profile to apply: `"max_efficiency"` | `"balanced"` | `"max_quality"` | `"custom"`.
     pub(crate) profile: String,
+    /// The operator confirmed the changes of models the project is locked to (#1612).
+    #[serde(default)]
+    pub(crate) confirmed: bool,
 }
 
 /// `POST /api/projects/:id/model-profile { profile }` — set the profile and apply the
 /// cascade to the project's tier-map, step-models, and L3 config. Auto-saves. Returns
-/// the updated project.
+/// the updated project. On a project locked to its models (#1612), a profile that would change
+/// inspection models answers 409 naming them all, once, unless the request says confirmed.
 pub(crate) async fn apply_model_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<ApplyModelProfileReq>,
-) -> Json<serde_json::Value> {
+) -> (StatusCode, Json<serde_json::Value>) {
     let profile = match req.profile.to_ascii_lowercase().as_str() {
         "max_efficiency" | "maxefficiency" => crate::project::ModelProfile::MaxEfficiency,
         "balanced" => crate::project::ModelProfile::Balanced,
         "max_quality" | "maxquality" => crate::project::ModelProfile::MaxQuality,
         "custom" => crate::project::ModelProfile::Custom,
-        _ => return Json(serde_json::json!({ "ok": false, "message": "unknown profile" })),
+        _ => {
+            return (
+                StatusCode::OK,
+                Json(serde_json::json!({ "ok": false, "message": "unknown profile" })),
+            )
+        }
     };
 
     let assignments =
         crate::model_profile_cascade::compute_profile_cascade(profile, &state.model_registry);
 
-    let updated = state.projects.update(&id, |p| {
+    let apply = |p: &mut crate::project::Project| {
         p.model_profile = profile;
         if let Some(ref a) = assignments {
             p.tier_map = a.tier_map.clone();
@@ -1924,11 +2079,37 @@ pub(crate) async fn apply_model_profile(
                 ..a.l3_review.clone()
             };
         }
+    };
+
+    // #1612: what the profile would change among the locked models, asked about once.
+    let project = match state.lock_inspected_project(&id) {
+        Ok(project) => project,
+        Err(_) => return (StatusCode::OK, not_saved()),
+    };
+    if let Some(project) = project.filter(|p| p.inspection_models.is_some()) {
+        let mut after = project.clone();
+        apply(&mut after);
+        let changes = crate::model_lock::changes_between(&project, &after);
+        if !req.confirmed && crate::model_lock::changes_need_confirmation(&project, &changes) {
+            return confirm_needed(&project, &changes);
+        }
+    }
+    let updated = state.projects.update(&id, |p| {
+        let before = p.clone();
+        apply(p);
+        let changes = crate::model_lock::changes_between(&before, p);
+        crate::model_lock::record_changes(p, &changes, &crate::model_lock::today());
     });
 
     match updated {
-        Some(p) => Json(serde_json::json!({ "ok": true, "project": p })),
-        None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+        Some(p) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "project": p })),
+        ),
+        None => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+        ),
     }
 }
 

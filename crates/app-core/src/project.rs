@@ -506,6 +506,12 @@ pub struct Project {
     /// values for a project written before the settings existed (on the engine finder, as it ran).
     #[serde(default = "ReviewSettings::legacy")]
     pub review: ReviewSettings,
+    /// The mark of the model lock (#1612): set by the project's first inspection, with every
+    /// change made by hand since. `None` for a project never inspected and, until it is next
+    /// loaded for an inspection, for one inspected before the lock existed. Not written while
+    /// `None`, so such a project's file stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_models: Option<camerata_api_types::model_lock::InspectionModelLock>,
 }
 
 /// The serde default for [`Project::client_engagement`]: on. See that field's doc comment.
@@ -1066,6 +1072,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset {
                 selections: vec![sel("OLD-1")],
                 cross_repo: vec![],
@@ -1113,6 +1120,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset {
                 selections,
                 cross_repo: vec![],
@@ -1215,6 +1223,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset {
                 selections: vec![],
                 cross_repo: vec![],
@@ -1327,6 +1336,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset {
                 custom: vec![custom("a", "A1"), custom("b", "B1")],
                 ..Default::default()
@@ -1376,6 +1386,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset {
                 custom: vec![custom("keep", "K"), custom("gone", "G")],
                 ..Default::default()
@@ -1418,6 +1429,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset::default(),
         };
         p.set_max_iterations(5);
@@ -1592,6 +1604,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset {
                 selections: vec![sel("R-1")],
                 cross_repo: vec![sel("INTEGRATION-API-CONTRACT-1")],
@@ -1666,6 +1679,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset::default(),
         };
         original.set_model_for_step(StepKind::Decomposition, "claude-opus-5".into());
@@ -1762,6 +1776,7 @@ mod tests {
             dev_run_spend_limit_cents: None,
             scan_exclusions: Vec::new(),
             review: ReviewSettings::default(),
+            inspection_models: None,
             ruleset: ProjectRuleset::default(),
         };
         let json = serde_json::to_string(&original).unwrap();

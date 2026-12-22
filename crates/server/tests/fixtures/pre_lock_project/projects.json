@@ -1,0 +1,37 @@
+{
+  "projects": [
+    {
+      "id": "proj-1",
+      "name": "acme-ledger",
+      "repos": ["acme/ledger"],
+      "ruleset": {},
+      "onboarded": ["acme/ledger"],
+      "backend": "cli",
+      "client_engagement": false,
+      "step_models": {
+        "audit": "claude-sonnet-5-5",
+        "calibration": "claude-opus-5-5",
+        "fix": ""
+      },
+      "review": { "group_review_model": "claude-fable-5-1", "rule_fit_model": "claude-sonnet-5" }
+    },
+    {
+      "id": "proj-2",
+      "name": "acme-billing",
+      "repos": ["acme/billing"],
+      "ruleset": {},
+      "onboarded": [],
+      "review": { "group_review_model": "claude-fable-5-1" }
+    },
+    {
+      "id": "proj-3",
+      "name": "acme-internal-tools",
+      "repos": ["acme/internal-tools"],
+      "ruleset": {},
+      "onboarded": ["acme/internal-tools"],
+      "client_engagement": false
+    }
+  ],
+  "active": "proj-1",
+  "counter": 3
+}

@@ -6821,7 +6821,8 @@ file written before a setting existed loads with the default.
 ### Where each model comes from: the precedence
 
 The order is the command line flag, then the project setting, then the built-in default. The
-environment is never a source.
+environment is never a source. An inspected project's inspection rows are never blank (the model
+lock, below), so no built-in default is read for them.
 
 * **`camerata inspect`** has no project. It reads only its flags (`--model`, `--calibration-model`,
   `--fix-model`, `--clone-judge-model`, `--group-review-model`, `--dup-check-model`, `--rule-fit-model`,
@@ -6920,6 +6921,53 @@ Add `--full` when an earlier inspection of the same code exists. Add `--max-cost
 limit on the run. The command refuses before any spend if a model has no list price while a limit is
 set. For the maintainer's own development on the subscription, add `--internal --backend cli`. A
 resumed run keeps the models it started on.
+
+### The model lock: a project keeps the models of its first inspection (#1612)
+
+The lock is not a second source of models. It writes the exact model id of every inspection role
+into the project's own settings (`ReviewSettings` and `StepModels`), so the run, the estimate, the
+settings screen and a later run read one saved value. `Project::inspection_models`
+(`api-types/src/model_lock.rs`) is the mark beside it: the locking inspection's run id and date, the
+models the latest start ran with and each confirmed change by hand (role, old model, new model, what
+the inspections had used, date). The roles are finder, scan, calibration, group review, fix, rule
+fit, duplicate check and clone judge. Chat and the development steps are not roles.
+
+All of it is in `server/src/model_lock.rs`:
+
+* **Start** (`start_audit_job`, a new run with the AI review on). A project with no mark resolves
+  each role (the request's scan and calibration pick, else the saved setting, else the built-in
+  default; a blank fix row takes the model the `fix_on_haiku` measure picks) and runs on that.
+  `commit_inspection_lock` saves it after every refusal of the start and before the first model
+  call, through `ProjectStore::update_checked`, which writes before it commits: a failed write stops
+  the run with no call made. A first lock compares each stored row with the row as the run read it:
+  one that differs was picked while the run prepared, so the pick is kept (a cleared row takes the
+  default it stands for) and recorded as a change from the run's model, while `inspected_with` holds
+  what the run used. Refused at the start of a locked project: a model the model registry
+  does not list (naming model and row, for the roles the run calls) and a request that names another
+  scan or calibration model.
+* **Resume** writes nothing and reads the settings as they are; the run record and the saved rows
+  hold its models.
+* **A project inspected before the lock** reads as locked through `effective_project`: each role from
+  the latest inspection that called a model (the stages it recorded, then its provenance, then the run
+  record), else the project's own pick, else `InspectionDefaults::before_the_lock`, literals that are
+  never edited. An agent finder run with no finder model recorded gets `LEGACY_FINDER_MODEL`. The
+  project list, the active project and the estimate show this view. Nothing is saved by loading: the
+  lock is saved by a start, a step-models or model-profile write, an alternatives rescan or an import.
+  The load step that moves a saved `claude-fable-5-1` group review model skips a project that has an
+  inspection.
+* **Import** (`lock_for_import`): an imported command line run locks a project it is the first
+  inspection of to the models that run recorded.
+* **Change by hand.** `POST /api/projects/:id/step-models` and `.../model-profile` answer 409 with
+  `confirm_required` and the changes (role, row, old and new model) for an unconfirmed change to a
+  locked role, and apply it with `"confirmed": true`, recording it. A change that ends on the model
+  the inspections used needs no confirmation; it is recorded, and the row's line passes over it and
+  the changes it takes back (`InspectionModelLock::standing_change`). A blank pick on a locked row
+  saves the id of the default it stands for. A project import over an inspected project keeps the
+  locked scan, calibration and fix models; a project inspected before the lock is locked from its own
+  record first, and the import is refused when that cannot be saved. No model profile changes an
+  inspection role today, so the profile route never asks.
+
+`InspectionDefaults` on the `ProjectStore` is the test seam for "the built-in defaults changed".
 
 ### Model facts the engine relies on
 
@@ -12763,7 +12811,8 @@ is active.
 touch project B; the isolation test asserts this.
 
 **API.** `POST /api/projects/:id/step-models { "step": "audit", "model": "<id>" }`.
-Patch semantics; one step per call. The fleet tier map (`TierMap`) is a separate
+Patch semantics; one step per call. On a project locked to its models (§6f, "The model lock") a
+change to an inspection role needs `"confirmed": true`, else the answer is 409. The fleet tier map (`TierMap`) is a separate
 axis (fleet-driven governed runs) and is not touched.
 
 See `docs/decisions/2026-06-22_per_project_step_models.md`.

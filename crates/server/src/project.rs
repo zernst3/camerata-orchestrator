@@ -39,6 +39,9 @@ pub struct ProjectStore {
     inner: std::sync::Arc<Mutex<State>>,
     /// Where the store persists. `None` = in-memory only (tests).
     path: Option<std::sync::Arc<std::path::PathBuf>>,
+    /// The built-in model defaults a new project is seeded with and a first inspection locks
+    /// (#1612). The built-in ones, unless a test changes them.
+    defaults: std::sync::Arc<Mutex<crate::model_lock::InspectionDefaults>>,
 }
 
 /// The group review model a project seeded before Fable 5.2 became the default.
@@ -145,9 +148,22 @@ impl ProjectStore {
         // The group review model moved to Fable 5.2 everywhere: a project that stored Fable 5.1
         // (the previous seeded default) loads on 5.2, and the file is written back. A run that
         // already started keeps the model it recorded (see `run_store::ModelsRecord`).
+        // #1612: only a project never inspected moves. No load step may rewrite the model of an
+        // inspected project; its inspections' file beside this one is what says it was.
+        let inspections = path.parent().map(|dir| dir.join("inspections"));
         let mut moved = false;
         for project in &mut state.projects {
-            if project.review.group_review_model.trim() == PREVIOUS_STAGE2_DEFAULT_MODEL {
+            // A file set aside as damaged still means the project was inspected.
+            let inspected = project.inspection_models.is_some()
+                || inspections.as_ref().is_some_and(|dir| {
+                    let stem = crate::inspections::file_stem(&project.id);
+                    ["json", "json.corrupt"]
+                        .iter()
+                        .any(|ext| dir.join(format!("{stem}.{ext}")).exists())
+                });
+            if !inspected
+                && project.review.group_review_model.trim() == PREVIOUS_STAGE2_DEFAULT_MODEL
+            {
                 project.review.group_review_model = MOVED_STAGE2_MODEL.to_string();
                 tracing::info!(
                     "project {}: the group review model {PREVIOUS_STAGE2_DEFAULT_MODEL} moved to \
@@ -171,6 +187,7 @@ impl ProjectStore {
         let store = Self {
             inner: std::sync::Arc::new(Mutex::new(state)),
             path: Some(std::sync::Arc::new(path)),
+            defaults: Default::default(),
         };
         if moved || moved_backend {
             store.save();
@@ -284,6 +301,7 @@ impl ProjectStore {
             let mut s = self.inner.lock().ok()?;
             s.counter += 1;
             let id = format!("proj-{}", s.counter);
+            let built_in = self.inspection_defaults();
             let project = Project {
                 id: id.clone(),
                 name: name.to_string(),
@@ -293,7 +311,11 @@ impl ProjectStore {
                 max_iterations: default_max_iterations(),
                 tier_map: TierMap::default(),
                 process_rule_config: ProcessRuleConfig::default(),
-                step_models: StepModels::default(),
+                step_models: StepModels {
+                    audit: built_in.audit.clone(),
+                    calibration: built_in.calibration.clone(),
+                    ..StepModels::default()
+                },
                 stall_thresholds: StallThresholds::default(),
                 limits: Default::default(),
                 l3_review: L3ReviewConfig::default(),
@@ -316,7 +338,11 @@ impl ProjectStore {
                 dev_run_spend_limit_cents: None,
                 scan_exclusions: Vec::new(),
                 // Stage 2 has a default of its own too; a new project seeds it (A15).
-                review: ReviewSettings::for_new_project(),
+                review: ReviewSettings {
+                    group_review_model: built_in.group_review.clone(),
+                    ..ReviewSettings::for_new_project()
+                },
+                inspection_models: None,
             };
             s.projects.push(project.clone());
             s.active = Some(id);
@@ -389,7 +415,22 @@ impl ProjectStore {
                 existing.limits = existing.limits.with_imported_run(&import.run_limits);
                 existing.tier_map = import.tier_map;
                 existing.process_rule_config = import.process_rule_config;
+                // #1612: an inspected project keeps the models it is locked to; an import is
+                // not a confirmed change of them.
+                let locked = existing.inspection_models.is_some().then(|| {
+                    let step = &existing.step_models;
+                    (
+                        step.audit.clone(),
+                        step.calibration.clone(),
+                        step.fix.clone(),
+                    )
+                });
                 existing.step_models = import.step_models;
+                if let Some((audit, calibration, fix)) = locked {
+                    existing.step_models.audit = audit;
+                    existing.step_models.calibration = calibration;
+                    existing.step_models.fix = fix;
+                }
                 existing.stall_thresholds = import.stall_thresholds;
                 existing.l3_review = import.l3_review;
                 existing.model_profile = import.model_profile;
@@ -449,6 +490,8 @@ impl ProjectStore {
                     dev_run_spend_limit_cents: None,
                     scan_exclusions: Vec::new(),
                     review: ReviewSettings::default(),
+                    // The lock names this machine's inspections; an imported project has none.
+                    inspection_models: None,
                 };
                 s.projects.push(project.clone());
                 s.active = Some(id);
@@ -727,6 +770,56 @@ impl ProjectStore {
             matched = p.set_rule_chosen_option(rule_id, chosen_option);
         })?;
         Some(matched)
+    }
+
+    /// The built-in model defaults this store seeds a new project with.
+    pub fn inspection_defaults(&self) -> crate::model_lock::InspectionDefaults {
+        self.defaults.lock().map(|d| d.clone()).unwrap_or_default()
+    }
+
+    /// Change the built-in defaults, as a later release of the app would. Tests only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_inspection_defaults(&self, defaults: crate::model_lock::InspectionDefaults) {
+        if let Ok(mut slot) = self.defaults.lock() {
+            *slot = defaults;
+        }
+    }
+
+    /// [`Self::update`] that saves before it commits and says so when the save fails: the
+    /// project is then left exactly as it was, in memory too. `Ok(None)` when no project has
+    /// that id. What the model lock (#1612) is written with.
+    pub fn update_checked<F: FnOnce(&mut Project)>(
+        &self,
+        id: &str,
+        f: F,
+    ) -> std::io::Result<Option<Project>> {
+        let mut s = self
+            .inner
+            .lock()
+            .map_err(|_| std::io::Error::other("project store mutex poisoned"))?;
+        let Some(at) = s.projects.iter().position(|p| p.id == id) else {
+            return Ok(None);
+        };
+        let mut next = State {
+            projects: s.projects.clone(),
+            active: s.active.clone(),
+            counter: s.counter,
+        };
+        let Some(project) = next.projects.get_mut(at) else {
+            return Ok(None);
+        };
+        f(project);
+        let updated = project.clone();
+        if let Some(path) = &self.path {
+            let json = serde_json::to_string_pretty(&next).map_err(std::io::Error::other)?;
+            // Written beside the file and renamed over it, so a failed write never leaves a
+            // partial project list.
+            let beside = path.with_extension("json.tmp");
+            std::fs::write(&beside, json)?;
+            std::fs::rename(&beside, path.as_path())?;
+        }
+        *s = next;
+        Ok(Some(updated))
     }
 
     /// Mutate a project in place by id, returning the updated copy.

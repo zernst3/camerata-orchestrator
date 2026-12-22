@@ -60,6 +60,9 @@ pub(crate) struct ProjectView {
     /// the shipped default model per slot when the field is absent (back-compat).
     #[serde(default)]
     pub(super) step_models: StepModelsView,
+    /// The mark of a project locked to the models of its first inspection (#1612).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) inspection_models: Option<camerata_api_types::model_lock::InspectionModelLock>,
     /// Per-project stall-detection thresholds. `#[serde(default)]` so older payloads
     /// that omit the field get the server's built-in defaults.
     #[serde(default)]

@@ -323,7 +323,7 @@ pub struct ModelsRecord {
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
-const LEGACY_FINDER_MODEL: &str = "claude-fable-5-2";
+pub(crate) const LEGACY_FINDER_MODEL: &str = "claude-fable-5-2";
 
 /// The word a finder is recorded as.
 fn finder_word(finder: crate::ai_audit::agent_finder::FinderChoice) -> &'static str {

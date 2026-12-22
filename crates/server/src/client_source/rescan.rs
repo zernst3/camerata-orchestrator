@@ -688,7 +688,7 @@ impl ImportersRead {
 /// The rules' placement is part of the incremental cache's rule fingerprint, so the request must
 /// be built the same way every time; a delta and the inspection it is computed from only share a
 /// fingerprint (and so only carry findings forward) if both came from this.
-pub(super) async fn project_scan_request(
+pub(crate) async fn project_scan_request(
     project: &crate::project::Project,
     repos: &[String],
 ) -> Result<crate::AuditReq, serde_json::Error> {

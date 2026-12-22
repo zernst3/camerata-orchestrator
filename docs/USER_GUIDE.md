@@ -2243,9 +2243,44 @@ still not usable after the re-ask is a failed part, with a reason that says wher
 
 Every model the engine calls can be set on the project, one row each, in **Review > Settings >
 Stage models**. Each row is a select; a change saves at once. The first option of a row that has a
-run-time default is **(not set)**, which clears the project's setting so the default applies. The
-default is **not** written into the project, so a change in the built-in default is picked up
-automatically.
+run-time default is **(not set)**, which clears the project's setting so the default applies. Until
+the project's first inspection the default is **not** written into the project, so a change in the
+built-in default is picked up. The first inspection then writes it in and keeps it (next section).
+
+#### A project keeps the models of its first inspection
+
+Starting a project's first inspection saves the exact model of every row an inspection calls into the
+project: Finder model, Scan model, Calibration model, Group review model, Fix model, Rule fit model,
+Duplicate check model and Clone judge model. The Chat model and the development steps are not
+included. From then on a new version of Camerata, or a changed built-in default, does not change the
+models of that project: a new inspection, a resumed one and a rescan of changes all run on them.
+
+* Each of those rows says **"Set by the first inspection on DATE."** and no longer offers
+  **(not set)**.
+* The models are saved just before the first model call. A start that is refused before that (for
+  example a missing API key) leaves the project as it was. A first inspection that fails or is stopped
+  after it has keeps them. An inspection with the AI review off calls no model and saves nothing.
+* **A project inspected before this** shows, and is locked to, the models of its latest inspection.
+  A row that inspection did not record keeps the model picked on the project, else gets the default
+  that was in force when this shipped. Opening the project saves nothing: the models are saved when an
+  inspection starts or a model is changed. The date shown is the day of its first inspection.
+* **An imported command line run** counts as an inspection. When it is the project's first, the
+  project is locked to the models that run recorded.
+* **You can still change a model by hand.** The app asks **"Change the model for this project?"** and
+  says which model the inspections used and which the next one will use. **Change model** saves it and
+  the row then reads **"Changed on DATE. Earlier inspections used MODEL."** **Cancel** keeps the model.
+* Picking the model the inspections used again asks nothing: the change is undone and the row's line
+  no longer mentions it.
+* A model you pick while the first inspection is still preparing is kept. That inspection runs on
+  the models it started with and the row records your pick as a change.
+* Importing project settings over an inspected project keeps its Scan, Calibration and Fix models.
+* If the models cannot be saved, the inspection does not start: **"The inspection did not start: this
+  project's models could not be saved."**
+* If a saved model has been retired, the inspection does not start and nothing is switched: **"The
+  inspection did not start: MODEL is no longer available. Pick another model for ROW in the inspection
+  settings."**
+* A start request that names another Scan or Calibration model than the saved one is refused the same
+  way: change it in the settings, where the app asks you to confirm.
 
 | Row | What it does | Built-in default | (not set) |
 |---|---|---|---|
@@ -2267,7 +2302,8 @@ automatically.
 default. **Never the environment**: no environment variable and no `.env` file picks a model. In the
 app there are no flags, so the project's setting, else the default. A model the operator picks per
 run on the scan screen (the **Audit model** and **Calibration model** selects) wins over the project
-default for that run only. A resumed run keeps the group review model it started on.
+default for that run only, on a project that has not been inspected yet. An inspected project runs on
+the models it keeps (above). A resumed run keeps the group review model it started on.
 
 **The client lock.** A client engagement (the default for a project, **Client engagement** in the
 project's Settings) runs **only Anthropic models on the Anthropic API**. A model id counts as an
@@ -5247,7 +5283,12 @@ Each change saves the moment the operator picks it, and a toast says "<step> mod
 not save <step> model." when the save failed).
 
 For steps where the operator also picks a model per run (the **Audit model** and **Calibration model**
-selects on the scan screen), the operator's per-run choice wins over the project default for that run only.
+selects on the scan screen), the operator's per-run choice wins over the project default for that run
+only, until the project has been inspected.
+
+Once a project has been inspected, **Audit**, **Calibration** and **Fix** are kept with the other
+inspection models (§3b, "A project keeps the models of its first inspection"): each row says who set
+the model, and a change asks you to confirm it first.
 
 **Where a model comes from.** A model comes from a command line flag (`--model`,
 `--calibration-model`, `--group-review-model`, `--dup-check-model`, `--rule-fit-model`, `--fix-model`,

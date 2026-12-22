@@ -601,6 +601,15 @@ pub fn import_cli_run(
     let project = resolve_project(state, &run_id, &report.repos, request.project_id)?;
     check_engagement(&record, &run_id, &project)?;
 
+    // #1612: an imported run counts as an inspection, so the project is locked before the run
+    // is recorded on it.
+    state
+        .lock_for_import(&project.id, &report, &record.models)
+        .map_err(|_| ImportRefusal::StoreWriteFailed {
+            run_id: run_id.clone(),
+            why: "this project's models could not be saved".to_string(),
+        })?;
+
     // The app's own store path, the steps an app scan goes through.
     let report = state.prepare_full_inspection(&project.id, report);
     let stored = state
