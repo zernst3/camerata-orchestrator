@@ -1,6 +1,6 @@
 id = "RUBY-CONCERNS-JUDICIOUSLY-1"
-version = 2
-title = "Concerns (module mixins) are used sparingly for cross-cutting behavior; large concerns or single-use concerns are flags"
+version = 3
+title = "Concerns (module mixins) are used sparingly for cross-cutting behavior; large or single-use model concerns are flags"
 domain = "ruby:rails"
 layer = "framework"
 enforcement = "structured"
@@ -21,9 +21,9 @@ why = "Rails Concerns are a powerful tool for sharing code across multiple model
 [[option]]
 id = "concerns-for-true-cross-cutting"
 label = "Use Concerns for code shared by 3+ models; avoid large or single-use concerns"
-directive = "A Concern is created only when the code is reused across multiple (3+) models and represents a single, orthogonal behavior. Examples: Sluggable, Paranoid (soft deletes), Timestamps, Publishable. A Concern is not a dumping ground for odds and ends; if a method is used by only one model or if the concern is >50 lines, the logic belongs in the model itself or in a separate service/repository class. Large concerns are extracted into service classes; single-use Concerns are inlined into the model."
+directive = "A model concern is created only when the code is reused across multiple (3+) models and represents a single, orthogonal behavior. Examples: Sluggable, Paranoid (soft deletes), Timestamps, Publishable. A Concern is not a dumping ground for odds and ends; if a method is used by only one model or if the concern is >50 lines, the logic belongs in the model itself or in a separate service/repository class. Large concerns are extracted into service classes; single-use model concerns are inlined into the model. A controller concern is judged on having one clear responsibility and not on these counts: the Rails authentication generator writes one that only ApplicationController includes. The limits of 3 models and 50 lines are this rule's own."
 remediation = """
-Inline the single-use concern's code back into the one model that uses it, or if the concern truly represents a single cross-cutting behavior, confirm at least three models actually reuse it before keeping it as a Concern. Split an oversized concern that has become a dumping ground into focused, single-behavior modules. Verify by confirming every remaining Concern is included by three or more models and each one describes one orthogonal behavior.
+Inline the single-use concern's code back into the one model that uses it, or if the concern truly represents a single cross-cutting behavior, confirm at least three models actually reuse it before keeping it as a Concern. Split an oversized concern that has become a dumping ground into focused, single-behavior modules. Verify by confirming every remaining model concern is included by three or more models and each one describes one orthogonal behavior. Leave app/controllers/concerns/authentication.rb alone when Rails generated it.
 """
 why = "Small, focused Concerns reduce duplication across models without becoming a source of hidden dependencies."
 

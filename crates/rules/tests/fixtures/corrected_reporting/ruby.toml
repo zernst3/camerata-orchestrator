@@ -55,3 +55,11 @@ correct_text = "A plain model call such as Post.all, Post.find or @post.save may
 unsafe = "an action that runs hand-written SQL, charges a card through an HTTP call and mails a receipt"
 unsafe_text = "Inline SQL, multi-step workflows and external HTTP calls inside a controller action are the patterns to eliminate."
 gone = ["the modern consensus", "no direct database query", "business rules, database queries and"]
+
+[[case]]
+rule = "RUBY-CONCERNS-JUDICIOUSLY-1"
+correct = "app/controllers/concerns/authentication.rb from bin/rails generate authentication, included by ApplicationController only"
+correct_text = "A controller concern is judged on having one clear responsibility and not on these counts"
+unsafe = "module OrderMisc, a model concern that only Order includes"
+unsafe_text = "single-use model concerns are inlined into the model"
+gone = ["large concerns or single-use concerns are flags", "every remaining Concern is included by three"]
