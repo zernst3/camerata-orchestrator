@@ -87,6 +87,10 @@ pub(crate) struct SiteFact {
     /// The outside tool that found the row (`eslint`), empty for a row no outside tool found. The
     /// Task rule reads it ([`super::tasks`]).
     pub tool: String,
+    /// What that tool said about its own automatic fix on this row: `Some(true)` when it offered
+    /// one its auto-fix applies, `Some(false)` when it offered none, and `None` when the row was
+    /// saved before the scan recorded the tool's word (the Task rule then keeps its table).
+    pub tool_fixable: Option<bool>,
 }
 
 impl SiteFact {
@@ -358,6 +362,7 @@ fn subgroup_facts_with(
                     also_rules: Vec::new(),
                     class: dependency_class(&d.severity),
                     tool: String::new(),
+                    tool_fixable: None,
                 };
                 let by_place_and_headline = |a: &SiteFact, b: &SiteFact| {
                     (&a.repo, &a.path, &a.headline).cmp(&(&b.repo, &b.path, &b.headline))
@@ -528,6 +533,7 @@ fn subgroup_facts_with(
                     .strip_prefix("Preview: ")
                     .unwrap_or_default()
                     .to_string(),
+                tool_fixable: r.tool_fixable,
             };
             let by_place = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))

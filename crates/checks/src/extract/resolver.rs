@@ -198,6 +198,7 @@ pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
 mod cargo_crates;
 mod jsonc;
 mod npm_packages;
+mod package_names;
 mod ts_extends;
 #[cfg(test)]
 mod tsconfig_extends_graph_tests;
@@ -206,6 +207,7 @@ mod tsconfig_jsonc_tests;
 mod workspace;
 
 pub(crate) use jsonc::strip_jsonc;
+pub(crate) use workspace::NameResolver;
 pub use workspace::{
     workspace_name_edges, UnreadManifest, WorkspaceEdges, COMMENTS_NOT_READ, DOES_NOT_PARSE,
     PACKAGES_LIST_NOT_READ, TOO_DEEP_TO_READ,
@@ -436,11 +438,16 @@ impl TsConfigs {
 
     /// The aliases the importer's nearest config resolves through.
     fn nearest(&self, importer: &str) -> Option<&TsAliases> {
+        self.nearest_entry(importer)
+            .and_then(|(d, _)| self.aliases.get(d))
+    }
+
+    /// The importer's nearest config as it is written, with its folder.
+    fn nearest_entry(&self, importer: &str) -> Option<&(String, TsConfigFile)> {
         let dir = directory_of(importer);
         self.entries
             .iter()
             .find(|(d, _)| d.is_empty() || dir == d || dir.starts_with(&format!("{d}/")))
-            .and_then(|(d, _)| self.aliases.get(d))
     }
 }
 
