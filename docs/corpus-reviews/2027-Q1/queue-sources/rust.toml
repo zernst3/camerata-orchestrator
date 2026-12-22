@@ -1,0 +1,1597 @@
+# Corpus review, Q1 2027, issue #1221. Domain: rust. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 59 rules. CURRENT 10, SHIFTED 47, UNCERTAIN 2.
+#
+# SHIFTED (47):
+# - RUST-AXUM-MIDDLEWARE-TOWER-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of an axum project.
+# - RUST-DOMAIN-6 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rust project.
+# - RUST-ENTITIES-9 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a project with SeaORM. A small test is still worth it for
+#   the join without an alias.
+# - RUST-NO-UNWRAP-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept. The missing inheritance matters most, because an unchecked crate passes today.
+# - RUST-SQLX-COMPILE-CHECKED-QUERIES-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a project with sqlx.
+# - RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rust project.
+# - RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rust project.
+# - RUST-AXUM-TIMEOUT-LIMITS-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-12 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-3 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-4 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-5 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-6 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-7 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-9 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-12 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-3 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-4 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-6 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-SEAORM-RAW-SQL-ESCAPE-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TESTING-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TESTING-2 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TESTING-5 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TESTING-6 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-2 [Fact, low, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1 [Choice, medium, changes what is reported] was UNCERTAIN, inconclusive
+#   Accept.
+# - RUST-TOKIO-BOUNDED-CHANNELS-1 [Choice, medium, changes what is reported] was UNCERTAIN, inconclusive
+#   Accept.
+# - RUST-TESTING-4 [Choice, low, changes what is reported] was UNCERTAIN, inconclusive
+#   Accept.
+# - RUST-ENTITIES-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-11 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-SQLX-CONNECTION-POOL-SIZED-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TESTING-3 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-AXUM-EXTRACTORS-VALIDATE-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-AXUM-HANDLERS-THIN-DELEGATE-1 [Wording or source, low] was UNCERTAIN, sources disagree
+#   Accept.
+# - RUST-AXUM-STATE-SHARED-DEPS-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DIOXUS-11 [Wording or source, low] was UNCERTAIN, source not reached
+#   Accept. The rule itself holds.
+# - RUST-DIOXUS-8 [Wording or source, low] was SHIFTED
+#   Accept with that change. Grade a missing key as the rule does today, because the guide calls
+#   keys required.
+# - RUST-DOMAIN-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DOMAIN-4 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-DOMAIN-5 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-10 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-2 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-5 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-ENTITIES-7 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUST-TESTING-7 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+#
+# UNCERTAIN (2):
+# - RUST-SQLX-MIGRATIONS-CHECKED-IN-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Add an option for checked-in migrations that run as a step before the deployment and treat it as
+#   equal.
+# - RUST-ENTITIES-13 [Choice, low] was UNCERTAIN, no outside source
+#   Keep it as a project choice.
+#
+# Where the first verdict or its advice is wrong:
+# - RUST-DIOXUS-14: Sweep 3 left it UNCERTAIN only for the page, which now opens and fits.
+# - RUST-DIOXUS-8: It asked to grade a missing key lower, because small examples leave it out. The
+#   current guide calls keys required.
+# - RUST-MAPPER-1: Sweep 3 left it UNCERTAIN only for the page, which now opens and fits.
+#
+# CURRENT: RUST-AXUM-TYPED-ERROR-RESPONSE-1, RUST-DIOXUS-13, RUST-DIOXUS-14, RUST-DOMAIN-2,
+# RUST-DOMAIN-3, RUST-DOMAIN-7, RUST-HEADLESS-CORE-1, RUST-MAPPER-1, RUST-PURE-STATE-TRANSITIONS-1,
+# RUST-SEAORM-INTRA-AGGREGATE-TX-1.
+
+[[entry]]
+rule = "RUST-AXUM-EXTRACTORS-VALIDATE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed for axum 0.8.9. The page lists the extractors and has no RawBody. It shows an extractor of one's own named ValidatedBody. The section that the second source points at is now called Accessing other extractors."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "axum::extract: Rust"
+address = "https://docs.rs/axum/latest/axum/extract/index.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "axum::extract: Rust"
+address = "https://docs.rs/axum/latest/axum/extract/index.html#building-extractors-that-rely-on-other-extractors"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-AXUM-HANDLERS-THIN-DELEGATE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, sources disagree in sweep 3, is SHIFTED here. The page says in one sentence that handlers are where your application logic lives. It is the rule's only source and says the opposite, so the rule needs another one."
+since = "unknown"
+should_say = "Keep the rule as our own choice. Add to `why`: \"axum itself leaves this open and calls handlers the place of the application logic.\" Either cite Microsoft's guide on ASP.NET Core MVC apps, which sweep 3 read, or mark the rule as policy."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "axum: Rust"
+address = "https://docs.rs/axum/latest/axum/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-AXUM-MIDDLEWARE-TOWER-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page has a section on from_extractor for a type that you sometimes want to use as an extractor and sometimes as middleware. The rule reports an extractor that checks the login."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of an axum project."
+
+[[entry.sources]]
+title = "axum::middleware: Rust"
+address = "https://docs.rs/axum/latest/axum/middleware/index.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-AXUM-STATE-SHARED-DEPS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The two pages support State for shared dependencies and send data that belongs to one request to Extension. They do not talk about statics. The point on LazyLock and OnceLock rests on the Rust release that sweep 3 read."
+since = "Rust 1.80.0, 2024-07-25"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "State in axum::extract: Rust"
+address = "https://docs.rs/axum/latest/axum/extract/struct.State.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Router in axum: Rust"
+address = "https://docs.rs/axum/latest/axum/struct.Router.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-AXUM-TIMEOUT-LIMITS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in the page's words: Bytes by default does not accept bodies over 2 MB, this also applies to String, Json and Form and it does not apply when an extractor reads the body directly. The timeout page now shows TimeoutLayer::with_status_code."
+since = "axum 0.6.0-rc.2, 2022-09-10"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "DefaultBodyLimit in axum::extract: Rust"
+address = "https://docs.rs/axum/latest/axum/extract/struct.DefaultBodyLimit.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "tower_http::timeout: Rust"
+address = "https://docs.rs/tower-http/latest/tower_http/timeout/index.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-AXUM-TYPED-ERROR-RESPONSE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The page says that anything that implements IntoResponse can be returned from a handler. An error type of one's own with that trait is what the rule asks for."
+
+[[entry.sources]]
+title = "axum::response: Rust"
+address = "https://docs.rs/axum/latest/axum/response/index.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DIOXUS-11"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is SHIFTED here. The guide for 0.7 says that frontend and backend can be built together in one project, which supports the rule. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "Dioxus 0.7.0, 2025-10-31"
+should_say = "Only the source changes. Point the source at https://dioxuslabs.com/learn/0.7/essentials/fullstack/."
+seriousness = "low"
+recommend = "Wording or source. Accept. The rule itself holds."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Fullstack (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/guides/fullstack/"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Dioxus Fullstack"
+address = "https://dioxuslabs.com/learn/0.7/essentials/fullstack/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DIOXUS-12"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The cited article argues for inline SVG over an icon font. It has no word on a Rust crate or on the size of a binary, so the fault of the crate option rests on nothing. The proof that unused icons are dropped is what sweep 3 read in the crate and in the Rust docs."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Delivering Octicons with SVG: The GitHub Blog"
+address = "https://blog.github.com/engineering/architecture-optimization/delivering-octicons-with-svg/"
+cited = "https://github.blog/engineering/architecture-optimization/delivering-octicons-with-svg/"
+version = "2016-02-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-DIOXUS-13"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. King's article and the API Guidelines both ask for a type that can exist only with a checked value. The rule applies that to form fields."
+
+[[entry.sources]]
+title = "Parse, don't validate"
+address = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "Type safety: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/type-safety.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DIOXUS-14"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. Frost builds pages from small shared parts upward, which is the first option. The rule presumes no answer and says itself that the source grounds only that shape."
+
+[[entry.sources]]
+title = "Atomic Design Methodology: Atomic Design by Brad Frost"
+address = "https://atomicdesign.bradfrost.com/chapter-2/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DIOXUS-2"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The guide for 0.7 defines properties inline as function arguments first and calls a separate struct the second form. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. Point the source at https://dioxuslabs.com/learn/0.7/essentials/ui/components/."
+seriousness = "low"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Components (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/reference/components/"
+cited = "https://dioxuslabs.com/learn/0.6/reference/components"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Components"
+address = "https://dioxuslabs.com/learn/0.7/essentials/ui/components/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-DIOXUS-3"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed even on the cited 0.6 page: it writes a signal with set, with write() and with count += 1. The rule allows only set and with_mut. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "0.7.0 for stores, older for the operators and write"
+should_say = "The edits in sweep 3's record stand. Point the source at https://dioxuslabs.com/learn/0.7/essentials/basics/signals/."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: State (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/essentials/state/"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Reactive Signals"
+address = "https://dioxuslabs.com/learn/0.7/essentials/basics/signals/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-DIOXUS-4"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The guide for 0.7 teaches context first and wraps shared state in a type of its own, as the rule does. The point on GlobalSignal and stores rests on the released packages that sweep 3 read. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "0.7.0, 2025-10-31 for stores"
+should_say = "The edits in sweep 3's record stand. Point the source at https://dioxuslabs.com/learn/0.7/essentials/basics/context/."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Context (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/reference/context/"
+cited = "https://dioxuslabs.com/learn/0.6/reference/context"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Global Context"
+address = "https://dioxuslabs.com/learn/0.7/essentials/basics/context/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-DIOXUS-5"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cited page for 0.7.10. It has a section on non-reactive dependencies and says to add them with use_reactive, while signals are tracked by themselves. The rule calls such a list an anti-pattern. The page says nothing on cleanup, so that part rests on the source code."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "use_effect in dioxus::prelude: Rust"
+address = "https://docs.rs/dioxus/latest/dioxus/prelude/fn.use_effect.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-DIOXUS-6"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in the guide for 0.7, which has sections on use_loader for values that return a result and on use_action for work that answers a user's input. The rule knows only the resource hook and spawn. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "Dioxus 0.7"
+should_say = "The edits in sweep 3's record stand. Point the source at https://dioxuslabs.com/learn/0.7/essentials/basics/resources/."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Async (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/essentials/async/"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Resource (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/reference/use_resource/"
+cited = "https://dioxuslabs.com/learn/0.6/reference/use_resource"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Data Fetching"
+address = "https://dioxuslabs.com/learn/0.7/essentials/basics/resources/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Async and Futures"
+address = "https://dioxuslabs.com/learn/0.7/essentials/basics/async/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-DIOXUS-7"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The guide shows EventHandler for such props and turns any closure into one. It does not mention Callback or function pointers, so those points rest on the released package that sweep 3 read. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. Point the source at https://dioxuslabs.com/learn/0.7/essentials/basics/event_handlers/."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Event Handlers (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/reference/event_handlers/"
+cited = "https://dioxuslabs.com/learn/0.6/reference/event_handlers"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: User Input"
+address = "https://dioxuslabs.com/learn/0.7/essentials/basics/event_handlers/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-DIOXUS-8"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The guide for 0.7 has a section named Keys are Required and says that without keys it is easy to accidentally lose or move state when items are reordered. So moved state is right and lost state is not wrong either. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "unknown"
+should_say = "As in sweep 3, but write that state can be lost or end up at the wrong row and not only the second. Point the source at https://dioxuslabs.com/learn/0.7/essentials/ui/iteration/."
+seriousness = "low"
+recommend = "Wording or source. Accept with that change. Grade a missing key as the rule does today, because the guide calls keys required."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: RSX (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/reference/rsx/"
+cited = "https://dioxuslabs.com/learn/0.6/reference/rsx"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Iteration"
+address = "https://dioxuslabs.com/learn/0.7/essentials/ui/iteration/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DIOXUS-9"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide for 0.7 names #[get], #[post], #[put], #[delete] and #[patch] as the explicit form and #[server] as the anonymous one. The cited address is the guide for 0.6.3, which the site itself marks as no longer maintained."
+since = "Dioxus 0.7"
+should_say = "The edits in sweep 3's record stand. Point the source at https://dioxuslabs.com/learn/0.7/essentials/fullstack/server_functions/."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Dioxus 0.6 guide: Server Functions (marked as no longer maintained)"
+address = "https://dioxuslabs.com/learn/0.6/guides/fullstack/server_functions/"
+cited = "https://dioxuslabs.com/learn/0.6/guides/fullstack/server_functions"
+version = "0.6.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "HTTP: Hypertext Transfer Protocol: MDN"
+address = "https://developer.mozilla.org/en-US/docs/Web/HTTP"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Dioxus 0.7 guide: Server Functions"
+address = "https://dioxuslabs.com/learn/0.7/essentials/fullstack/server_functions/"
+version = "0.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-DOMAIN-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The two pages explain packages, crates and modules. Neither says that the compiler ignores boundaries between modules. The rule presumes no answer and the choice stays open."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Packages, Crates and Modules: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch07-00-managing-growing-projects-with-packages-crates-and-modules.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Modules: The Rust Reference"
+address = "https://doc.rust-lang.org/reference/items/modules.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DOMAIN-2"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The API Guidelines have an item for this, C-NEWTYPE: newtypes statically distinguish different readings of one underlying type. Rust By Example says that the idiom guarantees at compile time that the right type of value is supplied."
+
+[[entry.sources]]
+title = "Type safety: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/type-safety.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "New Type Idiom: Rust By Example"
+address = "https://doc.rust-lang.org/rust-by-example/generics/new_types.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DOMAIN-3"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The guidelines ask that functions validate their arguments and prefer static enforcement by a type that rules out bad input. A constructor that checks once is that form."
+
+[[entry.sources]]
+title = "Type safety: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/type-safety.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Dependability: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/dependability.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DOMAIN-4"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The guidelines say that an Error trait object that is 'static can be used with downcast_ref. So a caller is not limited to reading strings, as the rule says."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Interoperability: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/interoperability.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "thiserror: Rust"
+address = "https://docs.rs/thiserror/latest/thiserror/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Recoverable Errors with Result: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DOMAIN-5"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The Book and Tokio's tutorial support async for I/O and say when Tokio is a poor fit. Neither mentions the panic or SeaORM's sync package, so those points rest on the released code that sweep 3 read."
+since = "SeaORM 2.0.0, 2026-07-19"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Fundamentals of Asynchronous Programming: Async, Await, Futures and Streams: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch17-00-async-await.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Tutorial: Tokio: An asynchronous Rust runtime"
+address = "https://tokio.rs/tokio/tutorial"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-DOMAIN-6"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed by thiserror's own first example: one enum with a lost connection, a missing key and an invalid header. The guidelines ask only for meaningful errors that implement the trait. The Book matches on kinds inside one error type. The rule calls such an enum a fault."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rust project."
+
+[[entry.sources]]
+title = "Interoperability: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/interoperability.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Recoverable Errors with Result: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-DOMAIN-7"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. Fowler describes one unit that tracks and writes all changes of a business transaction. The rule presumes no answer and says itself that the way the handle travels is its own."
+
+[[entry.sources]]
+title = "martinfowler.com: Unit of Work"
+address = "https://martinfowler.com/eaaCatalog/unitOfWork.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-ENTITIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page for 2.0 starts with #[sea_orm::model] above the derive and declares relations as fields of the model."
+since = "SeaORM 2.0.0, 2026-07-19"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "DeriveEntityModel in sea_orm: Rust"
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Entity Format: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-ENTITIES-10"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The page says always to define a belongs_to on the entity with the foreign key and shows Related for one relation per pair. That supports the rule and the corrected reason."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "One to Many: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/one-to-many/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-ENTITIES-11"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The first page shows two named relations between the same entities through relation_enum. The second address is dead. Its content is now on the pages Custom Join Condition and Advanced Joins."
+since = "SeaORM 2.0.0, 2026-07-19"
+should_say = "The edits in sweep 3's record stand. Replace the dead address with https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-join-condition/."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Complex Relations: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "SeaORM: Custom Join Condition"
+address = "https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-join-condition/"
+cited = "https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-joins/"
+version = "2.0.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Entity Loader: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/entity-loader/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-ENTITIES-12"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed for 2.0.4: for native enums rs_type is optional and defaults to Enum. rename_all can stand in for the values. The rule asks for all of them."
+since = "SeaORM 2.0.0, 2026-07-19"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "DeriveActiveEnum in sea_orm: Rust"
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveActiveEnum.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "ActiveEnum: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/enumeration/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-ENTITIES-13"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, no outside source in sweep 3, is UNCERTAIN here. The macro's page says nothing on the crate in which an entity lives. The rule presumes no answer."
+seriousness = "low"
+recommend = "Choice. Keep it as a project choice."
+
+[[entry.sources]]
+title = "DeriveEntityModel in sea_orm: Rust"
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-ENTITIES-2"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The macro's page shows the derive without a word against serde. The point on into_json rests on the released package that sweep 3 read."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "DeriveEntityModel in sea_orm: Rust"
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-ENTITIES-3"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The page itself does not describe the generated files. That the generator writes a prelude.rs by default is what sweep 3 read in the released CLI."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Entity Format: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-ENTITIES-4"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page on many-to-many annotates the field with has_many and via for the junction table. Linked is described on another page for chains of relations and for several paths between two entities."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "One to Many: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/one-to-many/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "One to One: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/one-to-one/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Many to Many: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/many-to-many/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Complex Relations: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-ENTITIES-5"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page says not to delete the ActiveModelBehavior impl even if it is empty."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Entity Format: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-ENTITIES-6"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. SeaORM's front page now offers schema first or entity first as a choice and syncs the schema from the entities. In that second way there is no other source to cite."
+since = "SeaORM 2.0.0, 2026-07-19"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Entity Format: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea_orm: Rust"
+address = "https://docs.rs/sea-orm/latest/sea_orm/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-ENTITIES-7"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The page lists unique, indexed and unique_key for a column and no condition. So the macro still cannot express a partial index, as the rule says. The point on sea-query rests on sweep 3."
+since = "sea-query 0.32.0, 2024-10-17"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Entity Format: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-ENTITIES-9"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cited page. Its section on self referencing relations shows one model with both directions, ReportsTo and Manages, each naming the other through relation_reverse. The rule says that this cannot coexist and will not compile. The page uses Linked or named relations and no impl of Related for itself."
+since = "SeaORM 2.0.0, 2026-07-19"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a project with SeaORM. A small test is still worth it for the join without an alias."
+
+[[entry.sources]]
+title = "Complex Relations: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-HEADLESS-CORE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. Fowler's page describes state and behavior kept apart from the controls. TanStack calls Table a headless library with logic and state and no ready component. The second address is dead and its text is now on the Overview page."
+
+[[entry.sources]]
+title = "martinfowler.com: Presentation Model"
+address = "https://martinfowler.com/eaaDev/PresentationModel.html"
+version = "2004-07-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "TanStack Table: Overview"
+address = "https://tanstack.com/table/latest/docs/overview"
+cited = "https://tanstack.com/table/latest/docs/introduction"
+version = "latest, version 9"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-MAPPER-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. Fowler describes a layer of mappers that keeps objects and database independent of each other. The rule presumes no answer and says that the source does not ask for a crate of its own. Sweep 3's note on the orphan rule is still a useful addition."
+
+[[entry.sources]]
+title = "martinfowler.com: Data Mapper"
+address = "https://martinfowler.com/eaaCatalog/dataMapper.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-NO-UNWRAP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The Cargo Book shows that a member inherits the lints only with workspace = true under [lints]. Clippy's page lists unwrap_used as a restriction lint that is off by default and whose option for tests is off too, so a project that denies it also gets errors in its tests."
+since = "Cargo 1.97, 2026-07-09 for the command"
+should_say = "The edits in sweep 3's record stand. Add to the directive: \"Set allow-unwrap-in-tests = true in clippy.toml if tests may unwrap.\""
+seriousness = "high"
+recommend = "Fact. Accept. The missing inheritance matters most, because an unchecked crate passes today."
+
+[[entry.sources]]
+title = "Clippy Lints"
+address = "https://clippy.rust-lang.org/master/index.html"
+cited = "https://rust-lang.github.io/rust-clippy/master/index.html#unwrap_used"
+version = "master"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Lint Configuration: Clippy Documentation"
+address = "https://doc.rust-lang.org/clippy/lint_configuration.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "To panic! or Not to panic!: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Workspaces: The Cargo Book"
+address = "https://doc.rust-lang.org/cargo/reference/workspaces.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-PURE-STATE-TRANSITIONS-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The Elm guide has a model, a view and an update function that turns a message into a new state. Redux says the same of reducers."
+
+[[entry.sources]]
+title = "The Elm Architecture: An Introduction to Elm"
+address = "https://guide.elm-lang.org/architecture/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Three Principles: Redux"
+address = "https://redux.js.org/understanding/thinking-in-redux/three-principles"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-SEAORM-INTRA-AGGREGATE-TX-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The page names two transaction APIs, a closure that commits on Ok and rolls back on Err and an explicit begin with commit. It says to pick what suits you, as the rule does."
+
+[[entry.sources]]
+title = "Transaction: SeaORM 🐚 An async & dynamic ORM for Rust"
+address = "https://www.sea-ql.org/SeaORM/docs/advanced-query/transaction/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-SEAORM-RAW-SQL-ESCAPE-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. SeaORM's front page has a section on raw SQL for the cases that are too complex and binds the values inside raw_sql!. That supports the escape and the added sentence. The list of what the builder can do rests on the package that sweep 3 read."
+since = "SeaORM 2.0.0, 2026-07-19 for raw_sql"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "sea_orm: Rust"
+address = "https://docs.rs/sea-orm/latest/sea_orm/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-SQLX-COMPILE-CHECKED-QUERIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The macro's page says that the query must be a literal and cannot be dynamic and that a saved .sqlx folder replaces the live database. sqlx has QueryBuilder with push_bind for dynamic text and warns there against raw input. The rule reports text that is built with bound values."
+since = "sqlx 0.9.0, 2026-05-06"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a project with sqlx."
+
+[[entry.sources]]
+title = "query in sqlx: Rust"
+address = "https://docs.rs/sqlx/latest/sqlx/macro.query.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sqlx/README.md at main: transact-rs/sqlx: GitHub"
+address = "https://github.com/transact-rs/sqlx/blob/main/README.md"
+cited = "https://github.com/launchbadge/sqlx/blob/main/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "QueryBuilder in sqlx: Rust"
+address = "https://docs.rs/sqlx/latest/sqlx/struct.QueryBuilder.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-SQLX-CONNECTION-POOL-SIZED-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed word for word: the default is suitable for testing or light-duty applications and production will likely want to change max_connections. The setting is test_before_acquire."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Pool in sqlx::pool: Rust"
+address = "https://docs.rs/sqlx/latest/sqlx/pool/struct.Pool.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PoolOptions in sqlx::pool: Rust"
+address = "https://docs.rs/sqlx/latest/sqlx/pool/struct.PoolOptions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-SQLX-MIGRATIONS-CHECKED-IN-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 3, is UNCERTAIN here. The page embeds the files in the binary and speaks of applying them on startup. It does not call another moment wrong. Microsoft's guide, which sweep 3 read, prefers a separate deployment step in several cases. A client who does that has no matching option."
+seriousness = "medium"
+recommend = "Choice. Add an option for checked-in migrations that run as a step before the deployment and treat it as equal."
+
+[[entry.sources]]
+title = "migrate in sqlx: Rust"
+address = "https://docs.rs/sqlx/latest/sqlx/macro.migrate.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, inconclusive in sweep 3, is SHIFTED here. The page supports the rule: a transaction should end with commit or rollback and a dropped one is rolled back. What remains is a conflict inside the corpus: RUST-SEAORM-INTRA-AGGREGATE-TX-1 accepts a design that this rule reports."
+since = "unknown"
+should_say = "In option `no-explicit-transactions` add to the directive: \"A design that documents how it reconciles intermediate states, as RUST-SEAORM-INTRA-AGGREGATE-TX-1 allows, is not this option.\""
+seriousness = "medium"
+recommend = "Choice. Accept."
+
+[[entry.sources]]
+title = "Transaction in sqlx: Rust"
+address = "https://docs.rs/sqlx/latest/sqlx/struct.Transaction.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-TESTING-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The Book explains the reason: items in a child module can use the items of their ancestors. That holds for a child in a file of its own too, so the rule's claim is wrong. The Book shows only the inline form."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Test Organization: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch11-03-test-organization.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Unit testing: Rust By Example"
+address = "https://doc.rust-lang.org/rust-by-example/testing/unit_testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Testing: The Rust Reference"
+address = "https://doc.rust-lang.org/reference/attributes/testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-TESTING-2"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in the Cargo Book: CARGO_BIN_EXE_<name> is the path to a binary and is set when an integration test is built, so that the test can run it. The rule says that a binary crate cannot have such tests."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Test Organization: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch11-03-test-organization.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Integration testing: Rust By Example"
+address = "https://doc.rust-lang.org/rust-by-example/testing/integration_testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Environment Variables: The Cargo Book"
+address = "https://doc.rust-lang.org/cargo/reference/environment-variables.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-TESTING-3"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. rustc lists non_snake_case among the lints that warn by default. The Book's first example is a test named it_works, a form that the rule calls not endorsed."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "How to Write Tests: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch11-01-writing-tests.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Naming: Rust API Guidelines"
+address = "https://rust-lang.github.io/api-guidelines/naming.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Clippy Lints"
+address = "https://clippy.rust-lang.org/master/index.html"
+cited = "https://rust-lang.github.io/rust-clippy/master/index.html#tests_outside_test_module"
+version = "master"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Warn-by-default Lints: The rustc book"
+address = "https://doc.rust-lang.org/rustc/lints/listing/warn-by-default.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-TESTING-4"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, inconclusive in sweep 3, is SHIFTED here. The Book says that a test typically performs three actions: set up, run and assert. It calls that typical and not a duty and does not limit a test to one act. The rule reports a second act."
+since = "unknown"
+should_say = "Take `violates` off the option `free-form-test-body` and mark one act per test as this project's advice."
+seriousness = "low"
+recommend = "Choice. Accept."
+
+[[entry.sources]]
+title = "How to Write Tests: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch11-01-writing-tests.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Unit testing: Rust By Example"
+address = "https://doc.rust-lang.org/rust-by-example/testing/unit_testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-TESTING-5"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. mockall says that it creates mock versions of almost any trait or struct and has sections on mocking structs and on modules. The Book's chapter on traits says nothing on tests. The rule calls a trait the only place to substitute."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Defining Shared Behavior with Traits: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch10-02-traits.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "mockall: Rust"
+address = "https://docs.rs/mockall/latest/mockall/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-TESTING-6"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The Book says that tests must not depend on shared state and then names running them one at a time with --test-threads=1 as another solution. The rule reports exactly that. nextest runs each test in a process of its own."
+since = "unknown for the Book"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Controlling How Tests Are Run: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch11-02-running-tests.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "How it works: cargo-nextest"
+address = "https://nexte.st/docs/design/how-it-works/"
+cited = "https://nexte.st/book/how-it-works.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Retries and flaky tests: cargo-nextest"
+address = "https://nexte.st/docs/features/retries/"
+cited = "https://nexte.st/book/retries.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-TESTING-7"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. All three pages say that cargo test runs the examples. None says that a build does."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Documentation testing: Rust By Example"
+address = "https://doc.rust-lang.org/rust-by-example/testing/doc_testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Publishing a Crate to Crates.io: The Rust Programming Language"
+address = "https://doc.rust-lang.org/book/ch14-02-publishing-to-crates-io.html#making-useful-documentation-comments"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Documentation tests: The rustdoc book"
+address = "https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-TOKIO-BOUNDED-CHANNELS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, inconclusive in sweep 3, is SHIFTED here. Now settled. The tutorial says to make sure that queues are bounded, because an unbounded one eventually fills all memory. The reference says that for a message from sync to async code you should use an unbounded Tokio channel. So the rule is right as a default and wrong as a defect without exceptions."
+since = "unknown"
+should_say = "Change `kind` from \"defect\" to \"default_with_exceptions\". In option `use-unbounded-channels` add to the directive: \"A channel that carries messages from sync code, which must not block, is not this option and neither is one whose sender is limited in another way.\""
+seriousness = "medium"
+recommend = "Choice. Accept."
+
+[[entry.sources]]
+title = "tokio::sync::mpsc: Rust"
+address = "https://docs.rs/tokio/latest/tokio/sync/mpsc/index.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Channels: Tokio: An asynchronous Rust runtime"
+address = "https://tokio.rs/tokio/tutorial/channels"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page lists what is safe, recv among it and what is not, such as read_exact and write_all. The rule reports missing reasoning and not one of those calls."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "select in tokio: Rust"
+address = "https://docs.rs/tokio/latest/tokio/macro.select.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Select: Tokio: An asynchronous Rust runtime"
+address = "https://tokio.rs/tokio/tutorial/select"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page advises a semaphore for many CPU-bound jobs and names rayon as a better fit for some. It also has a section on dedicated threads for work that goes on. The rule sends all of it to spawn_blocking."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "spawn_blocking in tokio::task: Rust"
+address = "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in Tokio's words: contrary to popular belief it is ok and often preferred to use the ordinary Mutex in async code. The tutorial calls it a common error to always use Tokio's own. The rule names the use of the std mutex in async code as the fault."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rust project."
+
+[[entry.sources]]
+title = "Mutex in tokio::sync: Rust"
+address = "https://docs.rs/tokio/latest/tokio/sync/struct.Mutex.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Shared state: Tokio: An asynchronous Rust runtime"
+address = "https://tokio.rs/tokio/tutorial/shared-state"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. When a JoinSet is dropped, all its tasks are aborted at once, so it does not wait. TaskTracker is in the crate tokio-util and the path in the rule does not exist."
+since = "tokio-util 0.7.10, 2023-10-24"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rust project."
+
+[[entry.sources]]
+title = "JoinSet in tokio::task: Rust"
+address = "https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "TaskTracker in tokio_util::task::task_tracker: Rust"
+address = "https://docs.rs/tokio-util/latest/tokio_util/task/task_tracker/struct.TaskTracker.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
