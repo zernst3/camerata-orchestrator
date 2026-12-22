@@ -123,6 +123,20 @@ async fn adopt_clone(
     None
 }
 
+/// The server's sentence, drawn by the notice the folder picker uses ([`PathNotice`]): the screen
+/// has one look for a refusal about a repository.
+#[component]
+fn Said(message: String) -> Element {
+    rsx! {
+        PathNoticeView {
+            notice: PathNotice::Refused(message),
+            on_use: |_| {},
+            on_change_all: |_| {},
+            on_cancel: |_| {},
+        }
+    }
+}
+
 /// **Clone from GitHub**: the address input, its button, and what is under them. `repo` is the
 /// onboarding list the repository joins; `project` is the open project.
 #[component]
@@ -216,7 +230,7 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                     p { class: "onboard-address-progress", "data-control": mark::PROGRESS, "{line}" }
                 },
                 Phase::Failed { message, settings } => rsx! {
-                    p { class: "src-refusal", "data-control": mark::ERROR, "{message}" }
+                    div { "data-control": mark::ERROR, Said { message } }
                     if settings {
                         button {
                             class: "btn-edit-sm",
@@ -235,7 +249,7 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                 },
                 Phase::Offer { message, suggested } => rsx! {
                     div { class: "onboard-address-offer", "data-control": mark::OFFER,
-                        p { class: "src-refusal", "{message}" }
+                        Said { message }
                         if let Some(folder) = suggested {
                             {
                                 let accepted = folder.clone();

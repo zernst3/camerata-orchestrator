@@ -249,6 +249,8 @@ async fn a_failure_that_settings_cannot_fix_has_no_settings_button() {
         .await;
     assert!(html.contains(mark::ERROR), "{html}");
     assert!(!html.contains(mark::OPEN_TOKEN_ROW), "{html}");
+    // The sentence is drawn by the notice the folder picker uses, not by one of this row's own.
+    assert!(html.contains("repo-path-notice"), "{html}");
 }
 
 #[tokio::test]
@@ -299,6 +301,8 @@ async fn with_no_workspace_folder_the_suggestion_is_saved_only_when_it_is_accept
         html.contains("Use this folder") && html.contains("Choose another folder"),
         "{html}"
     );
+    // The sentence is drawn by the notice the folder picker uses, not by one of this row's own.
+    assert!(html.contains("repo-path-notice"), "{html}");
     assert!(
         posted(&server, "/api/settings/workspace").await.is_empty(),
         "the suggestion was saved before it was accepted"
