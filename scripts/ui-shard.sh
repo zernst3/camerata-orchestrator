@@ -130,6 +130,8 @@ cmd_run() {
         sub(/^test /, "", line)
         i = index(line, " ... ")
         name = substr(line, 1, i - 1)
+        # libtest adds " - should panic" to a #[should_panic] test in a result line, not in --list.
+        sub(/ - should panic$/, "", name)
         res = substr(line, i + 5)
         if (res ~ /^ok/) r = "ok"; else if (res ~ /^FAILED/) r = "FAILED"; else if (res ~ /^ignored/) r = "ignored"; else next
         printf "%s\t%s\t%s\n", b, name, r

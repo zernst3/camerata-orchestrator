@@ -47,8 +47,8 @@ case "$args" in
     ;;
   *"-- --list"*)
     run_hdr clickthrough
-    for n in a::one a::two a::three b::four b::five slow::the_long_one; do echo "$n: test"; done
-    echo; echo "6 tests, 0 benchmarks"
+    for n in a::one a::two a::three b::four b::five panics::it_panics slow::the_long_one; do echo "$n: test"; done
+    echo; echo "7 tests, 0 benchmarks"
     run_hdr clickthrough_pack
     for n in p::six p::seven; do echo "$n: test"; done
     echo; echo "2 tests, 0 benchmarks"
@@ -65,6 +65,7 @@ case "$args" in
       if [ "$n" = "${STUB_DROP:-}" ]; then continue; fi
       case "$n" in
         slow::*) echo "test $n ... ignored" ;;
+        panics::*) echo "test $n - should panic ... ok" ;;
         "${STUB_COLOR:+$n}") echo "test $n ... ${esc}[32mok${esc}[0m" ;;
         "${STUB_FAIL:-no-such}") echo "test $n ... FAILED"; code=101 ;;
         *) echo "test $n ... ok" ;;
@@ -95,7 +96,7 @@ rm -rf "$T/l"
 sh list "$T/l"
 rc=$?
 [ "$rc" -eq 0 ] || fail "list exited $rc"
-[ "$(count "$T/l/all.txt")" = 9 ] || fail "all.txt should hold 9 tests, holds $(count "$T/l/all.txt")"
+[ "$(count "$T/l/all.txt")" = 10 ] || fail "all.txt should hold 10 tests, holds $(count "$T/l/all.txt")"
 grep -q "^clickthrough_pack${TAB}p::six$" "$T/l/all.txt" || fail "a test of the second binary is missing from all.txt"
 grep -q "^clickthrough_extra${TAB}e::eight$" "$T/l/all.txt" || fail "a test of the third binary is missing from all.txt"
 [ "$(cat "$T/l/ignored.txt")" = "clickthrough${TAB}slow::the_long_one" ] || fail "ignored.txt should hold exactly the ignored test"
@@ -109,7 +110,7 @@ scenario="run: colored result lines are still read"
 rm -rf "$T/rcol"
 for k in 1 2 3; do STUB_COLOR=1 sh run "$T/l/all.txt" 3 "$k" "$T/rcol"; done
 cat "$T"/rcol/ran-*.txt | awk -F'\t' '$3 == "ok"' | wc -l | tr -d ' ' > "$T/okcount"
-[ "$(cat "$T/okcount")" = 8 ] || fail "colored ok lines were not all read: $(cat "$T/okcount") of 8"
+[ "$(cat "$T/okcount")" = 9 ] || fail "colored ok lines were not all read: $(cat "$T/okcount") of 9"
 
 # ---- plan: three shards partition the list, deterministically -----------------------------------
 scenario="plan partitions the list"
@@ -127,7 +128,7 @@ sh plan "$T/l/all.txt" 0 1
 # ---- plan: a new test lands in exactly one shard, with no edit ----------------------------------
 scenario="a new test appears in exactly one shard"
 STUB_NEW_TEST="zz::brand_new" sh list "$T/l2"
-[ "$(count "$T/l2/all.txt")" = 10 ] || fail "the new test was not listed"
+[ "$(count "$T/l2/all.txt")" = 11 ] || fail "the new test was not listed"
 hits=0
 for k in 1 2 3; do
   sh plan "$T/l2/all.txt" 3 "$k"
