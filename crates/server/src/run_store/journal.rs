@@ -17,12 +17,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{hex, now, read_json, write_atomic, FinishFailure, PartKind, RunStore};
+use crate::cost_checkpoint::ReportCheck;
 use camerata_llm::failure::FailureClass;
 
 use crate::ai_audit::BatchApi;
@@ -229,6 +230,10 @@ pub struct CallFile {
     /// this existed (those keep the blanket set-aside of [`quarantine_rejected`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<CallOwner>,
+    /// The report-wide check the call belongs to, from its system prompt, so a resume takes what
+    /// the check already paid off its pre-flight figure. `None` for every other call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<ReportCheck>,
     /// By occurrence (0 is the first time the request was asked).
     pub entries: BTreeMap<usize, CallEntry>,
 }
@@ -252,6 +257,31 @@ impl CallOwner {
             })
             .then_some(Self::CloneJudge)
     }
+}
+
+/// The report-wide check a request belongs to, from its system prompt.
+fn report_check_of(req: &LlmRequest) -> Option<ReportCheck> {
+    static HEADS: OnceLock<[(ReportCheck, String); 2]> = OnceLock::new();
+    let system = req.system.as_deref()?;
+    if system.starts_with(crate::onboard::clone_advisory::prompt::JUDGE_SYSTEM_PREFIX) {
+        return Some(ReportCheck::CloneJudge);
+    }
+    HEADS
+        .get_or_init(|| {
+            [
+                (
+                    ReportCheck::RuleFit,
+                    head(crate::rule_fit::judge::system_prompt()),
+                ),
+                (
+                    ReportCheck::DuplicateCheck,
+                    head(crate::possible_duplicate::check::system_prompt()),
+                ),
+            ]
+        })
+        .iter()
+        .find(|(_, prefix)| system.starts_with(prefix.as_str()))
+        .map(|(check, _)| *check)
 }
 
 fn call_path(dir: &Path, key: &str) -> std::path::PathBuf {
@@ -299,11 +329,15 @@ pub fn request_key(req: &LlmRequest) -> String {
     hex(&h.finalize())
 }
 
+/// The start of a system prompt that tells its stage or check apart.
+fn head(s: String) -> String {
+    s.chars().take(160).collect()
+}
+
 /// The prefix of each stage's system prompt that tells the stages apart.
 fn stage_prefixes() -> &'static Vec<(PartKind, String)> {
     static PREFIXES: std::sync::OnceLock<Vec<(PartKind, String)>> = std::sync::OnceLock::new();
     PREFIXES.get_or_init(|| {
-        let head = |s: String| s.chars().take(160).collect::<String>();
         vec![
             (
                 PartKind::Scan,
@@ -521,6 +555,7 @@ struct FreshCall {
     repo: String,
     files: Vec<String>,
     owner: Option<CallOwner>,
+    check: Option<ReportCheck>,
 }
 
 /// The slots of `file` a request is answered from, in the order they answer. A resume answers
@@ -657,6 +692,7 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
                 repo: repo.clone(),
                 files: files.clone(),
                 owner: CallOwner::of(req),
+                check: report_check_of(req),
                 entries: BTreeMap::new(),
             })
         });
@@ -719,6 +755,7 @@ fn plan_call(store: &RunStore, req: &LlmRequest) -> Planned {
                     repo,
                     files,
                     owner: CallOwner::of(req),
+                    check: report_check_of(req),
                 })
             }
         }
@@ -757,6 +794,7 @@ fn would_replay(store: &RunStore, req: &LlmRequest) -> bool {
             repo: repo.clone(),
             files: files.clone(),
             owner: CallOwner::of(&req),
+            check: report_check_of(&req),
             entries: BTreeMap::new(),
         })
     });
@@ -778,6 +816,26 @@ impl FreshCall {
     }
 }
 
+/// Record `entry` as the answer to `req`, through the journal's own naming of the call.
+#[cfg(test)]
+pub(super) fn record_for_test(store: &Arc<RunStore>, req: &LlmRequest, entry: CallEntry) {
+    let (kind, repo, files) = classify(req);
+    record_entry(
+        store,
+        &FreshCall {
+            asked_schema: false,
+            key: request_key(req),
+            idx: 0,
+            kind,
+            repo,
+            files,
+            owner: CallOwner::of(req),
+            check: report_check_of(req),
+        },
+        entry,
+    );
+}
+
 fn record_entry(store: &RunStore, call: &FreshCall, entry: CallEntry) {
     let mut st = store.lock_state();
     let attempt = st.record.attempt;
@@ -791,6 +849,7 @@ fn record_entry(store: &RunStore, call: &FreshCall, entry: CallEntry) {
             repo: call.repo.clone(),
             files: call.files.clone(),
             owner: call.owner,
+            check: call.check,
             entries: BTreeMap::new(),
         });
     file.entries

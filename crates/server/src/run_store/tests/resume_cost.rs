@@ -6,7 +6,8 @@ use super::journal::{request_key, CallEntry, CallFile, EntryStatus, StoredRespon
 use super::*;
 use crate::ai_audit::agent_finder::run::StoredPiece;
 use crate::checkpoint::{checkpoint_dir_of, AbsorbedLine, StageCheckpoint};
-use crate::cost_checkpoint::CheckpointPlan;
+use crate::cost_checkpoint::{CheckpointPlan, ReportCheck, ReportCheckFigure};
+use crate::llm::LlmRequest;
 
 /// A model with a list price, so a reply's tokens can be priced.
 fn priced_model() -> String {
@@ -30,6 +31,7 @@ fn store_call(store: &RunStore, prompt: &str, kind: PartKind, entry: CallEntry) 
         repo: "acme/api".to_string(),
         files: Vec::new(),
         owner: None,
+        check: None,
         entries: [(0usize, entry)].into_iter().collect(),
     };
     let dir = store.dir().join("calls");
@@ -1298,4 +1300,122 @@ fn a_report_check_with_no_list_price_is_named_and_never_counted_as_free() {
         )]
     );
     assert!(estimate.render().contains("at least $3.20"), "{estimate:?}");
+}
+
+/// Store a call of a report-wide check as the run's journal records one, its check read from the
+/// request's own system prompt.
+fn store_check_call(store: &Arc<RunStore>, system: String, entry: CallEntry) {
+    let req = LlmRequest {
+        system: Some(system),
+        ..LlmRequest::new("Repository: acme/api")
+    };
+    super::journal::record_for_test(store, &req, entry);
+}
+
+/// The pre-flight's report-wide checks beside [`plan_with_later_stages`].
+fn plan_with_checks(checks: &[(ReportCheck, f64)]) -> CheckpointPlan {
+    let mut plan = plan_with_later_stages();
+    plan.report_checks = checks
+        .iter()
+        .map(|(check, usd)| ReportCheckFigure {
+            check: *check,
+            model: "claude-haiku-5-5".to_string(),
+            usd: Some(*usd),
+        })
+        .collect();
+    plan
+}
+
+/// The five planned pieces, with the 12 problems the plan assumes, so nothing is rescaled.
+fn store_every_piece(store: &RunStore) {
+    for (i, problems) in [8usize, 1, 1, 1, 1].into_iter().enumerate() {
+        let key = format!("piece-{}", i + 1);
+        store_finder_piece_with_problems(store, &key, "claude-a", 0.4, problems);
+    }
+}
+
+/// The run stopped in the group review: the finder and the rule fit judge are done and paid, so
+/// only the group review and the duplicate check are left.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_paid_rule_fit_judge_is_not_counted_again_after_a_group_review_failure() {
+    let (_s, _g) = state_dir();
+    let plan = plan_with_checks(&[
+        (ReportCheck::RuleFit, 0.4),
+        (ReportCheck::DuplicateCheck, 0.2),
+    ]);
+    let (_repo, store) = agent_run_under(plan, PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store_every_piece(&store);
+    store_check_call(
+        &store,
+        crate::rule_fit::judge::system_prompt(),
+        good_call(&priced_model(), Some(0.1)),
+    );
+    store_call(
+        &store,
+        "the group review",
+        PartKind::GroupReview,
+        failed_call(),
+    );
+    let estimate = estimate_of(&store);
+    assert!(
+        !estimate.basis.contains("the rule fit judge"),
+        "the judge is done and paid: {}",
+        estimate.basis
+    );
+    assert!(
+        estimate.basis.contains("the duplicate check"),
+        "{}",
+        estimate.basis
+    );
+    assert!(
+        (estimate.usd - 0.5).abs() < 1e-9,
+        "the group review and the duplicate check: {estimate:?}"
+    );
+}
+
+/// A judge stopped halfway, before the group review began: what it paid comes off its figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_rule_fit_judge_stopped_halfway_is_counted_less_what_it_paid() {
+    let (_s, _g) = state_dir();
+    let plan = plan_with_checks(&[(ReportCheck::RuleFit, 0.4)]);
+    let (_repo, store) = agent_run_under(plan, PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Pending, None);
+    store_every_piece(&store);
+    store_check_call(
+        &store,
+        crate::rule_fit::judge::system_prompt(),
+        good_call(&priced_model(), Some(0.1)),
+    );
+    let estimate = estimate_of(&store);
+    assert!(
+        (estimate.usd - 0.6).abs() < 1e-9,
+        "0.3 group review and 0.4 less 0.1 for the judge: {estimate:?}"
+    );
+}
+
+/// The clone judge ran and no finder piece is stored: what it paid comes off its figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_clone_judge_that_ran_is_not_counted_in_full_again() {
+    let (_s, _g) = state_dir();
+    let plan = plan_with_checks(&[(ReportCheck::CloneJudge, 0.2)]);
+    let (_repo, store) = agent_run_under(plan, PartStatus::Pending);
+    let whole = estimate_of(&store);
+    store_check_call(
+        &store,
+        format!(
+            "{} and the rest of its question",
+            crate::onboard::clone_advisory::prompt::JUDGE_SYSTEM_PREFIX
+        ),
+        good_call(&priced_model(), Some(0.2)),
+    );
+    let after = estimate_of(&store);
+    assert!(!after.basis.contains("the clone judge"), "{}", after.basis);
+    assert!(
+        (whole.usd - after.usd - 0.2).abs() < 1e-9,
+        "{whole:?}\n{after:?}"
+    );
 }

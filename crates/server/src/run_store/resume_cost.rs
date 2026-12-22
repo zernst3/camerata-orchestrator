@@ -43,6 +43,7 @@ use crate::ai_audit::agent_finder::run::StoredPiece;
 
 use super::journal::{entry_replays, stored_batch_payments, CallEntry, CallFile, StoredResponse};
 use super::{read_json, PartKind, PartRecord, PartStatus, RunRecord};
+use crate::cost_checkpoint::{ReportCheck, ReportCheckFigure};
 
 /// A figure below this is nothing (half a cent: the figures are shown to the cent).
 const NOTHING_USD: f64 = 0.005;
@@ -536,7 +537,16 @@ fn estimate_remaining_with_finder_pieces(
     // What the stored calls of each (kind, repo) cost: a stage the pre-flight priced as a whole
     // has that much of its figure paid already.
     let mut paid_by_part: Vec<(PartKind, String, f64)> = Vec::new();
+    // What each report-wide check has paid, the calls it owes again and whether a later stage
+    // has sent a call (so the check's own pass is over).
+    let mut paid_by_check: Vec<(ReportCheck, f64)> = Vec::new();
+    let mut owed_by_check: Vec<ReportCheck> = Vec::new();
+    let mut finder_called = false;
+    let mut group_review_called = false;
     for file in call_files(dir) {
+        finder_called |= file.kind == PartKind::Scan;
+        group_review_called |=
+            file.kind == PartKind::GroupReview || file.check == Some(ReportCheck::DuplicateCheck);
         for entry in file.entries.values() {
             if entry_replays(entry, file.kind) {
                 stored += 1;
@@ -544,6 +554,7 @@ fn estimate_remaining_with_finder_pieces(
                     stored_calls_usd += paid;
                     priced_calls += 1;
                     paid_by_part.push((file.kind, file.repo.clone(), paid));
+                    paid_by_check.extend(file.check.map(|check| (check, paid)));
                 }
             } else if !part_finished(record, file.kind, &file.repo) {
                 // A call that came back unusable or failed is owed again only while its part
@@ -551,6 +562,7 @@ fn estimate_remaining_with_finder_pieces(
                 // request): the entry is a superseded first try and owes nothing.
                 again += 1;
                 owed.push((file.kind, file.repo.clone()));
+                owed_by_check.extend(file.check);
             }
         }
     }
@@ -586,7 +598,8 @@ fn estimate_remaining_with_finder_pieces(
     // The report-wide checks (the rule fit judge, the duplicate check and the clone judge) are no
     // part of the run plan. The first two are owed while the finder or the group review is open,
     // and scale with the problems found like the later stages; the clone judge runs before the
-    // finder, so it is owed only while no finder piece is stored.
+    // finder, so it is owed only while no finder piece is stored. Each is owed less what its
+    // stored calls paid, and not at all once a later stage has sent a call.
     let report_checks: Vec<crate::cost_checkpoint::ReportCheckFigure> = plan
         .as_ref()
         .filter(|_| agent_finder)
@@ -680,14 +693,60 @@ fn estimate_remaining_with_finder_pieces(
     let again_usd = again as f64 * average.unwrap_or(0.0);
     // A call owed again in a part the pre-flight priced whole is in that part's figure.
     // A rule fit or duplicate check call owed again is in that check's figure when the plan
-    // carries one.
+    // carries one and the check still has a figure left to count.
+    let checks_open = open
+        .iter()
+        .any(|p| matches!(p.kind, PartKind::Scan | PartKind::GroupReview));
+    // What is left of a report-wide check: `None` when it owes nothing by the plan,
+    // `Some(None)` when its model has no list price.
+    let check_left = |figure: &ReportCheckFigure| -> Option<Option<f64>> {
+        let before_finder = figure.check == ReportCheck::CloneJudge;
+        // While the finder is open, the later checks have new findings to read.
+        let over = match figure.check {
+            ReportCheck::CloneJudge => finder_called,
+            ReportCheck::RuleFit => group_review_called && !scan_open,
+            ReportCheck::DuplicateCheck => false,
+        };
+        let pending = if before_finder {
+            scan_open && finder.pieces <= 0.0
+        } else {
+            checks_open && !finder_found_no_problems
+        };
+        if over || !pending {
+            return None;
+        }
+        let paid: f64 = paid_by_check
+            .iter()
+            .filter(|(check, _)| *check == figure.check)
+            .map(|(_, usd)| usd)
+            .sum();
+        Some(figure.usd.map(|full| {
+            let full = if before_finder {
+                full
+            } else {
+                later_scale(full)
+            };
+            full - paid
+        }))
+    };
+    let again_in_checks = owed_by_check
+        .iter()
+        .filter(|check| {
+            report_checks.iter().any(|f| {
+                f.check == **check
+                    && !matches!(check_left(f), Some(None))
+                    && !matches!(check_left(f), Some(Some(left)) if left >= NOTHING_USD)
+            })
+        })
+        .count();
     let again_outside_plan = owed
         .iter()
         .filter(|(kind, repo)| {
             (*kind != PartKind::Other || report_checks.is_empty())
                 && later_of(*kind, repo).is_none()
         })
-        .count();
+        .count()
+        + again_in_checks;
 
     // The run's own pre-flight estimate, less everything already spent. The engine finder's
     // covers the whole run. The agent finder's is priced part by part below instead, from its plan:
@@ -792,36 +851,18 @@ fn estimate_remaining_with_finder_pieces(
             )),
         }
     }
-    let checks_open = open
-        .iter()
-        .any(|p| matches!(p.kind, PartKind::Scan | PartKind::GroupReview));
     for figure in &report_checks {
-        use crate::cost_checkpoint::ReportCheck;
-        let before_finder = figure.check == ReportCheck::CloneJudge;
-        let owed_still = if before_finder {
-            scan_open && finder.pieces <= 0.0
-        } else {
-            checks_open && !finder_found_no_problems
-        };
-        if !owed_still {
-            continue;
-        }
-        let Some(full) = figure.usd else {
-            not_priced.push(format!(
+        match check_left(figure) {
+            Some(Some(left)) if left >= NOTHING_USD => {
+                later_usd += left;
+                later_priced.push(figure.check.label().to_string());
+            }
+            Some(None) => not_priced.push(format!(
                 "{} (its model {} has no list price)",
                 figure.check.label(),
                 figure.model
-            ));
-            continue;
-        };
-        let full = if before_finder {
-            full
-        } else {
-            later_scale(full)
-        };
-        if full > 0.0 {
-            later_usd += full;
-            later_priced.push(figure.check.label().to_string());
+            )),
+            _ => {}
         }
     }
     if !later_priced.is_empty() {
