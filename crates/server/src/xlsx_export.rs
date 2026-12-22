@@ -158,6 +158,11 @@ pub struct FindingRow {
     /// `"Deterministic"` | `"Preview: {tool}"` | `"AI-advisory"` — derived from
     /// `resolve_citation(...).kind`, per the design doc's Provenance column.
     provenance: String,
+    /// What the outside tool that found this row said about its own automatic fix, read from
+    /// the stored finding ([`crate::onboard::Finding::tool_fixable`]). Internal: the Task rule
+    /// reads it ([`subgroups::SiteFact::tool_fixable`]); the wire keeps its field set.
+    #[serde(skip)]
+    tool_fixable: Option<bool>,
     /// C3-6: the RAW citation kind (`"grounded"` | `"related"` | `"preview"` | `"advisory"`)
     /// behind `provenance`'s display label above — never serialized (the label is the wire value for
     /// `json/inspection.json`); kept only so the row sort below can call the SAME
@@ -744,6 +749,7 @@ fn partition_rows_for(
             why_waiting,
             in_test: f.in_test,
             provenance,
+            tool_fixable: f.tool_fixable,
             citation_kind,
             citation_label: citation.label,
             citation_urls,
