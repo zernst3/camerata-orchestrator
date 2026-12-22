@@ -43,6 +43,7 @@ pub mod rewrite_advisory;
 pub mod rules;
 pub mod run;
 pub mod run_figures;
+pub mod run_status;
 pub mod save_queue;
 pub mod saved_inspections;
 pub mod scan;

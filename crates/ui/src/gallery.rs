@@ -29,6 +29,7 @@ pub(crate) mod inspection_settings_states;
 mod inspection_states;
 mod queue_states;
 mod run_figures_states;
+mod run_status_states;
 mod shell_states;
 mod stack_states;
 mod tree_states;
@@ -222,6 +223,7 @@ const SPEC: &[(&str, &str, &[&str])] = &[
         "#293",
         &["summary", "batches", "not-recorded"],
     ),
+    ("run-status", "#1514", &["running", "paused", "failed"]),
     ("detected-stack", "#370", &["ai-app"]),
     ("app", "build-guard", &["build-mismatch"]),
 ];
@@ -243,6 +245,7 @@ fn built_renderers() -> Vec<BuiltRenderer> {
     all.extend(inspection_settings_states::states());
     all.extend(inspection_states::states());
     all.extend(run_figures_states::states());
+    all.extend(run_status_states::states());
     all.extend(stack_states::states());
     all.extend(app_states::states());
     all

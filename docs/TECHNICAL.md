@@ -13122,6 +13122,13 @@ A component's signals and tasks end when it unmounts, so the run belongs to `Run
   holds: the draft's report is taken only when it holds the latest, so an older draft never
   replaces a report that landed while the results were off screen.
 - A screen mounted alone (tests) gets a session of its own from the same hook.
+- **The run status chip (#1514).** `CockpitNav` draws `RunStatusChip` (`#run-status-chip`,
+  `role="status"`, `data-status`) from `RunSession::status()` on every tab, so the chip and the
+  Inspection page read one poll. The words are `camerata_ui_core::run_status`: running with the
+  parts done and in all, paused at the spend limit (until the operator approves or picks **Stop
+  here**), failed, or contact lost, which is never called a failure because the run may still be
+  going. Nothing shows for a finished or stopped run, or for a run block that was refused as typed
+  (`RunSession::refuse`). A click opens the Inspection tab. Gallery: `run-status/*`.
 
 Tests: `run_session_tests.rs` mounts the real results screen, takes it off and puts it back over a
 job that moves on with every poll.

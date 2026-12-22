@@ -35,7 +35,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         idle_ms: scan_idle_ms,
         checkpoint: cost_checkpoint,
         mut approve_step,
-        failure: mut job_failed_message,
+        failure: job_failed_message,
         failure_file: job_failed_rule_file,
         job: active_audit_job,
         // The run block's choices. `run_mode`: "auto" (default: the server picks batch on the API
@@ -104,8 +104,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // gracefully (all flags default to false) when the server is old.
     let feature_flags_res = use_resource(fetch_feature_flags);
     let feature_flags = feature_flags_res.read().clone().unwrap_or_default();
-    // The Rules screen's band for the same file: a later start clears it too.
-    let rule_file_focus = try_consume_context::<RuleFileFocus>();
     // The audited repos whose source was deleted from this machine: audit, apply and open-PR
     // all need the source on disk, so they switch off and say why.
     let scan_blocked = crate::source_ui::use_scan_block()
@@ -1363,7 +1361,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             let max_cost = match camerata_ui_core::scan::parse_spend_limit(&audit_spend_limit()) {
                                 Ok(v) => v,
                                 Err(msg) => {
-                                    job_failed_message.set(Some(msg));
+                                    session.refuse(msg);
                                     return;
                                 }
                             };
@@ -1392,7 +1390,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 run_deterministic: det,
                                 max_cost_usd: max_cost,
                             };
-                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
+                            session.forget_failure();
                             pending_start.set(Some(pending.clone()));
                             preflight.set(Some(PreflightState::Loading));
                             spawn(async move {

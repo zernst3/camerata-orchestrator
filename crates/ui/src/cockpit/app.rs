@@ -137,6 +137,11 @@ pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
                 onclick: move |_| view.set(CockpitView::Credentials),
                 "Settings"
             }
+            // Where the inspection stands, on every tab; nothing when no run is going (#1514).
+            RunStatusChip {
+                status: try_consume_context::<RunSession>().and_then(RunSession::status),
+                on_open: move |()| view.set(CockpitView::Onboard),
+            }
             // Persistent cumulative usage meter, pinned to the right of the nav row.
             UsageMeter {}
         }

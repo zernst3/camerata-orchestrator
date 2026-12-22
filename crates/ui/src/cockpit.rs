@@ -96,6 +96,7 @@ mod docs_view;
 mod project_editors;
 mod project_views;
 mod projects_home;
+mod run_status_chip;
 mod runs;
 mod settings;
 mod settings_view;
@@ -121,6 +122,7 @@ pub(crate) use bff::{
     set_project_step_model, set_project_vision_enabled,
 };
 pub(crate) use project_views::ProjectView;
+pub(crate) use run_status_chip::RunStatusChip;
 pub(crate) use runs::{rerun_investigation_run, BeginInvestigationOutcome};
 
 #[cfg(test)]

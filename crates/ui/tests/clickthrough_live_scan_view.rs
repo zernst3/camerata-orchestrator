@@ -39,7 +39,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
 
-use support::{get_json, Seed, Stack, INSPECTION};
+use support::{get_json, InspectionPlace, Screen, Seed, Stack, INSPECTION};
 
 /// The watcher: on every change to the page, it notes each deterministic row (name, state words,
 /// reason, `data-status`), the panel's count line and whether the stall warning shows.
@@ -185,5 +185,97 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
     assert!(
         !nav.contains("$0.00"),
         "the usage meter shows what the run spent: {nav}"
+    );
+}
+
+/// The three other tabs the chip is read on.
+const OTHER_TABS: [Screen; 3] = [
+    Screen {
+        tab: "Rules",
+        shows: (".h1", "Rules"),
+        boot_reads: &["/rule-drift", "/repo-health"],
+    },
+    Screen {
+        tab: "Docs",
+        shows: (".docs-view", ""),
+        boot_reads: &[],
+    },
+    Screen {
+        tab: "Settings",
+        shows: (".h1", "Settings"),
+        boot_reads: &["/api/credentials", "/process-rule-config", "/ruleset"],
+    },
+];
+
+/// The chip in the tab bar: its button.
+const CHIP: &str = "#run-status-chip .run-status-chip";
+
+/// The parts done and in all that `selector` shows, as "12/40"; empty when it shows none.
+fn parts_js(selector: &str) -> String {
+    format!(
+        "((((document.querySelector({}) || {{}}).textContent || '')\
+           .match(/(\\d+) ?(?:of|\\/) ?(\\d+)/)) || []).slice(1).join('/')",
+        support::js_str(selector)
+    )
+}
+
+/// #1514: a running inspection is seen from every tab. The run is held at the finder's gate, so
+/// it cannot end while the test walks; the chip reads the same on every tab as on the Inspection
+/// page, its click lands on that page with Stop there, and it goes when the run ends.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_run_status_chip_shows_a_held_run_on_every_tab_and_opens_the_inspection() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+    assert!(
+        !stack.js_bool("!!document.querySelector('#run-status-chip')"),
+        "no run is going, so nothing shows"
+    );
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
+    let held = stack.app_server().finder_gate.hold();
+    stack.press_start();
+
+    // On the page itself: the chip and the progress line show the same numbers.
+    let same = format!(
+        "{line} !== '' && {line} === {chip}",
+        line = parts_js(".job-progress-label"),
+        chip = parts_js(CHIP)
+    );
+    stack.wait_for("the chip to show the progress line's numbers", &same);
+
+    for screen in &OTHER_TABS {
+        stack.open_screen(screen);
+        assert!(
+            stack.text(CHIP).starts_with("Inspection running"),
+            "the chip on {}: {}",
+            screen.tab,
+            stack.text(CHIP)
+        );
+        assert_eq!(
+            stack.js_string("document.querySelector('#run-status-chip').getAttribute('role')"),
+            "status"
+        );
+    }
+
+    // The click lands on the Inspection page, with the run as it stands and Stop beside it.
+    stack.click(CHIP, "Inspection running");
+    stack.wait_for_screen(&INSPECTION);
+    stack.wait_for("Stop on the page", "!!document.querySelector('.btn-stop')");
+    stack.wait_for("the same numbers after the way back", &same);
+
+    // The run ends while another tab is open: the chip goes, and the results are there.
+    stack.open_screen(&OTHER_TABS[2]);
+    drop(held);
+    stack.wait_for(
+        "the chip to go with the run",
+        "!document.querySelector('#run-status-chip')",
+    );
+    stack.open_inspection(InspectionPlace::Main);
+    stack.wait_for(
+        "the results of the run that ended meanwhile",
+        "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+         e.textContent.trim() === 'Actual cost')",
     );
 }

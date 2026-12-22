@@ -33,7 +33,7 @@ fn shell() -> Element {
     use_context_provider(|| Signal::new(CockpitView::Onboard));
     let job = use_context_provider(|| Signal::new(None::<String>));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
-    use_run_session();
+    let session = use_run_session();
     let shell = use_context_provider(|| Shell {
         shown: Signal::new(true),
         scan,
@@ -41,6 +41,7 @@ fn shell() -> Element {
     });
     let on_screen = if (shell.shown)() { scan() } else { None };
     rsx! {
+        crate::cockpit::RunStatusChip { status: session.status(), on_open: move |()| {} }
         if let Some(report) = on_screen {
             for report in [report] {
                 ScanResults { key: "{report.repos.join(\",\")}", report }
@@ -395,4 +396,99 @@ async fn a_job_started_before_any_results_is_followed_and_its_end_kept_for_them(
     m.on_shell(|mut s| s.scan.set(Some(scan_of("acme/api"))));
     m.until("the reason", |m| m.html().contains("no model answered"))
         .await;
+}
+
+/// What the chip says, `None` when it is not there.
+fn chip(html: &str) -> Option<(String, String)> {
+    let chip = html.split("id=\"run-status-chip\"").nth(1)?;
+    let status = chip.split("data-status=\"").nth(1)?.split('"').next()?;
+    let words = chip.split("</span>").nth(1)?.split("</button>").next()?;
+    Some((status.to_string(), words.to_string()))
+}
+
+/// #1514: the chip shows on the other screen too, with the numbers of the results' own progress
+/// line, says the pause, and goes when the operator has answered it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_chip_follows_the_run_on_every_screen_and_goes_when_it_is_over() {
+    let mut m = Mounted::new(
+        Value::Null,
+        ended("done", report("run-1"), None, checkpoint()),
+    )
+    .await;
+    assert_eq!(chip(&m.html()), None, "no run is going");
+    m.on_shell(|mut s| s.job.set(Some("job-9".to_string())));
+    m.until("the numbers on the chip and on the results", |m| {
+        let html = m.html();
+        parts_done(&html).is_some_and(|done| {
+            chip(&html)
+                == Some((
+                    "running".to_string(),
+                    format!("Inspection running: {done} of 40 parts"),
+                ))
+        })
+    })
+    .await;
+
+    m.show(false);
+    m.pump(50).await;
+    let before = chip(&m.html()).expect("the chip on another screen");
+    m.until("the chip to move on", |m| {
+        chip(&m.html()).is_some_and(|now| now != before && now.0 == "running")
+    })
+    .await;
+
+    m.job.ends.store(true, Ordering::SeqCst);
+    m.until("the pause on the chip", |m| {
+        chip(&m.html())
+            == Some((
+                "paused".to_string(),
+                "Paused at the spend limit".to_string(),
+            ))
+    })
+    .await;
+    // "Stop here" answers the pause: nothing is left to see.
+    let session = m.context::<RunSession>();
+    m.vdom.in_runtime(|| {
+        let mut step = session.approve_step;
+        step.set(ApproveStep::Left);
+    });
+    m.pump(50).await;
+    assert_eq!(chip(&m.html()), None);
+}
+
+/// A run that failed says so on the chip. A spend limit typed wrong is no failed run, and
+/// contact lost is never called a failure: the run may still be going.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_chip_tells_a_failed_run_from_a_refused_form_and_from_lost_contact() {
+    let end = ended(
+        "failed",
+        Value::Null,
+        Some("no model answered"),
+        Value::Null,
+    );
+    let mut m = Mounted::new(Value::Null, end).await;
+    let session = m.context::<RunSession>();
+    let said = |m: &Mounted| chip(&m.html()).map(|(status, _)| status);
+
+    m.vdom
+        .in_runtime(|| session.refuse("The spend limit \"x\" is not a positive amount.".into()));
+    m.pump(50).await;
+    assert!(m.html().contains("is not a positive amount"));
+    assert_eq!(said(&m), None);
+
+    m.job.ends.store(true, Ordering::SeqCst);
+    m.on_shell(|mut s| s.job.set(Some("job-9".to_string())));
+    m.until("the failure on the chip", |m| {
+        said(m).as_deref() == Some("failed")
+    })
+    .await;
+
+    m.vdom.in_runtime(|| {
+        let mut failure = session.failure;
+        failure.set(Some(LOST_CONTACT_MESSAGE.to_string()));
+    });
+    m.pump(50).await;
+    assert_eq!(said(&m).as_deref(), Some("lost-contact"));
 }

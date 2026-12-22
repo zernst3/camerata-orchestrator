@@ -10,6 +10,7 @@
 
 use super::*;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
+use camerata_ui_core::run_status::{run_status, RunFacts, RunStatus};
 use camerata_ui_core::scan::inspection_run::ChecksToRun;
 use camerata_ui_core::scan::DEFAULT_SPEND_LIMIT_TEXT;
 use dioxus::dioxus_core::{current_scope_id, Runtime, ScopeId};
@@ -58,6 +59,8 @@ pub(in crate::cockpit) struct RunSession {
     /// Why the last start or job failed, and the rule file it names (#816).
     pub failure: Signal<Option<String>>,
     pub failure_file: Signal<Option<RuleFileProblemView>>,
+    /// The failure is about what was typed in the run block: no run was asked for.
+    not_asked_for: Signal<bool>,
 
     // The run choices.
     pub checks: Signal<ChecksToRun>,
@@ -121,6 +124,7 @@ impl RunSession {
             approve_step: Signal::new(ApproveStep::default()),
             failure: Signal::new(None),
             failure_file: Signal::new(None),
+            not_asked_for: Signal::new(false),
             checks: Signal::new(ChecksToRun::All),
             run_mode: Signal::new("auto".to_string()),
             full_run: Signal::new(false),
@@ -192,6 +196,7 @@ impl RunSession {
         self.approve_step.set(ApproveStep::default());
         self.failure.set(None);
         self.failure_file.set(None);
+        self.not_asked_for.set(false);
     }
 
     // ── The report and the saved draft ────────────────────────────────────────────────────
@@ -221,8 +226,31 @@ impl RunSession {
 
     // ── Starting and following a run ──────────────────────────────────────────────────────
 
-    fn forget_failure(self) {
+    /// A new start (or its pre-flight) begins: the last failure and its bands go.
+    pub fn forget_failure(mut self) {
         forget_job_failure(self.failure, self.failure_file, self.rule_file_focus);
+        self.not_asked_for.set(false);
+    }
+
+    /// The run block cannot be sent as it is typed: say why. No run failed.
+    pub fn refuse(mut self, why: String) {
+        self.failure.set(Some(why));
+        self.failure_file.set(None);
+        self.not_asked_for.set(true);
+    }
+
+    /// What the run status chip says (#1514). Reads the signals, so the chip follows them.
+    pub fn status(self) -> Option<RunStatus> {
+        let failure = self.failure.read();
+        let lost_contact = failure.as_deref() == Some(LOST_CONTACT_MESSAGE);
+        run_status(RunFacts {
+            running: (self.running)(),
+            parts: (self.progress)().map(|(done, total, _, _)| (done, total)),
+            paused: self.checkpoint.read().as_ref().is_some_and(|c| c.stopped)
+                && (self.approve_step)() != ApproveStep::Left,
+            lost_contact,
+            failed: failure.is_some() && !(self.not_asked_for)(),
+        })
     }
 
     /// Start pressed in the pre-flight panel: one saved server-side job, then its poll.
@@ -337,6 +365,7 @@ impl RunSession {
     }
 
     fn follow(mut self, job: String) {
+        self.not_asked_for.set(false);
         self.running.set(true);
         self.polling.set(Some(job.clone()));
         self.spawn(async move { poll_job(job, self).await });

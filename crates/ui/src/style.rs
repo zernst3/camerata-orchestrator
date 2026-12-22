@@ -1896,6 +1896,21 @@ html, body {
 .cockpit-nav-tab:hover { color: var(--ink); }
 .cockpit-nav-tab.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
 
+/* The run status chip in the tab bar (#1514): it keeps its width, so the bar scrolls before a
+   long label wraps. The dot carries the state's colour; the words carry the state. */
+.run-status { flex: none; }
+.run-status-chip {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.run-status-chip:hover { border-color: var(--ink-faint); }
+.run-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.run-status[data-status="paused"] .run-status-dot,
+.run-status[data-status="lost-contact"] .run-status-dot { background: #d97a06; }
+.run-status[data-status="failed"] .run-status-dot { background: #b0432e; }
+
 /* Cumulative LLM usage meter — pinned to the right of the cockpit nav. Observability only. */
 .usage-meter-wrap { margin-left: auto; position: relative; }
 .usage-meter {

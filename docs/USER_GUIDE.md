@@ -2327,7 +2327,10 @@ checkbox) to inspect against."
 
 You can open another tab of the project while it runs. The inspection goes on, and when you come back
 to **Inspection** its progress, a pause at the spend limit, a failure and the settings of the run are
-as they stand now. Leaving the project itself stops the screen from following the run, not the run.
+as they stand now. A chip in the row of tabs says how it stands from anywhere in the project:
+"Inspection running: 12 of 40 parts", "Paused at the spend limit", "Inspection failed" or "Lost
+contact with the inspection" (it may still be running). Click it to go to **Inspection**, where
+**Stop** and the approval of a pause are. It goes when the inspection ends. Leaving the project itself stops the screen from following the run, not the run.
 
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
