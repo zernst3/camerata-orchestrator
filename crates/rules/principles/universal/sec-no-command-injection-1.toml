@@ -1,5 +1,5 @@
 id = "SEC-NO-COMMAND-INJECTION-1"
-version = 7
+version = 8
 title = "A value from outside the code never becomes part of a shell command, is never run as code and never freely picks the program or method that runs"
 domain = "universal"
 layer = "universal"
@@ -62,9 +62,10 @@ your own code: list the files, write the output to a file or connect two process
 there.
 If a request picks the action, look it up in a fixed table of names and functions and refuse a name
 that isn't in it. Replace `eval()` of data with a parser such as `JSON.parse()`.
-Verify in a test environment, never on the live server. For a command, feed `x; echo $((40+2))` (for
-Windows cmd.exe, `x & ver`); for `eval()`, feed `40+2`; for a table of actions, feed the name of a
-real function that isn't in it. Each input must be refused or treated as plain text. If `42` (or the
+Verify in a test environment, never on the live server. For a command, feed `x; echo $((40+2))` and
+then `x'; echo $((40+2)) '`, because quotes around the value can hide the fault (for Windows
+cmd.exe, `x & ver` and then `x" & ver "`); for `eval()`, feed `40+2`; for a table of actions, feed
+the name of a harmless real function that isn't in it. Each input must be refused or treated as plain text. If `42` (or the
 Windows version) appears where your input should be, or the function runs, the input was run. If the
 output isn't shown, an empty result proves nothing: log what the called program receives and check
 that the whole input arrives as one argument. Then run the normal case once and compare its result
