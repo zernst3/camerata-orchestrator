@@ -43,6 +43,7 @@ pub mod records;
 pub mod refetch;
 pub mod remote;
 pub mod rescan;
+mod rescan_rules;
 pub mod resolution;
 pub mod run_sessions;
 pub mod status;
@@ -82,6 +83,8 @@ mod rescan_diff_tests;
 mod rescan_hidden_index_tests;
 #[cfg(test)]
 mod rescan_importers_tests;
+#[cfg(test)]
+mod rescan_rules_tests;
 #[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]

@@ -61,6 +61,13 @@ name = "clickthrough_rule_library"
 path = "tests/clickthrough_rule_library.rs"
 required-features = ["liveview-review"]
 
+# #1635: Rescan changes after a rule was corrected. Its own binary, because the library is read from
+# the process environment, which this test points at a corrected copy.
+[[test]]
+name = "clickthrough_rescan_rules"
+path = "tests/clickthrough_rescan_rules.rs"
+required-features = ["liveview-review"]
+
 # #889: "Delete source" on the row of a saved run no project owns. Its own binary, because the
 # server in this process is given a Claude Code session folder through the environment.
 [[test]]

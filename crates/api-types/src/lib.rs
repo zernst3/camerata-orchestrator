@@ -90,6 +90,7 @@ pub mod not_checked;
 pub mod package_paths;
 pub mod process_alive;
 pub mod project;
+pub mod rescan;
 pub mod review;
 pub mod review_timing;
 pub mod review_view;
