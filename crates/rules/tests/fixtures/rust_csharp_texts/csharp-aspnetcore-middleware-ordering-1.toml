@@ -1,0 +1,21 @@
+rule = "CSHARP-ASPNETCORE-MIDDLEWARE-ORDERING-1"
+gone = [
+    "every policy check either fails open or throws",
+    "is the only order where",
+]
+
+[[silent]]
+code = "builder.Services.AddAuthentication(); builder.Services.AddAuthorization(); app.MapGet(\"/\", Home); // no Use calls"
+because = "so a missing call to one of them is not a fault"
+
+[[silent]]
+code = "app.UseForwardedHeaders(); app.UseExceptionHandler(\"/Error\");"
+because = "forwarded headers may run before the exception handler"
+
+[[reported]]
+code = "app.UseAuthorization(); app.UseAuthentication();"
+because = "is registered before UseAuthentication"
+
+[[reported]]
+code = "app.UseAuthorization(); app.UseRouting();"
+because = "UseAuthorization is not called before an explicit call to UseRouting"
