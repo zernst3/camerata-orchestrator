@@ -287,7 +287,7 @@ rule_version = 4
 verdict = "SHIFTED"
 reason = "Parameters over string formatting and the advice against extra() are confirmed. The gate named in `qualifies` does not cover what it lists: S608 looks for strings that resemble a whole SQL statement, so a fragment passed to extra(where=...) is the job of S610 and B610 and RawSQL of S611. S608 also has a new name and is not in the default rule set of Ruff."
 since = "unknown for the coverage; Ruff 0.17 pages opened today show the new name"
-should_say = "In `qualifies` replace \"Enforced by Bandit (B608), Semgrep or Ruff (S608)\" with \"Enforced by Bandit (B608, B610, B611), Semgrep or Ruff (S608, S610, S611, which must be selected because they are not on by default)\". Add the Ruff pages for S610 and S611 and the Bandit page for B610 as sources."
+should_say = "In `qualifies` replace \"Bandit (B608)\" with \"Bandit (B608, B610, B611)\" and replace \"Ruff (S608)\" with \"Ruff (S608, S610, S611, which must be selected because they are not on by default)\". Add the Ruff pages for S610 and S611 and the Bandit page for B610 as sources."
 seriousness = "medium"
 recommend = "Accept: a project can pass the named gate and still format values into extra()."
 
