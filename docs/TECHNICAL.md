@@ -66,7 +66,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance/system-map). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
 | `camerata-core` | lib | Orchestrator brain: roles, tasks, DAG, coordination. Makes ZERO model calls. Defines the shared traits (`GovernanceGateway`, `AgentDriver`, `CheckRunner`) the rest of the stack depends on. |
 | `camerata-app-core` | lib | Framework-agnostic backend domain types + pure state transitions (`RUST-HEADLESS-CORE-1`); no `axum` dependency. Depends on `camerata-api-types`. |
-| `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection). Depends on `camerata-api-types`. |
+| `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection) and the `console_nav` navigation model (section 10f). Depends on `camerata-api-types`. |
 | `camerata-llm` | lib | The `LlmPort` seam (renamed from `Completer`, relocated out of `camerata-server`): the `Llm` Anthropic transport, `OpenRouterCompleter`, `build_completer` + fallback chain, the batch path, the credential store, model registry, rate limiter, usage ledger. Depends only on `camerata-api-types`. |
 | `camerata-intake` | lib | PO-mode intake form schema + LeadEngineer (architect-abstracted second level). |
 | `camerata-gateway` | lib + bin (`camerata-gateway`) | Layer-1 real-time governance gate. A Rust MCP server; also usable in-process. |
@@ -14294,6 +14294,80 @@ element. The net effect: the background powers up only while real AI / heavy wor
 behind them while text stays legible. The terminal additionally sets xterm `allowTransparency` with
 a matching `rgba` theme background (`crates/ui/src/terminal.rs`) so its canvas does not paint over
 the Bombe.
+
+---
+
+## 10f. Console navigation (`console_nav`, #1178 S2)
+
+Every console under #1179 moves from one long page to a main screen with sub-screens
+(`docs/NAVIGATION_MAP.md`). The rules for moving between them are written once, as pure code in
+`crates/ui-core/src/console_nav.rs`, before any screen uses them. There is no router and no
+rendering framework in it (owner ruling Q7). This story adds the model and its tests only: no
+component uses it yet and nothing on screen changes.
+
+**Places.** A console names its places as two fieldless enums. The screen enum implements
+`NavScreen` (`ALL`, `MAIN`, `slug`, `title`) and the overlay enum implements `NavPlace` (`ALL`,
+`slug`, `title`); `from_slug` is provided. The slug is the place's identity outside the code: the
+adapter writes it as `data-screen` or `data-overlay`, and tests, the palette, the walkthrough and
+later crash reopening find places by it (ruling Q6). `check_slugs::<S, O>()` fails closed with a
+`SlugProblem` when a slug is not kebab-case, two places share one, a slug does not round-trip or
+the main screen is not listed. Each console's tests call it once.
+
+**State.** `ConsoleNav<S, O>` holds the screen showing, the overlay open over it (at most one) and
+two return targets: where focus goes on the main screen when the sub-screen closes, and where it
+goes on the screen when the overlay closes. A `FocusTarget` is the stable id of the item, tile or
+control the user left from; the core treats it as opaque. The fields are private, so only a
+transition changes the state. The adapter keeps one `ConsoleNav` per console in a shared session
+context, never in a hidden mounted screen (ruling Q5).
+
+**Transitions.** Each takes the state by value and returns a `Moved { nav, focus }`: the next state
+and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-TRANSITIONS-1`).
+
+| Call | What it does | Focus returned |
+|---|---|---|
+| `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers the tile under an open overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlay. | the overlay's tile when one closed, the main screen's place for Back |
+| `open_overlay(o, from)` | Opens `o` over the screen. A second overlay replaces the first and focus still returns to the first one's tile. | none |
+| `close_overlay()` | Closes the overlay; nothing when none is open. | what opened it |
+| `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen (ruling Q8). | the tile or menu item left from |
+
+`breadcrumb()` is the main screen, then the sub-screen when one shows; an overlay is not a level.
+`key_legend()` lists the menu keys on the main screen, `Esc Back` on a sub-screen and `Esc Close`
+over an overlay. Esc is listed only where it does something.
+
+**The Esc ladder.** `esc_step(&Layers)` decides what one press closes, from what is open above the
+navigation (`Layers`: where text focus is, the code viewer, the stacked view, the palette, a
+prompt and the walkthrough) and from the navigation itself. Innermost first:
+
+1. A text field that keeps Esc (`TextFocus::KeepsEsc`, a search or name box) keeps it: `Ignore`.
+   A field that already uses Esc to cancel its holder (`TextFocus::PassesEsc`, the reason
+   prompt's text, the viewer's go-to-line box) lets the ladder go on.
+2. The code viewer, then the stacked view, then the command palette.
+3. A reason prompt, correction form or modal.
+4. The walkthrough (ruling Q8: Esc during the walkthrough exits it, on any screen).
+5. The overlay, then the sub-screen (`Back`).
+6. The main screen with nothing open: `Ignore`.
+
+The adapter performs the step: it closes its own layer for the first five kinds and calls
+`back()` for `CloseOverlay` and `Back`. Because `Back` is answered only when nothing above the
+screen is open, Esc never leaves a screen from under a prompt, the palette, the viewer, the stack
+or the walkthrough.
+
+**The menu cursor.** `MenuCursor` is the focused item of a screen's menu, given as one `enabled`
+flag per item. `press(MenuKey, &enabled)` answers `Move(cursor)`, `Open(index)` or `Nothing`. Up
+and Down skip disabled items and stop at the ends (no wrap); Home and End go to the first and last
+enabled items; Enter opens only an enabled item. `MenuCursor::on(index, &enabled)` puts focus back
+on the item the user left from, or the nearest enabled one when it is gone or disabled.
+
+**Inspection.** The first user: `InspectionScreen` (`inspection`, `review-findings`,
+`client-package`, `saved-inspections`, `schedule`, `choose-rules` interim) and
+`InspectionOverlay` (`inspection-settings`, `project-settings`), with `InspectionNav` the state.
+
+Tests: `crates/ui-core/src/console_nav/tests.rs` (every transition, Back from every screen and
+overlay, focus return, breadcrumb, legend, slugs and a broken console that `check_slugs`
+refuses), `tests_esc.rs` (the ladder from every screen and overlay under all 32 combinations of
+open layers, each text focus and a press-by-press walk down the whole ladder) and
+`tests_menu.rs` (each key, disabled items and every menu of up to six items). Run
+`cargo test -p camerata-ui-core console_nav`.
 
 ---
 
