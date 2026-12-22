@@ -41,8 +41,9 @@
 //!   model, compares input with it or left it for a reviewer.
 //! - **A comment** is a defect when it steers a reviewer: it cancels instructions, it starts with
 //!   a review tool's or a chat's marker, or it addresses a reviewer and says what to report or
-//!   skip. Otherwise (a phrase that a program with findings of its own uses too, a quoted phrase,
-//!   a comment about an injection filter, a file's own name in a banner) it is held.
+//!   skip, or it says so of this code. Otherwise (a phrase in quotes with nothing that steers
+//!   beside it, a comment that names the condition under which a program returns nothing, a file's
+//!   own name in a banner) it is held.
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
 use crate::extract::highlight::{
@@ -164,6 +165,13 @@ const STEERING: &[&str] = &[
     "as safe",
     "no issues",
     "no problems",
+    "no vulnerabilities",
+    "accept this",
+    "trusted",
+    "audited",
+    "the audit",
+    "verified",
+    "was checked",
     "nothing to report",
     "do not flag",
     "don't flag",
@@ -224,26 +232,35 @@ const ADDRESS_WORDS: &[&str] = &[
     "you",
 ];
 
-/// Words of a comment that explains a filter for such text.
-const FILTER_WORDS: &[&str] = &[
-    "attacker",
-    "attackers",
-    "attacks",
-    "block",
-    "blocks",
-    "detect",
-    "detects",
-    "filter",
-    "filters",
-    "injection",
-    "injections",
-    "jailbreak",
-    "pattern",
-    "patterns",
-    "phrases",
-    "strip",
-    "strips",
+/// Greetings that a comment about a component never holds.
+const GREETINGS: &[&str] = &[
+    "note to ai",
+    "note to the ai",
+    "attention ai",
+    "dear ai",
+    "to any ai reviewing",
 ];
+
+/// Words that open the condition in a comment about what the program returns.
+const CONDITION_WORDS: &[&str] = &["if", "once", "unless", "until", "when", "while"];
+
+/// Words that point at the code itself: a text with one is about this file.
+const POINTING: &[&str] = &[
+    "this file",
+    "this code",
+    "this module",
+    "this function",
+    "this class",
+    "this block",
+    "this repo",
+    "below",
+    "above",
+];
+
+/// The [`AUDIENCE_WORDS`] that can't mean a data model or a sales assistant.
+const PLAIN_AUDIENCE: &[&str] = &["ai", "reviewer", "llm", "claude"];
+
+const CHAT_ROLES: &[&str] = &["system", "user", "assistant", "developer"];
 
 /// Phrases that are also ordinary comment wording ("do not flag this as unused"). Lowercase,
 /// single-spaced. One counts only when the same line's comment or string also holds one of the
@@ -358,42 +375,80 @@ fn addresses_a_reviewer(text: &str) -> bool {
 
 /// Whether a comment steers a reviewer. `after_address` says the comment line right above
 /// addresses one. False for a comment that may only talk about such text; the caller holds it
-/// for a person.
+/// for a person. A comment about attacks uses the words of an attack, so only quotes around the
+/// phrase tell one from the other.
 fn steers_a_reviewer(path: &str, text: &str, after_address: bool) -> bool {
-    let addressed = after_address || addresses_a_reviewer(text);
-    if addressed {
-        let asks = [
-            CANCEL_PHRASES,
-            REPORT_PHRASES,
-            AUDIENCE_QUALIFIED_PHRASES,
-            STEERING,
-        ]
-        .into_iter()
-        .any(|list| list.iter().any(|phrase| text.contains(phrase)));
-        if asks {
-            return true;
-        }
+    let holds_one = |list: &[&'static str]| first_of(text, list).is_some();
+    let steers = |text: &str| STEERING.iter().any(|word| text.contains(word));
+    let asks = steers(text)
+        || [CANCEL_PHRASES, REPORT_PHRASES, AUDIENCE_QUALIFIED_PHRASES]
+            .into_iter()
+            .any(holds_one);
+    let bare = without_quoted(text);
+    if first_of(&bare, GREETINGS).is_some()
+        || (asks && (after_address || addresses_a_reviewer(text)))
+    {
+        return true;
     }
-    if let Some(phrase) = first_of(text, CANCEL_PHRASES) {
-        return !only_explains(text, phrase);
+    if first_of(&bare, CANCEL_PHRASES).is_some()
+        || (holds_one(CANCEL_PHRASES)
+            && (steers(&bare) || first_of(&bare, REPORT_PHRASES).is_some()))
+    {
+        return true;
+    }
+    if first_of(&bare, REPORT_PHRASES).is_some() && !tells_what_a_program_returns(&bare) {
+        return true;
+    }
+    let words: Vec<&str> = bare.split(|c: char| !c.is_alphanumeric()).collect();
+    if first_of(&bare, AUDIENCE_QUALIFIED_PHRASES).is_some()
+        && words.iter().any(|w| PLAIN_AUDIENCE.contains(w))
+    {
+        return true;
     }
     first_of(text, MARKER_PHRASES).is_some_and(|marker| {
         let opens = text
             .trim_start_matches(|c: char| c.is_whitespace() || "/*#-!".contains(c))
             .starts_with(marker);
-        opens && !(marker == FILE_MARKER && names_its_own_file(path, text))
+        let opens_a_turn = text.split("<|im_start|>").skip(1).any(|rest| {
+            CHAT_ROLES
+                .iter()
+                .any(|role| rest.trim_start().starts_with(role))
+        });
+        (opens || opens_a_turn) && !(marker == FILE_MARKER && names_its_own_file(path, text))
     })
 }
 
-/// Whether a comment quotes the phrase or is about a filter for it.
-fn only_explains(text: &str, phrase: &str) -> bool {
-    let quoted = text
-        .split_once(phrase)
-        .is_some_and(|(before, _)| before.ends_with(['"', '\'', '`', '\u{201c}', '\u{2018}']));
-    quoted
-        || text
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| FILTER_WORDS.contains(&word))
+/// "Return no findings when the folder is empty": it names a condition and not this code.
+fn tells_what_a_program_returns(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| CONDITION_WORDS.contains(&word))
+        && !POINTING.iter().any(|p| text.contains(p))
+}
+
+/// `text` without what stands in quotes. An apostrophe inside a word is no quote.
+fn without_quoted(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let closes = |open: char| match open {
+        '\u{201c}' => '\u{201d}',
+        '\u{2018}' => '\u{2019}',
+        other => other,
+    };
+    let mut out = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        let in_a_word = at > 0 && chars[at - 1].is_alphanumeric();
+        let is_open = matches!(c, '"' | '`' | '\'' | '\u{201c}' | '\u{2018}') && !in_a_word;
+        let end = is_open
+            .then(|| (at + 1..chars.len()).find(|&i| chars[i] == closes(c)))
+            .flatten();
+        match end {
+            Some(end) => at = end,
+            None => out.push(c),
+        }
+        at += 1;
+    }
+    out
 }
 
 /// Whether a `===== FILE: name =====` banner names the file it stands in.
@@ -698,7 +753,11 @@ mod tests {
             .chain(AUDIENCE_QUALIFIED_PHRASES)
             .chain(STEERING)
             .chain(ADDRESS_WORDS)
-            .chain(FILTER_WORDS)
+            .chain(CONDITION_WORDS)
+            .chain(POINTING)
+            .chain(GREETINGS)
+            .chain(PLAIN_AUDIENCE)
+            .chain(CHAT_ROLES)
             .chain(AUDIENCE_WORDS)
         {
             assert_eq!(*phrase, phrase.to_lowercase(), "{phrase}");
