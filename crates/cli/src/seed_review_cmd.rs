@@ -33,6 +33,8 @@ pub enum VariantArg {
     /// The same with 30,000 generated sites (#1587).
     #[value(name = "scale-30k")]
     Scale30k,
+    /// The base project over 13 repositories with 8,500 generated sites in them (#1661).
+    Wide,
 }
 
 impl From<VariantArg> for Variant {
@@ -45,6 +47,7 @@ impl From<VariantArg> for Variant {
             VariantArg::Pack => Variant::Pack,
             VariantArg::Scale => Variant::Scale,
             VariantArg::Scale30k => Variant::Scale30k,
+            VariantArg::Wide => Variant::Wide,
         }
     }
 }

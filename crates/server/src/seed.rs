@@ -106,6 +106,9 @@ pub struct RunSpec {
 #[serde(deny_unknown_fields)]
 pub struct SiteSpec {
     pub id: String,
+    /// The repository the site is in; the project's first when it names none.
+    #[serde(default)]
+    pub repo: Option<String>,
     pub path: String,
     pub line: usize,
     pub rule_id: String,
@@ -396,6 +399,9 @@ pub enum Variant {
     /// `Scale` at [`SCALE_30K_SITES`] sites: the largest inspection the Tree lane is held to
     /// (#1587).
     Scale30k,
+    /// The base project over [`WIDE_REPOS`] repositories, with [`WIDE_SITES`] more sites spread
+    /// over all of them: the size every screen is tried at (#1661).
+    Wide,
 }
 
 /// How many generated sites the `scale` variant adds to the base run (#1137).
@@ -403,6 +409,10 @@ pub const SCALE_SITES: usize = 10_000;
 
 /// How many the `scale-30k` variant adds (#1587): 750 in each rule, so every rule takes two pages.
 pub const SCALE_30K_SITES: usize = 30_000;
+
+/// How many the `wide` variant adds, and over how many repositories (#1661).
+pub const WIDE_SITES: usize = 8_500;
+pub const WIDE_REPOS: usize = 13;
 
 /// How many rules the generated sites are spread over, so the Tree has many sub-groups.
 pub const SCALE_RULES: usize = 40;
@@ -571,6 +581,13 @@ impl Seeding {
         match variant {
             Variant::Scale => self.add_scale_sites(SCALE_SITES)?,
             Variant::Scale30k => self.add_scale_sites(SCALE_30K_SITES)?,
+            Variant::Wide => {
+                let repos = &mut self.fixture.run.project.repos;
+                for n in repos.len()..WIDE_REPOS {
+                    repos.push(format!("acme/service-{n:02}"));
+                }
+                self.add_scale_sites(WIDE_SITES)?;
+            }
             _ => {}
         }
         let project = self
@@ -615,7 +632,7 @@ impl Seeding {
         self.apply_overlays(&first.keys).await?;
 
         let last_keys = match variant {
-            Variant::Base | Variant::Scale | Variant::Scale30k => first.keys,
+            Variant::Base | Variant::Scale | Variant::Scale30k | Variant::Wide => first.keys,
             Variant::Clean => {
                 self.apply_clean(&first.keys).await?;
                 first.keys
@@ -639,7 +656,10 @@ impl Seeding {
         };
 
         // The generated sites may be held by the gate in ways the fixture does not list.
-        if !matches!(variant, Variant::Scale | Variant::Scale30k) {
+        if !matches!(
+            variant,
+            Variant::Scale | Variant::Scale30k | Variant::Wide
+        ) {
             self.check_expected_held(variant, &last_keys).await?;
         }
         let shell: ReviewShellView = self.fetch("the review shell", "review").await?;
@@ -671,9 +691,11 @@ impl Seeding {
         // The Engine Check cards of the base project name sites the draw no longer reaches once
         // thousands more are in the run, so the scale project has no recorded judgments.
         self.fixture.overlays.engine_check.clear();
+        let repos = self.fixture.run.project.repos.clone();
         for i in 0..count {
             let site: SiteSpec = serde_json::from_value(json!({
                 "id": format!("scale-{i:05}"),
+                "repo": repos[(i / 100) % repos.len()],
                 "path": format!("src/scale/file{:03}.rs", i / 100),
                 "line": 1 + (i % 100),
                 "rule_id": ids[i % SCALE_RULES],
@@ -796,7 +818,13 @@ impl Seeding {
             git(&["init", "-q", "-b", "main"])?;
             git(&["remote", "add", "origin", &origin])?;
         }
-        let mut files = clone_files(sites);
+        // The clone is the first repository's: the other repositories have none.
+        let mine: Vec<&SiteSpec> = sites
+            .iter()
+            .copied()
+            .filter(|s| s.repo.as_ref().is_none_or(|r| r == repo))
+            .collect();
+        let mut files = clone_files(&mine);
         if self.sample {
             for (path, text) in pack::SAMPLE_FILES {
                 files.insert((*path).to_string(), (*text).to_string());
@@ -1202,7 +1230,7 @@ impl Seeding {
     /// The rows the release gate refuses must be the rows the fixture says it does.
     async fn check_expected_held(&self, variant: Variant, keys: &Keys) -> Result<(), SeedError> {
         let expected = match variant {
-            Variant::Base | Variant::Scale | Variant::Scale30k => {
+            Variant::Base | Variant::Scale | Variant::Scale30k | Variant::Wide => {
                 &self.fixture.overlays.expected_held.base
             }
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
@@ -1348,7 +1376,11 @@ fn clone_files(sites: &[&SiteSpec]) -> std::collections::BTreeMap<String, String
 
 fn finding_of(repos: &[String], site: &SiteSpec) -> Finding {
     let mut f = Finding {
-        repo: repos.first().cloned().unwrap_or_default(),
+        repo: site
+            .repo
+            .clone()
+            .or_else(|| repos.first().cloned())
+            .unwrap_or_default(),
         path: site.path.clone(),
         line: site.line,
         rule_id: site.rule_id.clone(),
