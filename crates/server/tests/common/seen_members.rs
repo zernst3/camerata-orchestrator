@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+use camerata_api_types::decisions::SeenMember;
+
 /// Percent-encode one query value (node ids hold `:` and `/`).
 fn query_value(raw: &str) -> String {
     raw.bytes()
@@ -13,8 +15,8 @@ fn query_value(raw: &str) -> String {
 }
 
 /// Fill `seen_members` on a node decision the way the app does (#1215): read the node's sites
-/// through the review route, every page, and send their keys. A site decision, or a body that
-/// already carries a list, is returned as it came.
+/// through the review route, every page, and send their keys with their held flags. A site
+/// decision, or a body that already carries a list, is returned as it came.
 pub async fn with_seen_members(
     app: &axum::Router,
     decisions_uri: &str,
@@ -34,7 +36,7 @@ pub async fn with_seen_members(
         return body;
     }
     let base = decisions_uri.trim_end_matches("/decisions");
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: Vec<serde_json::Value> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let mut uri = format!("{base}/review/sites?node={}", query_value(&node));
@@ -62,7 +64,10 @@ pub async fn with_seen_members(
             .to_bytes();
         let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         for row in page["rows"].as_array().unwrap() {
-            seen.push(row["site_key"].as_str().unwrap().to_string());
+            seen.push(serde_json::json!({
+                "key": row["site_key"].as_str().unwrap(),
+                "held": !row["held"].is_null(),
+            }));
         }
         match page["next_cursor"].as_str() {
             Some(c) => cursor = Some(c.to_string()),
@@ -73,8 +78,67 @@ pub async fn with_seen_members(
     body
 }
 
-/// `body` with the list of members the screen showed set to `members`.
-pub fn with_list(mut body: serde_json::Value, members: Vec<String>) -> serde_json::Value {
-    body["seen_members"] = serde_json::json!(members);
+/// The site keys the review screen shows as held: the export gate's held and
+/// merged-without-decision rows.
+async fn held_keys(app: &axum::Router, project: &str) -> std::collections::HashSet<String> {
+    use tower::ServiceExt;
+    let resp = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("GET")
+                .uri(format!("/api/projects/{project}/review/export-gate"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        axum::http::StatusCode::OK,
+        "the export gate is read"
+    );
+    let bytes = http_body_util::BodyExt::collect(resp.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let gate: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let mut held = std::collections::HashSet::new();
+    for field in ["held", "merged_without_decision"] {
+        for row in gate[field].as_array().into_iter().flatten() {
+            if let Some(key) = row["key"].as_str() {
+                held.insert(key.to_string());
+            }
+        }
+    }
+    held
+}
+
+/// `members` with the held flag the screen shows, read from the export-gate route.
+pub async fn members_with_holds(
+    app: &axum::Router,
+    project: &str,
+    members: Vec<String>,
+) -> Vec<SeenMember> {
+    let held = held_keys(app, project).await;
+    members
+        .into_iter()
+        .map(|key| SeenMember {
+            held: held.contains(&key),
+            key,
+        })
+        .collect()
+}
+
+/// `body` with the list of members the screen showed set to `members`, each with its held flag
+/// from the export gate.
+pub async fn with_list(
+    app: &axum::Router,
+    project: &str,
+    mut body: serde_json::Value,
+    members: Vec<String>,
+) -> serde_json::Value {
+    let seen = members_with_holds(app, project, members).await;
+    body["seen_members"] = serde_json::to_value(seen).unwrap();
     body
 }

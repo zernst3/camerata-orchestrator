@@ -9044,20 +9044,30 @@ the route and released by the gate, with `carrier` naming B on the second record
   place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
 - **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
   a row added after the screen was drawn would be covered under a reason written without seeing
-  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
-  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
-  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
-  again and decide.", with Fix or group in place of place for those nodes) and the refused
-  request writes nothing. A held head's own ruling by name is posted before the place record
-  (#1200), so in that case it is written and stands, the screen takes the head-written message
-  (which still holds the refusal text) and Undo takes the head's record back.
-  A list entry the server lacks is fine: it can only make the decision cover less. A site
-  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
-  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
-  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
-  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
-  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
-  such page), so a client of the API that decides a Fix sends the list itself.
+  it. `NewDecisionReq.seen_members` is the list of members the screen showed, each with its site
+  key and held flag (`SeenMember`). A node decision without it is refused (`422
+  members_not_sent`); one whose list lacks a member the server has is refused (`409
+  members_changed`, "This place changed since you opened it: N row(s) added. Look again and
+  decide.", with Fix or group in place of place for those nodes). A member whose held flag differs
+  from the hold the server works out now, from the same gate with the same rule corpus, is refused
+  with the same `409 members_changed` and the message "This place changed since you opened it: the
+  held state of N row(s) changed. Look again and decide.": a row ruled on by name in another tab
+  keeps its key but is no longer held, so the key list alone cannot see it. A refused request
+  writes nothing. A held head's own ruling by name is posted before the place record (#1200,
+  #1207) as a direct site decision with the same state, reason, run and decider on the place's
+  head before that write, and the place request leaves the head out (`except`): the hold that
+  write clears is the commit's own and is not counted as a hold change, so the place record
+  writes with the plan's pre-commit `seen_members`. When the place record is refused for another
+  reason (a row added, or another member's hold changed, since the screen was drawn), the head's
+  record is already written and stands, the screen takes the head-written message (which still
+  holds the refusal text) and Undo takes the head's record back. A list entry the server lacks is
+  fine: it can only make the decision cover less. A site decision reads no list. The screens fill
+  it from the rows they read: `BatchPlan.seen` is every site of the node's pages with its held
+  flag, and for a place `SiteRow.place_members` (the server's own `PlaceNode.members` of the row's
+  place, each with its held flag), so the two sides count one list and compare the same holds. The
+  tree and the queue recognise the refusal by `decisions::is_members_changed`, close the prompt,
+  show the message and read the review again. The app never decides a `fix:` node from a page of
+  sites (a Fix has no such page), so a client of the API that decides a Fix sends the list itself.
 - **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
   already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
   alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
