@@ -1,6 +1,6 @@
 id = "GO-LOGGING-STRUCTURED-1"
-version = 4
-title = "Logging is structured using a logger interface (slog, zap); log lines are not built with string concatenation or Printf"
+version = 5
+title = "Logging is structured with a structured logger (slog, zap); log lines are not built with string concatenation or Printf"
 domain = "go"
 layer = "language"
 enforcement = "prose"
@@ -26,8 +26,8 @@ why = "Structured logging produces machine-parseable output (JSON, key-value pai
 
 [[option]]
 id = "structured-logging"
-label = "use structured logging with a logger interface"
-directive = "A logger is passed or injected (e.g., *slog.Logger, *zap.Logger) and used with structured methods: log.Info(\"event\", \"key\", value, \"key2\", value2). Log lines are never built with fmt.Printf or string concatenation."
+label = "use structured logging with a structured logger"
+directive = "A logger is passed or injected (e.g., *slog.Logger, *zap.Logger with typed fields, *zap.SugaredLogger with Infow) and used with structured methods, in slog: log.Info(\"event\", \"key\", value, \"key2\", value2). Log lines are never built with fmt.Printf or string concatenation."
 remediation = """
 Replace the fmt.Printf or string-concatenated log call with a structured logger call (slog.Info, zap's equivalent) that passes the event and its fields as key-value pairs rather than baking them into a formatted string. Verify by confirming the resulting log line is a structured record (JSON or key=value) with the relevant fields queryable, not a single opaque string.
 """
