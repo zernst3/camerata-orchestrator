@@ -1,0 +1,25 @@
+entry = "A23"
+
+[[says]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+in = "finder"
+silent = ["compares `realtime.topic()` with a record of the caller", "A channel that is meant for everybody, such as an announcement, is `needs_review`"]
+reported = ["A policy that lets in every signed in person isn't enough", "each of them can join every topic"]
+
+[[says]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+in = "fix"
+silent = ["compares `realtime.topic()` with a record of the caller"]
+reported = ["as another signed in user"]
+
+[[app]]
+folder = "members_of_the_order"
+silent_for = ["SUPABASE-REALTIME-AUTHORIZATION-1"]
+
+[[app]]
+folder = "every_signed_in_person"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+file = "supabase/migrations/20260901090000_orders.sql"
+at = "for select to authenticated using (true)"
