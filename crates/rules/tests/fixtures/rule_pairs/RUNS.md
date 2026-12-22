@@ -38,6 +38,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a3-1 | A3/a_second_policy_for_the_bucket |  | SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 at `app/api/files/route.ts:11` |
 | a3-2 | A3/policy_for_each_file | SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 |  |
 | a3-3 | A3/the_server_key |  | SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 at `app/api/files/route.ts:12` |
+| a4-1 | A4/a_page_reads_it_too |  | SUPABASE-RLS-NO-POLICY-1 at `supabase/migrations/20260901090000_processed_events.sql:7` |
+| a4-2 | A4/a_policy_that_refuses_everyone | SUPABASE-RLS-NO-POLICY-1 |  |
+| a4-3 | A4/only_the_webhook | SUPABASE-RLS-NO-POLICY-1 |  |
 | a5-1 | A5/own_display_name | SUPABASE-AUTH-MFA-PRIVILEGED-1 |  |
 | a5-2 | A5/own_payout_account |  | SUPABASE-AUTH-MFA-PRIVILEGED-1 at `app/api/payout/route.ts:12` |
 | a5-3 | A5/signed_event | SUPABASE-AUTH-MFA-PRIVILEGED-1 |  |

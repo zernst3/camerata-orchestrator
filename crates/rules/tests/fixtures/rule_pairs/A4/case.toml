@@ -1,0 +1,29 @@
+entry = "A4"
+
+[[says]]
+rule = "SUPABASE-RLS-NO-POLICY-1"
+in = "finder"
+silent = ["That is no finding when the repository shows that only a client with the secret key uses the table", "A policy that refuses everyone (`using (false)`) says the same in plain words"]
+reported = ["If a browser or session client uses the table too, it stays a finding"]
+
+[[says]]
+rule = "SUPABASE-RLS-NO-POLICY-1"
+in = "fix"
+silent = ["leave RLS enabled with no policy"]
+reported = ["Verify by confirming a normal"]
+
+[[app]]
+folder = "only_the_webhook"
+silent_for = ["SUPABASE-RLS-NO-POLICY-1"]
+
+[[app]]
+folder = "a_policy_that_refuses_everyone"
+silent_for = ["SUPABASE-RLS-NO-POLICY-1"]
+
+[[app]]
+folder = "a_page_reads_it_too"
+
+[[app.report]]
+rule = "SUPABASE-RLS-NO-POLICY-1"
+file = "supabase/migrations/20260901090000_processed_events.sql"
+at = "alter table public.processed_events enable row level security;"

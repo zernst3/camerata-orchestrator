@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::config::{read_settings, Settings, CONFIG_JSON, CONFIG_JSONC, CONFIG_TOML};
+use super::table_clients::only_the_secret_key_uses;
 use super::timeline::{
     build_timeline, build_timeline_from_globs, find_wrong_table_reenable,
     is_platform_managed_schema, ProtectionEvent, ProtectionKind, TableState,
@@ -70,7 +71,12 @@ impl ArchChecker for SupabaseRlsChecker {
         let mut violations = Vec::new();
         violations.extend(settings_not_read(&settings));
         for state in timeline.tables.values() {
-            violations.extend(check_table(state, &settings, &timeline.events_by_file));
+            violations.extend(check_table(
+                state,
+                &settings,
+                &timeline.events_by_file,
+                repo.files,
+            ));
         }
 
         // RULE_RLS_DISABLED_NOT_RESTORED replays over a SEPARATE, general-SQL timeline
@@ -249,6 +255,7 @@ fn check_table(
     state: &TableState,
     settings: &Settings,
     events_by_file: &BTreeMap<String, Vec<ProtectionEvent>>,
+    files: &[(String, String)],
 ) -> Vec<ArchViolation> {
     let mut out = Vec::new();
     let name = display_name(&state.schema, &state.table);
@@ -350,7 +357,11 @@ fn check_table(
         }
     }
 
-    if state.rls_enabled && state.policies.is_empty() {
+    // With the secret key alone the closed table is the right state (#1707, A4).
+    if state.rls_enabled
+        && state.policies.is_empty()
+        && !only_the_secret_key_uses(files, &state.table)
+    {
         out.push(ArchViolation {
             grade: ViolationGrade::Defect,
             rule_id: RULE_RLS_NO_POLICY.to_string(),
@@ -592,6 +603,28 @@ mod tests {
         assert_eq!(vs.len(), 1, "{vs:#?}");
         assert_eq!(vs[0].rule_id, RULE_RLS_NO_POLICY);
         assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
+    }
+
+    /// The table of a webhook: no policy is right when only the secret key uses it (#1707, A4).
+    #[test]
+    fn a_table_that_only_the_secret_key_uses_needs_no_policy() {
+        let sql = "create table public.processed_events (id text primary key);\n\
+                   alter table public.processed_events enable row level security;";
+        let hook = "const admin = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!);\n\
+                    await admin.from('processed_events').insert({ id });\n";
+        let page = "const db = createBrowserClient(url, key);\n\
+                    await db.from('processed_events').select('id');\n";
+        let migration = ("supabase/migrations/20240101000000_init.sql", sql);
+        let alone = files(vec![migration, ("app/hook/route.ts", hook)]);
+        assert!(SupabaseRlsChecker.check(&view(&alone)).is_empty());
+        let shared = files(vec![
+            migration,
+            ("app/hook/route.ts", hook),
+            ("app/page.tsx", page),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&shared));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].rule_id, RULE_RLS_NO_POLICY);
     }
 
     #[test]

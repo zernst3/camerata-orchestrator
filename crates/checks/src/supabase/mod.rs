@@ -43,4 +43,5 @@ pub mod search_path_checker;
 pub mod service_role_client_checker;
 pub mod splitter;
 pub mod sql_parse;
+mod table_clients;
 pub mod timeline;
