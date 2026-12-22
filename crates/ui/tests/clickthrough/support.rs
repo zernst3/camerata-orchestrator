@@ -1287,6 +1287,14 @@ impl Stack {
         Self::open_with(seed, None, prepare, Mount::App)
     }
 
+    /// [`Self::open`], with `prepare` run over the seeded data folder before the server starts, as
+    /// [`Self::open_app_with`] does for the whole app: for rows the seed's fixture does not have
+    /// (#1609).
+    #[allow(dead_code)]
+    pub fn open_prepared(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(seed, None, prepare, Mount::Review)
+    }
+
     /// [`Self::open_app`], with the proxy holding every request whose path ends with `ends_with`
     /// for `delay` before it reaches the server, as [`Self::open_holding`] does for the review
     /// lanes.

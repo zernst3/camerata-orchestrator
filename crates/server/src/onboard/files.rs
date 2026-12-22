@@ -474,8 +474,8 @@ const NOISE_FILES: &[&str] = &[
 ];
 
 /// The TOML dependency files the walk does not read for the inspection but a later stage parses
-/// from disk (#990): the dependency scope's `Cargo.lock` (`dep_scope`), the runtime audit's
-/// `poetry.lock` and `uv.lock` (`runtime_audit::detect`), and the `Pipfile` it opens beside a
+/// from disk (#990): the dependency scope's `Cargo.lock` and `poetry.lock` (`dep_scope`), the runtime
+/// audit's `poetry.lock` and `uv.lock` (`runtime_audit::detect`), and the `Pipfile` it opens beside a
 /// Python lockfile. Two are lockfile noise, `uv.lock` is a type nothing recognizes and `Pipfile`
 /// a type not inspected yet, so none is admitted, and a text nested past the depth limit would be
 /// refused there without a name. The walk checks each such file outside noise folders and names

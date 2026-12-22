@@ -675,6 +675,17 @@ pub fn fix_covers(is_dependency: bool, advisories: usize, places: usize) -> Stri
     }
 }
 
+/// One dependency upgrade as the PDF prints it (#1609): "acme/api: Upgrade lodash from 3.10.1 to
+/// >= 4.17.21. This upgrade closes 2 advisories." with no repository for a one-repo project.
+pub fn upgrade_line(repo: &str, label: &str, note: &str) -> String {
+    let repo = if repo.is_empty() {
+        String::new()
+    } else {
+        format!("{repo}: ")
+    };
+    format!("{repo}{label}. {note}")
+}
+
 /// Why a Fix waits for a decision, or the one sentence that stands in when no reason is recorded.
 fn decision_why(why: &str) -> &str {
     if why.is_empty() {

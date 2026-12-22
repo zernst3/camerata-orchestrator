@@ -73,6 +73,10 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #1609: a dependency upgrade in Review names its versions, its advisories and a major version.
+#[path = "clickthrough/dependency_upgrade.rs"]
+mod dependency_upgrade;
+
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;

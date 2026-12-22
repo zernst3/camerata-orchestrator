@@ -68,6 +68,8 @@ pub const PDF_MAX_SKIPPED_FILES: usize = 10;
 pub const PDF_MAX_FAILED_PASS_NOTES: usize = 5;
 /// The most dependency advisories the PDF names; the Dependencies sheet holds the rest.
 pub const PDF_MAX_DEPENDENCIES: usize = 5;
+/// The most dependency upgrades the PDF lists, one line each; the Fix plan sheet holds the rest.
+pub const PDF_MAX_DEPENDENCY_UPGRADES: usize = 150;
 /// The most rules the PDF names in the cross-service comparison.
 pub const PDF_MAX_CROSS_SERVICE_LINES: usize = 10;
 /// The most departures the PDF names in "Your conventions".
@@ -80,6 +82,10 @@ pub struct PatternJson {
     pub group: String,
     /// Whether the Fix is a dependency upgrade.
     pub is_dependency: bool,
+    /// The versions a dependency upgrade moves and the advisories it closes (#1609); none of the
+    /// keys is written for any other Fix.
+    #[serde(flatten)]
+    pub upgrade: Option<crate::dep_upgrade_groups::UpgradeJson>,
     /// What the Fix covers in plain words, as the Fix plan's Covers column states it.
     #[serde(default)]
     pub covers: String,
