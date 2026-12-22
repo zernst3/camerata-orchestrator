@@ -13,7 +13,7 @@ use camerata_ui_core::held_tree::{held_tree, HeldLevel, HeldNode};
 use camerata_ui_core::tree::export::{blocked_line, Door};
 use dioxus::prelude::*;
 
-use super::tree::{DoorRequest, ShellRefresh};
+use super::tree::{DoorRequest, SharedReads, ShellRefresh};
 use camerata_ui::review_io::ReviewApi;
 
 /// The element id of the triage table's wrapper, so "Show them" can scroll it into view.
@@ -36,10 +36,22 @@ pub(crate) struct HeldRows {
     pub show_requests: Signal<u32>,
     /// The site keys the table holds, or `None` while no table is on screen.
     pub table_keys: Signal<Option<HashSet<String>>>,
-    /// Whether the last read of the gate succeeded. A group action in the table waits for it: the
-    /// gate says which rows need a decision of their own, and with no answer the table cannot
-    /// tell, so it decides nothing (#615).
-    pub loaded: Signal<bool>,
+    /// How the last read of the gate went. A group action in the table waits for it: the gate says
+    /// which rows need a decision of their own, and with no answer the table cannot tell, so it
+    /// decides nothing (#615).
+    pub read: Signal<GateRead>,
+}
+
+/// How the release gate's last read went, for the group actions that wait on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum GateRead {
+    /// No answer yet: the group decisions on a rule's header are off until there is one.
+    #[default]
+    Reading,
+    /// The gate answered.
+    Read,
+    /// The read failed. A group action is refused aloud and has the gate read again.
+    Failed,
 }
 
 impl HeldRows {
@@ -50,7 +62,7 @@ impl HeldRows {
             filter: Signal::new(false),
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
-            loaded: Signal::new(false),
+            read: Signal::new(GateRead::Reading),
         }
     }
 }
@@ -305,8 +317,35 @@ pub(crate) fn ExportGateHost(
     #[props(default)] on_open: Callback<Door>,
     children: Element,
 ) -> Element {
+    // One keyed child per project and inspection: the child keeps the reads it mounted with. The
+    // results screen draws the panel before the open project is known, and a child that stayed
+    // would ask for a blank project's gate for as long as the screen is up.
+    let shown = (project_id, inspection);
+    rsx! {
+        for (project_id , inspection) in std::iter::once(shown) {
+            GateOnProject {
+                key: "{project_id}/{inspection.as_deref().unwrap_or(\"latest\")}",
+                project_id,
+                inspection,
+                on_open,
+                {children.clone()}
+            }
+        }
+    }
+}
+
+/// [`ExportGateHost`] on one project and one inspection.
+#[component]
+fn GateOnProject(
+    project_id: String,
+    inspection: Option<String>,
+    on_open: Callback<Door>,
+    children: Element,
+) -> Element {
     // Read the context outside the hook: a hook may not be called inside another hook's closure.
     let shared = try_use_context::<ReviewApi>();
+    // With no project there is no gate to ask for: the group decisions go on waiting.
+    let has_gate = shared.is_some() || !project_id.is_empty();
     let api = use_hook(|| {
         shared.unwrap_or_else(|| {
             ReviewApi::http_for(
@@ -323,28 +362,43 @@ pub(crate) fn ExportGateHost(
     // same rows), else this host's own.
     let own = use_signal(ExportGateView::default);
     let mut gate = held.map_or(own, |h| h.gate);
-    let own_loaded = use_signal(|| false);
-    let mut loaded = held.map_or(own_loaded, |h| h.loaded);
+    let own_read = use_signal(GateRead::default);
+    let mut read = held.map_or(own_read, |h| h.read);
     // The review tree the held work is listed under (#613). Read with the gate; a failed read
     // leaves the line alone.
     let mut tree = use_signal(|| Option::<TreeView>::None);
     let mut tree_error = use_signal(|| Option::<String>::None);
+    let reads = use_hook(SharedReads::default);
     // Read the gate now and again whenever a decision is written (the tree bumps the counter).
     use_effect(move || {
         if let Some(r) = refresh {
             let _ = r.0.read();
         }
+        if !has_gate {
+            return;
+        }
         let api = api.clone();
+        let reads = reads.clone();
+        let ticket = reads.borrow_mut().ask("gate");
         spawn(async move {
-            match api.reads.export_gate().await {
+            let answer = api.reads.export_gate().await;
+            // A newer read is out: this one says how the gate was before a later decision.
+            if !reads.borrow().is_latest(&ticket) {
+                return;
+            }
+            match answer {
                 Ok(g) => {
                     let blocked = g.is_blocked();
                     gate.set(g);
-                    loaded.set(true);
+                    read.set(GateRead::Read);
                     if blocked {
                         // A failed read drops the tree it had: an old tree may name rows the gate
                         // no longer holds. The panel says why there is none.
-                        match api.reads.tree().await {
+                        let answer = api.reads.tree().await;
+                        if !reads.borrow().is_latest(&ticket) {
+                            return;
+                        }
+                        match answer {
                             Ok(t) => {
                                 tree.set(Some(t));
                                 tree_error.set(None);
@@ -357,7 +411,7 @@ pub(crate) fn ExportGateHost(
                     }
                 }
                 // A failed read leaves the last answer in place but no longer trusted.
-                Err(_) => loaded.set(false),
+                Err(_) => read.set(GateRead::Failed),
             }
         });
     });
