@@ -1334,6 +1334,12 @@ async fn run_schedule(action: ScheduleAction) -> anyhow::Result<()> {
     use camerata::schedule_cmd::record;
     use camerata_server::schedule_facts::live_key_check;
 
+    // Every `schedule` command serves scheduled inspections only.
+    if !camerata_server::feature_gate::Feature::ScheduledInspections.on_in_environment() {
+        eprintln!("{}", camerata_server::feature_gate::SWITCHED_OFF_SENTENCE);
+        std::process::exit(1);
+    }
+
     let now = chrono::Local::now().naive_local();
     let outcome = match action {
         ScheduleAction::History { project } => {

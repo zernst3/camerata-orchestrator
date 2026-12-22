@@ -1,0 +1,79 @@
+//! The parts of Camerata that are switched off unless the operator switches them on.
+//!
+//! One name per part, shared by the server (which refuses the part's addresses), the app (which
+//! hides its controls) and the command line. All are OFF by default and are switched on by the
+//! environment only: `CAMERATA_FEATURE_<NAME>=true`, the exact value `true`.
+
+/// The one sentence a switched-off part answers with.
+pub const SWITCHED_OFF_SENTENCE: &str = "This part of Camerata is switched off in this version.";
+
+/// A part that is off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Feature {
+    /// Units of work, issues, agent runs that write code, remediation runs.
+    GovernedDevelopment,
+    /// The design canvas.
+    DesignCanvas,
+    /// Routines, their escalations and their scheduler.
+    Routines,
+    /// Scheduled inspections.
+    ScheduledInspections,
+    /// A new app from a template.
+    CreateApp,
+    /// Commit, branch, cherry-pick, push and pull requests from the app.
+    RepoGitWrites,
+    /// Writing rules into a repository.
+    EmitRulesToRepos,
+    /// The advisory extra security report.
+    DeepSecurityReview,
+    /// The guided walkthrough.
+    Walkthrough,
+    /// Rule updates and drift.
+    RuleUpdates,
+    /// Setting up checks in a repository's CI.
+    CiGateSetup,
+}
+
+impl Feature {
+    /// Every part.
+    pub const ALL: [Feature; 11] = [
+        Feature::GovernedDevelopment,
+        Feature::DesignCanvas,
+        Feature::Routines,
+        Feature::ScheduledInspections,
+        Feature::CreateApp,
+        Feature::RepoGitWrites,
+        Feature::EmitRulesToRepos,
+        Feature::DeepSecurityReview,
+        Feature::Walkthrough,
+        Feature::RuleUpdates,
+        Feature::CiGateSetup,
+    ];
+
+    /// The flag's name, as `GET /api/feature-flags` reports it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::GovernedDevelopment => "governed_development",
+            Feature::DesignCanvas => "design_canvas",
+            Feature::Routines => "routines",
+            Feature::ScheduledInspections => "scheduled_inspections",
+            Feature::CreateApp => "create_app",
+            Feature::RepoGitWrites => "repo_git_writes",
+            Feature::EmitRulesToRepos => "emit_rules_to_repos",
+            Feature::DeepSecurityReview => "deep_security_review",
+            Feature::Walkthrough => "walkthrough",
+            Feature::RuleUpdates => "rule_updates",
+            Feature::CiGateSetup => "ci_gate_setup",
+        }
+    }
+
+    /// The environment variable that switches the part on.
+    pub fn env_var(self) -> String {
+        format!("CAMERATA_FEATURE_{}", self.name().to_uppercase())
+    }
+
+    /// Whether the environment switches the part on: the exact value `true`, nothing else.
+    pub fn on_in_environment(self) -> bool {
+        std::env::var(self.env_var()).is_ok_and(|v| v == "true")
+    }
+}

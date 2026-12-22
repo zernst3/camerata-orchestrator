@@ -79,6 +79,7 @@ pub mod eval;
 pub mod evidence;
 pub(crate) mod export_rules;
 pub mod feature_flags;
+pub mod feature_gate;
 pub mod finding_status;
 pub mod fix;
 pub mod fix_record_agreement;
@@ -491,7 +492,14 @@ impl AppState {
             last_scan: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             recent_scan: std::sync::Arc::new(std::sync::Mutex::new(None)),
             artifacts: None,
-            feature_flags: crate::feature_flags::FeatureFlags::default(),
+            // Every part is off by default. This crate's own unit tests run with every part on,
+            // so the tests of the parts that are off keep running; a test of the off state sets
+            // `FeatureFlags::default()`. Tests outside the crate use `with_all_features`.
+            feature_flags: if cfg!(test) {
+                crate::feature_flags::FeatureFlags::all_on()
+            } else {
+                crate::feature_flags::FeatureFlags::default()
+            },
             usage_ledger,
             // Tests and in-process runs start without a ledger (no-op; fail-soft).
             enforcement_ledger: crate::enforcement_ledger::EnforcementLedger::none(),
@@ -1380,6 +1388,12 @@ impl AppState {
         roots: crate::client_source::storage::StorageRoots,
     ) -> Self {
         self.storage_roots = Arc::new(roots);
+        self
+    }
+
+    /// This state with every switched-off part switched on: the one way for a test to use them.
+    pub fn with_all_features(mut self) -> Self {
+        self.feature_flags = crate::feature_flags::FeatureFlags::all_on();
         self
     }
 
@@ -2401,6 +2415,11 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
             state.clone(),
             crate::native_units::unknown_native_unit_gate,
         ))
+        // A switched-off part's address answers here, before the layers and handlers above.
+        .layer(axum::middleware::from_fn_with_state(
+            state.feature_flags.clone(),
+            crate::feature_gate::gate,
+        ))
         // Outermost, so no route (a later one included) answers a web page.
         .layer(axum::middleware::from_fn(move |req, next| {
             request_origin::guard(bound.clone(), req, next)
@@ -2524,6 +2543,20 @@ fn trigger_anthropic_refresh_if_needed(
     true
 }
 
+/// Start the routine auto-fire scheduler, unless routines are switched off.
+pub(crate) fn start_routine_scheduler(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
+    state
+        .feature_flags
+        .is_on(camerata_api_types::features::Feature::Routines)
+        .then(|| {
+            crate::auto_fire::spawn_routine_scheduler(
+                state.routines.clone(),
+                state.escalations.clone(),
+                state.source_ops.clone(),
+            )
+        })
+}
+
 /// Bind `addr` and serve. The same entry point runs locally and in the cloud. The
 /// provider is selected from the environment, so setting the GitHub vars switches the
 /// whole BFF onto a real repo with no code change.
@@ -2578,27 +2611,29 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // Background event-ingest pollers (tracker events -> notification feed -> UI
     // toasts). Cadences are env-configurable; see crate::notify. Spawned here, not
     // in `router`, so unit tests that build the router don't start background work.
-    crate::notify::spawn_tracker_poller(state.provider.clone(), state.notifications.clone());
-    crate::notify::spawn_deploy_poller(state.notifications.clone());
+    // Background work of a switched-off part does not start.
+    use camerata_api_types::features::Feature;
+    let governed = state.feature_flags.is_on(Feature::GovernedDevelopment);
+    if governed {
+        crate::notify::spawn_tracker_poller(state.provider.clone(), state.notifications.clone());
+        crate::notify::spawn_deploy_poller(state.notifications.clone());
+    }
 
     // Auto-fire scheduler: runs provisioned + enabled routines when their schedule
-    // comes due. Spawned here (not in `router`) so tests that build the router don't
-    // start firing routines. Cadence: CAMERATA_ROUTINE_TICK_SECS (default 60).
-    crate::auto_fire::spawn_routine_scheduler(
-        state.routines.clone(),
-        state.escalations.clone(),
-        state.source_ops.clone(),
-    );
+    // comes due. Cadence: CAMERATA_ROUTINE_TICK_SECS (default 60).
+    let _scheduler = start_routine_scheduler(&state);
 
     // Stall sweep (LIFECYCLE-6): periodically auto-cancel AUTONOMOUS runs that have stalled
     // (no activity past the active project's routine threshold). Watched runs stay alert-only.
     // Spawned here (not in `router`) so tests that build the router don't auto-cancel runs.
     // Cadence: CAMERATA_STALL_SWEEP_SECS (default 30).
-    crate::stall_sweep::spawn_stall_sweep(
-        state.runs.clone(),
-        state.projects.clone(),
-        state.governance_log.clone(),
-    );
+    if governed || state.feature_flags.is_on(Feature::Routines) {
+        crate::stall_sweep::spawn_stall_sweep(
+            state.runs.clone(),
+            state.projects.clone(),
+            state.governance_log.clone(),
+        );
+    }
 
     // Per-UoW worktree housekeeping (Decision 1): on startup, prune stale worktree admin
     // records from every known repo clone AND remove worktrees for UoWs that are already
@@ -2616,7 +2651,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     //   Pass 2 — Admin-record prune (Decision 1 original): `git worktree prune` drops admin
     //   records for worktrees whose directories were removed out-of-band (e.g. by the sweep
     //   above, or by the user manually). Always runs even when pass 1 is skipped.
-    {
+    if governed {
         let projects = state.projects.clone();
         let settings = state.settings.clone();
         let uow_store = state.uow.clone();
@@ -2847,7 +2882,10 @@ pub(crate) async fn start_audit_job(
     ));
     let requested_mode = crate::ai_audit::ScanMode::parse(req.mode.as_deref());
     let thorough = req.thorough;
-    let deep = req.deep;
+    let deep = req.deep
+        && state
+            .feature_flags
+            .is_on(camerata_api_types::features::Feature::DeepSecurityReview);
     // Scan-type selector: resolve the two flags (both-false coerces to both-true).
     let (run_ai_review, run_deterministic, _coerced) =
         effective_scan_modes(req.run_ai_review, req.run_deterministic);

@@ -46,6 +46,26 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 
 ---
 
+## Parts that are switched off
+
+This version has one path: rules, checks, AI review, one result file, one table for triage and the client package. The other parts are switched off. Nothing is removed and no saved data changes. Sections of this guide about them apply only when they are on.
+
+| Flag | What it switches off |
+|---|---|
+| `governed_development` | Units of work, issues, agent runs that write code, remediation runs |
+| `design_canvas` | The design canvas |
+| `routines` | Routines, their escalations and their scheduler |
+| `scheduled_inspections` | Schedules, Schedule health and `camerata schedule` |
+| `create_app` | A new app from a template |
+| `repo_git_writes` | Commit, branch, cherry-pick, push and pull requests from the app |
+| `emit_rules_to_repos` | Writing rules into a repository |
+| `deep_security_review` | The advisory extra security report |
+| `walkthrough` | The guided walkthrough |
+| `rule_updates` | Rule updates and drift |
+| `ci_gate_setup` | Setting up checks in a repository's CI |
+
+To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
+
 ## 0. Credentials (the only setup)
 
 Credentials live in **Settings** (the dedicated nav item, not the old gear popup). They are stored

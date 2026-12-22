@@ -592,7 +592,11 @@ pub fn WorkspaceView() -> Element {
             p { class: "eyebrow", "Local" }
             h1 { class: "h1", "Repository Workspace" }
             p { class: "lede",
-                "Your repos are cloned into a folder you can open and run. The governed fleet edits these local working copies on a branch; you run and test them here; then you ship a branch (push + open a PR). Nothing pushes on its own."
+                if crate::features::on(crate::features::Feature::RepoGitWrites) {
+                    "Your repos are cloned into a folder you can open and run. The governed fleet edits these local working copies on a branch; you run and test them here; then you ship a branch (push + open a PR). Nothing pushes on its own."
+                } else {
+                    "Your repos are cloned into a folder you can open. Clone or update them here; an inspection only reads them."
+                }
             }
 
             // ── Workspace folder picker ──────────────────────────────────────
@@ -998,6 +1002,7 @@ fn RepoCard(
                         FullReinspectionButton { primary: unreachable }
                     }
                 }
+                if crate::features::on(crate::features::Feature::RepoGitWrites) {
                 div { class: "ws-repo-actions",
                     label { class: "sched-field",
                         span { "Branch" }
@@ -1070,7 +1075,8 @@ fn RepoCard(
                         }
                     }
                 }
-                if dirty {
+                }
+                if dirty && crate::features::on(crate::features::Feature::RepoGitWrites) {
                     p { class: "ws-repo-dirty", "Uncommitted changes in the working copy. Commit them before shipping." }
                 }
                 if !pr_url().is_empty() {
@@ -1269,6 +1275,8 @@ fn GitPanel(
         .unwrap_or_default();
     let current_branch = branch_list.current.clone();
 
+    // Branch, commit, cherry-pick and push are not drawn while git writes are switched off.
+    let git_writes = crate::features::on(crate::features::Feature::RepoGitWrites);
     rsx! {
         div { class: "git-panel",
             // Repo the git/sync area is scoped to — echoed at the top of the sync area (not just the
@@ -1344,7 +1352,7 @@ fn GitPanel(
                                         let rp = rp_sw.clone();
                                         move |evt| {
                                             evt.prevent_default();
-                                            if !is_current { return; }
+                                            if !is_current || !git_writes { return; }
                                             let sha = dragged_sha();
                                             // Clear the stashed SHA immediately so a stray second drop of
                                             // unrelated content cannot re-fire the same cherry-pick.
@@ -1372,7 +1380,7 @@ fn GitPanel(
                                         let rp = rp_sw.clone();
                                         let br2 = br_name.clone();
                                         move |_| {
-                                            if is_current { return; }
+                                            if is_current || !git_writes { return; }
                                             if branch_working() { return; }
                                             let pid = pid.clone();
                                             let rp = rp.clone();
@@ -1406,6 +1414,7 @@ fn GitPanel(
                 }
 
                 // New branch input + create button
+                if git_writes {
                 div { class: "git-new-branch-row",
                     input {
                         class: "addressee-input git-new-branch-input",
@@ -1441,9 +1450,11 @@ fn GitPanel(
                         if branch_working() { "Working…" } else { "New branch" }
                     }
                 }
+                }
             }
 
             // ── Commit-all ────────────────────────────────────────────────
+            if git_writes {
             div { class: "git-section",
                 p { class: "git-section-label", "Commit" }
                 div { class: "git-commit-row",
@@ -1482,6 +1493,7 @@ fn GitPanel(
                     }
                 }
             }
+            }
 
             // ── Push / Pull ───────────────────────────────────────────────
             div { class: "git-section git-net-row",
@@ -1513,6 +1525,7 @@ fn GitPanel(
                         },
                         if net_working() { "Working…" } else { "Pull" }
                     }
+                    if git_writes {
                     div { class: "delivery-control",
                         button {
                             class: "btn-run-sm",
@@ -1549,6 +1562,7 @@ fn GitPanel(
                         if let Some(notice) = push_notice() {
                             crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUSH.to_string() }
                         }
+                    }
                     }
                     button {
                         class: "btn-edit-sm",
@@ -1609,7 +1623,7 @@ fn GitPanel(
                                     key: "{sha}",
                                     class: "git-commit-row-log",
                                     // Draggable: stash SHA on drag start so drop targets can read it
-                                    draggable: "true",
+                                    draggable: if git_writes { "true" } else { "false" },
                                     ondragstart: {
                                         let sha_d = sha_drag.clone();
                                         move |_| { dragged_sha.set(sha_d.clone()); }
@@ -1622,6 +1636,7 @@ fn GitPanel(
                                     div { class: "git-commit-subject", "{subject}" }
                                     // Per-commit cherry-pick button: fallback when drag is
                                     // unavailable, and a convenience shortcut regardless
+                                    if git_writes {
                                     button {
                                         class: "btn-edit-sm git-cherry-btn",
                                         disabled: cherry_working(),
@@ -1649,6 +1664,7 @@ fn GitPanel(
                                             }
                                         },
                                         "Cherry-pick"
+                                    }
                                     }
                                 }
                             }

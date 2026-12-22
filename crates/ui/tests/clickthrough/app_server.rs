@@ -507,7 +507,10 @@ impl AppServer {
         let scheduler = SchedulerRig::new();
         let state = AppState::from_data_dir(&data_dir.join("camerata"))
             .with_tool_env(tools.env.clone())
-            .with_scheduler_host(scheduler.host());
+            .with_scheduler_host(scheduler.host())
+            // The click-throughs and screenshots cover the whole app, the parts that are off
+            // by default included.
+            .with_all_features();
         // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
         // own (#889), beside the state folder the run lives in. No other lane sets it, so their
         // server keeps no storage roots, as before.

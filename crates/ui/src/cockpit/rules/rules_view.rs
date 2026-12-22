@@ -245,7 +245,9 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
                         // pw/cockpit-ui Feature 2: rule-drift notice. Shows rules whose corpus
                         // entry changed since they were adopted, with inline diffs and "Update".
-                        RuleDriftNotice { project_id: pid_drift }
+                        if crate::features::on(crate::features::Feature::RuleUpdates) {
+                            RuleDriftNotice { project_id: pid_drift }
+                        }
 
                         // Table 1: the project's applied rules, filterable by repo, with
                         // option-edit (via modal) and remove-from-repo actions.
@@ -312,7 +314,9 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
                         // Emit: write this project's ruleset into each repo's LOCAL working copy,
                         // with the cascade toggles (branch, push, PR) beside it.
-                        EmitControl { project_id: pid_emit_local }
+                        if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+                            EmitControl { project_id: pid_emit_local }
+                        }
 
                         // Reconcile: read what's ACTUALLY in the repos and rehydrate
                         // each rule's source (alternatives + context) from the rule-bank.

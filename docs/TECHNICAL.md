@@ -203,6 +203,12 @@ replaced; disregard it for current code.
 
 ---
 
+## Switched-off parts (feature flags)
+
+`camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
+
+In tests: a crate's own unit tests run with every part on. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
+
 ## Enforcement model overview
 
 Camerata enforces rules across **four check layers** — **L1** Security · **L2** Mechanical ·

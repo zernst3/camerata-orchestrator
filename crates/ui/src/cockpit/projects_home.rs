@@ -673,6 +673,7 @@ pub(super) fn ProjectsHome() -> Element {
                     }
                 }
 
+                if crate::features::on(crate::features::Feature::CreateApp) {
                 div {
                     class: "pg-create",
                     p { class: "section-label", "Create an app" }
@@ -748,6 +749,7 @@ pub(super) fn ProjectsHome() -> Element {
                             }
                         }
                     }
+                }
                 }
 
                 // Saved command line runs no project lists (#906), with their Delete source.

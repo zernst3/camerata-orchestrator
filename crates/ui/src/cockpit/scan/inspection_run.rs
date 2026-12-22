@@ -162,7 +162,7 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                 }
             }
             // Deep security review: opt-in, advisory and the most expensive tier.
-            if props.deep_available {
+            if props.deep_available && crate::features::on(crate::features::Feature::DeepSecurityReview) {
                 div { class: "audit-model-row",
                     label { class: "audit-model-label", "Deep security review (opt-in)" }
                     label { class: "audit-thorough-toggle",

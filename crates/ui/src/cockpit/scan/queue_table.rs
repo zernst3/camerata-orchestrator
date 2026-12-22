@@ -1083,6 +1083,11 @@ pub(in crate::cockpit) fn ProcessGate(
     #[props(default)]
     notice: Option<String>,
 ) -> Element {
+    if !(crate::features::on(crate::features::Feature::RepoGitWrites)
+        && crate::features::on(crate::features::Feature::GovernedDevelopment))
+    {
+        return rsx! {};
+    }
     let outstanding = counts.outstanding();
     rsx! {
         div { class: "triage-process",
