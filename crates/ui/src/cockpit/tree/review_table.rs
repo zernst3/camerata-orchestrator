@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
+use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
 use camerata_ui_core::tree::views::{Chip, StateTab, ViewState};
@@ -620,8 +621,16 @@ pub(crate) fn ReviewTable(
     #[props(default)] on_view: Callback<ViewState>,
     #[props(default)] on_retry_feed: Callback<()>,
     #[props(default)] on_read_rest: Callback<()>,
+    /// The reviewer picked another order (#1588). The table is mounted again for it (its key).
+    #[props(default)]
+    on_order: Callback<ReviewOrder>,
+    /// Export CSV of the rows shown (#1588).
+    #[props(default)]
+    on_export: Callback<()>,
 ) -> Element {
     let rows = review_rows(&index, &state);
+    // Laid out once, when the table mounts: the caller mounts another table for another order.
+    let order = use_hook(|| state.order);
     let status = camerata_ui_core::tree::table::feed_status(&index, &state);
     // The rows the table starts with are made once; later reads reach it through the effect below.
     let initial: Rc<Vec<(RowId, ReviewRow)>> =
@@ -731,6 +740,11 @@ pub(crate) fn ReviewTable(
             if handle.signal().peek().page_size < want {
                 let _ = handle.set_page_size(want);
             }
+            // The flat table has no groups to open: the tree's open set is left as it is, so
+            // Category first shows the same groups open as before.
+            if !order.grouped() {
+                return;
+            }
             let nodes = nodes_with_rows(&index_fx, &rows);
             let tree_open: BTreeSet<String> = open.intersection(&nodes).cloned().collect();
             let collapsed = handle.signal().peek().collapsed_groups.clone();
@@ -820,7 +834,9 @@ pub(crate) fn ReviewTable(
     };
 
     // Mounted with the tree's open groups open (the table collapses everything on mount).
-    let open_groups: Vec<GroupKey> = {
+    let open_groups: Vec<GroupKey> = if !order.grouped() {
+        Vec::new()
+    } else {
         let nodes = nodes_with_rows(&index, &rows);
         state
             .open
@@ -848,6 +864,9 @@ pub(crate) fn ReviewTable(
             }
         }
         ReviewToolbar {
+            order,
+            on_order,
+            on_export,
             view: state.view.clone(),
             shown: rows.len(),
             loaded: loaded_total,
@@ -861,7 +880,8 @@ pub(crate) fn ReviewTable(
                 open_groups,
                 sort_enabled: false,
                 resize_enabled: true,
-                group_by: vec![COL_CATEGORY, COL_RULE, COL_GROUP],
+                group_by: if order.grouped() { vec![COL_CATEGORY, COL_RULE, COL_GROUP] } else { Vec::new() },
+                load_all: true,
                 row_cell_renderers: review_renderers(),
                 row_class: RowClass::new(|r: &ReviewRow| Some(row_classes(r))),
                 on_row_click,
@@ -875,6 +895,9 @@ pub(crate) fn ReviewTable(
 /// The state tabs, the chips and the search box above the table (#1137).
 #[component]
 fn ReviewToolbar(
+    order: ReviewOrder,
+    on_order: Callback<ReviewOrder>,
+    on_export: Callback<()>,
     view: ViewState,
     shown: usize,
     loaded: usize,
@@ -938,6 +961,36 @@ fn ReviewToolbar(
                 onkeydown: move |e: KeyboardEvent| e.stop_propagation(),
                 value: "{view.query}",
                 oninput: move |e| on_view.call(ViewState { query: e.value(), ..v_search.clone() }),
+            }
+            label { class: "review-order", title: "{order.tip()}",
+                "Order "
+                select {
+                    "data-control": "review-order",
+                    "aria-label": "Order of the table",
+                    onchange: move |e| {
+                        if let Some(next) = ReviewOrder::from_slug(&e.value()) {
+                            if next != order {
+                                on_order.call(next);
+                            }
+                        }
+                    },
+                    for o in ReviewOrder::ALL {
+                        option {
+                            key: "{o.slug()}",
+                            value: "{o.slug()}",
+                            selected: o == order,
+                            title: "{o.tip()}",
+                            "{o.label()}"
+                        }
+                    }
+                }
+            }
+            button {
+                class: "btn-edit-sm review-export",
+                "data-control": "review-export-csv",
+                title: "Save the rows shown, in the order shown, as a CSV file (closed groups included)",
+                onclick: move |_| on_export.call(()),
+                "Export CSV"
             }
             span { class: "review-shown", "data-control": "review-shown",
                 "{thousands(shown)} of {thousands(loaded)} rows shown"

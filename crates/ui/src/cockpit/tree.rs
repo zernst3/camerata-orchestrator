@@ -211,6 +211,15 @@ pub(crate) fn TreeScreen(
     /// "Read them": every page that is left (#1137).
     #[props(default)]
     on_read_rest: Callback<()>,
+    /// The reviewer picked another order in the Order select (#1588).
+    #[props(default)]
+    on_order: Callback<camerata_ui_core::tree::order::ReviewOrder>,
+    /// Export CSV: the rows the table shows (#1588).
+    #[props(default)]
+    on_export: Callback<()>,
+    /// The commit each repo was inspected at, for the code around the focused row (#1588).
+    #[props(default)]
+    audited_shas: BTreeMap<String, String>,
     #[props(default)] on_retry: Callback<()>,
     #[props(default)] on_batch: Callback<TriageState>,
     #[props(default)] on_edit_summary: Callback<()>,
@@ -348,9 +357,15 @@ pub(crate) fn TreeScreen(
                             }
                             on_key.call((key, mods));
                         },
+                        // One table per order: the grouped and the flat table are laid out once, when
+                        // they mount, so a change of order mounts the other.
+                        for order in std::iter::once(state.order) {
                         review_table::ReviewTable {
+                            key: "{order.slug()}",
                             index: index.clone(),
                             state: state.clone(),
+                            on_order,
+                            on_export,
                             on_toggle,
                             on_focus_node,
                             on_focus_site,
@@ -361,6 +376,7 @@ pub(crate) fn TreeScreen(
                             on_retry: on_retry_node,
                             on_retry_feed,
                             on_read_rest,
+                        }
                         }
                     }
                     div { class: "pane-actions tree-keys",
@@ -410,6 +426,12 @@ pub(crate) fn TreeScreen(
                             _ => false,
                         });
                         let node_label = if row.place_id.is_empty() { node_label } else { "this place".to_string() };
+                        let extras = rsx! {
+                            table_extras::SiteExtras {
+                                row: row.clone(),
+                                sha: audited_shas.get(&row.repo).cloned(),
+                            }
+                        };
                         rsx! {
                             SiteDetailView {
                                 position: site_position(&state, &node, &row),
@@ -418,6 +440,7 @@ pub(crate) fn TreeScreen(
                                 panel: detail.clone(),
                                 ctx,
                                 row,
+                                under_snippet: extras,
                                 on_event: on_detail,
                                 if let Some(p) = site_prompt {
                                     TreePromptView {
@@ -1026,6 +1049,18 @@ pub(crate) fn TreeHost(
                 .map(TreeIndex::new)
                 .unwrap_or_default(),
         )
+    });
+
+    // The order the draft saved (#1588), read when the lane mounts and again when the draft or
+    // the Flat view lane changes it.
+    let link = try_use_context::<table_extras::ReviewLink>();
+    use_effect(move || {
+        if let Some(order) = table_extras::saved_order(link) {
+            if state.peek().order != order {
+                let idx = index.peek().clone();
+                state.write().set_order(&idx, order);
+            }
+        }
     });
 
     // The tree: load it, and load it again after every write. What loaded stays when a reload
@@ -1875,6 +1910,49 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // The order and Export CSV (#1588): the toolbar's select and button, and the palette's lines.
+    let set_order = use_callback(move |order: camerata_ui_core::tree::order::ReviewOrder| {
+        let idx = index.peek().clone();
+        state.write().set_order(&idx, order);
+        table_extras::save_order(link, order);
+    });
+    let export_csv = use_callback(move |()| {
+        let csv = {
+            let idx = index.peek().clone();
+            camerata_ui_core::tree::csv::review_csv(&idx, &state.peek())
+        };
+        spawn(async move {
+            let _ = super::scan::save_csv("camerata-review.csv", csv).await;
+        });
+    });
+    // The shell's palette lists the table's lines while this lane is mounted, and hands back the
+    // line the reviewer ran.
+    let bridge = try_use_context::<table_extras::TableBridge>();
+    use_effect(move || {
+        let order = state.read().order;
+        if let Some(mut b) = bridge {
+            if *b.order.peek() != Some(order) {
+                b.order.set(Some(order));
+            }
+        }
+    });
+    use_drop(move || {
+        if let Some(mut b) = bridge {
+            b.order.set(None);
+        }
+    });
+    use_effect(move || {
+        let Some(mut b) = bridge else { return };
+        let Some(request) = *b.request.read() else {
+            return;
+        };
+        b.request.set(None);
+        match request {
+            table_extras::TableRequest::SetOrder(order) => set_order.call(order),
+            table_extras::TableRequest::ExportCsv => export_csv.call(()),
+        }
+    });
+
     rsx! {
         TreeScreen {
             index: index.read().clone(),
@@ -1926,6 +2004,9 @@ pub(crate) fn TreeHost(
                     camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
                 fetch.call(requests);
             },
+            on_order: set_order,
+            on_export: export_csv,
+            audited_shas: audited_shas.read().clone(),
             on_retry_feed: move |()| {
                 let idx = index.peek().clone();
                 let requests =
@@ -2335,10 +2416,14 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
 mod door;
 mod reader;
 mod review_table;
+mod table_extras;
+pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
 
 #[cfg(test)]
 mod replaces_tests;
 #[cfg(test)]
 mod ruling_tests;
+#[cfg(test)]
+mod table_extras_tests;
 #[cfg(test)]
 mod tests;

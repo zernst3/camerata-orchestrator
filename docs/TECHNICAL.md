@@ -14673,6 +14673,44 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
 - **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
   optional fields (empty is skipped); the wire-shape snapshot has the added lines only.
 
+### The old Queue's controls in the one table (#1588)
+
+- **Order.** `ui-core tree/order.rs::ReviewOrder` is `CategoryFirst` (default) or `Flat`, kept in
+  `TreeState::order`. In `Flat`, `TreeState::visible` is `flat_stops`: every loaded row the view
+  shows, in tree order, closed groups included, and no node (the same rows as `ordered_sites`, so
+  the keyboard walks what is drawn). `set_order` moves a cursor on a node to its first row;
+  `press_left` keeps a row; `stop_near_hidden_cursor` sends a cursor left on a node (Shift+Left,
+  a hidden row) to that node's first row instead of the top. `TreeScreen` mounts one
+  `ReviewTable` per order (keyed by the slug), because chorale groups a table once, when it
+  mounts: `Flat` mounts with no `group_by` and `load_all`, and skips `open_sync` (it has no groups
+  to agree on, so the tree's open set is left for `Category first`).
+- **Saved order.** No new draft field: the order is read from and written to the draft's
+  `order_preset`, which the Queue already saves. `ReviewOrder::from_preset` reads `CriticalFirst`
+  as `Flat` and the other three as `CategoryFirst`; `saved_as` keeps a saved preset that already
+  means the order picked (picking the order on screen never turns `ByFile` into `Curated`). The
+  results screen provides `tree/table_extras.rs::ReviewLink` (the `order_preset` signal and the
+  rules' standards); `TreeHost` reads the saved order in an effect, so a draft that loads after the
+  lane mounts still sets it. The liveview build provides a link of its own whose order lasts for
+  the page.
+- **Export CSV.** `ui-core tree/csv.rs::review_csv` writes `ordered_sites` (the rows the view
+  shows, in table order, closed groups included) with the header `REVIEW_CSV_HEADER`; every cell
+  goes through `rules::csv_field`, which quotes and neutralizes formula cells. `TreeHost` saves it
+  through the platform as `camerata-review.csv`.
+- **Palette.** `PaletteAction::SetTableOrder` and `ExportTableCsv`, listed by
+  `palette::table_entries(order)` (the order not in use, and the export) only while the shell's
+  lane is Tree and a table is mounted. The shell hands a run line to the table through
+  `TableBridge` (its `order` is `None` while no table is mounted). The Queue's palette never lists
+  them.
+- **Side pane.** `SiteDetailView` takes `under_snippet`; the Tree lane puts
+  `table_extras::SiteExtras` there: the cited standard from `ReviewLink::standards` (rule id to the
+  chosen option's directive, else the rule title, built where the Queue builds it) and the code
+  window from `use_pane_context` with `ContextTarget::for_site` (keyed by the site key, read at the
+  repo's `audited_shas` commit).
+- **Held.** No separate column: a 56px Held column takes the table's minimum from 666px to 722px,
+  past the 671px the lane has beside its pane at 1280 (`tree_states` gallery test). The held chip
+  leads the Markers column (it is first in `marker_chips`' precedence) with the hold reason as its
+  hover, the Held tab shows only held rows, and `row-held` marks the row.
+
 
 ### The onboarding draft's size limit (#1137)
 
