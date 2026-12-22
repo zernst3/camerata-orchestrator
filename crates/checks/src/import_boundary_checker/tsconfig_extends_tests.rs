@@ -44,6 +44,7 @@ fn boundary_hits(files: &[(String, String)]) -> Vec<ArchViolation> {
     let repo = RepoView {
         spec: "test/repo",
         files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     ImportBoundaryChecker
         .check(&repo)

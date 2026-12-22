@@ -1299,6 +1299,11 @@ pub struct ExtractedRepo {
     /// have read: not read, not counted, listed by path under Coverage as "excluded by
     /// agreement". Their sizes are in `skipped_sizes`.
     pub excluded_by_agreement: Vec<String>,
+    /// The entries of `excluded_by_agreement` that are submodules that were not fetched, not
+    /// files. The key-value check leaves them out when it compares the list with a saved
+    /// inspection's: an inspection saved before submodules were named (#1738) never listed one,
+    /// and no file of theirs was there to read.
+    pub excluded_submodules: Vec<String>,
     /// Admitted files that declare themselves generated ([`declares_generated`]): not read for
     /// the inspection, not billed, not counted, never sent to a model. The deterministic floor
     /// still searches each for secrets, and `camerata count` and the pre-start check list them
@@ -1428,6 +1433,7 @@ impl ExtractedRepo {
         self.reference_files.sort_by(|a, b| a.0.cmp(&b.0));
         self.excluded_noise_paths.sort();
         self.excluded_by_agreement.sort();
+        self.excluded_submodules.sort();
         self.generated.sort();
         self.not_inspected.sort();
         self.unrecognized.sort();
@@ -1622,6 +1628,7 @@ struct WalkSink {
     extra_dirs: Vec<String>,
     scope: RepoScope,
     excluded_by_agreement: Vec<String>,
+    excluded_submodules: Vec<String>,
     matched_patterns: std::collections::BTreeSet<usize>,
     admitted: AdmittedSink,
     excluded_noise_paths: Vec<String>,
@@ -1647,6 +1654,7 @@ impl WalkSink {
             extra_dirs: extra_dirs.to_vec(),
             scope: scope.clone(),
             excluded_by_agreement: Vec::new(),
+            excluded_submodules: Vec::new(),
             matched_patterns: std::collections::BTreeSet::new(),
             admitted: AdmittedSink::new(cap),
             excluded_noise_paths: Vec::new(),
@@ -1765,6 +1773,7 @@ impl WalkSink {
                 self.submodules.push(rel);
             } else {
                 self.matched_patterns.extend(hits);
+                self.excluded_submodules.push(rel.clone());
                 self.excluded_by_agreement.push(rel);
             }
         }
@@ -1946,6 +1955,7 @@ impl WalkSink {
             excluded_noise: self.excluded_noise_paths.len(),
             excluded_noise_paths: self.excluded_noise_paths,
             excluded_by_agreement: self.excluded_by_agreement,
+            excluded_submodules: self.excluded_submodules,
             matched_patterns: self.matched_patterns.into_iter().collect(),
             secret_only: self.secret_only,
             secret_only_unnamed: self.secret_only_unnamed,

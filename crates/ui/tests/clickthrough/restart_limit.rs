@@ -7,14 +7,7 @@
 
 use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStatus, RunStore};
 
-use crate::support::{Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands.
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use crate::support::{Seed, SeededProject, Stack, INSPECTION};
 
 /// The commit of the other build the planted inspection was started on.
 const OTHER_COMMIT: &str = "1a2b3c4d5e6f00000000000000000000000000ff";

@@ -25,14 +25,7 @@ mod rehearsal;
 
 use std::path::{Path, PathBuf};
 
-use support::{Screen, Seed, Stack};
-
-/// The Inspection tab, where the seeded project lands (`full_app.rs` holds the same screen).
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{Screen, Seed, Stack, INSPECTION};
 
 /// The Repository Workspace, with a card for each repository of the project.
 const WORKSPACE: Screen = Screen {

@@ -1827,6 +1827,40 @@ impl Stack {
         ))
     }
 
+    /// Wait for **Inspect code against selected rules** to be there and switched on (`on`), or
+    /// there and switched off. `what` names the wait in its failure.
+    #[allow(dead_code)]
+    pub fn wait_for_inspect(&self, what: &str, on: bool) {
+        let state = if on { ":not([disabled])" } else { "[disabled]" };
+        self.wait_for(
+            what,
+            &format!(
+                "!!document.querySelector({})",
+                js_str(&format!("{RUN_INSPECTION}{state}"))
+            ),
+        );
+    }
+
+    /// Focus **Inspect code against selected rules** and press Enter.
+    #[allow(dead_code)]
+    pub fn press_inspect_with_the_keyboard(&self) {
+        self.focus_and_enter(RUN_INSPECTION);
+    }
+
+    /// Focus the pre-flight's **Start inspection** and press Enter.
+    #[allow(dead_code)]
+    pub fn press_start_with_the_keyboard(&self) {
+        self.focus_and_enter(PREFLIGHT_START);
+    }
+
+    fn focus_and_enter(&self, selector: &str) {
+        self.js(&format!(
+            "document.querySelector({}).focus()",
+            js_str(selector)
+        ));
+        self.key("Enter");
+    }
+
     /// Whether the pre-flight's **Start inspection** is there and switched on.
     #[allow(dead_code)]
     pub fn start_is_on(&self) -> bool {

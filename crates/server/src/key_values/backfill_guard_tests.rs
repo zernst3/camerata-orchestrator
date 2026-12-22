@@ -9,7 +9,7 @@ use camerata_secrets::fixtures::wallet_hex_key;
 
 use super::tests::{
     assert_refused_and_nothing_written, assert_refused_for_the_repo_and_nothing_written,
-    files_with_a_key, state_of, Saved, REPO,
+    files_with_a_key, git, state_of, Saved, REPO,
 };
 use crate::key_values::{KeyValueRecord, RunKeyValues};
 use crate::scan_ledger::{SkipReason, SkippedFile, SKIPPED_FILES_LISTED_PER_REASON};
@@ -99,6 +99,63 @@ async fn a_file_excluded_then_and_still_excluded_now_lets_the_check_through() {
     assert_eq!(state_of(&saved.record()), "recorded", "no record was made");
     let (status, _) = saved.triage_log().await;
     assert_eq!(status, StatusCode::OK, "the triage log is still refused");
+}
+
+/// A saved inspection of a repository with a submodule that was not fetched, as a plain
+/// `git clone` leaves it: an entry in the index and an empty folder.
+fn saved_with_a_submodule(key: &str) -> Saved {
+    let mut saved = Saved::new(&files_with_a_key(key));
+    let link = "160000,1111111111111111111111111111111111111111,libs/shared";
+    std::fs::create_dir_all(saved.checkout.join("libs/shared")).expect("the empty folder");
+    git(
+        &saved.checkout,
+        &["update-index", "--add", "--cacheinfo", link],
+    );
+    git(&saved.checkout, &["commit", "-q", "-m", "A submodule"]);
+    saved.sha = git(&saved.checkout, &["rev-parse", "HEAD"]);
+    saved.save_inspection(Vec::new());
+    saved
+}
+
+/// The exclusion list names a submodule that was not fetched, then and now. The inspection was
+/// saved before submodules were named, so it doesn't list it: nothing changed, and the check
+/// goes ahead.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_excluded_submodule_the_saved_inspection_never_named_lets_the_check_through() {
+    let saved = saved_with_a_submodule(&wallet_hex_key(45));
+    let list = ["chain-donations/libs/shared/**"];
+    exclude(&saved, &list);
+    let scope = crate::onboard::scope::ScanScope::from_patterns(&list.map(String::from)).unwrap();
+    let walked =
+        crate::onboard::files::read_local_repo_files(&saved.checkout, &scope.for_repo(REPO))
+            .expect("the walk");
+    assert_eq!(walked.excluded_by_agreement, ["libs/shared"]);
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert_eq!(state_of(&saved.record()), "recorded", "no record was made");
+}
+
+/// The excluded submodule hides nothing: a file the inspection read and the list now leaves out
+/// still refuses, and is the one named.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_file_excluded_now_beside_an_excluded_submodule_still_refuses() {
+    let saved = saved_with_a_submodule(&wallet_hex_key(46));
+    exclude(
+        &saved,
+        &[
+            "chain-donations/libs/shared/**",
+            "chain-donations/src/payout/**",
+        ],
+    );
+    assert_refused_and_nothing_written(
+        &saved,
+        "the project's exclusion list now leaves out files the inspection read (first: \
+         src/payout/signer.ts)",
+    )
+    .await;
 }
 
 /// A file excluded then and read now only records more: harmless, so the check goes ahead.

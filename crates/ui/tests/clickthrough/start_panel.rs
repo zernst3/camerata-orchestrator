@@ -14,9 +14,6 @@ use super::support::{get_json, js_str, post_json, ready_to_inspect, Seed, Seeded
 /// The made-up pattern that names a folder the clone does not have.
 const VOID_PATTERN: &str = "portal/no-such-folder/**";
 
-const START_ON: &str = "!!document.querySelector('#run-inspection:not([disabled])')";
-const START_HELD: &str = "!!document.querySelector('#run-inspection[disabled]')";
-
 // A story's seed is an associated constant on `Seed`, declared in the story's own file.
 #[allow(non_upper_case_globals)]
 impl Seed {
@@ -141,19 +138,16 @@ fn continue_the_saved_scan(stack: &Stack) {
 fn start_is_held_by_a_void_pattern_and_a_missing_source_until_each_is_settled() {
     let stack = Stack::open_app(Seed::WithHeldStart);
     stack.open_project("Acme Portal", &INSPECTION);
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
+    stack.propose_rules();
 
     // The pattern that matches nothing holds Start; the large file is listed beside it.
     stack.wait_text(".over-limit-row", VOID_PATTERN);
     stack.wait_text(".over-limit-row", "large.js");
-    stack.wait_for("Start to be held by the pattern", START_HELD);
+    stack.wait_for_inspect("Start to be held by the pattern", false);
 
     // Removing the pattern releases Start with the large file still listed: it only warns.
     stack.click_in(".over-limit-row", VOID_PATTERN, "button");
-    stack.wait_for("Start to be on again", START_ON);
+    stack.wait_for_inspect("Start to be on again", true);
     assert!(
         stack.js_bool("T.has('.over-limit-row', 'large.js')"),
         "the large file is still listed:\n{}",
@@ -164,7 +158,7 @@ fn start_is_held_by_a_void_pattern_and_a_missing_source_until_each_is_settled() 
         "the excluded file to leave the list",
         "!T.has('.over-limit-row', 'large.js')",
     );
-    assert!(stack.js_bool(START_ON), "{}", stack.page_text());
+    assert!(stack.inspect_is_on(), "{}", stack.page_text());
 
     // The source is deleted from this machine: Start is held and the notice says why.
     wait_for_draft(&stack, "the scan", |d| {
@@ -178,14 +172,14 @@ fn start_is_held_by_a_void_pattern_and_a_missing_source_until_each_is_settled() 
     stack.reload();
     continue_the_saved_scan(&stack);
     stack.wait_text(".scan-block-hint", "Source for acme/portal was deleted on");
-    stack.wait_for("Start to be held by the missing source", START_HELD);
+    stack.wait_for_inspect("Start to be held by the missing source", false);
 
     // A clone of the repository is linked again: Start is on and the notice is gone.
     // (It holds the file excluded above, so that pattern still names something.)
     stack.link_repo("acme/portal", &[("large.js", "export const app = 1;\n")]);
     stack.reload();
     continue_the_saved_scan(&stack);
-    stack.wait_for("Start to be on with the source back", START_ON);
+    stack.wait_for_inspect("Start to be on with the source back", true);
     assert!(
         !stack.js_bool("T.has('.scan-block-hint', 'was deleted on')"),
         "{}",
@@ -321,14 +315,9 @@ fn start_during_the_read_of_the_decisions_inspects_the_rules_ticked_on_screen() 
     assert_eq!(ticked(&stack), "R-1", "the recommended rule");
     tick(&stack, "R-1", "");
     tick(&stack, "R-2", "R-2");
-    stack.js("document.querySelector('#run-inspection').focus()");
-    stack.key("Enter");
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
-    stack.js("document.querySelector('#preflight-start').focus()");
-    stack.key("Enter");
+    stack.press_inspect_with_the_keyboard();
+    stack.wait_for_start_on();
+    stack.press_start_with_the_keyboard();
     let since = Instant::now();
     while screen.rules_sent_to(START).is_empty() {
         assert!(

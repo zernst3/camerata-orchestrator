@@ -176,6 +176,7 @@ mod tests {
         let extracted = read_local_repo_files(dir.path(), &scope.for_repo("acme/app")).unwrap();
         assert_eq!(extracted.submodules, ["libs/kept"]);
         assert_eq!(extracted.excluded_by_agreement, ["libs/shared"]);
+        assert_eq!(extracted.excluded_submodules, ["libs/shared"]);
         assert_eq!(extracted.matched_patterns, [0]);
     }
 }

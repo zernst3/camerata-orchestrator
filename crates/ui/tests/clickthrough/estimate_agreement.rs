@@ -202,10 +202,7 @@ fn every_screen_shows_the_preflight_number_for_one_project() {
     assert_eq!(screen, remaining, "{stages}\n{plan}");
 
     // The pre-flight of the same inspection: its figure and the command line's text.
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
+    stack.press_inspect_button();
     stack.wait_for(
         "the pre-flight to be worked out",
         "!!document.querySelector('#inspection-preflight') \

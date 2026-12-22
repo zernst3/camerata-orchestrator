@@ -2923,6 +2923,8 @@ pub async fn audit_repos_with_llm_controlled(
                     excluded_noise,
                     excluded_noise_paths: _,
                     excluded_by_agreement,
+                    // The key-value check's too: Coverage lists them with the files.
+                    excluded_submodules: _,
                     generated,
                     not_inspected,
                     ai_detection_only: _,
