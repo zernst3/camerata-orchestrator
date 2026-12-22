@@ -72,11 +72,49 @@ pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
+    scan_faults: ScanFaults,
+}
+
+/// Failures forced on Propose rules (#1187). Propose rules reads the repositories and makes no
+/// model call, so there is no model driver to fail: the fault is the server's own answer, which
+/// the desktop must turn into a reason and a Retry. Each queued answer replaces the real one for
+/// one `POST /api/onboard/scan`, in order; once the queue is empty the real server answers again.
+#[derive(Clone, Default)]
+pub struct ScanFaults {
+    queue: Arc<Mutex<std::collections::VecDeque<(u16, String)>>>,
+}
+
+// Used by the Propose rules lane only; the `clickthrough` binary builds this file too.
+#[allow(dead_code)]
+impl ScanFaults {
+    /// The next Propose rules request is answered with `status` and `body` instead.
+    pub fn fail_next(&self, status: u16, body: &str) {
+        lock(&self.queue).push_back((status, body.to_string()));
+    }
+
+    /// How many forced answers have not been used yet.
+    pub fn pending(&self) -> usize {
+        lock(&self.queue).len()
+    }
+
+    fn take(&self) -> Option<(u16, String)> {
+        lock(&self.queue).pop_front()
+    }
 }
 
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
+    if req.method() == axum07::http::Method::POST && req.uri().path() == "/api/onboard/scan" {
+        if let Some((status, body)) = judgments.scan_faults.take() {
+            let status = axum07::http::StatusCode::from_u16(status).expect("a real HTTP status");
+            return axum07::response::IntoResponse::into_response((
+                status,
+                [(axum07::http::header::CONTENT_TYPE, "application/json")],
+                body,
+            ));
+        }
+    }
     with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
@@ -331,6 +369,9 @@ pub struct AppServer {
     pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
+    /// Failures forced on Propose rules (#1187).
+    #[allow(dead_code)]
+    pub scan_faults: ScanFaults,
     /// Holds the finder's pieces while a test looks at a run that is still working (the live scan
     /// view lane; the `clickthrough` binary builds this file and never reads it).
     #[allow(dead_code)]
@@ -396,7 +437,9 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
+        let scan_faults = ScanFaults::default();
         let judgments = Judgments {
+            scan_faults: scan_faults.clone(),
             model: Arc::new(BatchSeam::new(batches.clone())),
             finder: {
                 let shared = finder.clone();
@@ -459,6 +502,7 @@ impl AppServer {
             port,
             scheduler,
             finder,
+            scan_faults,
             finder_gate,
             batches,
             refused_at_start,
