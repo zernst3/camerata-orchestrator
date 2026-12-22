@@ -346,6 +346,7 @@ fn a_plain_http_call_in_an_unarmed_repository_has_no_map() {
     let repo = RepoView {
         spec: "acme/sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     assert_eq!(model_call_inventory(&repo, AiAppDomain::NotArmed), None);
 }

@@ -164,6 +164,7 @@ fn check(files: &[(&str, &str)]) -> Vec<ArchViolation> {
     let repo = RepoView {
         spec: "acme/api",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     all_checkers().iter().flat_map(|c| c.check(&repo)).collect()
 }

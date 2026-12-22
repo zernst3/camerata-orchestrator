@@ -16,6 +16,7 @@ fn check(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> Vec<ArchViolation
     checker.check(&RepoView {
         spec: "acme/api",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

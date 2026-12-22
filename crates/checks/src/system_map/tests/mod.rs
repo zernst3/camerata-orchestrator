@@ -25,7 +25,12 @@ pub(super) fn owned(files: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub(super) fn counted(files: &[(String, String)]) -> (SystemMap, Work) {
-    super::counted(&[RepoView { spec: REPO, files }]).expect("the map holds together")
+    super::counted(&[RepoView {
+        spec: REPO,
+        files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    }])
+    .expect("the map holds together")
 }
 
 pub(super) fn map_of(files: &[(&str, &str)]) -> SystemMap {

@@ -77,14 +77,20 @@ fn an_empty_repository_gives_an_empty_map_and_not_an_error() {
 #[test]
 fn two_repositories_are_one_map_and_keep_their_parts_apart() {
     let one = owned(&[("lib/pay.ts", "import Stripe from 'stripe';")]);
-    let views =
-        [("acme/shop", &one), ("acme/api", &one)].map(|(spec, files)| RepoView { spec, files });
+    let views = [("acme/shop", &one), ("acme/api", &one)].map(|(spec, files)| RepoView {
+        spec,
+        files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    });
     let map = system_map(&views).unwrap();
     assert_eq!(map.services.len(), 2);
     let of: Vec<&str> = map.parts.iter().map(|p| p.repository.as_str()).collect();
     assert_eq!(of, ["acme/api", "acme/shop"]);
-    let twice =
-        [("acme/shop", &one), ("acme/shop", &one)].map(|(spec, files)| RepoView { spec, files });
+    let twice = [("acme/shop", &one), ("acme/shop", &one)].map(|(spec, files)| RepoView {
+        spec,
+        files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    });
     assert!(matches!(system_map(&twice), Err(MapFault::ServiceTwice(_))));
 }
 

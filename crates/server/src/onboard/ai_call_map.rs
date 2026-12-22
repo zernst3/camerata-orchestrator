@@ -91,14 +91,19 @@ fn domain_of(stack: &RepoStack) -> AiAppDomain {
 }
 
 /// The map state of one repository read by the inspection. `walk_skipped` is the count of files
-/// the walk named and did not read.
+/// the walk named and did not read; `highlight_budget` is the run's Batch highlight budget per file.
 pub(super) fn for_repo(
     spec: &str,
     files: &[(String, String)],
     stack: &RepoStack,
     walk_skipped: usize,
+    highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget,
 ) -> RepoAiMap {
-    let repo = RepoView { spec, files };
+    let repo = RepoView {
+        spec,
+        files,
+        highlight_budget,
+    };
     let state = match model_call_inventory(&repo, domain_of(stack)) {
         None => RepoAiMapState::NotArmed,
         Some(inv) => RepoAiMapState::Armed {

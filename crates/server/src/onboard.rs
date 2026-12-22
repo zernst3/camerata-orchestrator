@@ -3303,6 +3303,7 @@ pub async fn audit_repos_with_llm_controlled(
                     &files,
                     &repo_stack,
                     walk_skipped_for_map,
+                    controls.highlight_budget(),
                 ));
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
