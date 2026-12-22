@@ -312,7 +312,7 @@ fn what_is_set_up_on_the_app_itself_is_read_as_on_express() {
     );
     assert_eq!(
         app("", &format!("{CATS} export const consume = {{ configure(consumer) {{ consumer.apply(proxy()).forRoutes('x'); }} }};")),
-        ["GET /cats", "GET /cats/{value}", "POST /cats/new", "open /"]
+        ["? /cats", "? /cats/new", "? /cats/{value}", "open /"]
     );
 }
 
@@ -351,7 +351,8 @@ fn the_fields_come_from_the_class_behind_the_body_when_it_is_checked() {
     let pipe = "app.useGlobalPipes(new ValidationPipe());";
     assert_eq!(
         fields(pipe, &handler(": Promise<Cat>", "return this.s.add(dto);")),
-        ("name size".into(), "id name".into())
+        // The type of the answer names fields and does not show that these are all.
+        ("name size".into(), "id name +".into())
     );
     assert_eq!(
         fields("", &handler("", "return { a: 1, b };")),

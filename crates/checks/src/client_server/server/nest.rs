@@ -8,6 +8,7 @@
 //! not shown, the server is open there.
 
 mod controllers;
+mod guards;
 mod modules;
 mod settings;
 mod shape;

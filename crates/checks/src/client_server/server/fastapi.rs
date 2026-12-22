@@ -6,12 +6,17 @@
 //! router and at `include_router`, `api_route` and `add_api_route` answer GET when no methods are
 //! given, and a mounted app answers everything below its path.
 
+mod audit;
+mod middleware;
 mod python;
 mod shape;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use self::audit::Set;
+use self::middleware::Middleware;
 use self::python::{Found, PyAt, PyFile, PyText, Python};
+use super::middleware::Changes;
 use super::packages::within;
 use super::pattern::{Dialect, Part, Pattern};
 use super::{Methods, OpenReason, Opening, Route};
@@ -28,6 +33,8 @@ pub(crate) struct FastApp {
     pub(crate) opens: Vec<Opening>,
     pub(crate) ports: BTreeSet<u16>,
     pub(crate) over_limit: usize,
+    /// What is changed for the addresses below a path, and whether more fields may be asked for.
+    changes: Vec<(Pattern, Changes, bool)>,
 }
 
 /// A router: the call that makes it, or a parameter of a function.
@@ -59,24 +66,6 @@ struct Shown {
 
 const VERBS: [&str; 8] = [
     "get", "post", "put", "patch", "delete", "head", "options", "trace",
-];
-
-/// Functions and methods that take an app and add no address to it.
-const HARMLESS_TAKERS: [&str; 14] = [
-    "run",
-    "TestClient",
-    "AsyncClient",
-    "ASGITransport",
-    "Mangum",
-    "Config",
-    "instrument",
-    "instrument_app",
-    "instrument_fastapi",
-    "add_pagination",
-    "init",
-    "print",
-    "get_openapi",
-    "init_app",
 ];
 
 struct Reading<'p, 's> {
@@ -200,6 +189,7 @@ impl<'p, 's> Reading<'p, 's> {
                 found.read_call(PyAt { file, node: *node });
             }
         }
+        found.audit();
         found
     }
 
@@ -286,9 +276,8 @@ impl<'p, 's> Reading<'p, 's> {
                 tree.child(function, "attribute"),
             )
         });
-        let mut name = tree.text(function);
         if let Some((Some(object), Some(attribute))) = member {
-            name = tree.text(attribute);
+            let name = tree.text(attribute);
             if let Some(key) = self.view(here(object)) {
                 let what = What::Member(name);
                 self.calls
@@ -312,11 +301,11 @@ impl<'p, 's> Reading<'p, 's> {
                 self.unread.push(call);
             }
         }
-        self.hand_on(call, function, name);
+        self.hand_on(call, function);
     }
 
     /// Routers among the arguments of a call.
-    fn hand_on(&mut self, call: PyAt, function: NodeId, name: &str) {
+    fn hand_on(&mut self, call: PyAt, function: NodeId) {
         let python = self.python;
         let Some(module) = python.module(call.file) else {
             return;
@@ -352,9 +341,10 @@ impl<'p, 's> Reading<'p, 's> {
                         None => What::Lost,
                     }
                 }
-                _ if name == "expose" => What::Metrics,
-                _ if HARMLESS_TAKERS.contains(&name) => continue,
-                _ => What::Lost,
+                _ => match self.taken(here(function)) {
+                    Some(what) => what,
+                    None => continue,
+                },
             };
             self.calls
                 .entry(key)
@@ -434,6 +424,9 @@ impl<'p, 's> Reading<'p, 's> {
             let i = self.app_in(&mut apps, folder);
             self.walk(root, &mut apps[i], &mut reached);
         }
+        for app in &mut apps {
+            app.apply_changes();
+        }
         // What is registered and reaches no app belongs to a server all the same.
         let mut lost = self.unread.clone();
         for (key, calls) in &self.calls {
@@ -441,7 +434,10 @@ impl<'p, 's> Reading<'p, 's> {
                 matches!(c.what, What::Member(m) if VERBS.contains(&m)
                     || matches!(m, "api_route" | "add_api_route" | "include_router"))
             });
-            if registers && key.1.is_none() && !reached.contains(key) {
+            // A parameter nobody is shown to fill counts when what is done with it is only done
+            // with a router: `x.get("/a")` alone may read a dictionary.
+            let is_router = key.1.is_none() || calls.iter().any(|c| self.only_on_a_router(c));
+            if registers && is_router && !reached.contains(key) {
                 lost.extend(calls.first().map(|c| c.call));
             }
         }
@@ -456,6 +452,19 @@ impl<'p, 's> Reading<'p, 's> {
         apps
     }
 
+    fn only_on_a_router(&self, registration: &Registration<'_>) -> bool {
+        let What::Member(name) = &registration.what else {
+            return false;
+        };
+        let call = registration.call;
+        let decorates = self
+            .python
+            .module(call.file)
+            .is_some_and(|m| m.tree.is(m.tree.parent(call.node), "decorator"));
+        matches!(*name, "api_route" | "add_api_route" | "include_router")
+            || decorates && VERBS.contains(name)
+    }
+
     fn app_in(&self, apps: &mut Vec<FastApp>, folder: &str) -> usize {
         if let Some(i) = apps.iter().position(|a| a.folder == folder) {
             return i;
@@ -466,6 +475,7 @@ impl<'p, 's> Reading<'p, 's> {
             opens: Vec::new(),
             ports: BTreeSet::new(),
             over_limit: 0,
+            changes: Vec::new(),
         });
         apps.len() - 1
     }
@@ -611,8 +621,14 @@ impl<'p, 's> Reading<'p, 's> {
         let Some(module) = self.python.module(made.file) else {
             return Vec::new();
         };
-        if module.keyword(made.node, "routes").is_some() {
-            app.open(above.clone(), place());
+        let below = if self.made.get(&made) == Some(&false) {
+            above.join(&self.prefix(made).pattern)
+        } else {
+            above.clone()
+        };
+        app.set(&below, self.set(made), place());
+        if self.is_own_class(made) {
+            app.lost(&below, place());
         }
         if self.made.get(&made) == Some(&false) {
             let own = self.prefix(made);
@@ -672,7 +688,7 @@ impl<'p, 's> Reading<'p, 's> {
         let place = || Some(self.place(call));
         let name = match &registration.what {
             What::Hands(key) => return open.push((*key, above.clone(), depth + 1)),
-            What::Lost => return app.open(above.clone(), place()),
+            What::Lost => return app.lost(above, place()),
             What::Metrics => {
                 let given = self.python.module(call.file).and_then(|m| {
                     m.keyword(call.node, "endpoint").map(|node| PyAt {
@@ -689,6 +705,7 @@ impl<'p, 's> Reading<'p, 's> {
             "include_router" => {
                 let prefix = self.prefix(call);
                 let below = above.join(&prefix.pattern);
+                app.set(&below, self.set(call), place());
                 let child = self.argument(call, 0, "router").and_then(|r| self.view(r));
                 match child {
                     Some(child) if prefix.whole => open.push((child, below, depth + 1)),
@@ -713,11 +730,10 @@ impl<'p, 's> Reading<'p, 's> {
                     _ => app.open(below, place()),
                 }
             }
-            "middleware" | "add_middleware" => {
-                if self.may_answer(call, name) {
-                    app.open(above.clone(), place());
-                }
-            }
+            "middleware" | "add_middleware" => match self.in_front(call, name) {
+                Some(changes) => app.changes.push((above.clone(), changes, false)),
+                None => app.lost(above, place()),
+            },
             // `app.frontend("/", directory="dist")` serves files after every route (read
             // 2026-12-22 on https://github.com/fastapi/fastapi/blob/master/fastapi/applications.py).
             "frontend"
@@ -737,7 +753,7 @@ impl<'p, 's> Reading<'p, 's> {
             {
                 self.route(call, name, above, app);
             }
-            _ => app.open(above.clone(), place()),
+            _ => app.lost(above, place()),
         }
     }
 
@@ -776,7 +792,15 @@ impl<'p, 's> Reading<'p, 's> {
             _ => self.methods(call, name),
         };
         let handler = self.handler(call, name);
-        let (needs, gives) = shape::fields(self.python, call, handler, above);
+        let (mut needs, mut gives) = shape::fields(self.python, call, handler, above);
+        let set = self.set(call);
+        let mut changes = set.changes;
+        if handler.is_some_and(|h| self.is_wrapped(h)) {
+            changes.needs = true;
+            changes.gives = true;
+        }
+        changes.apply_to_fields(&mut needs, &mut gives);
+        needs.complete &= !set.asks_more;
         app.routes.push(Route {
             pattern,
             methods,
@@ -849,32 +873,61 @@ impl<'p, 's> Reading<'p, 's> {
         })
     }
 
-    /// Whether a middleware may answer an address by itself: it looks at the address and gives an
-    /// answer that is no refusal.
-    fn may_answer(&self, call: PyAt, name: &str) -> bool {
-        let code = if name == "middleware" {
-            self.handler(call, name)
+    /// What a middleware changes, or `None` when it may answer by itself.
+    fn in_front(&self, call: PyAt, name: &str) -> Option<Changes> {
+        let given = if name == "middleware" {
+            Middleware::Function(self.handler(call, name)?)
         } else {
-            match self
-                .argument(call, 0, "middleware_class")
-                .map(|a| self.python.value(a))
-            {
-                Some(Found::Code(class)) => Some(class),
-                Some(Found::Package(..)) => return false,
-                _ => None,
+            let class = self.argument(call, 0, "middleware_class")?;
+            let is_base = matches!(self.python.value(class), Found::Package(p, path)
+                if p.starts_with("starlette") && path.last() == Some(&"BaseHTTPMiddleware"));
+            if is_base {
+                // `app.add_middleware(BaseHTTPMiddleware, dispatch=function)`.
+                match self.python.value(self.argument(call, 1, "dispatch")?) {
+                    Found::Code(f) if self.python.kind(f) == "function_definition" => {
+                        Middleware::Function(f)
+                    }
+                    _ => return None,
+                }
+            } else {
+                Middleware::Class(class)
             }
         };
-        let Some(code) = code else {
+        middleware::judge(self.python, given)
+    }
+
+    /// Whether the class of a router of the repository does more than bear a name.
+    fn is_own_class(&self, made: PyAt) -> bool {
+        let function = self
+            .python
+            .module(made.file)
+            .and_then(|m| m.tree.child(made.node, "function"));
+        let Some(node) = function else {
             return true;
         };
-        let written = self.python.text(code);
-        let looks = written.contains(".path") || written.contains("scope[\"path\"]");
-        let answers = written.contains("Response(");
-        let refuses = written
-            .split(|c: char| !c.is_ascii_digit())
-            .filter(|n| n.len() == 3)
-            .any(|n| matches!(n, "401" | "403" | "404" | "405" | "429"));
-        looks && answers && !refuses
+        match self.python.value(PyAt {
+            file: made.file,
+            node,
+        }) {
+            Found::Package(..) => false,
+            Found::Code(class) => {
+                let Some(module) = self.python.module(class.file) else {
+                    return true;
+                };
+                let body = module.tree.child(class.node, "body");
+                body.is_none_or(|b| {
+                    module.tree.children(b).any(|n| {
+                        let is_text = module.tree.is(n, "expression_statement")
+                            && module
+                                .tree
+                                .children(n)
+                                .all(|c| matches!(module.tree.kind(c), "string" | "ellipsis"));
+                        !is_text && !module.tree.is(n, "pass_statement")
+                    })
+                })
+            }
+            _ => true,
+        }
     }
 }
 
@@ -883,6 +936,45 @@ impl FastApp {
         if self.opens.len() < MAX_ROUTES {
             self.opens
                 .push(Opening::new(below, OpenReason::NotRead, place));
+        }
+    }
+
+    /// Something that is not known happens to what stands at `below`.
+    fn lost(&mut self, below: &Pattern, place: Option<Place>) {
+        self.open(below.clone(), place);
+        self.changes.push((below.clone(), Changes::ALL, true));
+    }
+
+    fn set(&mut self, below: &Pattern, set: Set, place: Option<Place>) {
+        if set.opens {
+            self.open(below.clone(), place);
+        }
+        self.changes
+            .push((below.clone(), set.changes, set.asks_more));
+    }
+
+    fn apply_changes(&mut self) {
+        // One entry for each path, so the work stays small when many calls change the same one.
+        let mut all: Vec<(Pattern, Changes, bool)> = Vec::new();
+        for (below, changes, asks_more) in std::mem::take(&mut self.changes) {
+            if changes == Changes::default() && !asks_more {
+                continue;
+            }
+            match all.iter_mut().find(|(b, ..)| *b == below) {
+                Some(known) => {
+                    known.1 = known.1.and(changes);
+                    known.2 |= asks_more;
+                }
+                None => all.push((below, changes, asks_more)),
+            }
+        }
+        for route in &mut self.routes {
+            for (below, changes, asks_more) in &all {
+                if route.pattern.may_lie_below(below) {
+                    changes.apply(route);
+                    route.needs.complete &= !asks_more;
+                }
+            }
         }
     }
 }

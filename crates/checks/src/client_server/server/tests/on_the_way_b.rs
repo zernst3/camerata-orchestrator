@@ -2,9 +2,9 @@
 //! is known, or the server is open there, the method is not shown or the fields may be others.
 
 use super::fields::shown;
-use super::{only, route};
+use super::{lines, only, route, side};
 
-const NEST: &str = "import { Controller, Get, Post, Body, Res, Param, Module, Injectable, UseGuards, UseInterceptors, UsePipes, SetMetadata, HttpCode, applyDecorators, ValidationPipe } from '@nestjs/common'; import { NestFactory, APP_GUARD, APP_INTERCEPTOR, APP_PIPE, Reflector } from '@nestjs/core'; import { IsString, IsOptional, ValidateNested, IsEmpty } from 'class-validator';\n";
+const NEST: &str = "import { Controller, Get, Post, Body, Res, Param, Module, Injectable, UseGuards, UseInterceptors, UsePipes, SetMetadata, HttpCode, applyDecorators, ValidationPipe } from '@nestjs/common'; import { NestFactory, HttpAdapterHost, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core'; import { AuthGuard } from '@nestjs/passport'; import { IsString, IsOptional, ValidateNested, IsEmpty } from 'class-validator';\n";
 
 fn nest(setup: &str, class: &str, method: &str, more: &str) -> Vec<(String, String)> {
     let start = format!("{NEST}async function start() {{ const app = await NestFactory.create(M); app.useGlobalPipes(new ValidationPipe()); {setup} await app.listen(3000); }}\nstart();");
@@ -39,8 +39,10 @@ const PLAIN: &str = "POST /x | a | b";
 fn a_nest_step_that_is_known_changes_nothing() {
     for (setup, class, method, more) in [
         ("", "", "", ""),
-        ("", "@UseGuards(AuthGuard('jwt'))", "", "import { AuthGuard } from '@nestjs/passport';"),
+        ("", "@UseGuards(AuthGuard('jwt'))", "", ""),
         ("", "", "@HttpCode(200)", ""),
+        ("", "@UseGuards(Own)", "", "class Own extends AuthGuard('jwt') {}"),
+        ("", "@UseGuards(Own)", "", "class Own { canActivate(context) { const roles = this.reflector.get('roles', context.getHandler()); const request = context.switchToHttp().getRequest(); request.user = find(request.headers.authorization); return roles.includes(request.user.role); } }"),
         ("", "@Roles('a')", "", "const Roles = (...all) => SetMetadata('roles', all);"),
         ("", "", "@Auth()", "const Auth = () => applyDecorators(SetMetadata('a', 1), HttpCode(200));"),
         ("", "", "", "import { ThrottlerGuard } from '@nestjs/throttler'; const guard = { provide: APP_GUARD, useClass: ThrottlerGuard };"),
@@ -48,8 +50,7 @@ fn a_nest_step_that_is_known_changes_nothing() {
         ("app.useGlobalFilters(new Errors(app.get(HttpAdapterHost)));", "", "", ""),
         ("const port = app.get(Config).port; app.useLogger(app.get(Logger));", "", "", ""),
     ] {
-        let setup = setup.replace("new AuthGuard", "new (require('@nestjs/passport').AuthGuard)");
-        assert_eq!(seen(&nest(&setup, class, method, more)), PLAIN, "{setup} {class} {method} {more}");
+        assert_eq!(seen(&nest(setup, class, method, more)), PLAIN, "{setup} {class} {method} {more}");
     }
 }
 
@@ -101,9 +102,17 @@ fn a_nest_middleware_changes_what_it_changes_on_express() {
         ("req.user = 1; next();", "POST /x | a | b"),
         ("req.body.a = 1; next();", "POST /x |  and more | b"),
         ("req.method = 'PUT'; next();", "? /x | a | b"),
-        ("res.json = wrap(res.json); next();", "POST /x | a | b and more"),
+        (
+            "const send = res.json.bind(res); res.json = (all) => send({ data: all }); next();",
+            "POST /x | a | b and more",
+        ),
     ] {
-        let files = nest(&format!("app.use((req, res, next) => {{ {body} }});"), "", "", "");
+        let files = nest(
+            &format!("app.use((req, res, next) => {{ {body} }});"),
+            "",
+            "",
+            "",
+        );
         assert_eq!(seen(&files), expected, "{body}");
     }
 }
@@ -119,7 +128,12 @@ fn a_nest_property_is_needed_only_when_its_check_refuses_a_missing_one() {
     assert_eq!(needs("@IsString()"), "a");
     assert_eq!(needs("@IsString({ message: 'no' })"), "a");
     assert_eq!(needs("@IsOptional() @IsString()"), "");
-    for rules in ["@ValidateNested()", "@IsEmpty()", "@IsString({ groups: ['a'] })", "@IsString(options)"] {
+    for rules in [
+        "@ValidateNested()",
+        "@IsEmpty()",
+        "@IsString({ groups: ['a'] })",
+        "@IsString(options)",
+    ] {
         assert!(!needs(rules).starts_with('a'), "{rules}: {}", needs(rules));
     }
 }
@@ -127,13 +141,22 @@ fn a_nest_property_is_needed_only_when_its_check_refuses_a_missing_one() {
 #[test]
 fn a_nest_class_or_a_response_taken_by_the_method_does_not_name_the_whole_answer() {
     let gives = |method: &str| {
-        let code = format!("{NEST}class Cat {{ b: number; }}\n@Controller('x') class A {{ @Get() all{method} }}");
-        let start = format!("{NEST}const app = await NestFactory.create(M); await app.listen(3000);");
+        let code = format!(
+            "{NEST}class Cat {{ b: number; }}\n@Controller('x') class A {{ @Get() all{method} }}"
+        );
+        let start =
+            format!("{NEST}const app = await NestFactory.create(M); await app.listen(3000);");
         shown(&route(&[("main.ts", &start), ("x.ts", &code)]).gives)
     };
     assert_eq!(gives("() { return { b: 1 }; }"), "b");
-    assert_eq!(gives("(): Cat { return { b: 1, ...this.more() }; }"), "b and more");
-    assert_eq!(gives("(@Param('id') id, @Res() res) { res.json({ c: 1 }); }"), " and more");
+    assert_eq!(
+        gives("(): Cat { return { b: 1, ...this.more() }; }"),
+        "b and more"
+    );
+    assert_eq!(
+        gives("(@Param('id') id, @Res() res) { res.json({ c: 1 }); }"),
+        " and more"
+    );
 }
 
 const FAST: &str = "from fastapi import FastAPI, APIRouter, Depends, Request, Response, Body\nfrom fastapi.responses import JSONResponse, RedirectResponse\nfrom pydantic import BaseModel, Field, field_validator, ConfigDict\n";
@@ -149,7 +172,14 @@ fn fast(before: &str, after: &str) -> String {
 
 #[test]
 fn a_fastapi_middleware_is_harmless_only_when_it_hands_on() {
-    let own = |body: &str| fast(&format!("@app.middleware('http')\nasync def m(request: Request, call_next):\n    {body}\n"), "");
+    let own = |body: &str| {
+        fast(
+            &format!(
+                "@app.middleware('http')\nasync def m(request: Request, call_next):\n    {body}\n"
+            ),
+            "",
+        )
+    };
     for harmless in [
         "return await call_next(request)",
         "response = await call_next(request)\n    response.headers['x'] = '1'\n    return response",
@@ -169,7 +199,10 @@ fn a_fastapi_middleware_is_harmless_only_when_it_hands_on() {
         assert!(own(moves).contains("open /"), "{moves}: {}", own(moves));
     }
     let wraps = own("response = await call_next(request)\n    return wrap(response)");
-    assert!(wraps.contains("open /") || wraps.ends_with("and more"), "{wraps}");
+    assert!(
+        wraps.contains("open /") || wraps.ends_with("and more"),
+        "{wraps}"
+    );
 }
 
 #[test]
@@ -187,7 +220,7 @@ fn a_fastapi_middleware_class_is_known_by_its_package() {
         "from starlette.middleware.wsgi import WSGIMiddleware\napp.add_middleware(WSGIMiddleware)",
     ] {
         let found = fast(not_read, "");
-        assert!(found.contains("open /") && found.contains("? /x |  and more"), "{not_read}: {found}");
+        assert!(found.contains("open /") && found.contains("? /x") && found.contains("|  and more |"), "{not_read}: {found}");
     }
 }
 
@@ -223,14 +256,32 @@ fn a_setting_of_fastapi_that_is_not_known_counts() {
         let text = format!("{FAST}class Item(BaseModel):\n    a: str\n\napp = FastAPI(docs_url=None, redoc_url=None, openapi_url=None{settings})\n@app.post('/x')\ndef add(item: Item):\n    return {{'b': 1}}\n");
         seen(&[("main.py".to_string(), text)])
     };
-    for harmless in ["", ", title='x', lifespan=run", ", description=d(), version='1'"] {
+    for harmless in [
+        "",
+        ", title='x', lifespan=run",
+        ", description=d(), version='1'",
+    ] {
         assert_eq!(with(harmless), PLAIN, "{harmless}");
     }
-    for not_read in [", middleware=[Middleware(Proxy)]", ", routes=more", ", **settings"] {
-        assert!(with(not_read).contains("open /"), "{not_read}: {}", with(not_read));
+    for not_read in [
+        ", middleware=[Middleware(Proxy)]",
+        ", routes=more",
+        ", **settings",
+    ] {
+        assert!(
+            with(not_read).contains("open /"),
+            "{not_read}: {}",
+            with(not_read)
+        );
     }
-    assert_eq!(with(", default_response_class=Wrapped"), "POST /x | a | b and more");
-    assert_eq!(with(", dependencies=[Depends(f)]"), "POST /x | a and more | b");
+    assert_eq!(
+        with(", default_response_class=Wrapped"),
+        "POST /x | a | b and more"
+    );
+    assert_eq!(
+        with(", dependencies=[Depends(f)]"),
+        "POST /x | a and more | b"
+    );
 }
 
 #[test]
@@ -241,27 +292,59 @@ fn a_decorator_or_a_model_of_python_that_is_not_known_leaves_the_fields_open() {
     };
     for (model, route, below) in [
         ("a: str", "", ""),
-        ("a: str = Field(..., min_length=1)", ", status_code=201, tags=['a']", ""),
-        ("\"\"\"An item.\"\"\"\n    a: str\n    model_config = ConfigDict(from_attributes=True)", "", ""),
-        ("a: str\n    @field_validator('a')\n    @classmethod\n    def check(cls, v): return v", "", ""),
+        (
+            "a: str = Field(..., min_length=1)",
+            ", status_code=201, tags=['a']",
+            "",
+        ),
+        (
+            "\"\"\"An item.\"\"\"\n    a: str\n    model_config = ConfigDict(from_attributes=True)",
+            "",
+            "",
+        ),
+        (
+            "a: str\n    @field_validator('a')\n    @classmethod\n    def check(cls, v): return v",
+            "",
+            "",
+        ),
         ("a: str\n    def label(self): return self.a", "", ""),
     ] {
         assert_eq!(with(model, route, below), PLAIN, "{model} {route} {below}");
     }
     for (model, route, below) in [
-        ("a: str\n    @field_validator('a', mode=mode)\n    def fill(cls, v): return v", "", ""),
-        ("a: str\n    @own_validator\n    def fill(cls, v): return v", "", ""),
+        (
+            "a: str\n    @field_validator('a', mode=mode)\n    def fill(cls, v): return v",
+            "",
+            "",
+        ),
+        (
+            "a: str\n    @own_validator\n    def fill(cls, v): return v",
+            "",
+            "",
+        ),
         ("a: str\n    model_config = settings", "", ""),
-        ("a: str\n    model_config = ConfigDict(alias_generator=camel)", "", ""),
+        (
+            "a: str\n    model_config = ConfigDict(alias_generator=camel)",
+            "",
+            "",
+        ),
         ("a: str\n    model_config = ConfigDict(**settings)", "", ""),
         ("a: str = Field(..., exclude=True)", "", ""),
         ("a: str = Field(..., **more)", "", ""),
         ("a: str", "", "@fill_in\n"),
     ] {
         let found = with(model, route, below);
-        assert!(found.contains("|  and more |"), "{model} {route} {below}: {found}");
+        assert!(
+            found.contains("|  and more |"),
+            "{model} {route} {below}: {found}"
+        );
     }
-    for (route, below) in [("", "@wrapped\n"), (", response_class=Own", ""), (", **settings", ""), (", response_model_by_alias=False", "")] {
+    for (route, below) in [
+        ("", "@wrapped\n"),
+        (", response_class=Own", ""),
+        (", **settings", ""),
+        (", response_model_by_alias=False", ""),
+    ] {
         let found = with("a: str", route, below);
         assert!(found.ends_with(" and more"), "{route} {below}: {found}");
     }
@@ -269,17 +352,39 @@ fn a_decorator_or_a_model_of_python_that_is_not_known_leaves_the_fields_open() {
 
 #[test]
 fn a_router_that_a_function_gets_and_nobody_shows_who_calls_it_opens_the_server() {
-    let with = |code: &str| only(&[("main.py", &format!("{FAST}app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)\n{code}\n"))]);
-    assert_eq!(with("def add(target):\n    @target.get('/y')\n    def y(): ...\nadd(app)"), ["GET /y"]);
-    assert_eq!(with("def add(target):\n    @target.get('/y')\n    def y(): ...\nPLUGINS = [add]"), ["open /"]);
-    assert_eq!(with("def add(target):\n    target.include_router(more)\nPLUGINS = [add]"), ["open /"]);
+    let with = |code: &str| {
+        only(&[(
+            "main.py",
+            &format!(
+                "{FAST}app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)\n{code}\n"
+            ),
+        )])
+    };
+    assert_eq!(
+        with("def add(target):\n    @target.get('/y')\n    def y(): ...\nadd(app)"),
+        ["GET /y"]
+    );
+    assert_eq!(
+        with("def add(target):\n    @target.get('/y')\n    def y(): ...\nPLUGINS = [add]"),
+        ["open /"]
+    );
+    assert_eq!(
+        with("def add(target):\n    target.include_router(more)\nPLUGINS = [add]"),
+        ["open /"]
+    );
     // Reading a dictionary registers nothing.
-    assert!(!with("@app.get('/a')\ndef a(): ...\ndef read(data):\n    return data.get('/x')").contains(&"open /".to_string()));
+    assert!(
+        !with("@app.get('/a')\ndef a(): ...\ndef read(data):\n    return data.get('/x')")
+            .contains(&"open /".to_string())
+    );
 }
 
 #[test]
 fn a_supabase_function_with_an_app_and_another_handler_is_open() {
-    let with = |code: &str| only(&[("supabase/functions/shop/index.ts", code)]);
+    let with = |code: &str| {
+        let side = side(&[("supabase/functions/shop/index.ts", code)]);
+        side.services.iter().flat_map(lines).collect::<Vec<_>>()
+    };
     assert_eq!(
         with("import { Hono } from 'hono'; const app = new Hono(); app.get('/shop/a', f); Deno.serve(app.fetch);"),
         ["GET /shop/a"]

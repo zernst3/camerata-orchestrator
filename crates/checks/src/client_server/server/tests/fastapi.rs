@@ -319,6 +319,6 @@ fn a_middleware_that_answers_an_address_opens_the_server() {
     );
     assert_eq!(
         with("    if request.url.path == '/b':\n        return JSONResponse({})\n"),
-        ["GET /a", "open /"]
+        ["? /a", "open /"]
     );
 }

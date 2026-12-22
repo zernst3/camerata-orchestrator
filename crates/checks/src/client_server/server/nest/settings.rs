@@ -2,10 +2,11 @@
 //! whatever is put on the app itself.
 
 use super::controllers::Version;
-use super::{arguments, callee_of, of_nest, shares};
+use super::{arguments, callee_of, guards, of_nest, shares};
+use crate::client_server::app::flow::{self, Act, Reach, Start};
 use crate::client_server::app::request::member_call;
 use crate::client_server::app::slot::{setting, Slot};
-use crate::client_server::limits::{MAX_FOLLOW, MAX_SCOPES};
+use crate::client_server::limits::{MAX_FOLLOW, MAX_SCOPES, MAX_USES};
 use crate::client_server::server::middleware::known::known_package;
 use crate::client_server::server::middleware::{judge, Changes, Verdict};
 use crate::client_server::server::pattern::{Dialect, Part, Pattern};
@@ -14,7 +15,7 @@ use crate::client_server::server::routers::{paths, Shown};
 use crate::client_server::server::{Methods, OpenReason, Opening};
 use crate::client_server::syntax::module::is_class;
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{plain, Reader};
 use crate::client_server::Place;
 
@@ -51,8 +52,8 @@ pub(super) struct Settings {
     pub(super) versionings: Vec<Versioning>,
     /// `ValidationPipe` checks every body, with nothing that lets a field be left out.
     pub(super) checks: Checks,
-    /// An interceptor for all routes may change every answer.
-    pub(super) wraps_answers: bool,
+    /// What guards and interceptors for all routes may change about the fields.
+    pub(super) around: Changes,
     pub(super) opens: Vec<Opening>,
     /// What stands in front of every route may change this.
     pub(super) changes: Changes,
@@ -221,17 +222,17 @@ pub(super) fn read(program: &Program<'_>, starts: &[At], files: &[FileId]) -> Se
         prefixes: Vec::new(),
         versionings: Vec::new(),
         checks: Checks::NotShown,
-        wraps_answers: false,
+        around: Changes::default(),
         opens: Vec::new(),
         changes: Changes::default(),
     };
     let mut pipes: Vec<At> = Vec::new();
+    let mut provided: Option<Checks> = None;
     for file in files {
         let Some(module) = program.module(*file) else {
             continue;
         };
-        // `{ provide: APP_INTERCEPTOR, ... }` and `APP_PIPE` work on every route.
-        settings.wraps_answers |= module.names("APP_INTERCEPTOR");
+        guards::provided(program, *file, &mut settings.around, &mut provided);
         for node in &module.calls {
             let call = At {
                 file: *file,
@@ -244,7 +245,14 @@ pub(super) fn read(program: &Program<'_>, starts: &[At], files: &[FileId]) -> Se
             match member {
                 "setGlobalPrefix" => prefixes.push(set(program, starts, call)),
                 "enableVersioning" => versions.push(set(program, starts, call)),
-                "useGlobalInterceptors" => settings.wraps_answers = true,
+                "useGlobalInterceptors" => {
+                    let changes = guards::of_call(program, call, guards::interceptor);
+                    settings.around = settings.around.and(changes);
+                }
+                "useGlobalGuards" => {
+                    let changes = guards::of_call(program, call, guards::guard);
+                    settings.around = settings.around.and(changes);
+                }
                 "useGlobalPipes" => pipes.extend(arguments(program, call)),
                 "forRoutes" => applied(program, call, &mut settings),
                 _ if is_app(program, object) => on_app(program, call, member, &mut settings),
@@ -268,8 +276,9 @@ pub(super) fn read(program: &Program<'_>, starts: &[At], files: &[FileId]) -> Se
         || Versioning::NotInAddress,
     );
     if let [only] = pipes.as_slice() {
-        settings.checks = checks(program, *only);
+        settings.checks = provided.unwrap_or_else(|| checks(program, *only));
     }
+    audit(program, starts, &mut settings);
     settings
 }
 
@@ -485,21 +494,67 @@ pub(super) fn checks(program: &Program<'_>, pipe: At) -> Checks {
     let Some(options) = options else {
         return Checks::ByClass;
     };
-    let skips = [
-        "skipMissingProperties",
-        "skipUndefinedProperties",
-        "skipNullProperties",
-        "groups",
-        "validatorPackage",
-        "expectedType",
-    ];
-    if skips
-        .iter()
-        .all(|key| matches!(setting(program, options, key), Slot::Absent))
-    {
+    // The options that leave a missing field refused. `skipMissingProperties`, `groups` and one
+    // that is not known may let it through.
+    let refuses = |name: &str| {
+        matches!(
+            name,
+            "transform"
+                | "transformOptions"
+                | "whitelist"
+                | "forbidNonWhitelisted"
+                | "forbidUnknownValues"
+                | "disableErrorMessages"
+                | "enableDebugMessages"
+                | "errorHttpStatusCode"
+                | "exceptionFactory"
+                | "stopAtFirstError"
+                | "validationError"
+                | "dismissDefaultMessages"
+                | "validateCustomDecorators"
+        )
+    };
+    let all_known = program.module(options.file).is_some_and(|m| {
+        let object = m.bare(options.node);
+        m.tree.is(object, "object")
+            && m.tree.children(object).all(|member| {
+                let key = m.tree.child(member, "key");
+                key.is_some_and(|k| refuses(plain_key(m.tree.text(k))))
+            })
+    });
+    if all_known {
         Checks::ByClass
     } else {
         not_shown
+    }
+}
+
+const REACH: Reach = Reach {
+    everywhere: true,
+    copies: false,
+    steps: MAX_USES,
+};
+
+/// Every use of the app that is no call `read` knows may do anything to it.
+fn audit(program: &Program<'_>, starts: &[At], settings: &mut Settings) {
+    for start in starts {
+        let mut unknown = false;
+        for one in &flow::uses(program, &[Start::Made(*start)], REACH).uses {
+            let is_read = match (one.path.as_slice(), one.act) {
+                ([_], Act::Called(call)) => {
+                    member_call(program, call).is_some_and(|(object, _)| is_app(program, object))
+                }
+                ([], Act::Leaves(Some(call))) => {
+                    arguments(program, call).iter().any(|a| is_app(program, *a))
+                }
+                (_, Act::Replaced(_)) => true,
+                _ => false,
+            };
+            unknown |= !is_read;
+        }
+        if unknown {
+            settings.lost(program, *start);
+        }
     }
 }
 
@@ -563,13 +618,20 @@ fn on_app(program: &Program<'_>, call: At, member: &str, settings: &mut Settings
                 settings.lost(program, call);
             }
         }
-        "getHttpAdapter" => {
+        "getHttpAdapter" | "getHttpServer" => {
             if hands_out_the_server(program, call) {
                 settings.lost(program, call);
             }
         }
+        "get" | "resolve" => {
+            let is_host = given.first().is_some_and(|g| {
+                matches!(program.value(*g), Value::Outside(o) if o.path.last() == Some(&"HttpAdapterHost"))
+            });
+            if is_host && hands_out_the_server(program, call) {
+                settings.lost(program, call);
+            }
+        }
         "useGlobalFilters"
-        | "useGlobalGuards"
         | "useStaticAssets"
         | "setBaseViewsDir"
         | "setViewEngine"
@@ -588,10 +650,7 @@ fn on_app(program: &Program<'_>, call: At, member: &str, settings: &mut Settings
         | "connectMicroservice"
         | "startAllMicroservices"
         | "getMicroservices"
-        | "getHttpServer"
         | "getUrl"
-        | "get"
-        | "resolve"
         | "select"
         | "registerRequestByContextId"
         | "init"
@@ -609,32 +668,53 @@ fn is_text(program: &Program<'_>, at: At) -> bool {
     })
 }
 
-/// Whether what `app.getHttpAdapter()` gives is used for more than its name and its settings.
+/// Whether what `app.getHttpAdapter()` and its likes give is used for more than its name, its
+/// settings and the filter for errors.
 fn hands_out_the_server(program: &Program<'_>, call: At) -> bool {
-    let Some(module) = program.module(call.file) else {
-        return true;
-    };
-    let tree = &module.tree;
-    let mut at = call.node;
+    let mut open = vec![call];
     for _ in 0..MAX_FOLLOW {
-        let up = tree.parent(at);
-        match tree.kind(up) {
-            "member_expression" => {}
-            // `new AllErrors(app.getHttpAdapter())` answers what no route does.
-            "arguments" => return !tree.is(tree.parent(up), "new_expression"),
-            "expression_statement" => return false,
-            _ => return true,
-        }
-        let name = tree.child(up, "property").map_or("", |p| tree.text(p));
-        match name {
-            "getType" | "getRequestHostname" | "set" | "disable" | "enable" | "addHook" => {
-                return false
+        let Some(at) = open.pop() else {
+            return false;
+        };
+        for one in &flow::uses(program, &[Start::Made(at)], REACH).uses {
+            let path = match one.path.as_slice() {
+                ["httpAdapter", rest @ ..] => rest,
+                path => path,
+            };
+            match (path, one.act) {
+                (["getInstance" | "getHttpServer"], Act::Called(inner)) => open.push(inner),
+                (
+                    ["getType" | "getRequestHostname" | "set" | "enable" | "disable" | "setTimeout"
+                    | "address"],
+                    Act::Called(_),
+                )
+                | (
+                    ["keepAliveTimeout" | "headersTimeout" | "requestTimeout" | "timeout"],
+                    Act::Written(_),
+                ) => {}
+                // `app.useGlobalFilters(new AllErrors(adapter))` answers what no route does.
+                ([], Act::Leaves(Some(filter))) if is_filter(program, filter) => {}
+                _ => return true,
             }
-            "getInstance" => at = tree.parent(up),
-            _ => return true,
         }
     }
     true
+}
+
+/// Whether `call` is `new Filter(...)` in the arguments of `useGlobalFilters`.
+fn is_filter(program: &Program<'_>, call: At) -> bool {
+    let Some(module) = program.module(call.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let list = tree.parent(call.node);
+    let outer = At {
+        file: call.file,
+        node: tree.parent(list),
+    };
+    tree.is(call.node, "new_expression")
+        && tree.is(list, "arguments")
+        && member_call(program, outer).is_some_and(|(_, member)| member == "useGlobalFilters")
 }
 
 /// `consumer.apply(LoggerMiddleware, helmet()).forRoutes("cats")`: where it stands is not read,
@@ -686,7 +766,6 @@ fn hands_on(program: &Program<'_>, call: At, settings: &mut Settings) {
                 swagger(program, call, &given, settings);
             }
         }
-        Value::Outside(o) if o.specifier.starts_with("@nestjs/") => {}
         Value::Code(function) => {
             let Some(module) = program.module(function.file) else {
                 settings.lost(program, call);

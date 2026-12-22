@@ -911,11 +911,6 @@ impl<'s> Module<'s> {
             .any(|b| matches!(b, Binding::Import { specifier, .. } if wanted(specifier)))
     }
 
-    /// Whether `name` is written as an expression anywhere in the file.
-    pub(crate) fn names(&self, name: &str) -> bool {
-        self.uses.contains_key(name)
-    }
-
     /// The names the file declares, each with what it stands for.
     pub(crate) fn bindings(&self) -> impl Iterator<Item = (Scoped<'s>, &Binding<'s>)> {
         self.bindings.iter().map(|(key, binding)| (*key, binding))

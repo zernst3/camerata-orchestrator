@@ -297,25 +297,150 @@ fn chain(python: &Python<'_>, class: PyAt) -> Option<Vec<PyAt>> {
     is_model.then_some(all)
 }
 
-/// Words in a model that change the names on the wire or fill values in.
-const CHANGES_NAMES: [&str; 6] = [
-    "alias",
-    "mode=\"before\"",
-    "mode='before'",
-    "pre=True",
-    "root_validator",
-    "model_serializer",
-];
+/// Whether a model is written in forms that keep the names of its attributes and fill none in.
+/// The settings, validators and `Field` options below are those of Pydantic that do.
+fn keeps_names(module: &PyModule<'_>, class: NodeId) -> bool {
+    let tree = &module.tree;
+    let named = |call: NodeId, known: &dyn Fn(&str) -> bool| {
+        let list = tree.child(call, "arguments");
+        list.is_some_and(|l| {
+            tree.children(l).all(|n| match tree.kind(n) {
+                "keyword_argument" => tree.child(n, "name").is_some_and(|n| known(tree.text(n))),
+                "dictionary_splat" | "list_splat" => false,
+                _ => true,
+            })
+        })
+    };
+    let in_heading = tree.child(class, "superclasses").is_none_or(|l| {
+        tree.children(l).all(|n| {
+            !tree.is(n, "keyword_argument")
+                || tree
+                    .child(n, "name")
+                    .is_some_and(|n| is_setting(tree.text(n)))
+        })
+    });
+    let Some(body) = tree.child(class, "body") else {
+        return false;
+    };
+    in_heading
+        && tree
+            .children(body)
+            .all(|statement| match tree.kind(statement) {
+                "pass_statement" | "comment" => true,
+                "function_definition" => {
+                    // A method of its own, and none of those Pydantic calls.
+                    let name = tree.child(statement, "name").map_or("", |n| tree.text(n));
+                    !name.starts_with("__") && !name.starts_with("model_")
+                }
+                "decorated_definition" => tree
+                    .children(statement)
+                    .filter(|n| tree.is(*n, "decorator"))
+                    .all(|d| {
+                        let Some(written) = tree.children(d).next() else {
+                            return false;
+                        };
+                        let (name, call) = match tree.child(written, "function") {
+                            Some(function) => (tree.text(function), Some(written)),
+                            None => (tree.text(written), None),
+                        };
+                        match (name, call) {
+                            ("property" | "classmethod" | "staticmethod" | "computed_field", _) => {
+                                true
+                            }
+                            ("field_validator", Some(call)) => {
+                                let mode = module.keyword(call, "mode").map(|m| tree.text(m));
+                                matches!(mode, None | Some("\"after\"" | "'after'"))
+                                    && !module.takes_more(call)
+                            }
+                            ("validator", Some(call)) => {
+                                named(call, &|n| matches!(n, "allow_reuse" | "each_item"))
+                            }
+                            _ => false,
+                        }
+                    }),
+                "expression_statement" => {
+                    tree.children(statement).all(|part| match tree.kind(part) {
+                        "string" | "ellipsis" => true,
+                        "assignment" => {
+                            let left = tree.child(part, "left").map_or("", |l| tree.text(l));
+                            let right = tree.child(part, "right");
+                            if left == "model_config" {
+                                return right
+                                    .is_some_and(|r| tree.is(r, "call") && named(r, &is_setting));
+                            }
+                            // `a: str = Field(...)`.
+                            right.is_none_or(|r| !tree.is(r, "call") || named(r, &is_option))
+                        }
+                        _ => false,
+                    })
+                }
+                _ => false,
+            })
+}
+
+/// Settings of a model that change no name and fill nothing in.
+fn is_setting(name: &str) -> bool {
+    matches!(
+        name,
+        "from_attributes"
+            | "orm_mode"
+            | "extra"
+            | "frozen"
+            | "title"
+            | "strict"
+            | "use_enum_values"
+            | "validate_assignment"
+            | "validate_default"
+            | "arbitrary_types_allowed"
+            | "str_strip_whitespace"
+            | "json_schema_extra"
+            | "protected_namespaces"
+            | "table"
+    )
+}
+
+/// Options of `Field` that change no name.
+fn is_option(name: &str) -> bool {
+    matches!(
+        name,
+        "default"
+            | "default_factory"
+            | "title"
+            | "description"
+            | "example"
+            | "examples"
+            | "gt"
+            | "ge"
+            | "lt"
+            | "le"
+            | "multiple_of"
+            | "min_length"
+            | "max_length"
+            | "pattern"
+            | "regex"
+            | "min_items"
+            | "max_items"
+            | "max_digits"
+            | "decimal_places"
+            | "strict"
+            | "frozen"
+            | "json_schema_extra"
+            | "primary_key"
+            | "foreign_key"
+            | "index"
+            | "unique"
+            | "nullable"
+    )
+}
 
 /// The attributes of a model: the name and the parts of `name: type = value`.
 fn attributes<'s>(python: &Python<'s>, class: PyAt) -> Option<Vec<(&'s str, PyAt)>> {
     let mut found: Vec<(&str, PyAt)> = Vec::new();
     for class in chain(python, class)? {
-        let written = python.text(class);
-        if CHANGES_NAMES.iter().any(|w| written.contains(w)) {
+        let module = python.module(class.file)?;
+        if !keeps_names(module, class.node) {
             return None;
         }
-        let module = python.module(class.file)?;
         let tree = &module.tree;
         let body = tree.child(class.node, "body")?;
         for statement in tree.children(body) {

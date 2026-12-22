@@ -84,6 +84,56 @@ pub(crate) fn front(
     read.front
 }
 
+/// What a guard of Nest changes, whose parameter `index` is the `ExecutionContext`. It runs behind
+/// the choice of the route, so the address and the method are decided. `None` when a use of the
+/// request is not one that is known.
+pub(crate) fn of_context(program: &Program<'_>, function: At, index: usize) -> Option<Changes> {
+    let mut read = Reading {
+        program,
+        function,
+        style: Style::Express,
+        hands_on: &|_| false,
+        said: HashSet::new(),
+        asks_address: None,
+        front: Front {
+            passes_on: true,
+            ..Front::default()
+        },
+    };
+    let made = |call: At| flow::uses(program, &[Start::Made(call)], REACH);
+    for one in &uses_of_parameter(program, function, index).uses {
+        match (one.path.as_slice(), one.act) {
+            (["getHandler" | "getClass" | "getType"], Act::Called(_)) => {}
+            (["switchToHttp"], Act::Called(http)) => {
+                for one in &made(http).uses {
+                    match (one.path.as_slice(), one.act) {
+                        (["getRequest"], Act::Called(request)) => {
+                            for one in &made(request).uses {
+                                read.request_use(&one.path, one.act);
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            // `super.canActivate(context)`.
+            ([], Act::Leaves(Some(call))) if is_call_of_super(program, call) => {}
+            _ => return None,
+        }
+    }
+    read.front.hidden.is_none().then_some(read.front.changes)
+}
+
+fn is_call_of_super(program: &Program<'_>, call: At) -> bool {
+    program.module(call.file).is_some_and(|m| {
+        let object = m
+            .tree
+            .child(call.node, "function")
+            .and_then(|f| m.tree.child(f, "object"));
+        object.is_some_and(|o| m.tree.is(o, "super"))
+    })
+}
+
 /// Whether the function uses its `next` or `done`.
 fn calls_next(program: &Program<'_>, function: At, style: Style) -> bool {
     let index = match style {

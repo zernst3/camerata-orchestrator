@@ -19,6 +19,7 @@ use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::{MAX_FOLLOW, MAX_ROUTES};
 use crate::client_server::syntax::module::is_function;
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::extract::nesting::toml_guard;
@@ -172,9 +173,17 @@ fn function<'s>(
     found: &mut Functions,
     used: &mut HashSet<Key<'s>>,
 ) {
-    let served = served(program, file).map(|s| inside_wrapper(program, s));
+    let all_served = served(program, file);
+    let served = all_served
+        .first()
+        .copied()
+        .flatten()
+        .map(|s| inside_wrapper(program, s));
+    let app = served.and_then(|s| fetch_of(program, s));
+    // A handler beside the app, or a second one, may answer more than the app does.
+    let answers_more = all_served.len() > 1 || !all_served.is_empty() && app.is_none();
     let mut apps = routers.apps_in(file);
-    apps.extend(served.and_then(|s| fetch_of(program, s)));
+    apps.extend(app);
     let mut any = false;
     for app in apps {
         let Some(server) = routers.inside(app, used) else {
@@ -200,6 +209,13 @@ fn function<'s>(
         }
     }
     if any {
+        if answers_more {
+            found.opens.push(Opening::new(
+                Pattern(vec![Part::Text(name.to_string())]),
+                OpenReason::NotRead,
+                Some(Place::top(program.path(file))),
+            ));
+        }
         return;
     }
     let route = match served {
@@ -237,9 +253,12 @@ fn function<'s>(
 }
 
 /// What a function answers with: `Deno.serve(handler)`, `serve(handler)` of the standard library
-/// or `export default { fetch }`.
-fn served(program: &Program<'_>, file: FileId) -> Option<At> {
-    let module = program.module(file)?;
+/// or `export default { fetch }`. One entry for each, `None` where the handler is not shown.
+fn served(program: &Program<'_>, file: FileId) -> Vec<Option<At>> {
+    let Some(module) = program.module(file) else {
+        return vec![None];
+    };
+    let mut found = Vec::new();
     for node in &module.calls {
         let Some(callee) = module.tree.child(*node, "function") else {
             continue;
@@ -249,41 +268,44 @@ fn served(program: &Program<'_>, file: FileId) -> Option<At> {
             Value::Outside(o) => o.path == ["serve"],
             _ => false,
         };
-        if !is_serve {
-            continue;
+        if is_serve {
+            found.push(given_to_serve(program, file, &module.arguments(*node)));
         }
-        let given = module.arguments(*node);
-        // `Deno.serve({ port }, handler)` and `Deno.serve({ handler })`.
-        let first = At {
-            file,
-            node: *given.first()?,
-        };
-        let is_object =
-            matches!(program.value(first), Value::Code(o) if program.kind(o) == "object");
-        if !is_object {
-            return Some(first);
-        }
-        return match given.get(1) {
-            Some(second) => Some(At {
-                file,
-                node: *second,
-            }),
-            None => match setting(program, first, "handler") {
-                Slot::Code(at) => Some(at),
-                _ => None,
-            },
-        };
+    }
+    if !found.is_empty() {
+        return found;
     }
     match program.exported(file, "default") {
         Value::Code(object) if program.kind(object) == "object" => {
-            match setting(program, object, "fetch") {
+            vec![match setting(program, object, "fetch") {
                 Slot::Code(at) => Some(at),
                 _ => None,
-            }
+            }]
         }
         // `export default app`.
-        Value::Code(at) => Some(at),
-        _ => None,
+        Value::Code(at) => vec![Some(at)],
+        Value::Absent => Vec::new(),
+        _ => vec![None],
+    }
+}
+
+/// The handler in `Deno.serve({ port }, handler)` and `Deno.serve({ handler })`.
+fn given_to_serve(program: &Program<'_>, file: FileId, given: &[NodeId]) -> Option<At> {
+    let first = At {
+        file,
+        node: *given.first()?,
+    };
+    let is_object = matches!(program.value(first), Value::Code(o) if program.kind(o) == "object");
+    match (is_object, given.get(1)) {
+        (false, _) => Some(first),
+        (true, Some(second)) => Some(At {
+            file,
+            node: *second,
+        }),
+        (true, None) => match setting(program, first, "handler") {
+            Slot::Code(at) => Some(at),
+            _ => None,
+        },
     }
 }
 

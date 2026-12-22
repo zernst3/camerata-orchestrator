@@ -2,11 +2,14 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use super::guards::{self, FIELDS};
 use super::settings::Settings;
 use super::{arguments, callee_of, of_nest, shape};
+use crate::client_server::app::request::member_call;
 use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
+use crate::client_server::server::middleware::Changes;
 use crate::client_server::server::pattern::{Dialect, Pattern};
 use crate::client_server::server::routers::{paths, Shown};
 use crate::client_server::server::Methods;
@@ -24,8 +27,8 @@ pub(super) struct Controller {
     pub(super) handlers: Vec<Handler>,
     /// A decorator or a base class that is not read may add addresses below its path.
     pub(super) is_open: bool,
-    /// Something wraps every answer of it.
-    pub(super) is_wrapped: bool,
+    /// What guards, interceptors and decorators around it may change.
+    pub(super) changes: Changes,
     /// `@UsePipes` on the class.
     pub(super) has_pipe: bool,
 }
@@ -37,7 +40,7 @@ pub(super) struct Handler {
     pub(super) methods: Methods,
     pub(super) paths: Vec<Shown>,
     pub(super) version: Option<Version>,
-    is_wrapped: bool,
+    changes: Changes,
     has_pipe: bool,
 }
 
@@ -50,9 +53,13 @@ impl Handler {
         controller: &Controller,
     ) -> (Fields, Fields) {
         let own_pipe = self.has_pipe || controller.has_pipe;
-        let needs = shape::needs(program, self.method, settings.checks, own_pipe);
-        let wrapped = self.is_wrapped || controller.is_wrapped || settings.wraps_answers;
-        let gives = if wrapped {
+        let changes = self.changes.and(controller.changes).and(settings.around);
+        let needs = if changes.needs {
+            Fields::not_shown()
+        } else {
+            shape::needs(program, self.method, settings.checks, own_pipe)
+        };
+        let gives = if changes.gives {
             Fields::not_shown()
         } else {
             shape::gives(program, self.method)
@@ -108,10 +115,10 @@ enum Mark {
     Controller(Option<At>),
     Route(Methods, Option<At>),
     Version(Option<At>),
-    Wraps,
+    /// It adds no address and changes this about the fields.
+    Changes(Changes),
     Pipe,
-    /// It adds no address.
-    Other,
+    /// It may register addresses.
     NotRead,
 }
 
@@ -177,62 +184,136 @@ fn mark(program: &Program<'_>, decorator: At) -> Mark {
         Value::Outside(o) if o.specifier == "@nestjs/common" => match o.path.last().copied() {
             Some("Controller") => Mark::Controller(first),
             Some("Version") => Mark::Version(first),
-            Some("UseInterceptors" | "Render" | "Redirect") => Mark::Wraps,
             Some("UsePipes") => Mark::Pipe,
-            Some(name) => match methods_of(name) {
-                Some(methods) => Mark::Route(methods, first),
-                None => Mark::Other,
+            Some(name) => match (methods_of(name), around(program, written, name)) {
+                (Some(methods), _) => Mark::Route(methods, first),
+                (None, Some(changes)) => Mark::Changes(changes),
+                (None, None) => Mark::NotRead,
             },
             None => Mark::NotRead,
         },
-        Value::Outside(o) if adds_no_address(o.specifier) => Mark::Other,
-        // A name nothing declares does not run.
-        Value::Global(_) => Mark::Other,
-        Value::Code(at) if may_register(program, at) => Mark::NotRead,
-        Value::Code(_) => Mark::Other,
+        Value::Outside(o) if adds_no_address(o.specifier) => Mark::Changes(of_package(o.specifier)),
+        Value::Code(at) => own_decorator(program, at).map_or(Mark::NotRead, Mark::Changes),
         _ => Mark::NotRead,
     }
 }
 
-/// Whether a decorator of the repository uses one of Nest that registers addresses.
-fn may_register(program: &Program<'_>, function: At) -> bool {
+/// What a decorator of `@nestjs/common` that registers no address changes. `None` for one that is
+/// not known, `applyDecorators` with a list among them.
+fn around(program: &Program<'_>, call: At, name: &str) -> Option<Changes> {
+    Some(match name {
+        "UseGuards" => guards::of_call(program, call, guards::guard),
+        "UseInterceptors" => guards::of_call(program, call, guards::interceptor),
+        "Render" | "Redirect" => guards::ANSWER,
+        "HttpCode" | "Header" | "UseFilters" | "SetMetadata" | "Injectable" | "Inject"
+        | "Optional" | "Global" | "Module" | "Catch" | "SerializeOptions" => Changes::default(),
+        _ => return None,
+    })
+}
+
+/// What the decorators of a known package change.
+fn of_package(specifier: &str) -> Changes {
+    match specifier {
+        // They check the body with a schema of their own, or read it from a form.
+        "nestjs-zod" | "nestjs-form-data" => FIELDS,
+        _ => Changes::default(),
+    }
+}
+
+/// Methods of texts and lists, which register nothing.
+fn is_of_a_list(member: &str) -> bool {
+    matches!(
+        member,
+        "map"
+            | "filter"
+            | "concat"
+            | "flat"
+            | "join"
+            | "includes"
+            | "slice"
+            | "some"
+            | "every"
+            | "find"
+            | "push"
+            | "toLowerCase"
+            | "toUpperCase"
+            | "replace"
+            | "split"
+            | "trim"
+            | "startsWith"
+            | "endsWith"
+    )
+}
+
+/// What a decorator of the repository changes, or `None` when it may register an address: each
+/// call in it is one that is known, or a function that is read the same way.
+fn own_decorator(program: &Program<'_>, function: At) -> Option<Changes> {
     let mut open = vec![function];
     let mut seen = HashSet::new();
+    let mut changes = Changes::default();
     while let Some(at) = open.pop() {
         if !seen.insert(at) {
             continue;
         }
         if seen.len() > MAX_FOLLOW {
-            return true;
+            return None;
         }
-        let Some(module) = program.module(at.file) else {
-            return true;
-        };
-        for node in module.tree.subtree(at.node) {
-            if !module.tree.is(node, "call_expression") {
+        let module = program.module(at.file)?;
+        let tree = &module.tree;
+        for node in tree.subtree(at.node) {
+            // `descriptor.value = ...`: another method takes its place.
+            if matches!(
+                tree.kind(node),
+                "assignment_expression" | "augmented_assignment_expression"
+            ) {
+                changes = changes.and(FIELDS);
+            }
+            if !tree.is(node, "call_expression") {
                 continue;
             }
             let call = At {
                 file: at.file,
                 node,
             };
-            let Some(callee) = callee_of(program, call) else {
-                continue;
-            };
-            match program.value(callee) {
-                Value::Outside(o) if o.specifier == "@nestjs/common" => {
-                    let name = o.path.last().copied().unwrap_or_default();
-                    if name == "Controller" || methods_of(name).is_some() {
-                        return true;
+            match program.value(callee_of(program, call)?) {
+                Value::Outside(o) if o.specifier == "@nestjs/common" => match *o.path.last()? {
+                    "applyDecorators" => {
+                        for given in arguments(program, call) {
+                            open.extend(applied(program, given)?);
+                        }
                     }
+                    "UsePipes" => changes = changes.and(FIELDS),
+                    name => changes = changes.and(around(program, call, name)?),
+                },
+                Value::Outside(o) if adds_no_address(o.specifier) => {
+                    changes = changes.and(of_package(o.specifier));
                 }
-                Value::Outside(o) if !adds_no_address(o.specifier) => return true,
                 Value::Code(f) if is_function(program.kind(f)) => open.push(f),
-                _ => {}
+                // `Reflect.defineMetadata("path", ...)` is how Nest itself registers.
+                Value::Global(path) if path.first() != Some(&"Reflect") => {}
+                _ if member_call(program, call).is_some_and(|(_, m)| is_of_a_list(m)) => {}
+                _ => return None,
             }
         }
     }
-    false
+    Some(changes)
+}
+
+/// The function `applyDecorators` is given by its name. `None` when it is not shown what it gets.
+fn applied(program: &Program<'_>, given: At) -> Option<Option<At>> {
+    match program.kind(given) {
+        // It stands in the code that is read.
+        "call_expression" => Some(None),
+        "spread_element" => {
+            let module = program.module(given.file)?;
+            let inner = module.bare(module.tree.children(given.node).next()?);
+            matches!(module.tree.kind(inner), "array" | "ternary_expression").then_some(None)
+        }
+        _ => match program.value(given) {
+            Value::Code(f) if is_function(program.kind(f)) => Some(Some(f)),
+            _ => None,
+        },
+    }
 }
 
 /// The decorators of a class: they stand before it or before its `export`.
@@ -288,7 +369,7 @@ fn controller(program: &Program<'_>, class: At) -> Option<Controller> {
         version: None,
         handlers: Vec::new(),
         is_open: false,
-        is_wrapped: false,
+        changes: Changes::default(),
         has_pipe: false,
     };
     let mut is_controller = false;
@@ -301,10 +382,14 @@ fn controller(program: &Program<'_>, class: At) -> Option<Controller> {
                         options(program, g)
                     });
             }
-            Mark::Wraps => found.is_wrapped = true,
+            Mark::Changes(changes) => found.changes = found.changes.and(changes),
             Mark::Pipe => found.has_pipe = true,
-            Mark::NotRead => found.is_open = true,
-            Mark::Route(..) | Mark::Version(_) | Mark::Other => {}
+            Mark::NotRead => {
+                found.is_open = true;
+                found.changes = found.changes.and(FIELDS);
+            }
+            // On a class these two do nothing without `@Controller`.
+            Mark::Route(..) | Mark::Version(_) => {}
         }
     }
     let own_routes = members(program, class, &mut found);
@@ -366,20 +451,22 @@ fn members(program: &Program<'_>, class: At, found: &mut Controller) -> bool {
         };
         let mut routes = Vec::new();
         let mut version = None;
-        let (mut is_wrapped, mut has_pipe, mut not_read) = (false, false, false);
+        let (mut changes, mut has_pipe) = (Changes::default(), false);
         for decorator in marks {
             match mark(program, here(decorator)) {
                 Mark::Route(methods, path) => routes.push((methods, path)),
                 Mark::Version(Some(at)) => version = Some(Version::read(program, at)),
                 Mark::Version(None) => version = Some(Version::NotShown),
-                Mark::Wraps => is_wrapped = true,
+                Mark::Changes(more) => changes = changes.and(more),
                 Mark::Pipe => has_pipe = true,
-                Mark::NotRead => not_read = true,
-                Mark::Controller(_) | Mark::Other => {}
+                // It may register one more address, or change the one beside it.
+                Mark::NotRead => {
+                    changes = changes.and(FIELDS);
+                    found.is_open = true;
+                }
+                Mark::Controller(_) => {}
             }
         }
-        // One that is not read beside a known route guards or describes that route.
-        found.is_open |= not_read && routes.is_empty();
         any |= !routes.is_empty();
         for (methods, path) in routes {
             found.handlers.push(Handler {
@@ -389,7 +476,7 @@ fn members(program: &Program<'_>, class: At, found: &mut Controller) -> bool {
                     paths(program, p, Dialect::Express)
                 }),
                 version: version.clone(),
-                is_wrapped,
+                changes,
                 has_pipe,
             });
         }

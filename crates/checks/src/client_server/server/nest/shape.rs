@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use super::controllers::base_of;
 use super::settings::{checks, Checks};
 use super::{arguments, callee_of, of_nest};
+use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::tree::NodeId;
@@ -54,9 +55,12 @@ pub(super) fn needs(program: &Program<'_>, method: At, all: Checks, own_pipe: bo
                 Some("Body") => {
                     fields.extend(&of_body(program, parameter, &given, all, own_pipe));
                 }
-                // The method reads the request by itself.
-                Some("Req" | "Request" | "RawBody") => fields.complete = false,
-                _ => {}
+                Some(
+                    "Param" | "Query" | "Headers" | "Ip" | "HostParam" | "Session" | "Res"
+                    | "Response" | "Next" | "UploadedFile" | "UploadedFiles",
+                ) => {}
+                // The method reads the request by itself, or a decorator of its own does.
+                _ => fields.complete = false,
             }
         }
     }
@@ -212,7 +216,7 @@ fn is_needed(program: &Program<'_>, property: At) -> Option<bool> {
     if optional {
         return Some(false);
     }
-    let mut is_checked = false;
+    let (mut is_checked, mut is_open) = (false, false);
     for decorator in decorators(program, property) {
         let named = callee_of(program, decorator).unwrap_or(decorator);
         let Value::Outside(o) = program.value(named) else {
@@ -222,17 +226,68 @@ fn is_needed(program: &Program<'_>, property: At) -> Option<bool> {
         let name = o.path.last().copied().unwrap_or_default();
         match (o.specifier, name) {
             ("class-validator", "IsOptional" | "ValidateIf") => return Some(false),
-            ("class-validator", "Allow") => {}
-            // A rule for some groups only.
-            ("class-validator", _) if program.text(decorator).contains("groups") => return None,
-            ("class-validator", _) => is_checked = true,
+            ("class-validator", name) => {
+                if !holds_for_all(program, decorator) {
+                    return None;
+                }
+                is_checked |= refuses_a_missing_one(name);
+                is_open |= !refuses_a_missing_one(name) && name != "Allow";
+            }
             // It may put a value in the place of a missing one.
             ("class-transformer", "Transform") => return None,
             ("class-transformer" | "@nestjs/swagger", _) => {}
             _ => return None,
         }
     }
-    Some(is_checked)
+    // One rule that refuses it is enough, whatever the others say.
+    (is_checked || !is_open).then_some(is_checked)
+}
+
+/// The rules that refuse a missing value. `ValidateNested`, `IsEmpty` and `NotEquals` do not.
+fn refuses_a_missing_one(rule: &str) -> bool {
+    matches!(
+        rule,
+        "IsDefined"
+            | "IsNotEmpty"
+            | "IsString"
+            | "IsNumber"
+            | "IsInt"
+            | "IsPositive"
+            | "IsBoolean"
+            | "IsArray"
+            | "IsObject"
+            | "IsDate"
+            | "IsDateString"
+            | "IsEnum"
+            | "IsIn"
+            | "IsEmail"
+            | "IsUUID"
+            | "IsUrl"
+            | "IsNumberString"
+            | "Min"
+            | "Max"
+            | "MinLength"
+            | "MaxLength"
+            | "Length"
+            | "Matches"
+            | "ArrayNotEmpty"
+            | "ArrayMinSize"
+            | "ArrayMaxSize"
+    )
+}
+
+/// Whether a rule holds for every request: it is given no `groups`, and its options are shown.
+fn holds_for_all(program: &Program<'_>, rule: At) -> bool {
+    arguments(program, rule)
+        .into_iter()
+        .all(|given| match program.value(given) {
+            Value::Code(at) if program.kind(at) == "object" => {
+                matches!(setting(program, given, "groups"), Slot::Absent)
+            }
+            Value::Code(at) => program.kind(at) != "spread_element",
+            Value::Outside(_) => true,
+            _ => false,
+        })
 }
 
 /// The fields of the answer: those of the returned object, or of the class the signature names.
@@ -249,9 +304,9 @@ pub(super) fn gives(program: &Program<'_>, method: At) -> Fields {
     }
     if let Some(class) = class_of(program, method, "return_type") {
         let mut fields = Fields::none();
-        let whole = properties(program, class, |_, name, _| fields.add(name));
-        // With a partial base the class may give what the base declares.
-        fields.complete &= whole && base_is_shown(program, class);
+        properties(program, class, |_, name, _| fields.add(name));
+        // The type is no list of what is sent: `{ ...cat, more }` fits it as well.
+        fields.complete = false;
         return fields;
     }
     let returns = program.returns(method);
@@ -264,16 +319,4 @@ pub(super) fn gives(program: &Program<'_>, method: At) -> Fields {
         fields.extend(&Fields { names, complete });
     }
     fields
-}
-
-fn base_is_shown(program: &Program<'_>, class: At) -> bool {
-    let mut at = class;
-    for _ in 0..MAX_FOLLOW {
-        match base_of(program, at) {
-            Ok(None) => return true,
-            Ok(Some(base)) => at = base,
-            Err(_) => return false,
-        }
-    }
-    false
 }
