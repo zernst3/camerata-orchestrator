@@ -17,7 +17,7 @@ const RULE: Spec = Spec {
         ("really-needed", "a service that the action really needs, such as the charge in a payment, the email with a login code or a check for permission"),
         ("caught-and-noted", "a failure that is caught, noted and passed over"),
         ("after-the-answer", "work that runs after the answer or that a queue takes over"),
-        ("does-not-throw", "a call that reports its failure in its result and doesn't throw"),
+        ("does-not-throw", "a call that reports its failure in its result and doesn't throw (as the Supabase client does)"),
         ("error-boundary", "a page that shows its other parts through an error boundary around the extra one"),
         ("two-right-ways", "These are correct and not a fault"),
     ],

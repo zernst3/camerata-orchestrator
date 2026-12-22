@@ -6530,6 +6530,36 @@ The samples are in `crates/server/tests/fixtures/more_than_one_server/`, one tes
 in `agent_finder/run/tests/more_than_one_server/`. Every right twin is also held against the
 repository's own checkers.
 
+### Four rules for calls to other services (#1668)
+
+`ARCH-OUTBOUND-TIMEOUT-1` (a call with no time limit), `ARCH-RETRY-BOUNDED-1` (a repeated try with no
+end or no wait), `ARCH-EXTERNAL-EFFECT-RECORDED-1` (a charge or an order that nothing finds again when
+the save fails) and `ARCH-OPTIONAL-SERVICE-FAILURE-1` (an extra service that can stop the main action)
+are read by the finder and on by default, like the seven above.
+
+* **"No limit" is said only of a library that has none.** Each default in the text was read in the
+  library's own documentation on 2026-12-22 and timed against a local server that accepts the
+  connection and never answers. axios, got, node-fetch, superagent, requests, urllib, smtplib and a
+  `pg` client were still waiting after seven minutes. `fetch` in Node.js and aiohttp gave up after
+  301 seconds, which is a fault only where a person waits for the answer.
+* **A limit counts for each try.** A library that tries again itself waits several times as long:
+  241 seconds for Stripe's Node.js library and 180 for a boto3 call to S3 with nothing set. The text
+  names the limit of one try and reports neither.
+* **Supabase ends a slow query itself,** so its client is not reported. A `pg` client is reported only
+  where the database's own settings are in the code, because the limit can be set there.
+* **What a schedule picks up again is not an endless retry.** The fix of `ARCH-JOB-SAFE-RERUN-1` works
+  that way, and the two texts must not contradict each other.
+
+`GO-CONTEXT-PROPAGATION-1`, `GO-GRPC-CONTEXT-DEADLINES-1`, `RUST-AXUM-TIMEOUT-LIMITS-1`,
+`ARCH-IDEMPOTENCY-KEYS-1`, `ARCH-PAYMENT-RECONCILIATION-1` and `CSHARP-NO-SWALLOWED-EXCEPTIONS-1` have
+no `max_severity`, so a problem cited to one of them and to a new rule is their row.
+`JAVASCRIPT-ASYNC-REJECTION-HANDLED-1` has a higher minimum than `ARCH-OPTIONAL-SERVICE-FAILURE-1` and
+keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are left to
+`AI-APP-MODEL-USE-BOUNDED-1` (#382), which is built in a branch of its own.
+
+The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
+`agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
+
 ### The rule index (experimental, off by default, #787)
 
 Rules load the way skills load: the agent sees a short index and opens a rule's full text only when

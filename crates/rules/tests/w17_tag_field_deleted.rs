@@ -172,7 +172,7 @@ fn req_w17_layer_is_untouched_on_every_corpus_rule() {
         // ARCH-BOUNDED-LIST-READS-1 (unbounded list reads) and AI-APP-NO-BROWSER-PROVIDER-CALLS-1
         // (#371, the first ai-app rule), the three rules on saved data (#1664) and the four for an
         // app on more than one server (#1667), new rules, not re-labelled ones.
-        ("universal", 151),
+        ("universal", 155),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
