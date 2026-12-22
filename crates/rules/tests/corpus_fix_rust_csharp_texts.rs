@@ -6,7 +6,8 @@
 //!
 //! One file per rule under `fixtures/rust_csharp_texts/`. Each case is a short piece of code and
 //! the phrase of the rule that settles it:
-//! - `[[silent]]`: correct code. `because` must stand in the default directive.
+//! - `[[silent]]`: correct code. `because` must stand in the default directive, or in an accepted
+//!   option where the rule has no presumed answer.
 //! - `[[reported]]`: the unsafe case. `because` must stand in the default directive or in the
 //!   directive of a `violates` option, so quieting the false report did not quiet the real one.
 //! - `gone`: phrases of the old text that no field of the rule may hold any more.
@@ -56,17 +57,26 @@ fn all_cases() -> Vec<TextCases> {
         .collect()
 }
 
-/// The directive the finder reads for every inspection.
-fn default_directive(rule: &Rule) -> &str {
-    let id = rule
-        .default_option
-        .as_deref()
-        .unwrap_or_else(|| panic!("{} has a default option", rule.id.0));
-    rule.options
-        .iter()
-        .find(|option| option.id == id)
-        .map(|option| option.directive.as_str())
-        .unwrap_or_else(|| panic!("{}: default option `{id}` exists", rule.id.0))
+/// The directives that say what is accepted: the default option's, which the finder reads for every
+/// inspection. A rule without a presumed answer has no default, so every option that is not a fault
+/// counts there.
+fn accepted_directives(rule: &Rule) -> Vec<&str> {
+    let accepted: Vec<&str> = match rule.default_option.as_deref() {
+        Some(id) => rule
+            .options
+            .iter()
+            .filter(|option| option.id == id)
+            .map(|option| option.directive.as_str())
+            .collect(),
+        None => rule
+            .options
+            .iter()
+            .filter(|option| !option.violates)
+            .map(|option| option.directive.as_str())
+            .collect(),
+    };
+    assert!(!accepted.is_empty(), "{} has an accepted option", rule.id.0);
+    accepted
 }
 
 /// Every text of the rule in which an old, wrong phrase could still stand.
@@ -95,17 +105,17 @@ async fn corrected_texts_keep_correct_code_silent_and_the_unsafe_case_reported()
         let rule = corpus
             .get_by_id(id)
             .unwrap_or_else(|| panic!("{id} is in the corpus"));
-        let directive = default_directive(rule);
+        let accepted = accepted_directives(rule);
         for case in &cases.silent {
-            if !directive.contains(&case.because) {
+            if !accepted.iter().any(|text| text.contains(&case.because)) {
                 problems.push(format!(
-                    "{id}: correct code `{}` is not covered: the default directive lacks `{}`",
+                    "{id}: correct code `{}` is not covered: no accepted directive holds `{}`",
                     case.code, case.because
                 ));
             }
         }
         for case in &cases.reported {
-            let named = directive.contains(&case.because)
+            let named = accepted.iter().any(|text| text.contains(&case.because))
                 || rule
                     .options
                     .iter()
