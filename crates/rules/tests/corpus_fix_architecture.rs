@@ -120,3 +120,26 @@ async fn data_loaded_on_the_server_needs_no_query_library() {
     }])
     .await;
 }
+
+#[tokio::test]
+async fn an_appointment_keeps_its_local_time_and_zone_name() {
+    check(&[
+        Case {
+            rule: "UI-UTC-DATES-1",
+            correct_code: &["A future event agreed in local time", "time zone name"],
+            still_a_fault: &[
+                "Timestamps are stored and transmitted in UTC",
+                "goes through one project-level helper",
+                "Direct calls to the platform's locale-aware formatting",
+            ],
+            gone: &["UTC everywhere"],
+        },
+        Case {
+            rule: "ARCH-UTC-TIMESTAMPS-1",
+            correct_code: &["a future event agreed in local time", "time zone name"],
+            still_a_fault: &["never an offset-bearing or naive type"],
+            gone: &[],
+        },
+    ])
+    .await;
+}
