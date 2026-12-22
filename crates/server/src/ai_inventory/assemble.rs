@@ -51,10 +51,10 @@ pub fn section(
     let mut out = AiSection::default();
     for m in maps {
         out.repos.push(m.repo.clone());
-        out.incomplete.extend(m.incomplete.iter().cloned());
+        out.incomplete.extend(m.gaps());
         let inventory = match m.inventory() {
             Ok(inventory) => inventory,
-            // A map that was never built already says why in `incomplete`.
+            // A map that was never built already says why in its own reasons.
             Err(sentence) => {
                 if m.map.is_some() {
                     out.incomplete.push(sentence);

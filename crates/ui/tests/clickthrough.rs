@@ -108,6 +108,9 @@ mod anchor;
 #[path = "clickthrough/anthropic_key.rs"]
 mod anthropic_key;
 
+/// #725: the exported package states the AI coverage from the run record.
+#[path = "clickthrough/ai_coverage.rs"]
+mod ai_coverage;
 /// #759: the AI lane (its tab and key, the Call sites view, the detail and its controls); no tab
 /// on a run with no AI use.
 #[path = "clickthrough/ai_lane.rs"]

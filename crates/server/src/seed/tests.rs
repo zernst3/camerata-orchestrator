@@ -122,7 +122,9 @@ fn expected_held(variant: Variant) -> Vec<Held> {
         Variant::Base => "base",
         Variant::Moved => "moved",
         Variant::MovedClean => "moved_clean",
-        Variant::Clean | Variant::Pack | Variant::Ai | Variant::NoAi => "clean",
+        Variant::Clean | Variant::AiCoverage | Variant::Pack | Variant::Ai | Variant::NoAi => {
+            "clean"
+        }
     };
     let rows: Vec<Held> = overlays["expected_held"][key]
         .as_array()
@@ -346,6 +348,60 @@ async fn seed_clean_variant_releases_every_held_row() {
     assert_eq!(shell.budget.escalated, 4);
     assert_eq!(report["applied_edit_ids"].as_array().unwrap().len(), 3);
     assert_eq!(report["merges"].as_array().unwrap().len(), 2);
+}
+
+/// #725: the `ai-coverage` variant is the clean project whose saved inspection records the AI
+/// layer of its repo (the signals checked and the map of model call sites), so the package states
+/// a mapped AI coverage read from that record, and the release gate still lets it ship.
+#[tokio::test]
+async fn seed_ai_coverage_variant_records_the_ai_layer_the_statement_reads() {
+    use crate::report_export::ai_coverage::{ai_coverage, AiCoverageState};
+
+    let (_dir, seeded) = seed(Variant::AiCoverage).await;
+    let (state, _app) = reopen(&seeded);
+    let latest = state.inspections().latest(&seeded.project_id).unwrap();
+    let stack = latest
+        .report
+        .stacks
+        .first()
+        .expect("the seed records the repo's stack");
+    assert!(
+        !stack.ai_signals_checked.is_empty(),
+        "the signals checked are recorded"
+    );
+    let recorded = latest
+        .report
+        .ledger
+        .ai_maps()
+        .first()
+        .expect("the map is recorded");
+    let map = recorded.inventory().expect("the map reads back");
+    let calls = map.call_sites();
+    let named = calls
+        .iter()
+        .filter(|c| {
+            !matches!(
+                c.model,
+                camerata_checks::ai_app::inventory::ModelId::NotDetermined { .. }
+            )
+        })
+        .count();
+    assert_eq!((calls.len(), named), (3, 2), "{map:?}");
+
+    let statements = ai_coverage(&latest.report, None);
+    assert_eq!(statements.len(), latest.report.stacks.len());
+    assert_eq!(statements[0].state, AiCoverageState::Mapped);
+    assert_eq!(
+        statements[0].headline,
+        "AI use found. The inspection found 3 model call sites."
+    );
+
+    let (_, reviewed) = crate::edits::routes::review_of(&state, &seeded.project_id, &latest);
+    assert_eq!(
+        gate_refusals(&reviewed),
+        None,
+        "the AI layer holds nothing back: the clean project still ships"
+    );
 }
 
 /// #790: the clean project, then the rerun after the code moved. The earlier inspection's release

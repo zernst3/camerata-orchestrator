@@ -32,7 +32,7 @@ pub use assemble::{finding_in_call, has_section, lane_view, section};
 
 use serde::{Deserialize, Serialize};
 
-use camerata_checks::ai_app::inventory::AiInventory;
+use camerata_checks::ai_app::inventory::{AiInventory, UnreadFile};
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::extract::enclosing::{enclosing_block, BlockKind};
 use camerata_checks::model_calls::{model_call_inventory, AiAppDomain};
@@ -54,7 +54,13 @@ pub struct RepoAiMap {
     /// `None` when the map was not built (`incomplete` says why).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<serde_json::Value>,
-    /// Why the map is not the whole answer, one plain sentence each.
+    /// The files that may hold a model call and were not read, with the reason, sorted by path
+    /// ([`camerata_checks::model_calls::ModelCallInventory::unread`]). Beside the map, so they
+    /// are named even when this build cannot read the map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadFile>,
+    /// Why else the map is not the whole answer (it was not built, the inspection stopped at a
+    /// file limit), one plain sentence each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incomplete: Vec<String>,
     /// The lines each call links findings by, by entry id.
@@ -72,6 +78,21 @@ pub struct CallLines {
 }
 
 impl RepoAiMap {
+    /// Everything that keeps the map from being the whole answer, one plain sentence each: every
+    /// file not read, then the other reasons.
+    pub fn gaps(&self) -> Vec<String> {
+        self.unread
+            .iter()
+            .map(|u| {
+                format!(
+                    "{}: {} may hold a model call and was not read ({}).",
+                    self.repo, u.file, u.reason
+                )
+            })
+            .chain(self.incomplete.iter().cloned())
+            .collect()
+    }
+
     /// The map, read with the map's own checks. `Err` with a plain sentence when there is none or
     /// this build cannot read it.
     pub fn inventory(&self) -> Result<AiInventory, String> {
@@ -120,8 +141,9 @@ pub fn repo_map(
         return Some(RepoAiMap {
             repo: repo.to_string(),
             map: None,
+            unread: Vec::new(),
             incomplete: vec![format!(
-                "{repo}: deterministic scans were off for this inspection, so the AI call map \
+                "{repo}: deterministic checks were off for this inspection, so the AI call map \
                  was not built."
             )],
             call_lines: Vec::new(),
@@ -129,16 +151,7 @@ pub fn repo_map(
     }
     let view = RepoView { spec: repo, files };
     let built = model_call_inventory(&view, AiAppDomain::Armed)?;
-    let mut incomplete: Vec<String> = built
-        .unread
-        .iter()
-        .map(|u| {
-            format!(
-                "{repo}: {} may hold a model call and was not read ({}).",
-                u.file, u.reason
-            )
-        })
-        .collect();
+    let mut incomplete = Vec::new();
     if read.stopped_at_limit {
         incomplete.push(format!(
             "{repo}: the inspection stopped at a file limit, so files past it were not read for \
@@ -181,6 +194,7 @@ pub fn repo_map(
     Some(RepoAiMap {
         repo: repo.to_string(),
         map,
+        unread: built.unread,
         incomplete,
         call_lines,
     })

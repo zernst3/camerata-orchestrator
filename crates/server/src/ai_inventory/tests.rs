@@ -126,7 +126,7 @@ fn deterministic_scans_off_records_the_map_as_not_built() {
     assert_eq!(
         m.incomplete,
         vec![format!(
-            "{AI_REPO}: deterministic scans were off for this inspection, so the AI call map was \
+            "{AI_REPO}: deterministic checks were off for this inspection, so the AI call map was \
              not built."
         )]
     );
@@ -143,13 +143,15 @@ fn a_file_that_may_hold_a_call_and_was_not_read_is_named() {
     let mut files = sample_files();
     files.push(("src/deep.ts".to_string(), deep));
     let m = repo_map(&ai_stack(AI_REPO), &files, read(AI_REPO)).expect("armed");
-    assert_eq!(m.incomplete.len(), 1, "{:?}", m.incomplete);
+    assert_eq!(m.unread.len(), 1, "{:?}", m.unread);
+    assert_eq!(m.unread[0].file, "src/deep.ts");
+    let gaps = m.gaps();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
     assert!(
-        m.incomplete[0].starts_with(&format!(
+        gaps[0].starts_with(&format!(
             "{AI_REPO}: src/deep.ts may hold a model call and was not read ("
         )),
-        "{:?}",
-        m.incomplete
+        "{gaps:?}"
     );
 }
 

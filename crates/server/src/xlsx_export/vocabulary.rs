@@ -553,6 +553,10 @@ pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
 pub const RULES_APPLIED_AREA: &str = "Rules applied";
 /// #855: a detected language or framework with no rule group of its own.
 pub const GAP_GENERAL_RULES_ONLY: &str = "Read under the general rules only";
+/// #725: the AI coverage statement. The Area of its rows on Rules checked (what the inspection
+/// looked at in the AI layer) and the Kind of gap of its rows on Not checked (what it could not
+/// see there).
+pub const AI_COVERAGE_AREA: &str = "AI coverage";
 
 // ── Provenance labels (the PDF cover's words) ───────────────────────────────────────────
 

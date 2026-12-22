@@ -104,6 +104,7 @@
 //! map with no call site and every source file it would have read named unread, never a map
 //! that looks complete.
 
+mod coverage;
 mod ecma;
 mod ecma_returns;
 mod ecma_values;
@@ -132,6 +133,7 @@ use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
+pub use coverage::NOT_FOLLOWED;
 pub(crate) use resolve::looks_like_secret;
 pub use resolve::MAX_MODEL_ID_CHARS;
 
@@ -148,8 +150,9 @@ pub enum AiAppDomain {
     NotArmed,
 }
 
-/// What the extractor produced for one repository.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the extractor produced for one repository. Serializable so an inspection can keep it in
+/// its run record, which the AI coverage statement (#725) reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelCallInventory {
     /// The map with its call sites, as the registry builds it. The sections other stories fill
     /// are not extracted yet.

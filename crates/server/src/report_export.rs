@@ -2286,6 +2286,7 @@ pub fn build_report_json_with_counts(
         methodology,
         coverage_gaps: coverage_gaps::CoverageGapsJson {
             rules_applied: coverage_gaps::rules_applied(report, corpus),
+            ai_coverage: ai_coverage::ai_coverage(report, corpus),
             ..coverage_gaps::coverage_gaps(report)
         },
         disclaimer: audit_report_disclaimer(report.repos.len()).to_string(),
@@ -3084,6 +3085,7 @@ async fn run_typst_within(
         .context("typst reported success but report.pdf was not found")
 }
 
+pub mod ai_coverage;
 pub mod coverage_gaps;
 pub(crate) mod fix_text;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};

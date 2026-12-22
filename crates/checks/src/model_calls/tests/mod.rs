@@ -9,6 +9,7 @@ mod endpoint_kinds;
 mod inline_loaders;
 mod mutation_kills;
 mod mutation_kills_round2;
+mod not_followed;
 mod other_receivers;
 mod plain_http;
 mod plain_http_cloud;
