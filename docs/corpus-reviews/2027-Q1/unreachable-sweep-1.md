@@ -1,6 +1,6 @@
-# Sources not reachable from here: sweep 1
+# Sources not opened: sweep 1
 
-Read on 2026-12-22. 185 addresses on 79 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22 and tried a second time the same day, after more hosts were allowed. 122 cited addresses on 61 hosts stay without a replacement. A rule that cites one of them is never CURRENT.
 
 ## Hosts to allow
 
@@ -9,37 +9,25 @@ api.rubyonrails.org
 arxiv.org
 blog.cleancoder.com
 cbea.ms
-cheatsheetseries.owasp.org
 cloud.google.com
 codeql.github.com
 commitlint.js.org
 continuousdelivery.com
-csrc.nist.gov
 datatracker.ietf.org
 deepmind.google
 devblogs.microsoft.com
 developer.hashicorp.com
-developer.mozilla.org
 developer.paypal.com
 developers.google.com
 diataxis.fr
 docs.aws.amazon.com
-docs.djangoproject.com
-docs.python.org
-docs.rs
 docs.ruby-lang.org
-docs.sqlfluff.com
 docs.stripe.com
 dora.dev
 endoflife.date
-eslint.org
-expressjs.com
-fastapi.tiangolo.com
-flask.palletsprojects.com
 git-scm.com
 github.com
 google.aip.dev
-google.github.io
 guides.rubyonrails.org
 handlebarsjs.com
 jinja.palletsprojects.com
@@ -47,23 +35,18 @@ lexi-lambda.github.io
 llvm.org
 martinfowler.com
 mozilla.github.io
-nextjs.org
 nvd.nist.gov
 nvie.com
 osv.dev
 owasp.org
 postgrest.org
 pugjs.org
-react.dev
 research.google
-rules.sonarsource.com
 s2.q4cdn.com
 securitylab.github.com
 semgrep.dev
 slsa.dev
 sre.google
-supabase.com
-tanstack.com
 testing.googleblog.com
 trunkbaseddevelopment.com
 web.dev
@@ -77,7 +60,6 @@ www.manning.com
 www.mountaingoatsoftware.com
 www.oreilly.com
 www.pcisecuritystandards.org
-www.postgresql.org
 www.prisma.io
 www.rfc-editor.org
 www.smashingmagazine.com
@@ -105,27 +87,6 @@ xunitpatterns.com
 
 - https://cbea.ms/git-commit/: PROCESS-COMMIT-DOC-1
 
-### cheatsheetseries.owasp.org
-
-- https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html: ARCH-FETCH-THEN-AUTHORIZE-1
-- https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html: CICD-LEAST-PRIVILEGE-TOKEN-1 CICD-PRIVILEGED-DEPLOY-GATE-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html: SEC-CSRF-SERVER-RENDERED-FORMS-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html: SEC-NO-UNSAFE-HTML-SINK-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html: SEC-NO-WEAK-TOKEN-RANDOMNESS-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html: SEC-NO-UNSAFE-DESERIALIZATION-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html: ARCH-NO-LEAKY-ERROR-DETAILS-1
-- https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage: UI-AUTH-TOKEN-STORAGE-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html: ARCH-BOUNDARY-VALIDATION-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html: ARCH-OBSERVABILITY-CORRELATION-ID-1 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 ARCH-OBSERVABILITY-SILENT-FAILURE-1 ARCH-PAYMENT-RECONCILIATION-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1 SQL-AUDIT-COLUMNS-1 SQL-FK-CASCADE-FINANCIAL-1 SQL-PRIVILEGED-WRITE-AUDIT-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html: ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
-- https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html: SEC-NO-COMMAND-INJECTION-1
-- https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
-- https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html: SEC-NO-RAW-SQL-CONCAT-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: ARCH-IAC-1 CICD-SECRETS-VIA-SECRETS-STORE-1 SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1 UI-AUTH-TOKEN-STORAGE-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
-
 ### cloud.google.com
 
 - https://cloud.google.com/storage/docs/public-access-prevention: IAC-TERRAFORM-PUBLIC-BUCKET-1
@@ -136,15 +97,11 @@ xunitpatterns.com
 
 ### commitlint.js.org
 
-- https://commitlint.js.org/: PROCESS-ADO-LINK-1 PROCESS-COMMIT-DOC-1 PROCESS-CONVENTIONAL-COMMIT-1
+- https://commitlint.js.org/: PROCESS-ADO-LINK-1
 
 ### continuousdelivery.com
 
 - https://continuousdelivery.com/: ORCH-ENV-GATED-QUALITY-1
-
-### csrc.nist.gov
-
-- https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final: IAC-TERRAFORM-ENCRYPTION-AT-REST-1 IAC-TERRAFORM-WILDCARD-IAM-POLICY-1
 
 ### datatracker.ietf.org
 
@@ -166,12 +123,6 @@ xunitpatterns.com
 - https://developer.hashicorp.com/terraform/language/manage-sensitive-data: IAC-TERRAFORM-REMOTE-STATE-1
 - https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle: IAC-TERRAFORM-DELETION-PROTECTION-1
 - https://developer.hashicorp.com/terraform/language/state/locking: IAC-TERRAFORM-REMOTE-STATE-1
-
-### developer.mozilla.org
-
-- https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS: SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
-- https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control#no-store: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
-- https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat: UI-UTC-DATES-1
 
 ### developer.paypal.com
 
@@ -201,36 +152,16 @@ xunitpatterns.com
 - https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html: IAC-TERRAFORM-ACCESS-LOGGING-1 IAC-TERRAFORM-PUBLIC-BUCKET-1
 - https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html: IAC-TERRAFORM-NETWORK-EXPOSURE-1
 
-### docs.djangoproject.com
-
-- https://docs.djangoproject.com/en/5.2/topics/db/optimization/: SQL-DB-NPLUSONE-1
-
-### docs.python.org
-
-- https://docs.python.org/3/library/decimal.html: ARCH-EXACT-DECIMALS-1
-
-### docs.rs
-
-- https://docs.rs/axum/latest/axum/extract/struct.Path.html: ARCH-TYPED-PATH-PARAMS-1
-- https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.kill_on_drop: ARCH-RESOURCE-LIFECYCLE-1
-
 ### docs.ruby-lang.org
 
 - https://docs.ruby-lang.org/en/master/ERB.html: SEC-NO-UNSAFE-HTML-SINK-1
 
-### docs.sqlfluff.com
-
-- https://docs.sqlfluff.com/en/stable/reference/rules.html#sqlfluff.rules.sphinx.Rule_PG01: PROC-CI-MIGRATION-HYGIENE-1
-
 ### docs.stripe.com
 
 - https://docs.stripe.com/api/idempotent_requests: ARCH-IDEMPOTENCY-KEYS-1
-- https://docs.stripe.com/api/versioning: ARCH-API-VERSIONING-1
-- https://docs.stripe.com/currencies#zero-decimal: ARCH-CURRENCY-CONSISTENCY-1
 - https://docs.stripe.com/payments/accept-a-payment?platform=web&ui=elements: ARCH-SERVER-COMPUTED-AMOUNT-1
 - https://docs.stripe.com/webhooks#best-practices: ARCH-PAYMENT-RECONCILIATION-1
 - https://docs.stripe.com/webhooks#handle-duplicate-events: ARCH-WEBHOOK-EVENT-DEDUP-1
-- https://docs.stripe.com/webhooks#verify-official-libraries: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1
 
 ### dora.dev
 
@@ -240,22 +171,6 @@ xunitpatterns.com
 
 - https://endoflife.date/: SEC-NO-END-OF-LIFE-RUNTIME-1
 
-### eslint.org
-
-- https://eslint.org/docs/latest/rules/max-lines: SPIRIT-FILE-SIZE-1
-
-### expressjs.com
-
-- https://expressjs.com/en/5x/guide/using-middleware/: ARCH-MIDDLEWARE-FIRST-1
-
-### fastapi.tiangolo.com
-
-- https://fastapi.tiangolo.com/tutorial/path-params/: ARCH-TYPED-PATH-PARAMS-1
-
-### flask.palletsprojects.com
-
-- https://flask.palletsprojects.com/en/stable/templating/: SEC-NO-UNSAFE-HTML-SINK-1
-
 ### git-scm.com
 
 - https://git-scm.com/docs/gitworkflows: ARCH-TRUNK-SYNC-1
@@ -263,26 +178,16 @@ xunitpatterns.com
 ### github.com
 
 - https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md: CICD-CODEQL-SECURITY-SCAN-1
-- https://github.com/google/osv-scanner: CICD-DEPENDENCY-AUDIT-1
 - https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js: SEC-NO-UNSAFE-HTML-SINK-1
-- https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/expect-expect.md: TESTING-MEANINGFUL-ASSERTION-1
 - https://github.com/mde/ejs/blob/main/README.md: SEC-NO-UNSAFE-HTML-SINK-1
-- https://github.com/microsoft/api-guidelines/blob/master/Guidelines.md: ARCH-API-VERSIONING-1
-- https://github.com/ossf/scorecard/blob/main/docs/checks.md#token-permissions: CICD-LEAST-PRIVILEGE-TOKEN-1
 - https://github.com/zizmorcore/zizmor: CICD-PIN-THIRD-PARTY-ACTIONS-1
 
 ### google.aip.dev
 
 - https://google.aip.dev/158: ARCH-CURSOR-PAGINATION-1
 
-### google.github.io
-
-- https://google.github.io/osv-scanner/: CICD-DEPENDENCY-AUDIT-1
-- https://google.github.io/osv-scanner/usage/: CICD-DEPENDENCY-AUDIT-1
-
 ### guides.rubyonrails.org
 
-- https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations: SQL-DB-NPLUSONE-1
 - https://guides.rubyonrails.org/active_support_core_extensions.html: SEC-NO-UNSAFE-HTML-SINK-1
 
 ### handlebarsjs.com
@@ -325,10 +230,6 @@ xunitpatterns.com
 
 - https://mozilla.github.io/nunjucks/templating.html: SEC-NO-UNSAFE-HTML-SINK-1
 
-### nextjs.org
-
-- https://nextjs.org/docs/messages/no-img-element: UI-IMAGE-COMPONENT-1
-
 ### nvd.nist.gov
 
 - https://nvd.nist.gov/developers/vulnerabilities: SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
@@ -343,11 +244,8 @@ xunitpatterns.com
 
 ### owasp.org
 
-- https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/: ARCH-REFUND-AUTHORIZATION-1
-- https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/: ARCH-BOUNDED-LIST-READS-1
 - https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/: SEC-NO-END-OF-LIFE-RUNTIME-1 SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
 - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data: SEC-NO-UNSAFE-DESERIALIZATION-1
-- https://owasp.org/www-project-api-security/: ARCH-RESPONSE-FIELD-PROJECTION-1
 - https://owasp.org/www-project-application-security-verification-standard/: ARCH-SERVER-AUTHZ-1
 
 ### postgrest.org
@@ -359,20 +257,9 @@ xunitpatterns.com
 - https://pugjs.org/language/code.html: SEC-NO-UNSAFE-HTML-SINK-1
 - https://pugjs.org/language/interpolation.html: SEC-NO-UNSAFE-HTML-SINK-1
 
-### react.dev
-
-- https://react.dev/learn/choosing-the-state-structure: UI-STATE-SHAPE-1
-- https://react.dev/learn/reusing-logic-with-custom-hooks: UI-SHARED-PRIMITIVE-1
-- https://react.dev/learn/you-might-not-need-an-effect: UI-STATE-SHAPE-1
-- https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html: SEC-NO-UNSAFE-HTML-SINK-1
-
 ### research.google
 
 - https://research.google/pubs/modern-code-review-a-case-study-at-google/: ORCH-PREREVIEW-1
-
-### rules.sonarsource.com
-
-- https://rules.sonarsource.com/java/RSPEC-2699/: TESTING-MEANINGFUL-ASSERTION-1
 
 ### s2.q4cdn.com
 
@@ -397,16 +284,6 @@ xunitpatterns.com
 ### sre.google
 
 - https://sre.google/sre-book/monitoring-distributed-systems/: ORCH-OUTPUT-DIGEST-1 ORCH-TIERED-ESCALATION-1
-
-### supabase.com
-
-- https://supabase.com/docs/guides/api/api-keys: SEC-NO-VENDOR-TOKEN-1
-- https://supabase.com/docs/guides/database/connecting-to-postgres: SEC-NO-VENDOR-TOKEN-1
-- https://supabase.com/docs/reference/javascript/range: ARCH-BOUNDED-LIST-READS-1
-
-### tanstack.com
-
-- https://tanstack.com/query/latest/docs/framework/react/overview: UI-QUERY-LIBRARY-1
 
 ### testing.googleblog.com
 
@@ -466,18 +343,6 @@ xunitpatterns.com
 
 - https://www.pcisecuritystandards.org/document_library/: ARCH-NO-PAN-STORAGE-1
 
-### www.postgresql.org
-
-- https://www.postgresql.org/docs/current/datatype-datetime.html: ARCH-UTC-TIMESTAMPS-1 SQL-TIMESTAMPTZ-1
-- https://www.postgresql.org/docs/current/datatype-enum.html: SQL-ENUM-TEXT-CONSTRAINT-1
-- https://www.postgresql.org/docs/current/datatype-numeric.html: SQL-MONEY-FLOAT-1
-- https://www.postgresql.org/docs/current/ddl-constraints.html: SQL-DB-INDEX-1 SQL-ENUM-TEXT-CONSTRAINT-1 SQL-FK-CASCADE-FINANCIAL-1 SQL-INVARIANTS-CONSTRAINTS-1
-- https://www.postgresql.org/docs/current/indexes-intro.html: SQL-DB-INDEX-1 SQL-DB-INDEX-2
-- https://www.postgresql.org/docs/current/indexes-partial.html: SQL-SOFT-DELETE-PARTIAL-INDEX-1
-- https://www.postgresql.org/docs/current/pgstatstatements.html: SQL-DB-INDEX-2
-- https://www.postgresql.org/docs/current/sql-createtable.html: PROC-CI-MIGRATION-HYGIENE-1
-- https://www.postgresql.org/docs/current/using-explain.html: SQL-DB-INDEX-2
-
 ### www.prisma.io
 
 - https://www.prisma.io/docs/orm/prisma-client/queries/pagination: ARCH-BOUNDED-LIST-READS-1
@@ -509,3 +374,59 @@ xunitpatterns.com
 - http://xunitpatterns.com/Goals%20of%20Test%20Automation.html: TESTING-AS-DOCUMENTATION-1
 - http://xunitpatterns.com/Principles%20of%20Test%20Automation.html: TESTING-ONE-ASSERTION-PER-TEST-1
 - http://xunitpatterns.com/Slow%20Tests.html: TESTING-FAST-UNIT-TESTS-1
+
+## Refused addresses read at the same publisher in another place
+
+19 cited addresses were refused too, but another page or the current release of the same publisher holds the text. The queue files name the replacement and keep the old address in the field cited.
+
+### commitlint.js.org
+
+- https://commitlint.js.org/: PROCESS-COMMIT-DOC-1 PROCESS-CONVENTIONAL-COMMIT-1
+
+### csrc.nist.gov
+
+- https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final: IAC-TERRAFORM-ENCRYPTION-AT-REST-1 IAC-TERRAFORM-WILDCARD-IAM-POLICY-1
+
+### docs.rs
+
+- https://docs.rs/axum/latest/axum/extract/struct.Path.html: ARCH-TYPED-PATH-PARAMS-1
+- https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.kill_on_drop: ARCH-RESOURCE-LIFECYCLE-1
+
+### docs.sqlfluff.com
+
+- https://docs.sqlfluff.com/en/stable/reference/rules.html#sqlfluff.rules.sphinx.Rule_PG01: PROC-CI-MIGRATION-HYGIENE-1
+
+### docs.stripe.com
+
+- https://docs.stripe.com/api/versioning: ARCH-API-VERSIONING-1
+- https://docs.stripe.com/currencies#zero-decimal: ARCH-CURRENCY-CONSISTENCY-1
+- https://docs.stripe.com/webhooks#verify-official-libraries: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1
+
+### github.com
+
+- https://github.com/google/osv-scanner: CICD-DEPENDENCY-AUDIT-1
+- https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/expect-expect.md: TESTING-MEANINGFUL-ASSERTION-1
+- https://github.com/microsoft/api-guidelines/blob/master/Guidelines.md: ARCH-API-VERSIONING-1
+- https://github.com/ossf/scorecard/blob/main/docs/checks.md#token-permissions: CICD-LEAST-PRIVILEGE-TOKEN-1
+
+### google.github.io
+
+- https://google.github.io/osv-scanner/: CICD-DEPENDENCY-AUDIT-1
+- https://google.github.io/osv-scanner/usage/: CICD-DEPENDENCY-AUDIT-1
+
+### guides.rubyonrails.org
+
+- https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations: SQL-DB-NPLUSONE-1
+
+### owasp.org
+
+- https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/: ARCH-REFUND-AUTHORIZATION-1
+- https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/: ARCH-BOUNDED-LIST-READS-1
+
+### rules.sonarsource.com
+
+- https://rules.sonarsource.com/java/RSPEC-2699/: TESTING-MEANINGFUL-ASSERTION-1
+
+### tanstack.com
+
+- https://tanstack.com/query/latest/docs/framework/react/overview: UI-QUERY-LIBRARY-1

@@ -1,71 +1,23 @@
 # Corpus review Q1 2027: universal. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
-# COUNTS: 33 rules. CURRENT 19, SHIFTED 4, UNCERTAIN 10
-# (of the UNCERTAIN: 7 need a decision and 3 only wait for a source not reachable from here).
+# COUNTS: 33 rules. CURRENT 17, SHIFTED 4, UNCERTAIN 12
+# UNCERTAIN only because a page could not be opened, with no sign of a change: 5.
+# SHIFTED by seriousness: high 1 medium 0 low 3. UNCERTAIN by seriousness: high 3 medium 2 low 7.
 # CURRENT rules with a side remark: 14.
 #
 # ===== SHIFTED (4) =====
 #
-# SEC-NO-AI-REVIEWER-INSTRUCTIONS-1 (v3)
-#   The rule cites the 2025 edition of LLM01. The OWASP LLM Top 10 for 2026 has replaced it. The
-#   new page covers the subject more directly, because it lists text planted in the developer's
-#   own repositories as an injection channel.
-#   Replaced by: LLM01:2026 Prompt Injection, section on trusted surfaces.
-#   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
-#   Proposed change, sources, title:
-#     - OWASP Top 10 for LLM Applications: LLM01 Prompt Injection
-#     + OWASP Top 10 for LLM Applications 2026: LLM01:2026 Prompt Injection
-#   Proposed change, sources, address:
-#     - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
-#     + https://genai.owasp.org/llm2026/llm012026-prompt-injection/
-#   Proposed change, cwe:
-#     - CWE-1427
-#     + (delete)
-#   Also: CWE-1427 is about a product that builds prompts badly. It describes the review tool
-#   and not the client code that carries the text, so a client would be told their product has a
-#   weakness it does not have. No opened page supports the severity range medium to high.
-#
-# SEC-NO-END-OF-LIFE-RUNTIME-1 (v3)
-#   The rule is still right: NIST SP 800-53 control SA-22 asks for components to be replaced
-#   when support ends. Its text and its source are out of date, because the OWASP Top Ten 2025
-#   moved this risk from A06:2021 to A03:2025.
-#   Replaced by: OWASP Top Ten 2025 category A03:2025, Software Supply Chain Failures.
-#   Since: OWASP Top Ten 2025 (MITRE maps CWE-1104 to A03:2025)
-#   Proposed change, decision.why:
-#     - OWASP lists the use of outdated components as its own risk category (A06).
-#     + OWASP counts unmaintained components under Software Supply Chain Failures (A03 in the
-#     + 2025 Top Ten, A06 in 2021).
-#   Proposed change, sources, first entry:
-#     - OWASP Top 10 2021, A06: Vulnerable and Outdated Components
-#     + OWASP Top 10 2025, A03: Software Supply Chain Failures (the owner takes the address from
-#     + owasp.org, not reachable from here)
-#   Also: The default option also demands that a range or a moving tag is replaced. No source
-#   asks for that and the qualifies text says such versions are only listed as not checked.
-#   MITRE still titles its overview page "RC1", so confirm the final 2025 edition on owasp.org.
-#
-# SEC-NO-KNOWN-VULNERABLE-RUNTIME-1 (v4)
-#   The practice stands: NIST SP 800-53 control SI-2 asks for security updates to be installed
-#   within a set time. The first source is a superseded edition, because MITRE now maps CWE-1395
-#   to A03 of the OWASP Top Ten 2025.
-#   Replaced by: OWASP Top Ten 2025 category A03:2025, Software Supply Chain Failures.
-#   Since: OWASP Top Ten 2025
-#   Proposed change, sources, first entry:
-#     - OWASP Top 10 2021, A06: Vulnerable and Outdated Components
-#     + OWASP Top 10 2025, A03: Software Supply Chain Failures (the owner takes the address from
-#     + owasp.org, not reachable from here)
-#   Also: Severity: a finding becomes critical when a CVE is on the CISA list. That page could
-#   not be opened, so the step to critical is unchecked. MITRE lets CWE-1395 be used only after
-#   review.
-#
-# SEC-NO-UNSAFE-DESERIALIZATION-1 (v5)
-#   Two code statements are out of date. BinaryFormatter is described as deprecated, but since
-#   .NET 9 it throws on every use. The text calls FullLoader safe and names an executing default
-#   loader, but PyYAML 6 has no default loader and documents only safe_load as safe for
-#   untrusted input.
-#   Replaced by: safe_load or SafeLoader for untrusted YAML. For .NET a serializer from
-#   Microsoft's list of preferred alternatives, because BinaryFormatter no longer works.
+# SEC-NO-UNSAFE-DESERIALIZATION-1 (v5), high
+#   Changes what is reported. The text calls FullLoader safe, but PyYAML before 5.4 allowed code
+#   execution with it (CVE-2020-14343) and both PyYAML and OWASP name only safe_load for
+#   untrusted input. BinaryFormatter is described as deprecated, although it throws on every use
+#   since .NET 9.
+#   Should say: For untrusted YAML only safe_load or SafeLoader is accepted. BinaryFormatter
+#   throws since .NET 9 and is unsafe on untrusted input in older versions.
 #   Since: .NET 9 for BinaryFormatter. PyYAML 6.0 for the required Loader argument and
 #   CVE-2020-14343 (fixed in 5.4) for FullLoader
+#   Recommended: Take FullLoader out of the safe list in the text and the gate and correct the
+#   .NET sentence.
 #   Proposed change, decision.why (match-set, Python):
 #     - yaml.load( without SafeLoader or FullLoader. The default YAML loader executes arbitrary
 #     - Python constructors (!!python/object).
@@ -88,37 +40,86 @@
 #     - OWASP Top 10 A08:2021
 #     + OWASP Top 10 A08:2025, Software or Data Integrity Failures
 #   Also: The gate skips every line that contains FullLoader. A client who reads untrusted YAML
-#   with FullLoader on an old PyYAML gets no finding, which is a missed code execution hole.
-#   "With no additional preconditions" also overclaims: the attacker must control the input.
+#   with it on an old PyYAML gets no finding. "With no additional preconditions" also
+#   overclaims: the attacker must control the input.
+#
+# SEC-NO-AI-REVIEWER-INSTRUCTIONS-1 (v3), low
+#   The rule cites the 2025 edition of LLM01, which the OWASP LLM Top 10 for 2026 has replaced.
+#   The new page fits better, because it lists text planted in the developer's own repositories
+#   as an injection channel.
+#   Should say: The rule stays as it is and cites LLM01:2026 Prompt Injection.
+#   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
+#   Recommended: Change the title and address of the source and drop CWE-1427 from the rule.
+#   Proposed change, sources, title:
+#     - OWASP Top 10 for LLM Applications: LLM01 Prompt Injection
+#     + OWASP Top 10 for LLM Applications 2026: LLM01:2026 Prompt Injection
+#   Proposed change, sources, address:
+#     - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+#     + https://genai.owasp.org/llm2026/llm012026-prompt-injection/
+#   Proposed change, cwe:
+#     - CWE-1427
+#     + (delete)
+#   Also: CWE-1427 is about a product that builds prompts badly. It describes the review tool
+#   and not the client code that carries the text, so a client would be told their product has a
+#   weakness it does not have. No opened page supports the severity range medium to high.
+#
+# SEC-NO-END-OF-LIFE-RUNTIME-1 (v3), low
+#   The advice still holds, because NIST SP 800-53 asks for components to be replaced when
+#   support ends. The source is out of date: MITRE now maps this weakness to A03 of the OWASP
+#   Top Ten 2025 and no longer to A06 of 2021.
+#   Should say: OWASP counts unmaintained components under Software Supply Chain Failures (A03
+#   in the 2025 Top Ten, A06 in 2021).
+#   Since: OWASP Top Ten 2025 (MITRE maps CWE-1104 to A03:2025)
+#   Recommended: Update the source and the sentence in the text, after a look at the final 2025
+#   edition on owasp.org.
+#   Proposed change, decision.why:
+#     - OWASP lists the use of outdated components as its own risk category (A06).
+#     + OWASP counts unmaintained components under Software Supply Chain Failures (A03 in the
+#     + 2025 Top Ten, A06 in 2021).
+#   Proposed change, sources, first entry:
+#     - OWASP Top 10 2021, A06: Vulnerable and Outdated Components
+#     + OWASP Top 10 2025, A03: Software Supply Chain Failures (the owner takes the address from
+#     + owasp.org, not reachable from here)
+#   Also: The default option also demands that a range or a moving tag is replaced. No source
+#   asks for that and the qualifies text says such versions are only listed as not checked.
+#   MITRE still titles its overview page "RC1", so confirm the final 2025 edition on owasp.org.
+#
+# SEC-NO-KNOWN-VULNERABLE-RUNTIME-1 (v4), low
+#   The advice still holds, because NIST SP 800-53 asks for security updates within a set time.
+#   The first source is an old edition: MITRE now maps this weakness to A03 of the OWASP Top Ten
+#   2025.
+#   Should say: The rule stays as it is and cites A03:2025 Software Supply Chain Failures.
+#   Since: OWASP Top Ten 2025
+#   Recommended: Update the source and have a session that can reach cisa.gov check the step to
+#   critical.
+#   Proposed change, sources, first entry:
+#     - OWASP Top 10 2021, A06: Vulnerable and Outdated Components
+#     + OWASP Top 10 2025, A03: Software Supply Chain Failures (the owner takes the address from
+#     + owasp.org, not reachable from here)
+#   Also: Severity: a finding becomes critical when a CVE is on the CISA list. That page could
+#   not be opened, so the step to critical is unchecked. MITRE lets CWE-1395 be used only after
+#   review.
 #
 # ===== UNCERTAIN: a decision for the owner (7) =====
 #
-# PROC-CITE-CONVENTION-ID-1 (v3)
-#   This is a convention of this project with no outside standard to compare. No page can
-#   confirm or refute it.
-#   Question: Does this rule belong in an inspection of a client repository that has no
-#   convention ids?
-#
-# SEC-NO-RAW-SQL-CONCAT-1 (v7)
-#   The default option is still the consensus: CWE-89 asks for prepared statements or
-#   parameterized queries. The rule is stored as a free decision, so the second option (escape
-#   and then concatenate) counts as a legitimate choice although its own text starts with
-#   "Rejected".
-#   Question: Is it intended that a client who escapes by hand everywhere is reported as
-#   consistent with a convention and not as having a defect? The sibling rule
-#   SEC-NO-COMMAND-INJECTION-1 is a defect rule and marks the same option as a fault.
+# SEC-NO-RAW-SQL-CONCAT-1 (v7), high
+#   Changes what is reported. CWE-89 and OWASP support the default option, but the rule is
+#   stored as a free choice that also offers escaping by hand, which OWASP says is "STRONGLY
+#   DISCOURAGED". A client who escapes by hand everywhere then gets no finding.
+#   Recommended: Make this a defect rule and mark the option escape-then-concatenate as a fault,
+#   as SEC-NO-COMMAND-INJECTION-1 does.
 #   Proposed change, kind:
 #     - decision
 #     + defect
 #   Proposed addition, option escape-then-concatenate (the second option):
 #     + violates = true
 #
-# SEC-NO-SECRET-FILE-1 (v4)
-#   The rule calls .pem a file type used only for secret material and denies every such file.
-#   The Python documentation uses the name cabundle.pem for a bundle of public certificates, so
-#   a public certificate would be reported as a leaked secret.
-#   Question: Should a .pem file count only when it holds a private key block? The content check
-#   SEC-NO-PRIVATE-KEY-1 already covers that case.
+# SEC-NO-SECRET-FILE-1 (v4), high
+#   Changes what is reported. The rule treats every .pem file as secret material, but the Python
+#   documentation uses that name for a bundle of public certificates. A public certificate would
+#   be reported as a leaked secret.
+#   Recommended: Count a .pem file only when it holds a private key block, which
+#   SEC-NO-PRIVATE-KEY-1 already detects.
 #   Proposed change, decision.why:
 #     - Certain file extensions and names are used by convention exclusively for secret
 #     - material: .pem (PEM certificates and keys)
@@ -127,73 +128,92 @@
 #   Also: The rule contradicts itself and SEC-NO-PRIVATE-KEY-1: both say that certificates may
 #   be committed. The claim of a "near-zero false-positive rate" has no source.
 #
-# SEC-NO-WEAK-TOKEN-RANDOMNESS-1 (v3)
-#   The core is still the consensus: Python's documentation and CWE-338 both rule out a general
-#   generator for tokens. The option asks for at least 128 bits and names crypto.randomUUID as
-#   an example, but a version 4 UUID fixes 6 of its 128 bits, so the example misses the rule's
-#   own limit.
-#   Question: Which lower limit does the owner want? NIST SP 800-63B-4 uses 64 bits for several
-#   secrets. The OWASP page could not be opened.
-#   Proposed change, option, directive:
-#     - with at least 128 bits of entropy
-#     + with at least 120 bits of entropy
-#   Proposed change, cwe:
-#     - CWE-330
-#     + CWE-338
-#   Also: MITRE discourages CWE-330 for findings because it is too general. CWE-338 is allowed
-#   and is already cited.
-#
-# SPIRIT-DOC-DECISIONS-1 (v4)
-#   Decision records are still recommended, but the current Azure Well-Architected page limits
-#   them to choices that affect structure or key qualities or are hard to reverse. The rule asks
-#   for every decision "even small" to be written down at once and counts later writing as a
-#   fault.
-#   Question: Keep the stricter form as project policy or limit it to significant decisions for
-#   clients? The Azure page even advises writing records after the fact for existing systems,
-#   which this rule calls a fault.
-#   Proposed change, option, directive:
-#     - Every decision (architectural, process, convention, even small) is written to a
-#     - persistent artifact the moment it is made
-#     + Every decision that affects structure or key qualities or is hard to reverse is written
-#     + to a persistent artifact when it is made
-#
-# SPIRIT-OPTIMIZE-1 (v4)
-#   Current guidance says the opposite of the title: the EF Core performance page warns against
-#   optimizing "without data showing a problem" and the Azure guide starts with measuring. The
-#   rule is stored as a defect and counts tuning after profiling as a fault.
-#   Question: Should a client be told that measuring first is a fault? The cited CWE entries
-#   describe concrete wasteful patterns, not a duty to optimize from the first day.
+# SPIRIT-OPTIMIZE-1 (v4), high
+#   Changes what is reported. Microsoft's pages say to measure first and warn against optimizing
+#   "without data showing a problem", while the rule counts tuning after profiling as a fault.
+#   The cited CWE entries describe concrete wasteful patterns and no duty to optimize from the
+#   first day.
+#   Recommended: Change the kind from defect to decision, so that no client is told that
+#   measuring first is a fault.
 #   Proposed change, kind:
 #     - defect
 #     + decision
 #   Also: "5x+" has no source. The rule also pulls against SQL-DB-INDEX-2, which asks for no
 #   index without a use.
 #
-# SPIRIT-ROBUSTNESS-1 (v4)
+# SEC-NO-VENDOR-TOKEN-1 (v4), medium
+#   Changes what is reported. GitHub, CWE-798 and Supabase support the rule, but it bans "Google
+#   API keys" without an exception. The Firebase web SDK documents such a key as part of the
+#   public client configuration.
+#   Recommended: Name the Firebase web configuration as an exception in the text, as the scanner
+#   already does.
+#   Also: Supabase is "deprecating the anon and service_role keys in early 2027". The rule
+#   covers both key formats, so nothing is missed, but a report should tell a client with old
+#   keys about that date. The scanner already recognises a Firebase configuration
+#   (crates/secrets/src/firebase.rs). "Near-zero false-positive rates" has no source. The
+#   Supabase page on API keys has moved, see the field cited.
+#
+# SPIRIT-DOC-DECISIONS-1 (v4), medium
+#   Changes what is reported. Azure's current page asks for a record of decisions that affect
+#   structure or are hard to reverse, while the rule asks for every decision "even small". The
+#   article it cites could not be opened.
+#   Recommended: Limit the rule to significant decisions for clients and accept records written
+#   later for existing systems.
+#   Proposed change, option, directive:
+#     - Every decision (architectural, process, convention, even small) is written to a
+#     - persistent artifact the moment it is made
+#     + Every decision that affects structure or key qualities or is hard to reverse is written
+#     + to a persistent artifact when it is made
+#
+# PROC-CITE-CONVENTION-ID-1 (v3), low
+#   This is a convention of this project with no outside standard to compare. No page can
+#   confirm or refute it.
+#   Recommended: Keep it as house style and leave it out of client inspections.
+#
+# SPIRIT-ROBUSTNESS-1 (v4), low
 #   This is a principle of this project with no outside standard to compare. No page can confirm
 #   or refute it.
-#   Question: Keep it out of client inspections or mark it as house style?
+#   Recommended: Keep it as house style and leave it out of client inspections.
 #
-# ===== UNCERTAIN: source not reachable from here (3) =====
+# ===== UNCERTAIN: only a page that could not be opened (5) =====
 #
-# SEC-CSRF-SERVER-RENDERED-FORMS-1 (v1)
-#   Source not reachable from here for one of the four accepted protections. Microsoft's current
-#   page and CWE-352 confirm the token, the Fetch Metadata check with an Origin fallback and
-#   SameSite as an added layer, but no opened page confirms that a required custom header with
-#   restricted CORS is enough alone.
+# ARCH-NO-SECRETS-IN-URL-1 (v4), low
+#   CWE-598 still says that sensitive data does not belong in a query string. RFC 9110 could
+#   only be read in a copy that Ubuntu distributes and not at its publisher.
+#   Recommended: Confirm as current once the RFC page opens, because the copy of section 17.9
+#   says the same.
+#   Proposed change, sources, title of the CWE-598 entry:
+#     - CWE-598: Use of GET Request Method With Sensitive Query Strings
+#     + CWE-598: Use of HTTP Request With Sensitive Query String
+#   Also: The title says never. The text of the second fault option accepts single use links in
+#   email as a narrow exception. The title could say "never a URL, except a single use emailed
+#   link".
 #
-# SEC-NO-UNSAFE-HTML-SINK-1 (v6)
-#   Source not reachable from here for React and for plain ERB. The other statements were
-#   confirmed from official packages (EJS, Rails, Handlebars, Pug, Jinja, Flask, Nunjucks) and
-#   CWE-79 still asks for output encoding.
+# ARCH-OBSERVABILITY-CORRELATION-ID-1 (v4), low
+#   OWASP and Microsoft both still recommend one id that links all events of a request. The W3C
+#   page that defines the trace headers could not be opened.
+#   Recommended: Confirm as current once the W3C page opens.
 #
-# SEC-NO-VENDOR-TOKEN-1 (v4)
-#   Source not reachable from here for the Supabase key formats. GitHub and CWE-798 still
-#   support the rule for every other vendor it names.
-#   Also: The Firebase web SDK documents an AIza key as part of the client configuration, so
-#   "Google API keys" is too broad in the text. The scanner already recognises such a
-#   configuration (crates/secrets/src/firebase.rs). The rule text should name the same
-#   exception. "Near-zero false-positive rates" has no source.
+# PROC-REGRESSION-TEST-1 (v4), low
+#   NISTIR 8397 still recommends tests that show the presence and later the absence of a bug,
+#   but not for every fix. The LLVM policy that the rule cites could not be opened.
+#   Recommended: Confirm as current once the LLVM page opens.
+#   Also: NISTIR 8397 presents such tests as one valuable technique. "Every bug fix" comes from
+#   project guides (Git, LLVM) and is stricter than the standard.
+#
+# SEC-NO-QUERY-GRAMMAR-INJECTION-1 (v4), low
+#   CWE-943 and the postgrest-js documentation comments still support the rule, because or()
+#   takes raw syntax that the caller must sanitize. The PostgREST page it cites could not be
+#   opened.
+#   Recommended: Confirm as current once the PostgREST page opens.
+#   Also: CWE-74 is listed as a second source. MITRE discourages its use for findings because it
+#   is too general. The cwe field rightly holds only CWE-943.
+#
+# SEC-NO-UNSAFE-HTML-SINK-1 (v6), low
+#   CWE-79, OWASP, React and Flask still support the rule. The pages of the other template
+#   engines could not be opened, but the code in their current releases behaves as the rule
+#   says.
+#   Recommended: Confirm as current once the pages of the template engines open.
 #
 # ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (14) =====
 #
@@ -205,13 +225,6 @@
 # ARCH-NAMING-ONE-CONCEPT-1 (v6)
 #   The source covers copied code. It says nothing about names, so the "under one name" half of
 #   the title is project policy.
-#
-# ARCH-NO-SECRETS-IN-URL-1 (v4)
-#   The title says never. The text of the second fault option accepts single use links in email
-#   as a narrow exception. The title could say "never a URL, except a single use emailed link".
-#   Proposed change, sources, title of the CWE-598 entry:
-#     - CWE-598: Use of GET Request Method With Sensitive Query Strings
-#     + CWE-598: Use of HTTP Request With Sensitive Query String
 #
 # ARCH-OBSERVABILITY-SILENT-FAILURE-1 (v4)
 #   The rule also accepts a comment as justification. CWE-390 has no such exception. The rule is
@@ -228,21 +241,27 @@
 #   High is a judgment of this project for copied price or permission logic and the text should
 #   say so.
 #
-# PROC-REGRESSION-TEST-1 (v4)
-#   NISTIR 8397 presents such tests as one valuable technique. "Every bug fix" comes from
-#   project guides (Git, LLVM) and is stricter than the standard.
+# SEC-CSRF-SERVER-RENDERED-FORMS-1 (v1)
+#   OWASP asks for a signed double-submit cookie that is bound to the session and discourages
+#   the plain form. For requests with no usable Origin or Referer header it says to reject them
+#   unless another defense holds. The rule text could name both points.
 #
 # SEC-NO-COMMAND-INJECTION-1 (v4)
 #   The rule also covers eval and dynamic dispatch, but its cwe field holds only CWE-78. A
 #   finding on eval is then reported under the wrong id. Separate arguments also do not stop
-#   argument injection (CWE-88, a child of the area CWE-78 lists), which the text does not
+#   argument injection, which OWASP describes in a section of its own and the text does not
 #   mention.
 #   Proposed addition, cwe:
 #     + cwe = ["CWE-78", "CWE-94"]
 #
+# SEC-NO-DISABLED-TLS-1 (v3)
+#   The OWASP page covers the set-up of a server and hardly the check that a client makes. The
+#   rule rests on CWE-295 and on the Python documentation.
+#
 # SEC-NO-HARDCODED-SECRETS-1 (v6)
-#   Newer guidance goes one step further: the Microsoft guide recommends managed identities so
-#   that no stored credential exists. The options do not mention that better answer.
+#   Newer guidance goes one step further. OWASP advises to avoid environment variables for
+#   secrets "where feasible" and Microsoft recommends managed identities, so that no stored
+#   credential exists. The options mention neither.
 #
 # SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1 (v2)
 #   CWE-942 now describes Content Security Policy and cross-domain policy files and does not
@@ -260,14 +279,24 @@
 #     + A committed private key must be treated as exposed: git history is widely copied. Revoke
 #     + or replace the key first. Once it is revoked, rewriting history is usually not needed.
 #
-# SEC-NO-QUERY-GRAMMAR-INJECTION-1 (v4)
-#   CWE-74 is listed as a second source. MITRE discourages its use for findings because it is
-#   too general. The cwe field rightly holds only CWE-943.
-#
 # SEC-NO-SENSITIVE-DATA-IN-LOGS-1 (v5)
 #   Contradiction in severity: this rule rates a logged card number medium, while
 #   ARCH-NO-PAN-STORAGE-1 rates card data in a log critical. One client finding can get both.
-#   The high and medium split is this project's own calibration, CWE-532 gives none.
+#   The high and medium split is this project's own calibration, CWE-532 gives none. The
+#   vocabulary page holds no list of values to mask and points to the Logging Cheat Sheet for
+#   it, so the title of that source is wrong.
+#
+# SEC-NO-WEAK-TOKEN-RANDOMNESS-1 (v3)
+#   The option asks for at least 128 bits of entropy and names crypto.randomUUID, but a version
+#   4 UUID has 122 random bits. The limit is stricter than the sources: OWASP asks for 64 bits
+#   of entropy in a session id and for a generator output of at least 128 bits. MITRE
+#   discourages CWE-330 for findings because it is too general, CWE-338 is allowed.
+#   Proposed change, option, directive:
+#     - with at least 128 bits of entropy
+#     + with at least 120 bits of entropy
+#   Proposed change, cwe:
+#     - CWE-330
+#     + CWE-338
 #
 # SPIRIT-FILE-SIZE-1 (v4)
 #   The exemption for generated files is this project's own. No opened page mentions it. The
@@ -285,6 +314,8 @@ title = "MITRE CWE-561: Dead Code"
 address = "https://cwe.mitre.org/data/definitions/561.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ARCH-NAMING-ONE-CONCEPT-1"
@@ -297,24 +328,33 @@ title = "MITRE CWE-1041: Use of Redundant Code"
 address = "https://cwe.mitre.org/data/definitions/1041.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ARCH-NO-SECRETS-IN-URL-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "CWE-598 and RFC 9110 section 17.9 both still say that sensitive data does not belong in a URI and that a form should use POST for it. In CWE 4.20 the entry was widened from GET to every HTTP method, which supports the rule more strongly than before."
+verdict = "UNCERTAIN"
+reason = "CWE-598 still says that sensitive data does not belong in a query string. RFC 9110 could only be read in a copy that Ubuntu distributes and not at its publisher."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the RFC page opens, because the copy of section 17.9 says the same."
 
 [[entry.sources]]
 title = "MITRE CWE-598: Use of HTTP Request With Sensitive Query String"
 address = "https://cwe.mitre.org/data/definitions/598.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "IETF RFC 9110: HTTP Semantics, section 17.9 (read from the doc-rfc-std package)"
 address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std_20230121-1_all.deb"
 version = "2022-06"
 read_on = "2026-12-22"
+publisher = false
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://www.rfc-editor.org/rfc/rfc9110.html#section-17.9"
@@ -323,76 +363,107 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "Microsoft's monitoring and tracing guides still recommend one id per request, passed along to every downstream call and present in every log record. The .NET guide uses the W3C Trace Context headers the rule names."
+verdict = "UNCERTAIN"
+reason = "OWASP and Microsoft both still recommend one id that links all events of a request. The W3C page that defines the trace headers could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the W3C page opens."
+
+[[entry.sources]]
+title = "OWASP Logging Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Best Practices for Monitoring and Diagnostics"
 address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/monitoring"
 version = "2026-12-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Distributed tracing concepts"
 address = "https://learn.microsoft.com/en-us/dotnet/core/diagnostics/distributed-tracing-concepts"
 version = "2026-03-30"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture Strategies for Designing a Monitoring System - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/observability"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://www.w3.org/TR/trace-context/"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
 why = "host not allowed by the session's network settings"
 
 [[entry]]
 rule = "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1"
 rule_version = 3
 verdict = "CURRENT"
-reason = "The Azure Well-Architected guide tells teams to adopt one configurable logging framework that standardizes how information is captured. Output that bypasses that logger is what the rule reports."
+reason = "The OWASP Logging Cheat Sheet still asks for logging that is \"consistent within the application\". Azure's guide tells teams to adopt one configurable logging framework, which is what a bare print call bypasses."
+
+[[entry.sources]]
+title = "OWASP Logging Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Logging Vocabulary Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture Strategies for Designing a Monitoring System - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/observability"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Best Practices for Monitoring and Diagnostics"
 address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/monitoring"
 version = "2026-12-03"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
 rule_version = 4
 verdict = "CURRENT"
-reason = "CWE-390 still names an error that is detected and then ignored as a weakness. Its mitigation is to handle every exception."
+reason = "CWE-390 still names an error that is detected and then ignored as a weakness. OWASP still lists application errors among the events to log."
 
 [[entry.sources]]
 title = "MITRE CWE-390: Detection of Error Condition Without Action"
 address = "https://cwe.mitre.org/data/definitions/390.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP Logging Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ARCH-RESOURCE-LIFECYCLE-1"
@@ -405,22 +476,25 @@ title = "MITRE CWE-459: Incomplete Cleanup"
 address = "https://cwe.mitre.org/data/definitions/459.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Rust crate tokio: documentation of process::Command::kill_on_drop"
 address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
 version = "1.55.0"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.kill_on_drop"
 
 [[entry.sources]]
-title = "Python 3.12 documentation: subprocess (read from the python3.12-doc package)"
-address = "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-doc_3.12.3-1ubuntu0.19_all.deb"
-version = "3.12.3"
+title = "Python documentation: subprocess"
+address = "https://docs.python.org/3/library/subprocess.html"
+version = "3.15.3"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.kill_on_drop"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ARCH-SHARED-CONSTANT-1"
@@ -433,6 +507,8 @@ title = "MITRE CWE-1106: Insufficient Use of Symbolic Constants"
 address = "https://cwe.mitre.org/data/definitions/1106.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ARCH-SINGLE-SOURCE-LOGIC-1"
@@ -445,30 +521,42 @@ title = "MITRE CWE-1041: Use of Redundant Code"
 address = "https://cwe.mitre.org/data/definitions/1041.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "PROC-CITE-CONVENTION-ID-1"
 rule_version = 3
 verdict = "UNCERTAIN"
 reason = "This is a convention of this project with no outside standard to compare. No page can confirm or refute it."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Keep it as house style and leave it out of client inspections."
 
 [[entry]]
 rule = "PROC-REGRESSION-TEST-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "NISTIR 8397 still recommends tests that show the presence and later the absence of a bug. The Git project's contribution guide asks for the same test with every bug fix."
+verdict = "UNCERTAIN"
+reason = "NISTIR 8397 still recommends tests that show the presence and later the absence of a bug, but not for every fix. The LLVM policy that the rule cites could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the LLVM page opens."
 
 [[entry.sources]]
 title = "NISTIR 8397: Guidelines on Minimum Standards for Developer Verification of Software"
 address = "https://nvlpubs.nist.gov/nistpubs/ir/2021/NIST.IR.8397.pdf"
 version = "2021-10"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Git documentation: SubmittingPatches (read from the git-doc package)"
 address = "https://archive.ubuntu.com/ubuntu/pool/main/g/git/git-doc_2.43.0-1ubuntu7.5_all.deb"
 version = "2.43.0"
 read_on = "2026-12-22"
+publisher = false
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://llvm.org/docs/DeveloperPolicy.html"
@@ -477,72 +565,104 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
 rule_version = 1
-verdict = "UNCERTAIN"
-reason = "Source not reachable from here for one of the four accepted protections. Microsoft's current page and CWE-352 confirm the token, the Fetch Metadata check with an Origin fallback and SameSite as an added layer, but no opened page confirms that a required custom header with restricted CORS is enough alone."
-
-[[entry.sources]]
-title = "Microsoft Learn: Prevent Cross-Site Request Forgery (XSRF/CSRF) attacks in ASP.NET Core"
-address = "https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-11.0"
-version = "2026-12-17"
-read_on = "2026-12-22"
+verdict = "CURRENT"
+reason = "The OWASP cheat sheet still accepts each of the four protections the rule names and lists the same conditions for relying on SameSite cookies. CWE-352 and Microsoft's page agree on the token."
 
 [[entry.sources]]
 title = "MITRE CWE-352: Cross-Site Request Forgery"
 address = "https://cwe.mitre.org/data/definitions/352.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP Cross-Site Request Forgery Prevention Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Prevent Cross-Site Request Forgery (XSRF/CSRF) attacks in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-11.0"
+version = "2026-12-17"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "SEC-NO-AI-REVIEWER-INSTRUCTIONS-1"
 rule_version = 3
 verdict = "SHIFTED"
-reason = "The rule cites the 2025 edition of LLM01. The OWASP LLM Top 10 for 2026 has replaced it. The new page covers the subject more directly, because it lists text planted in the developer's own repositories as an injection channel."
-replaced_by = "LLM01:2026 Prompt Injection, section on trusted surfaces."
+reason = "The rule cites the 2025 edition of LLM01, which the OWASP LLM Top 10 for 2026 has replaced. The new page fits better, because it lists text planted in the developer's own repositories as an injection channel."
 since = "OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)"
+should_say = "The rule stays as it is and cites LLM01:2026 Prompt Injection."
+seriousness = "low"
+recommend = "Change the title and address of the source and drop CWE-1427 from the rule."
 
 [[entry.sources]]
-title = "LLM01:2026 Prompt Injection - OWASP Gen AI Security Project"
-address = "https://genai.owasp.org/llm2026/llm012026-prompt-injection/"
-version = "2026-10-27"
+title = "LLM01:2025 Prompt Injection - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llmrisk/llm01-prompt-injection/"
+version = "undated"
 read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "LLM 2026 - OWASP Gen AI Security Project"
-address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
-version = "2026-11-03"
-read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "MITRE CWE-1427: Improper Neutralization of Input Used for LLM Prompting"
 address = "https://cwe.mitre.org/data/definitions/1427.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "LLM01:2026 Prompt Injection - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llm2026/llm012026-prompt-injection/"
+version = "2026-10-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "LLM 2026 - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
+version = "2026-11-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-COMMAND-INJECTION-1"
 rule_version = 4
 verdict = "CURRENT"
-reason = "CWE-78 still recommends functions that take separate arguments over a single shell string. CWE-94 still advises against building code from outside data."
+reason = "CWE-78 and the OWASP cheat sheet still prefer library functions and separate arguments over a single shell string. CWE-94 still advises against building code from outside data."
 
 [[entry.sources]]
 title = "MITRE CWE-78: Improper Neutralization of Special Elements used in an OS Command"
 address = "https://cwe.mitre.org/data/definitions/78.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "MITRE CWE-94: Improper Control of Generation of Code"
 address = "https://cwe.mitre.org/data/definitions/94.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP OS Command Injection Defense Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-DISABLED-TLS-1"
@@ -555,48 +675,66 @@ title = "MITRE CWE-295: Improper Certificate Validation"
 address = "https://cwe.mitre.org/data/definitions/295.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
-title = "Python 3.12 documentation: ssl (read from the python3.12-doc package)"
-address = "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-doc_3.12.3-1ubuntu0.19_all.deb"
-version = "3.12.3"
-read_on = "2026-12-22"
-
-[[entry.not_opened]]
+title = "OWASP Transport Layer Security Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Python documentation: ssl"
+address = "https://docs.python.org/3/library/ssl.html"
+version = "3.15.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-END-OF-LIFE-RUNTIME-1"
 rule_version = 3
 verdict = "SHIFTED"
-reason = "The rule is still right: NIST SP 800-53 control SA-22 asks for components to be replaced when support ends. Its text and its source are out of date, because the OWASP Top Ten 2025 moved this risk from A06:2021 to A03:2025."
-replaced_by = "OWASP Top Ten 2025 category A03:2025, Software Supply Chain Failures."
+reason = "The advice still holds, because NIST SP 800-53 asks for components to be replaced when support ends. The source is out of date: MITRE now maps this weakness to A03 of the OWASP Top Ten 2025 and no longer to A06 of 2021."
 since = "OWASP Top Ten 2025 (MITRE maps CWE-1104 to A03:2025)"
+should_say = "OWASP counts unmaintained components under Software Supply Chain Failures (A03 in the 2025 Top Ten, A06 in 2021)."
+seriousness = "low"
+recommend = "Update the source and the sentence in the text, after a look at the final 2025 edition on owasp.org."
 
 [[entry.sources]]
 title = "MITRE CWE-1104: Use of Unmaintained Third Party Components"
 address = "https://cwe.mitre.org/data/definitions/1104.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "NIST SP 800-53 Rev. 5: Security and Privacy Controls: SA-22 Unsupported System Components"
 address = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf"
 version = "Rev. 5, 2020-12-10"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "MITRE CWE-1450: Weaknesses in OWASP Top Ten RC1 (2025)"
 address = "https://cwe.mitre.org/data/definitions/1450.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = false
+supports = "no"
 
 [[entry.sources]]
 title = "Microsoft Learn: Language Runtime Support Policy"
 address = "https://learn.microsoft.com/en-us/azure/app-service/language-support-policy"
 version = "2026-06-12"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
@@ -610,49 +748,65 @@ why = "host not allowed by the session's network settings"
 rule = "SEC-NO-HARDCODED-SECRETS-1"
 rule_version = 6
 verdict = "CURRENT"
-reason = "CWE-798 and Microsoft's current guide to secrets both still ask for credentials to live outside the code in a protected store."
+reason = "CWE-798, OWASP and Microsoft's current guide still ask for credentials to live outside the code in a protected store."
 
 [[entry.sources]]
 title = "MITRE CWE-798: Use of Hard-coded Credentials"
 address = "https://cwe.mitre.org/data/definitions/798.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Secrets Management Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for protecting secrets"
 address = "https://learn.microsoft.com/en-us/azure/security/fundamentals/secrets-best-practices"
 version = "2026-12-18"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1"
 rule_version = 4
 verdict = "SHIFTED"
-reason = "The practice stands: NIST SP 800-53 control SI-2 asks for security updates to be installed within a set time. The first source is a superseded edition, because MITRE now maps CWE-1395 to A03 of the OWASP Top Ten 2025."
-replaced_by = "OWASP Top Ten 2025 category A03:2025, Software Supply Chain Failures."
+reason = "The advice still holds, because NIST SP 800-53 asks for security updates within a set time. The first source is an old edition: MITRE now maps this weakness to A03 of the OWASP Top Ten 2025."
 since = "OWASP Top Ten 2025"
+should_say = "The rule stays as it is and cites A03:2025 Software Supply Chain Failures."
+seriousness = "low"
+recommend = "Update the source and have a session that can reach cisa.gov check the step to critical."
 
 [[entry.sources]]
 title = "MITRE CWE-1395: Dependency on Vulnerable Third-Party Component"
 address = "https://cwe.mitre.org/data/definitions/1395.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "NIST SP 800-53 Rev. 5: Security and Privacy Controls: SI-2 Flaw Remediation"
 address = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf"
 version = "Rev. 5, 2020-12-10"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "MITRE CWE-1450: Weaknesses in OWASP Top Ten RC1 (2025)"
 address = "https://cwe.mitre.org/data/definitions/1450.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = false
+supports = "no"
 
 [[entry.not_opened]]
 address = "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
@@ -670,43 +824,61 @@ why = "host not allowed by the session's network settings"
 rule = "SEC-NO-OPEN-REDIRECT-1"
 rule_version = 3
 verdict = "CURRENT"
-reason = "CWE-601 still recommends a list of approved URLs or domains for redirects, which is the rule's only option."
+reason = "CWE-601 and OWASP both still recommend a list of approved destinations for redirects, which is the rule's only option."
 
 [[entry.sources]]
 title = "MITRE CWE-601: URL Redirection to Untrusted Site"
 address = "https://cwe.mitre.org/data/definitions/601.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP Unvalidated Redirects and Forwards Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1"
 rule_version = 2
 verdict = "CURRENT"
-reason = "Microsoft's CORS page for ASP.NET Core still calls any origin together with credentials insecure. It says the same of accepting every origin through a callback, which is the reflected origin case."
-
-[[entry.sources]]
-title = "Microsoft Learn: Enable Cross-Origin Requests (CORS) in ASP.NET Core"
-address = "https://learn.microsoft.com/en-us/aspnet/core/security/cors?view=aspnetcore-11.0"
-version = "2026-12-04"
-read_on = "2026-12-22"
+reason = "MDN still says that a server must name one origin and not the wildcard when credentials are sent. Microsoft's page calls any origin together with credentials insecure, a reflected origin included."
 
 [[entry.sources]]
 title = "MITRE CWE-942: Permissive Cross-domain Security Policy with Untrusted Domains"
 address = "https://cwe.mitre.org/data/definitions/942.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "MDN: Cross-Origin Resource Sharing (CORS)"
 address = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP REST Security Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Enable Cross-Origin Requests (CORS) in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/cors?view=aspnetcore-11.0"
+version = "2026-12-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-PRIVATE-KEY-1"
@@ -715,40 +887,61 @@ verdict = "CURRENT"
 reason = "GitHub still lists private keys among the secrets its scanner looks for and Microsoft's guide still says to keep secrets out of source code."
 
 [[entry.sources]]
-title = "GitHub Docs: Secret scanning"
-address = "https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning"
-version = "undated"
-read_on = "2026-12-22"
-
-[[entry.sources]]
 title = "GitHub Docs: Removing sensitive data from a repository"
 address = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository"
 version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub Docs: Secret scanning"
+address = "https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for protecting secrets"
 address = "https://learn.microsoft.com/en-us/azure/security/fundamentals/secrets-best-practices"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "CWE-943 still covers injection into query languages other than SQL. The postgrest-js documentation says that or() takes raw syntax and that the caller must sanitize it, which is the case the rule names."
+verdict = "UNCERTAIN"
+reason = "CWE-943 and the postgrest-js documentation comments still support the rule, because or() takes raw syntax that the caller must sanitize. The PostgREST page it cites could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the PostgREST page opens."
 
 [[entry.sources]]
 title = "MITRE CWE-943: Improper Neutralization of Special Elements in Data Query Logic"
 address = "https://cwe.mitre.org/data/definitions/943.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "MITRE CWE-74: Improper Neutralization of Special Elements in Output Used by a Downstream Component"
+address = "https://cwe.mitre.org/data/definitions/74.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "npm package @supabase/postgrest-js: documentation comments of PostgrestFilterBuilder.or"
 address = "https://registry.npmjs.org/@supabase/postgrest-js/-/postgrest-js-2.121.0.tgz"
 version = "2.121.0"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://postgrest.org/en/stable/references/api/tables_views.html#operators"
@@ -758,171 +951,245 @@ why = "host not allowed by the session's network settings"
 rule = "SEC-NO-RAW-SQL-CONCAT-1"
 rule_version = 7
 verdict = "UNCERTAIN"
-reason = "The default option is still the consensus: CWE-89 asks for prepared statements or parameterized queries. The rule is stored as a free decision, so the second option (escape and then concatenate) counts as a legitimate choice although its own text starts with \"Rejected\"."
+reason = "Changes what is reported. CWE-89 and OWASP support the default option, but the rule is stored as a free choice that also offers escaping by hand, which OWASP says is \"STRONGLY DISCOURAGED\". A client who escapes by hand everywhere then gets no finding."
+cause = "sources disagree"
+seriousness = "high"
+recommend = "Make this a defect rule and mark the option escape-then-concatenate as a fault, as SEC-NO-COMMAND-INJECTION-1 does."
 
 [[entry.sources]]
 title = "MITRE CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
 address = "https://cwe.mitre.org/data/definitions/89.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP SQL Injection Prevention Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "SEC-NO-SECRET-FILE-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "The rule calls .pem a file type used only for secret material and denies every such file. The Python documentation uses the name cabundle.pem for a bundle of public certificates, so a public certificate would be reported as a leaked secret."
+reason = "Changes what is reported. The rule treats every .pem file as secret material, but the Python documentation uses that name for a bundle of public certificates. A public certificate would be reported as a leaked secret."
+cause = "sources disagree"
+seriousness = "high"
+recommend = "Count a .pem file only when it holds a private key block, which SEC-NO-PRIVATE-KEY-1 already detects."
 
 [[entry.sources]]
-title = "Python 3.12 documentation: ssl (read from the python3.12-doc package)"
-address = "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-doc_3.12.3-1ubuntu0.19_all.deb"
-version = "3.12.3"
+title = "OWASP Secrets Management Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Python documentation: ssl"
+address = "https://docs.python.org/3/library/ssl.html"
+version = "3.15.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
 title = "MITRE CWE-798: Use of Hard-coded Credentials"
 address = "https://cwe.mitre.org/data/definitions/798.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
 rule_version = 5
 verdict = "CURRENT"
-reason = "CWE-532 still says not to write secrets into log files and still allows that mapping for findings."
+reason = "CWE-532 still says not to write secrets into log files. The OWASP Logging Cheat Sheet still lists session ids, access tokens and sensitive personal data among the values to leave out."
 
 [[entry.sources]]
 title = "MITRE CWE-532: Insertion of Sensitive Information into Log File"
 address = "https://cwe.mitre.org/data/definitions/532.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP Logging Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "OWASP Logging Vocabulary Cheat Sheet"
 address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "SEC-NO-UNSAFE-DESERIALIZATION-1"
 rule_version = 5
 verdict = "SHIFTED"
-reason = "Two code statements are out of date. BinaryFormatter is described as deprecated, but since .NET 9 it throws on every use. The text calls FullLoader safe and names an executing default loader, but PyYAML 6 has no default loader and documents only safe_load as safe for untrusted input."
-replaced_by = "safe_load or SafeLoader for untrusted YAML. For .NET a serializer from Microsoft's list of preferred alternatives, because BinaryFormatter no longer works."
+reason = "Changes what is reported. The text calls FullLoader safe, but PyYAML before 5.4 allowed code execution with it (CVE-2020-14343) and both PyYAML and OWASP name only safe_load for untrusted input. BinaryFormatter is described as deprecated, although it throws on every use since .NET 9."
 since = ".NET 9 for BinaryFormatter. PyYAML 6.0 for the required Loader argument and CVE-2020-14343 (fixed in 5.4) for FullLoader"
+should_say = "For untrusted YAML only safe_load or SafeLoader is accepted. BinaryFormatter throws since .NET 9 and is unsafe on untrusted input in older versions."
+seriousness = "high"
+recommend = "Take FullLoader out of the safe list in the text and the gate and correct the .NET sentence."
+
+[[entry.sources]]
+title = "OWASP Deserialization Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Deserialization risks in use of BinaryFormatter and related types"
 address = "https://learn.microsoft.com/en-us/dotnet/standard/serialization/binaryformatter-security-guide"
 version = "2024-11-13"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
 title = "MITRE CWE-502: Deserialization of Untrusted Data"
 address = "https://cwe.mitre.org/data/definitions/502.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "PyYAML 6.0.5 source release: docstrings of full_load and safe_load and the CHANGES file"
 address = "https://files.pythonhosted.org/packages/e8/84/61687654a726c5a28b92f74c70745ee9bf769167e0222135399fe183abbe/pyyaml-6.0.5.tar.gz"
 version = "6.0.5, 2026-12-15"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
 title = "PyPI: PyYAML 5.3.1 release record with advisory CVE-2020-14343"
 address = "https://pypi.org/pypi/PyYAML/5.3.1/json"
 version = "5.3.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.not_opened]]
 address = "https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html"
 why = "host not allowed by the session's network settings"
 
 [[entry]]
 rule = "SEC-NO-UNSAFE-HTML-SINK-1"
 rule_version = 6
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here for React and for plain ERB. The other statements were confirmed from official packages (EJS, Rails, Handlebars, Pug, Jinja, Flask, Nunjucks) and CWE-79 still asks for output encoding."
+reason = "CWE-79, OWASP, React and Flask still support the rule. The pages of the other template engines could not be opened, but the code in their current releases behaves as the rule says."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the pages of the template engines open."
 
 [[entry.sources]]
 title = "MITRE CWE-79: Improper Neutralization of Input During Web Page Generation"
 address = "https://cwe.mitre.org/data/definitions/79.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "React documentation: Common components"
+address = "https://react.dev/reference/react-dom/components/common"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html"
+
+[[entry.sources]]
+title = "OWASP Cross Site Scripting Prevention Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Flask documentation: Templates"
+address = "https://flask.palletsprojects.com/en/stable/templating/"
+version = "3.1.x"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package ejs: README"
 address = "https://registry.npmjs.org/ejs/-/ejs-7.0.2.tgz"
 version = "7.0.2"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Ruby gem actionview: documentation of raw"
 address = "https://rubygems.org/downloads/actionview-8.1.4.1.gem"
 version = "8.1.4.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Ruby gem activesupport: documentation of String#html_safe"
 address = "https://rubygems.org/downloads/activesupport-8.1.4.1.gem"
 version = "8.1.4.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package @handlebars/parser: escape flags in lib/helpers.js"
 address = "https://registry.npmjs.org/@handlebars/parser/-/parser-2.2.4.tgz"
 version = "2.2.4"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Jinja2 3.1.6 source release: docs/api.rst and docs/templates.rst"
 address = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz"
 version = "3.1.6, 2025-03-05"
 read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Flask 3.1.3 source release: docs/templating.rst"
-address = "https://files.pythonhosted.org/packages/26/00/35d85dcce6c57fdc871f3867d465d780f302a175ea360f62533f12b27e2b/flask-3.1.3.tar.gz"
-version = "3.1.3, 2026-02-19"
-read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package nunjucks: autoescape default and safe filter in src"
 address = "https://registry.npmjs.org/nunjucks/-/nunjucks-3.2.4.tgz"
 version = "3.2.4"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package pug-lexer: escape flags in index.js"
 address = "https://registry.npmjs.org/pug-lexer/-/pug-lexer-5.0.1.tgz"
 version = "5.0.1"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://github.com/mde/ejs/blob/main/README.md"
-why = "host not allowed by the session's network settings"
+why = "HTTP 403 from the network settings of the session"
 
 [[entry.not_opened]]
 address = "https://api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html"
@@ -957,12 +1224,8 @@ address = "https://docs.ruby-lang.org/en/master/ERB.html"
 why = "host not allowed by the session's network settings"
 
 [[entry.not_opened]]
-address = "https://flask.palletsprojects.com/en/stable/templating/"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
 address = "https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js"
-why = "host not allowed by the session's network settings"
+why = "HTTP 403 from the network settings of the session"
 
 [[entry.not_opened]]
 address = "https://jinja.palletsprojects.com/en/stable/templates/"
@@ -976,91 +1239,139 @@ why = "host not allowed by the session's network settings"
 rule = "SEC-NO-VENDOR-TOKEN-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here for the Supabase key formats. GitHub and CWE-798 still support the rule for every other vendor it names."
-
-[[entry.sources]]
-title = "GitHub Docs: Secret scanning"
-address = "https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning"
-version = "undated"
-read_on = "2026-12-22"
+reason = "Changes what is reported. GitHub, CWE-798 and Supabase support the rule, but it bans \"Google API keys\" without an exception. The Firebase web SDK documents such a key as part of the public client configuration."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Name the Firebase web configuration as an exception in the text, as the scanner already does."
 
 [[entry.sources]]
 title = "MITRE CWE-798: Use of Hard-coded Credentials"
 address = "https://cwe.mitre.org/data/definitions/798.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub Docs: Secret scanning"
+address = "https://docs.github.com/en/code-security/concepts/secret-security/secret-scanning"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://docs.github.com/en/code-security/secret-scanning/about-secret-scanning"
+
+[[entry.sources]]
+title = "Supabase documentation: API keys"
+address = "https://supabase.com/docs/guides/getting-started/api-keys"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://supabase.com/docs/guides/api/api-keys"
+
+[[entry.sources]]
+title = "Supabase documentation: Connect to your database"
+address = "https://supabase.com/docs/guides/database/connecting-to-postgres"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package @firebase/app: documentation comments of FirebaseOptions.apiKey"
 address = "https://registry.npmjs.org/@firebase/app/-/app-0.16.2.tgz"
 version = "0.16.2"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://supabase.com/docs/guides/api/api-keys"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://supabase.com/docs/guides/database/connecting-to-postgres"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "no"
 
 [[entry]]
 rule = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
 rule_version = 3
-verdict = "UNCERTAIN"
-reason = "The core is still the consensus: Python's documentation and CWE-338 both rule out a general generator for tokens. The option asks for at least 128 bits and names crypto.randomUUID as an example, but a version 4 UUID fixes 6 of its 128 bits, so the example misses the rule's own limit."
-
-[[entry.sources]]
-title = "Python 3.12 documentation: secrets and random (read from the python3.12-doc package)"
-address = "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-doc_3.12.3-1ubuntu0.19_all.deb"
-version = "3.12.3"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "MITRE CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"
-address = "https://cwe.mitre.org/data/definitions/338.html"
-version = "CWE 5.1"
-read_on = "2026-12-22"
+verdict = "CURRENT"
+reason = "OWASP still says that a general generator must not be used for tokens and names crypto.randomBytes and crypto.randomUUID as secure ones. CWE-338 and the Python documentation agree."
 
 [[entry.sources]]
 title = "MITRE CWE-330: Use of Insufficiently Random Values"
 address = "https://cwe.mitre.org/data/definitions/330.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "MITRE CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"
+address = "https://cwe.mitre.org/data/definitions/338.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Cryptographic Storage Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Python documentation: secrets"
+address = "https://docs.python.org/3/library/secrets.html"
+version = "3.15.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package @types/node: documentation comments of crypto.randomUUID"
 address = "https://registry.npmjs.org/@types/node/-/node-26.6.12.tgz"
 version = "26.6.12"
 read_on = "2026-12-22"
+publisher = false
+supports = "partly"
 
 [[entry.sources]]
 title = "IETF RFC 4122: UUID, section 4.4 (read from the doc-rfc-std-proposed package)"
 address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
 version = "2005-07"
 read_on = "2026-12-22"
+publisher = false
+supports = "partly"
 
 [[entry.sources]]
 title = "NIST SP 800-63B-4: Authentication and Authenticator Management: secrets and nonces of at least 64 bits"
 address = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63B-4.pdf"
 version = "Revision 4, 2025-07"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
+[[entry.sources]]
+title = "OWASP Session Management Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "SPIRIT-DOC-DECISIONS-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Decision records are still recommended, but the current Azure Well-Architected page limits them to choices that affect structure or key qualities or are hard to reverse. The rule asks for every decision \"even small\" to be written down at once and counts later writing as a fault."
+reason = "Changes what is reported. Azure's current page asks for a record of decisions that affect structure or are hard to reverse, while the rule asks for every decision \"even small\". The article it cites could not be opened."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Limit the rule to significant decisions for clients and accept records written later for existing systems."
 
 [[entry.sources]]
 title = "Microsoft Learn: Maintain an architecture decision record (ADR) - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/architect-role/architecture-decision-record"
 version = "2026-04-13"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions"
@@ -1077,55 +1388,79 @@ title = "MITRE CWE-1080: Source Code File with Excessive Number of Lines of Code
 address = "https://cwe.mitre.org/data/definitions/1080.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "ESLint documentation: max-lines"
+address = "https://eslint.org/docs/latest/rules/max-lines"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package eslint: lib/rules/max-lines.js"
 address = "https://registry.npmjs.org/eslint/-/eslint-10.17.0.tgz"
 version = "10.17.0"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://eslint.org/docs/latest/rules/max-lines"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "SPIRIT-OPTIMIZE-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Current guidance says the opposite of the title: the EF Core performance page warns against optimizing \"without data showing a problem\" and the Azure guide starts with measuring. The rule is stored as a defect and counts tuning after profiling as a fault."
-
-[[entry.sources]]
-title = "Microsoft Learn: Introduction to Performance"
-address = "https://learn.microsoft.com/en-us/ef/core/performance/"
-version = "2026-06-24"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Microsoft Learn: Architecture strategies for optimizing code and infrastructure - Microsoft Azure Well-Architected Framework"
-address = "https://learn.microsoft.com/en-us/azure/well-architected/performance-efficiency/optimize-code-infrastructure"
-version = "2025-10-30"
-read_on = "2026-12-22"
+reason = "Changes what is reported. Microsoft's pages say to measure first and warn against optimizing \"without data showing a problem\", while the rule counts tuning after profiling as a fault. The cited CWE entries describe concrete wasteful patterns and no duty to optimize from the first day."
+cause = "sources disagree"
+seriousness = "high"
+recommend = "Change the kind from defect to decision, so that no client is told that measuring first is a fault."
 
 [[entry.sources]]
 title = "MITRE CWE-1073: Non-SQL Invokable Control Element with Excessive Number of Data Resource Accesses"
 address = "https://cwe.mitre.org/data/definitions/1073.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "MITRE CWE-1050: Excessive Platform Resource Consumption within a Loop"
 address = "https://cwe.mitre.org/data/definitions/1050.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "MITRE CWE-1049: Excessive Data Query Operations in a Large Data Table"
 address = "https://cwe.mitre.org/data/definitions/1049.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Introduction to Performance"
+address = "https://learn.microsoft.com/en-us/ef/core/performance/"
+version = "2026-06-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Architecture strategies for optimizing code and infrastructure - Microsoft Azure Well-Architected Framework"
+address = "https://learn.microsoft.com/en-us/azure/well-architected/performance-efficiency/optimize-code-infrastructure"
+version = "2025-10-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry]]
 rule = "SPIRIT-ROBUSTNESS-1"
 rule_version = 4
 verdict = "UNCERTAIN"
 reason = "This is a principle of this project with no outside standard to compare. No page can confirm or refute it."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Keep it as house style and leave it out of client inspections."
