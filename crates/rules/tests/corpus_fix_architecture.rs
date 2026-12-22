@@ -80,15 +80,21 @@ async fn money_as_a_whole_number_of_cents_is_exact() {
     check(&[Case {
         rule: "ARCH-EXACT-DECIMALS-1",
         correct_code: &[
-            "Money may also be an integer count of the currency's minor unit",
+            "Money may also be an integer count of the minor unit of that currency, which isn't always a hundredth",
+            "500 yen is 500",
+            "An app that only handles currencies with cents may use 100",
             "a JavaScript Number that only ever holds whole minor units",
         ],
         still_a_fault: &[
             "never by binary floating-point",
             "not REAL or DOUBLE",
             "A string is not a substitute",
+            "Code that multiplies or divides every currency by 100 is a fault",
         ],
-        gone: &["integer-cents representations are not substitutes"],
+        gone: &[
+            "integer-cents representations are not substitutes",
+            "the currency's minor unit (such as cents)",
+        ],
     }])
     .await;
 }
@@ -266,4 +272,272 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
         },
     ])
     .await;
+}
+
+/// The five rules about a layer for the database, in the order in which one of them speaks.
+const LAYER_RULES: [&str; 5] = [
+    "ARCH-STRICT-LAYERING-1",
+    "ARCH-HANDLER-NO-DB-1",
+    "ARCH-REPO-PER-AGGREGATE-1",
+    "ARCH-REPO-RETURNS-DOMAIN-1",
+    "ARCH-SERVICE-DI-1",
+];
+
+/// Owner's ruling of 2026-12-22 (#1221), answer 1.
+#[tokio::test]
+async fn an_app_without_a_layer_for_its_database_breaks_no_layer_rule() {
+    check(&[
+        Case {
+            rule: LAYER_RULES[0],
+            correct_code: &[
+                "calls the database directly from its pages and handlers everywhere has no such layer and breaks nothing here",
+                "An app organized by feature",
+                "transaction flow control belongs in services",
+            ],
+            still_a_fault: &[
+                "at least two thirds of its database calls go through it",
+                "goes around the layer, and that is a fault",
+                "are one problem, not one each",
+                "Whether the caller may see or change the data is a separate question",
+            ],
+            gone: &["Strict layering: services orchestrate"],
+        },
+        Case {
+            rule: LAYER_RULES[1],
+            correct_code: &["has no such layer and breaks nothing here"],
+            still_a_fault: &[
+                "at least two thirds of its database calls go through it",
+                "contain no direct database-handle calls",
+                "a place that breaks both is one problem, under that rule",
+                "Whether the caller may see or change the data is a separate question",
+            ],
+            gone: &["Handlers never touch the database directly"],
+        },
+        Case {
+            rule: LAYER_RULES[2],
+            correct_code: &["an app without repositories breaks nothing here"],
+            still_a_fault: &["Each domain aggregate has its own repository abstraction"],
+            gone: &[],
+        },
+        Case {
+            rule: LAYER_RULES[3],
+            correct_code: &[
+                "A plain class that an ORM saves counts as a domain type",
+                "calls the database directly and has none breaks nothing here",
+            ],
+            still_a_fault: &["Repository methods take and return domain types only"],
+            gone: &[],
+        },
+        Case {
+            rule: LAYER_RULES[4],
+            correct_code: &["has nothing to inject and breaks nothing here"],
+            still_a_fault: &["never on concrete persistence implementations"],
+            gone: &[],
+        },
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn having_no_layer_is_an_equal_option_and_going_around_one_is_the_fault() {
+    let corpus = corpus().await;
+    let violates = |rule: &str, option: &str| {
+        let r = corpus.get_by_id(rule).expect("the rule");
+        r.options
+            .iter()
+            .find(|o| o.id == option)
+            .unwrap_or_else(|| panic!("{rule} must offer {option}"))
+            .violates
+    };
+    for (rule, option) in [
+        (
+            LAYER_RULES[0],
+            "controllers-services-and-repositories-are-not-se",
+        ),
+        (
+            LAYER_RULES[0],
+            "vertical-slice-architecture-organize-by-feature",
+        ),
+        (LAYER_RULES[1], "handlers-may-query-the-database-directly"),
+        (
+            LAYER_RULES[2],
+            "the-domain-layer-declares-no-repository-abstract",
+        ),
+    ] {
+        assert!(!violates(rule, option), "{rule}: {option} is no fault");
+    }
+    assert!(violates(LAYER_RULES[0], "has-layers-and-goes-around-them"));
+    assert!(violates(
+        LAYER_RULES[1],
+        "some-handlers-go-around-the-layer"
+    ));
+    assert_eq!(
+        corpus.get_by_id(LAYER_RULES[1]).expect("the rule").kind,
+        Some(camerata_rules::RuleKind::DefaultWithExceptions)
+    );
+}
+
+/// The text of an option that lost its fault mark is advice from then on: whoever follows it must
+/// still check access and pass values as parameters.
+#[tokio::test]
+async fn the_option_without_a_layer_still_asks_for_the_access_check() {
+    let corpus = corpus().await;
+    for (rule, option) in [
+        (
+            LAYER_RULES[0],
+            "controllers-services-and-repositories-are-not-se",
+        ),
+        (LAYER_RULES[1], "handlers-may-query-the-database-directly"),
+        (
+            LAYER_RULES[2],
+            "the-domain-layer-declares-no-repository-abstract",
+        ),
+    ] {
+        let r = corpus.get_by_id(rule).expect("the rule");
+        let o = r
+            .options
+            .iter()
+            .find(|o| o.id == option)
+            .expect("the option");
+        for words in [
+            "checks who may see or change the record itself",
+            "passes values as parameters",
+        ] {
+            assert!(o.directive.contains(words), "{rule}: missing `{words}`");
+        }
+    }
+}
+
+/// The label is what the conventions part prints as what the code does, so one rule of the five
+/// carries the owner's sentence, and only one.
+#[tokio::test]
+async fn one_rule_describes_the_small_app_in_the_owners_words() {
+    const SENTENCE: &str = "Pages and handlers call the database directly. That is fine for a small app. As it grows, a change to a table touches more places.";
+    let corpus = corpus().await;
+    let with_it: Vec<&str> = LAYER_RULES
+        .into_iter()
+        .filter(|rule| {
+            let r = corpus.get_by_id(rule).expect("the rule");
+            r.options.iter().any(|o| o.label == SENTENCE && !o.violates)
+        })
+        .collect();
+    assert_eq!(with_it, vec!["ARCH-REPO-PER-AGGREGATE-1"]);
+}
+
+/// Owner's ruling of 2026-12-22 (#1221), answer 2.
+#[tokio::test]
+async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
+    check(&[
+        Case {
+            rule: "UI-AUTH-TOKEN-STORAGE-1",
+            correct_code: &[
+                "one low severity problem for the whole app and not one for each place",
+                "`createClient` from @supabase/supabase-js",
+                "Firebase Authentication (`getAuth`)",
+                "a script\nthat gets into the page can read the login",
+                "no unsafe HTML and a content security policy",
+                "Sending the token along with a request is not storing it",
+                "are made for the browser and are not secret keys",
+            ],
+            still_a_fault: &[
+                "No code of the app calls localStorage.setItem, sessionStorage.setItem",
+                "document.cookie, which cannot carry HttpOnly",
+                "`supabase.auth.getSession()` or `user.getIdToken()`",
+                "the serious case above",
+                "No secret key",
+                "usually high severity",
+                "cookies of @supabase/ssr are not HttpOnly either",
+            ],
+            gone: &["Session and auth tokens never live in JS-accessible storage"],
+        },
+        Case {
+            rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
+            correct_code: &[
+                "at most an hour",
+                "leaves these settings alone or does not mention them conforms",
+            ],
+            still_a_fault: &[
+                "`enable_refresh_token_rotation = false`",
+                "revokes every token in that token's family",
+            ],
+            gone: &["not hours or days"],
+        },
+    ])
+    .await;
+}
+
+/// Supabase's cookies are not HttpOnly, so no text may sell them as the cure.
+#[tokio::test]
+async fn the_advice_never_says_that_library_cookies_make_the_login_safe() {
+    let corpus = corpus().await;
+    let r = corpus
+        .get_by_id("UI-AUTH-TOKEN-STORAGE-1")
+        .expect("the rule");
+    let fix = r
+        .resolved_option(None)
+        .and_then(|o| o.remediation.clone())
+        .expect("a fix");
+    assert!(fix.contains("its cookies are not HttpOnly"), "{fix}");
+    assert!(fix.contains("can still read them"), "{fix}");
+}
+
+/// A correct and an unsafe file, and the lines of the unsafe one that the rule's text names.
+struct Planted {
+    rule: &'static str,
+    right_code: &'static str,
+    unsafe_code: &'static str,
+    /// The call as it stands in the unsafe file and the words of the rule that name it.
+    fault: &'static [(&'static str, &'static str)],
+}
+
+const PLANTED: &[Planted] = &[
+    Planted {
+        rule: "UI-AUTH-TOKEN-STORAGE-1",
+        right_code: include_str!("fixtures/corpus_fix_architecture/login_library_default_right.ts"),
+        unsafe_code: include_str!("fixtures/corpus_fix_architecture/login_own_copy_unsafe.ts"),
+        fault: &[
+            ("localStorage.setItem(", "localStorage.setItem"),
+            ("sessionStorage.setItem(", "sessionStorage.setItem"),
+            ("document.cookie =", "document.cookie"),
+        ],
+    },
+    Planted {
+        rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
+        right_code: include_str!("fixtures/corpus_fix_architecture/rotation_default_right.toml"),
+        unsafe_code: include_str!("fixtures/corpus_fix_architecture/rotation_off_unsafe.toml"),
+        fault: &[(
+            "enable_refresh_token_rotation = false",
+            "enable_refresh_token_rotation = false",
+        )],
+    },
+    Planted {
+        rule: "ARCH-EXACT-DECIMALS-1",
+        right_code: include_str!("fixtures/corpus_fix_architecture/yen_right.ts"),
+        unsafe_code: include_str!("fixtures/corpus_fix_architecture/yen_unsafe.ts"),
+        fault: &[
+            (
+                "amount * 100",
+                "multiplies or divides every currency by 100",
+            ),
+            (
+                "amount / 100",
+                "multiplies or divides every currency by 100",
+            ),
+        ],
+    },
+];
+
+/// The planted files are for the runs with a real model. Here they are only held to the text: the
+/// unsafe file does what the rule names, and the correct one does not.
+#[tokio::test]
+async fn planted_unsafe_files_do_what_the_text_names_and_their_twins_do_not() {
+    let corpus = corpus().await;
+    for p in PLANTED {
+        let text = sent_to_the_finder(&corpus, p.rule);
+        for (code, words) in p.fault {
+            assert!(p.unsafe_code.contains(code), "{}: no `{code}`", p.rule);
+            assert!(!p.right_code.contains(code), "{}: `{code}`", p.rule);
+            assert!(text.contains(words), "{}: `{words}` not named", p.rule);
+        }
+    }
 }

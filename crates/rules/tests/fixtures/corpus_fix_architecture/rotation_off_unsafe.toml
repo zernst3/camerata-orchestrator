@@ -1,0 +1,4 @@
+[auth]
+site_url = "https://app.example.com"
+jwt_expiry = 3600
+enable_refresh_token_rotation = false
