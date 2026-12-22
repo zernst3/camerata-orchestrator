@@ -17,8 +17,20 @@ impl World<'_> {
         {
             return Ok(f);
         }
+        if ASSETS.iter().any(|a| specifier.ends_with(a)) {
+            return Err(false);
+        }
         if specifier.starts_with('.') || specifier.starts_with('/') {
             return Err(true);
+        }
+        if specifier.starts_with('#') {
+            if let Some(f) = self.own_name(&self.own_names, from, specifier) {
+                return Ok(f);
+            }
+        }
+        // `paths` of a `tsconfig.json` with comments, which the resolver leaves out.
+        if let Some(f) = self.own_name(&self.aliases, from, specifier) {
+            return Ok(f);
         }
         // The aliases Next.js projects use, for a `tsconfig.json` that says it in a way the
         // resolver does not read (comments, `extends`, a bare `baseUrl`).
@@ -61,8 +73,38 @@ impl World<'_> {
                 .iter()
                 .filter(|(d, _)| holds(d, from))
                 .any(|(_, deps)| deps.as_ref().is_none_or(|d| d.contains(name)))
-            || self.manifests.is_empty();
+            || self.manifests.is_empty()
+            // Installed because another package needs it: it is in no list, and no folder here has
+            // its name.
+            || (!name.starts_with('@') && !self.is_folder_here(from, name));
         Err(!known)
+    }
+
+    fn is_folder_here(&self, from: &str, name: &str) -> bool {
+        self.manifests
+            .iter()
+            .filter(|(d, _)| holds(d, from))
+            .flat_map(|(dir, _)| ["", "src", "app"].map(|base| normalize_join(dir, base)))
+            .any(|dir| self.folders.contains(&normalize_join(&dir, name)))
+    }
+
+    /// `"imports": { "#lib/*": "./src/lib/*.ts" }` of the nearest `package.json`.
+    fn own_name(&self, lists: &[(String, OwnNames)], from: &str, specifier: &str) -> Option<usize> {
+        let (dir, names) = lists.iter().find(|(d, _)| holds(d, from))?;
+        names.iter().find_map(|(key, targets)| {
+            let middle = match key.split_once('*') {
+                Some((before, after)) => specifier.strip_prefix(before)?.strip_suffix(after)?,
+                None => (key == specifier).then_some("")?,
+            };
+            targets.iter().find_map(|t| {
+                let path = t.replace('*', middle);
+                let path = normalize_join(dir, &path);
+                self.file(&path).or_else(|| {
+                    let found = self.resolver.resolve("", &format!("./{path}"))?;
+                    self.file(&found)
+                })
+            })
+        })
     }
 
     /// A package of the repository itself: `Some(None)` when its entry file is not there.
@@ -342,6 +384,53 @@ pub(super) fn package_name(specifier: &str) -> &str {
         None => specifier,
     }
 }
+
+/// What a `package.json` calls its own files by, with the files each name may stand for.
+pub(super) type OwnNames = Vec<(String, Vec<String>)>;
+
+pub(super) fn own_names(manifest: &serde_json::Value) -> OwnNames {
+    let Some(names) = manifest.get("imports").and_then(|i| i.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: OwnNames = names
+        .iter()
+        .map(|(key, to)| (key.clone(), strings_in(to)))
+        .collect();
+    // The longest name wins, as in Node.js.
+    out.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+/// The `paths` of a `tsconfig.json`, each from the folder the file stands in.
+pub(super) fn aliases(config: &serde_json::Value) -> OwnNames {
+    let options = config.get("compilerOptions");
+    let base = options
+        .and_then(|o| o.get("baseUrl")?.as_str())
+        .unwrap_or(".");
+    let Some(paths) = options.and_then(|o| o.get("paths")?.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: OwnNames = paths
+        .iter()
+        .map(|(key, to)| {
+            let to = to.as_array().into_iter().flatten();
+            let to = to.filter_map(|t| Some(format!("{base}/{}", t.as_str()?)));
+            (key.clone(), to.collect())
+        })
+        .collect();
+    out.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+pub(super) fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// What a file can load and is no code.
+const ASSETS: &[&str] = &[
+    ".json", ".css", ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    ".avif", ".ico", ".md", ".mdx", ".txt", ".html", ".woff", ".woff2", ".wasm",
+];
 
 fn strings_in(value: &serde_json::Value) -> Vec<String> {
     match value {

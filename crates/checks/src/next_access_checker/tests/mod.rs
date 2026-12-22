@@ -4,10 +4,12 @@
 //! - [`silent`]: correct apps, which must give no row at all;
 //! - [`supabase`]: the exception that decides whether correct apps are left alone;
 //! - [`followed`]: checks and data behind helpers, clients, wrappers and other packages;
+//! - [`real_shapes`]: shapes of real apps that were reported by mistake once, or hid a fault;
 //! - [`edges`]: nothing, one, very many, damaged and missing files, hostile code.
 
 mod edges;
 mod followed;
+mod real_shapes;
 mod reported;
 mod silent;
 mod supabase;

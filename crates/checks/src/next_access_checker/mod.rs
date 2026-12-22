@@ -192,7 +192,16 @@ impl<'w, 'a> Inspection<'w, 'a> {
                     }
                 }
             }
-            if let Some(line) = ops.first().map(|o| o.0) {
+            // The link in a mail: what follows from the row belongs to whoever holds the token.
+            let by_link = matches!(entry.kind, Kind::Page | Kind::Handler(_))
+                && ops.first().is_some_and(|o| o.1.found_by_token);
+            if by_link {
+                let (line, op) = ops.remove(0);
+                let table = op.table.as_deref().unwrap_or("data");
+                why = Some((line, format!(
+                    "it finds the row of `{table}` by a token that comes with the request, and the code does not show how hard that is to guess"
+                )));
+            } else if let Some(line) = ops.first().map(|o| o.0) {
                 if sure {
                     places.push(Place {
                         entry,
@@ -207,7 +216,12 @@ impl<'w, 'a> Inspection<'w, 'a> {
                     .as_ref()
                     .and_then(|g| g.unread.clone())
                     .map_or_else(
-                        || "the code does not show whether the proxy runs for it".to_string(),
+                        || {
+                            format!(
+                                "the code does not show whether the {} runs for it",
+                                self.gate_word()
+                            )
+                        },
                         |r| format!("the {} could not be followed, {r}", self.gate_word()),
                     );
                 why = Some((line, reason));
@@ -250,7 +264,8 @@ impl<'w, 'a> Inspection<'w, 'a> {
         let by_name = matches!(&entry.kind, Kind::Action(n) if {
             let n = n.to_ascii_lowercase();
             ["login", "signin", "signup", "signout", "logout", "register", "resetpassword",
-             "forgotpassword", "verifyemail"].iter().any(|w| n.starts_with(w))
+             "forgotpassword", "verifyemail", "verifypassword", "checkpassword", "submitpassword",
+             "enterpassword", "verifyotp", "verifycode"].iter().any(|w| n.starts_with(w))
         });
         by_address || by_name
     }
@@ -279,46 +294,76 @@ impl<'w, 'a> Inspection<'w, 'a> {
         if self.cover(entry) == Some(Cover::Yes) {
             return Some(Claim::Proxy);
         }
+        // A page that nobody has to sign in for uses it too: it is meant for everybody.
+        if entry.used_by_name && entry.used_by.iter().any(|&p| !self.is_closed_page(p)) {
+            return None;
+        }
         if let Some(layout) = self.checking_layout(entry) {
             return Some(Claim::Layout(layout));
         }
         if let Some(folder) = entry.folders.iter().find(|f| says_protected(f)) {
             return Some(Claim::Folder(folder.clone()));
         }
-        let page = entry.used_by.iter().copied().find(|&p| {
-            self.app.entries.iter().any(|e| {
-                e.kind == Kind::Page && e.func.0 == p && self.world.guard(e.func, 0) == Who::Yes
+        let page = entry.used_by.iter().copied();
+        page.into_iter()
+            .find(|&p| self.page_checks(p))
+            .map(Claim::Page)
+    }
+
+    fn page_checks(&self, page: usize) -> bool {
+        self.app.entries.iter().any(|e| {
+            e.kind == Kind::Page && e.func.0 == page && self.world.guard(e.func, 0) == Who::Yes
+        })
+    }
+
+    /// Whether the app keeps the signed out from a page, by any of its checks.
+    fn is_closed_page(&self, page: usize) -> bool {
+        let covered = || {
+            self.gate.as_ref().is_some_and(|g| {
+                app::addresses_of(self.world, self.app, &[page])
+                    .iter()
+                    .any(|a| g.covers(&example_of(a)) != Cover::No)
             })
-        });
-        page.map(Claim::Page)
+        };
+        self.page_checks(page)
+            || self.layout_above(page, None).is_some()
+            || self.world.path(page).split('/').any(says_protected)
+            || covered()
     }
 
     /// The nearest layout above a place that turns the signed out away.
     fn checking_layout(&self, entry: &Entry) -> Option<usize> {
         let mut files = vec![entry.func.0];
         files.extend(&entry.used_by);
-        files.into_iter().find_map(|f| {
-            let mut dir = crate::extract::resolver::directory_of(self.world.path(f)).to_string();
-            loop {
-                if let Some(&layout) = self.app.layouts.get(&dir) {
-                    let is_own = entry.kind == Kind::Layout && layout == entry.func.0;
-                    if !is_own && self.layout_checks(layout) {
-                        return Some(layout);
-                    }
+        let own = (entry.kind == Kind::Layout).then_some(entry.func.0);
+        files.into_iter().find_map(|f| self.layout_above(f, own))
+    }
+
+    fn layout_above(&self, file: usize, own: Option<usize>) -> Option<usize> {
+        let mut dir = crate::extract::resolver::directory_of(self.world.path(file)).to_string();
+        loop {
+            if let Some(&layout) = self.app.layouts.get(&dir) {
+                if own != Some(layout) && self.layout_checks(layout) {
+                    return Some(layout);
                 }
-                if dir.is_empty() || dir == self.app.root {
-                    return None;
-                }
-                dir = crate::extract::resolver::directory_of(&dir).to_string();
             }
-        })
+            if dir.is_empty() || dir == self.app.root {
+                return None;
+            }
+            dir = crate::extract::resolver::directory_of(&dir).to_string();
+        }
     }
 
     fn layout_checks(&self, layout: usize) -> bool {
+        // It stands above the sign in page, so it cannot turn the signed out away.
+        let dir = crate::extract::resolver::directory_of(self.world.path(layout));
+        if (self.app.sign_in.iter()).any(|&p| names::holds(dir, self.world.path(p))) {
+            return false;
+        }
         let flow::Target::Func(id) = self.world.export(layout, "default") else {
             return false;
         };
-        if self.world.guard(id, 0) == Who::Yes {
+        if self.world.guard(id, 0) == Who::Yes || self.world.shows_a_gate(id) {
             return true;
         }
         // A check that only runs in the browser: `<AuthGuard>` with `useSession` and a redirect.
@@ -370,20 +415,73 @@ impl<'w, 'a> Inspection<'w, 'a> {
         };
         let table = op.table.as_deref().unwrap_or("");
         let stake = words::stake_of(table);
-        if stake == Stake::Plain && op.op == Op::Read && open.contains(&words::table_key(table)) {
+        // A layout that looks something up to decide whether a part of the app is there. The pages
+        // below it are places of their own.
+        if entry.kind == Kind::Layout && !f.shown {
+            return if op.op == Op::Read {
+                Judged::Fine
+            } else {
+                Judged::NotShown(format!(
+                    "it changes `{table}` on the way to what it shows, and the code does not show whether that needs a person"
+                ))
+            };
+        }
+        if *claim == Claim::LeftOut && stake == Stake::Plain && op.op != Op::Create {
+            if let Source::Supabase {
+                client: Client::Secret,
+                thing: Thing::Table,
+                schema,
+            } = &op.source
+            {
+                if self
+                    .database
+                    .keeps_for_owner(table, schema.as_deref(), op.op)
+                {
+                    return Judged::NotShown(format!(
+                        "the database gives the rows of `{table}` to their owner only, the secret key goes past that, the {} leaves the address out, and the code does not show whether everybody may have them",
+                        self.gate_word()
+                    ));
+                }
+            }
+        }
+        if stake == Stake::Plain
+            && op.op == Op::Read
+            && (open.contains(&words::table_key(table)) || words::is_the_same_for_everybody(table))
+        {
             return Judged::Fine;
         }
         if *claim == Claim::LeftOut {
             // Not every open address is a mistake: a shop shows its goods and takes an order
             // from anybody. What is personal or about money and is handed out is one.
             if op.op == Op::Create || stake == Stake::Plain {
-                return Judged::Fine;
+                let is_action = matches!(entry.kind, Kind::Action(_));
+                return if is_action && op.overwrites && matches!(op.source, Source::Direct) {
+                    Judged::NotShown(format!(
+                        "the {} leaves it out and it changes `{table}`, and the code does not show whether everybody may do that",
+                        self.gate_word()
+                    ))
+                } else {
+                    Judged::Fine
+                };
             }
             if op.by_token {
                 return Judged::NotShown(format!(
                     "the {} leaves it out and it reads `{table}` by a token of its own, and the code does not show how hard that is to guess",
                     self.gate_word()
                 ));
+            }
+            if matches!(op.source, Source::Service) {
+                return self.judge_source(op, Stake::Plain);
+            }
+            if op.op == Op::Read && entry.addresses.iter().all(|a| asks_whether_free(a)) {
+                return Judged::NotShown(format!(
+                    "the {} leaves it out and its address says that it tells whether something is free, and the code does not show whether everybody may ask",
+                    self.gate_word()
+                ));
+            }
+            // "1200 people use this", and not whether one person is among them.
+            if op.counts && !(op.has_filter && stake == Stake::Personal) {
+                return Judged::Fine;
             }
             let is_page = matches!(entry.kind, Kind::Page | Kind::Layout);
             if stake == Stake::Personal && is_page {
@@ -450,7 +548,7 @@ impl<'w, 'a> Inspection<'w, 'a> {
         match &entry.kind {
             Kind::Page => format!("the page `{address}`"),
             Kind::Layout => format!("the layout of `{address}`"),
-            Kind::Handler(m) if m == "any method" => format!("the address `{address}`"),
+            Kind::Handler(m) if m == app::ANY_METHOD => format!("the address `{address}`"),
             Kind::Handler(m) => format!("`{m} {address}`"),
             Kind::Action(n) => format!("the server action `{n}`"),
         }
@@ -645,6 +743,14 @@ pub fn app_named_in(message: &str) -> Option<&str> {
     Some(&rest[..rest.find(FIRST_AFTER)?])
 }
 
+/// `/api/username/available`: the address says that it answers yes or no.
+fn asks_whether_free(address: &str) -> bool {
+    matches!(
+        address.rsplit('/').next(),
+        Some("available" | "availability" | "exists" | "taken")
+    )
+}
+
 /// An address the way a visitor writes it: `/invoices/[id]` becomes `/invoices/x`.
 fn example_of(address: &str) -> String {
     address
@@ -656,6 +762,10 @@ fn example_of(address: &str) -> String {
 
 /// Whether the name of a folder says that only some people may see what is in it.
 fn says_protected(folder: &str) -> bool {
+    // `groups/[id]/members` is a list of people, `(members)` a part of the app.
+    if folder == "members" {
+        return false;
+    }
     let name = folder
         .trim_matches(|c| c == '(' || c == ')')
         .to_ascii_lowercase()

@@ -28,6 +28,8 @@ pub(super) struct Entry {
     pub folders: Vec<String>,
     /// Pages that use a server action.
     pub used_by: Vec<usize>,
+    /// Whether these pages use this very action, and not only its file.
+    pub used_by_name: bool,
 }
 
 /// A route file whose code gave no function to follow.
@@ -42,6 +44,8 @@ pub(super) struct App {
     pub entries: Vec<Entry>,
     /// Layout file by the folder it stands in (repository path).
     pub layouts: HashMap<String, usize>,
+    /// The files of the pages somebody signs in on.
+    pub sign_in: Vec<usize>,
     pub unread: Vec<Unread>,
 }
 
@@ -57,6 +61,9 @@ fn is_code(path: &str) -> bool {
             .rsplit_once('.')
             .is_some_and(|(_, e)| CODE_ENDINGS.contains(&e))
 }
+
+/// The method of a handler that answers all of them with one function.
+pub(super) const ANY_METHOD: &str = "any method";
 
 /// Whether the repository holds a Next.js project at all.
 pub(super) fn is_there_one(files: &[(String, String)]) -> bool {
@@ -113,6 +120,7 @@ pub(super) fn find(world: &World<'_>, files: &[(String, String)]) -> Vec<App> {
             root: r.clone(),
             entries: Vec::new(),
             layouts: HashMap::new(),
+            sign_in: Vec::new(),
             unread: Vec::new(),
         })
         .collect();
@@ -131,12 +139,14 @@ pub(super) fn find(world: &World<'_>, files: &[(String, String)]) -> Vec<App> {
             }
         }
     }
+    let action_files: HashSet<usize> = actions.iter().map(|(_, f)| *f).collect();
     for (a, app) in apps.iter_mut().enumerate() {
         let users = page_reach(world, app);
+        let by_action = action_users(world, &users, &action_files);
         for &(owner, file) in &actions {
             let used_by = users.get(&file).cloned().unwrap_or_default();
             if owner == Some(a) || (owner.is_none() && !used_by.is_empty()) {
-                read_actions(world, app, file, used_by);
+                read_actions(world, app, file, &used_by, &by_action);
             }
         }
         app.entries.sort_by(|x, y| {
@@ -171,8 +181,16 @@ fn read_route(world: &World<'_>, app: &mut App, file: usize, rest: &str) {
     let rest = rest.strip_prefix("src/").unwrap_or(rest);
     let mut parts: Vec<&str> = rest.split('/').collect();
     let Some(name) = parts.pop() else { return };
-    let stem = name.split('.').next().unwrap_or(name);
+    // `[...step].ts` has dots in its name.
+    let stem = match name.rfind(']') {
+        Some(end) if name.starts_with('[') => &name[..=end],
+        _ => name.split('.').next().unwrap_or(name),
+    };
     if parts.first() == Some(&"app") {
+        // `route.helpers.ts` stands beside a route and is none.
+        if name.rsplit_once('.').map(|(whole, _)| whole) != Some(stem) {
+            return;
+        }
         let folders = &parts[1..];
         let kind = match stem {
             "page" => Kind::Page,
@@ -188,23 +206,33 @@ fn read_route(world: &World<'_>, app: &mut App, file: usize, rest: &str) {
             app.layouts
                 .insert(directory_of(world.path(file)).to_string(), file);
         }
+        if kind == Kind::Page && super::gate::is_sign_in_page(&address) {
+            app.sign_in.push(file);
+        }
         if world.in_browser(file) {
             return;
         }
         if let Kind::Handler(_) = kind {
-            let mut any = false;
+            // One function for every method is one place.
+            let mut by_func: Vec<(Id, String)> = Vec::new();
             for m in METHODS {
                 if let Target::Func(func) = world.export(file, m) {
-                    any = true;
-                    app.entries.push(Entry {
-                        kind: Kind::Handler((*m).to_string()),
-                        func,
-                        addresses: vec![address.clone()],
-                        folders: folders.clone(),
-                        used_by: Vec::new(),
-                    });
+                    match by_func.iter_mut().find(|(f, _)| *f == func) {
+                        Some((_, method)) => *method = ANY_METHOD.to_string(),
+                        None => by_func.push((func, (*m).to_string())),
+                    }
                 }
             }
+            let any = !by_func.is_empty();
+            app.entries
+                .extend(by_func.into_iter().map(|(func, method)| Entry {
+                    kind: Kind::Handler(method),
+                    func,
+                    addresses: vec![address.clone()],
+                    folders: folders.clone(),
+                    used_by: Vec::new(),
+                    used_by_name: false,
+                }));
             if !any && world.facts(file).is_none_or(|f| f.damaged) {
                 app.unread.push(Unread {
                     file,
@@ -233,7 +261,7 @@ fn read_route(world: &World<'_>, app: &mut App, file: usize, rest: &str) {
                 app,
                 file,
                 "default",
-                Kind::Handler("any method".to_string()),
+                Kind::Handler(ANY_METHOD.to_string()),
                 address,
                 shown,
             );
@@ -270,6 +298,7 @@ fn push_page(
             addresses: vec![address],
             folders,
             used_by: Vec::new(),
+            used_by_name: false,
         }),
         _ if world.facts(file).is_none_or(|f| f.damaged) => app.unread.push(Unread {
             file,
@@ -316,7 +345,59 @@ fn page_reach(world: &World<'_>, app: &App) -> HashMap<usize, Vec<usize>> {
     out.into_iter().collect()
 }
 
-fn read_actions(world: &World<'_>, app: &mut App, file: usize, used_by: Vec<usize>) {
+/// Every action that a page uses by its name, with those pages. One file often holds the actions
+/// of an open page beside those of a closed one.
+fn action_users(
+    world: &World<'_>,
+    users: &HashMap<usize, Vec<usize>>,
+    action_files: &HashSet<usize>,
+) -> HashMap<Id, Vec<usize>> {
+    let mut out: HashMap<Id, Vec<usize>> = HashMap::new();
+    for (&file, pages) in users {
+        let Some(facts) = world.facts(file) else {
+            continue;
+        };
+        for local in facts.imports.keys() {
+            if let Target::Func(id) = world.top_level(file, local) {
+                if action_files.contains(&id.0) {
+                    out.entry(id).or_default().extend(pages);
+                }
+            }
+        }
+    }
+    for pages in out.values_mut() {
+        pages.sort_unstable();
+        pages.dedup();
+    }
+    out
+}
+
+/// The addresses of the pages in `used_by`.
+pub(super) fn addresses_of(world: &World<'_>, app: &App, used_by: &[usize]) -> Vec<String> {
+    let mut out: Vec<String> = used_by
+        .iter()
+        .filter_map(|&p| app.entries.iter().find(|e| e.func.0 == p))
+        .flat_map(|e| e.addresses.clone())
+        .collect();
+    out.extend(used_by.iter().filter_map(|&p| {
+        let rest = below(&app.root, world.path(p))?;
+        let rest = rest
+            .strip_prefix("src/")
+            .unwrap_or(rest)
+            .strip_prefix("app/")?;
+        let parts: Vec<&str> = rest.split('/').collect();
+        address_of(&parts[..parts.len() - 1])
+    }));
+    out
+}
+
+fn read_actions(
+    world: &World<'_>,
+    app: &mut App,
+    file: usize,
+    file_used_by: &[usize],
+    by_action: &HashMap<Id, Vec<usize>>,
+) {
     let Some(facts) = world.facts(file) else {
         return;
     };
@@ -331,37 +412,32 @@ fn read_actions(world: &World<'_>, app: &mut App, file: usize, used_by: Vec<usiz
         .filter(|f| !f.is_empty())
         .map(str::to_string)
         .collect();
-    let mut addresses: Vec<String> = used_by
-        .iter()
-        .filter_map(|&p| app.entries.iter().find(|e| e.func.0 == p))
-        .flat_map(|e| e.addresses.clone())
-        .collect();
-    addresses.extend(used_by.iter().filter_map(|&p| {
-        let rest = below(&app.root, world.path(p))?;
-        let rest = rest
-            .strip_prefix("src/")
-            .unwrap_or(rest)
-            .strip_prefix("app/")?;
-        let parts: Vec<&str> = rest.split('/').collect();
-        address_of(&parts[..parts.len() - 1])
-    }));
-    if addresses.is_empty() && own_folder.is_some() {
-        let parts: Vec<&str> = folders
-            .iter()
-            .map(String::as_str)
-            .filter(|f| !f.starts_with('_'))
-            .collect();
-        addresses.extend(address_of(&parts));
-    }
-    addresses.sort();
-    addresses.dedup();
+    // An exported action that says "use server" once more inside is one action.
+    let mut seen: HashSet<Id> = HashSet::new();
     let mut push = |name: &str, func: Id| {
+        if !seen.insert(func) {
+            return;
+        }
+        let named = by_action.get(&func);
+        let used_by = named.map_or(file_used_by, Vec::as_slice).to_vec();
+        let mut addresses = addresses_of(world, app, &used_by);
+        if addresses.is_empty() && own_folder.is_some() {
+            let parts: Vec<&str> = folders
+                .iter()
+                .map(String::as_str)
+                .filter(|f| !f.starts_with('_'))
+                .collect();
+            addresses.extend(address_of(&parts));
+        }
+        addresses.sort();
+        addresses.dedup();
         app.entries.push(Entry {
             kind: Kind::Action(name.to_string()),
             func,
-            addresses: addresses.clone(),
+            addresses,
             folders: folders.clone(),
-            used_by: used_by.clone(),
+            used_by,
+            used_by_name: named.is_some(),
         });
     };
     if facts.use_server {

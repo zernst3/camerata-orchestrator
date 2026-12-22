@@ -40,8 +40,8 @@ enum Admits {
 
 pub(super) struct Database {
     timeline: Timeline,
-    /// Statement text by file, line and policy name.
-    policies: HashMap<(String, usize), Vec<String>>,
+    /// The name and the rule of every policy, by file and line.
+    policies: HashMap<(String, usize), Vec<(String, String)>>,
     /// The last `alter policy` of a policy, by its name.
     altered: HashMap<String, String>,
     /// Function name to its lower case definition.
@@ -104,14 +104,14 @@ impl Database {
                 if !writes_it_out && lower.contains("enable row level security") {
                     db.switched_on_elsewhere = true;
                 }
-                if lower.starts_with("create policy") {
+                if let Some((name, rule)) = policy_of(&lower, "create") {
                     db.policies
                         .entry((path.clone(), s.line))
                         .or_default()
-                        .push(lower);
-                } else if let Some(rest) = lower.strip_prefix("alter policy ") {
-                    if lower.contains(" using") || lower.contains("with check") {
-                        db.altered.insert(first_name(rest), lower.clone());
+                        .push((name, rule));
+                } else if let Some((name, rule)) = policy_of(&lower, "alter") {
+                    if rule.contains(" using") || rule.contains(" with check") {
+                        db.altered.insert(name, rule);
                     }
                 } else if lower.starts_with("create") && lower.contains(" function ") {
                     if let Some(at) = lower.find(" function ") {
@@ -176,22 +176,43 @@ impl Database {
         }
     }
 
-    fn decide_table(&self, name: &str, schema: Option<&str>, op: Op) -> Verdict {
+    /// Whether the policies of a table give a row to the person it belongs to, and none of them
+    /// gives every row to everybody.
+    pub(super) fn keeps_for_owner(&self, name: &str, schema: Option<&str>, op: Op) -> bool {
+        let Some(state) = self.table(name, schema).filter(|s| s.rls_enabled) else {
+            return false;
+        };
+        let admits: Vec<Admits> = self
+            .texts_of(state)
+            .iter()
+            .filter(|t| applies(t, op))
+            .map(|t| self.admits(t, op))
+            .collect();
+        !self.several
+            && admits.contains(&Admits::ByName)
+            && !admits.contains(&Admits::Everybody)
+            && !admits.contains(&Admits::SignedIn)
+    }
+
+    fn table(
+        &self,
+        name: &str,
+        schema: Option<&str>,
+    ) -> Option<&crate::supabase::timeline::TableState> {
         let (schema, table) = match (schema, name.split_once('.')) {
             (Some(s), _) => (s, name),
             (None, Some((s, t))) => (s, t),
             (None, None) => ("public", name),
         };
-        let table_name = table.to_ascii_lowercase();
-        let state = self
-            .timeline
+        self.timeline
             .tables
             .iter()
-            .find(|((s, t), _)| {
-                s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(&table_name)
-            })
-            .map(|(_, state)| state);
-        let Some(state) = state else {
+            .find(|((s, t), _)| s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table))
+            .map(|(_, state)| state)
+    }
+
+    fn decide_table(&self, name: &str, schema: Option<&str>, op: Op) -> Verdict {
+        let Some(state) = self.table(name, schema) else {
             return Verdict::NotShown(format!(
                 "no migration in the code creates `{name}`, so it does not show whether row level security is on"
             ));
@@ -265,10 +286,10 @@ impl Database {
                     let name = p.name.to_ascii_lowercase();
                     texts
                         .iter()
-                        .find(|t| t.contains(&name))
+                        .find(|(n, _)| *n == name)
                         .or_else(|| texts.first())
                 });
-                let own = own.cloned().unwrap_or_default();
+                let own = own.map(|(_, rule)| rule.clone()).unwrap_or_default();
                 match self.altered.get(&p.name.to_ascii_lowercase()) {
                     // The change says what is allowed now; for whom and for what stays.
                     Some(change) => {
@@ -355,12 +376,31 @@ fn bare(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name).trim_matches('"')
 }
 
-/// The first name of a text, quoted or not.
-fn first_name(text: &str) -> String {
-    match text.strip_prefix('"') {
-        Some(rest) => rest.split('"').next().unwrap_or("").to_string(),
-        None => text.split_whitespace().next().unwrap_or("").to_string(),
+/// The name of a policy and its rule: the statement without the name, which is free text, and
+/// with one space where it breaks its lines.
+fn policy_of(statement: &str, verb: &str) -> Option<(String, String)> {
+    let mut text = String::new();
+    let mut quote = None;
+    for c in statement.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            _ => {}
+        }
+        if quote.is_some() || !c.is_whitespace() {
+            text.push(c);
+        } else if !text.ends_with(' ') {
+            text.push(' ');
+        }
     }
+    let rest = text.strip_prefix(verb)?.strip_prefix(" policy ")?;
+    let (name, rule) = match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?,
+        None => rest.split_once(' ')?,
+    };
+    // `supabase db pull` writes every name in quotes: `"auth"."uid"() = "user_id"`.
+    let rule = rule.trim().replace('"', "");
+    Some((name.to_string(), format!("{verb} policy {rule}")))
 }
 
 /// The part of a policy before its conditions: name, table, command and roles.
@@ -573,5 +613,54 @@ mod tests {
             db.decide("photos", None, Thing::Bucket, Op::Read),
             Verdict::NotShown(_)
         ));
+    }
+
+    /// The name of a policy is free text: `to`, `for` and `using` in it say nothing, and a line
+    /// may break anywhere.
+    #[test]
+    fn the_name_of_a_policy_and_its_line_breaks_change_nothing() {
+        let on = "alter table invoices enable row level security;\n";
+        for (rule, wanted) in [
+            (
+                "CREATE POLICY \"Allow full access to own invoices\"\n    ON invoices\nUSING (user_id = auth.uid())\nWITH CHECK (user_id = auth.uid());",
+                Verdict::Protected,
+            ),
+            (
+                "create policy \"give access to all\" on invoices using (true);",
+                Verdict::EverybodyByPolicy,
+            ),
+            (
+                "create policy \"open for insert to staff using a link\" on invoices\nfor select\nto authenticated\nusing (true);",
+                Verdict::SignedInOnly,
+            ),
+            (
+                "create policy \"for the service\" on invoices to service_role using (true);",
+                Verdict::Protected,
+            ),
+        ] {
+            let sql = format!("{TABLE}{on}{rule}");
+            assert_eq!(decide(&sql, "invoices", Op::Read), wanted, "{rule}");
+        }
+        let changed = format!(
+            "{TABLE}{on}create policy \"access to own using id\" on invoices using (user_id = auth.uid());\nalter policy \"access to own using id\" on invoices\nusing (true);"
+        );
+        assert_eq!(
+            decide(&changed, "invoices", Op::Read),
+            Verdict::EverybodyByPolicy
+        );
+    }
+
+    /// What `supabase db pull` and `pg_dump` write: every name in quotes.
+    #[test]
+    fn a_policy_with_every_name_in_quotes() {
+        let sql = format!(
+            "{TABLE}{ON}create policy \"Own rows\" on \"public\".\"invoices\" for update using ((\"auth\".\"uid\"() = \"user_id\")) with check ((\"auth\".\"uid\"() = \"user_id\"));\ncreate policy \"New rows\" on \"public\".\"invoices\" for insert to \"authenticated\" with check (true);\ncreate policy \"All rows\" on \"public\".\"invoices\" for select using (true);"
+        );
+        assert_eq!(decide(&sql, "invoices", Op::Change), Verdict::Protected);
+        assert_eq!(decide(&sql, "invoices", Op::Create), Verdict::SignedInOnly);
+        assert_eq!(
+            decide(&sql, "invoices", Op::Read),
+            Verdict::EverybodyByPolicy
+        );
     }
 }

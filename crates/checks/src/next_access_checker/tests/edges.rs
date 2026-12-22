@@ -245,3 +245,57 @@ fn no_text_says_scan_or_has_a_dash_or_a_serial_comma() {
         assert!(!t.to_lowercase().contains("scan"), "{t}");
     }
 }
+
+/// A value that is built up from itself, once in a loop and once through many filters.
+#[test]
+fn a_value_made_from_itself_ends() {
+    let filters: String = (0..40)
+        .map(|i| format!("  where = withFilter(where, searchParams.f{i});\n"))
+        .collect();
+    let handler = |check: &str| {
+        format!(
+            "import {{ db }} from '@/lib/db';\nimport {{ auth }} from '@/auth';\nfunction withFilter(where, value) {{\n  return value ? {{ ...where, value }} : where;\n}}\nexport async function GET(request) {{\n  let where = {{}};\n  let cursor = null;\n  const searchParams = Object.fromEntries(new URL(request.url).searchParams);\n{check}{filters}  do {{\n    cursor = await db.invoice.findFirst({{ where, cursor }});\n  }} while (cursor);\n  return Response.json(await db.invoice.findMany({{ where }}));\n}}\n"
+        )
+    };
+    let faulty = handler("");
+    let rows = run(&[AUTH, PROXY, DB, ("app/api/invoices/route.ts", &faulty)]);
+    assert_eq!(faults(&rows).len(), 1, "{rows:#?}");
+    // The person goes in first and stays in through every step.
+    let correct =
+        handler("  const session = await auth();\n  where = withFilter(where, session.user.id);\n");
+    assert_silent(&[AUTH, PROXY, DB, ("app/api/invoices/route.ts", &correct)]);
+}
+
+/// Functions that all call each other are answered once and not once for every way through them.
+#[test]
+fn functions_that_all_call_each_other_end_soon() {
+    let count = 24;
+    let mut lib = String::from("import { db } from '@/lib/db';\nimport { auth } from '@/auth';\n");
+    for i in 0..count {
+        lib.push_str(&format!("export async function step{i}(id) {{\n"));
+        for j in 0..count {
+            if i != j {
+                lib.push_str(&format!("  if (!(await step{j}(id))) return null;\n"));
+            }
+        }
+        lib.push_str("  return db.invoice.findUnique({ where: { id } });\n}\n");
+    }
+    let page = "import { step0 } from '@/lib/steps';\nexport default async function Page({ params }) {\n  return <p>{(await step0((await params).id)).total}</p>;\n}\n";
+    let app = [
+        AUTH,
+        PROXY,
+        DB,
+        ("lib/steps.ts", lib.as_str()),
+        ("app/invoices/[id]/page.tsx", page),
+    ];
+    let started = std::time::Instant::now();
+    assert_fault(&app, "app/invoices/[id]/page.tsx:3");
+    // The check at the far end of the circle is found from everywhere.
+    let last = format!("export async function step{}(id) {{\n", count - 1);
+    let checked = lib.replace(
+        &last,
+        &format!("{last}  if (!(await auth())) throw new Error('signed out');\n"),
+    );
+    assert_silent(&with(&app, "lib/steps.ts", &checked));
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}

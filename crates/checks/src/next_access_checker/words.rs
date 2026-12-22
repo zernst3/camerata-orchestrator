@@ -52,7 +52,10 @@ pub(super) fn is_auth_package(specifier: &str) -> bool {
 }
 
 pub(super) fn is_lookup_export(name: &str) -> bool {
-    !NOT_A_LOOKUP.contains(&name) && !name.starts_with("create") && !name.ends_with("Provider")
+    !NOT_A_LOOKUP.contains(&name)
+        && !name.starts_with("create")
+        && !name.ends_with("Provider")
+        && !name.ends_with("Error")
 }
 
 /// Exports that refuse by themselves when nobody is signed in.
@@ -86,12 +89,64 @@ pub(super) fn is_lookup_method(path: &[String]) -> bool {
         | "validateSessionCookie"
         | "getSessionFromCookie" => true,
         "getUser" => on != "admin",
+        // A payment that was started here: only who made it has its long random id.
+        "retrieve" => {
+            on == "paymentIntents" || (on == "sessions" && path.iter().any(|p| p == "checkout"))
+        }
         "verify" => matches!(
             on.as_str(),
-            "jwt" | "jsonwebtoken" | "jose" | "webhook" | "wh"
+            "jwt" | "jsonwebtoken" | "jose" | "webhook" | "wh" | "Webhook"
         ),
         _ => false,
     }
+}
+
+/// Whether a call throws when the proof is not there, so that going on is the answer.
+pub(super) fn throws_unless_proven(path: &[String]) -> bool {
+    matches!(
+        path.last().map_or("", String::as_str),
+        "verify" | "jwtVerify" | "verifyIdToken" | "verifySessionCookie" | "constructEvent"
+    )
+}
+
+/// The tables a session is looked up in.
+pub(super) fn is_about_sessions(table: &str) -> bool {
+    words_of(table).iter().any(|w| {
+        matches!(
+            singular(w).as_str(),
+            "session" | "token" | "user" | "account" | "key"
+        )
+    })
+}
+
+/// `SENDER_IP_RANGES`, `isInIpRange` and `allowedIps`: a list of network addresses.
+pub(super) fn names_known_addresses(name: &str) -> bool {
+    let words = words_of(name);
+    let has = |wanted: &[&str]| words.iter().any(|w| wanted.contains(&w.as_str()));
+    // `PRIVATE_IP_RANGES` is where the app itself must not call.
+    let of_the_app = has(&[
+        "private", "local", "internal", "reserved", "blocked", "denied",
+    ]);
+    has(&["ip", "ips"])
+        && !of_the_app
+        && has(&[
+            "range",
+            "ranges",
+            "allowed",
+            "allowlist",
+            "whitelist",
+            "trusted",
+            "allow",
+        ])
+}
+
+/// Whether a function is made to stand in front of another one, by its name.
+pub(super) fn sounds_like_a_step(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["middleware", "guard", "step", "gate", "protect", "policy"]
+        .iter()
+        .any(|w| n.contains(w))
+        || sounds_like_a_check(name)
 }
 
 /// Whether a function's name says that it looks at who is asking. Used only where the function
@@ -153,6 +208,7 @@ pub(super) fn sounds_like_a_check(name: &str) -> bool {
 pub(super) fn is_credential_header(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n == "authorization"
+        || n == "cookie"
         || n == "x-api-key"
         || n.ends_with("-signature")
         || n.contains("secret")
@@ -198,6 +254,34 @@ pub(super) fn chain_op(name: &str) -> Option<Op> {
         | "findOneAndUpdate" | "findOneAndDelete" | "move" => Op::Change,
         _ => return None,
     })
+}
+
+/// Whether a package reads and writes a database, by the words of its name. Any other package
+/// that makes a client asks a service of somebody else.
+pub(super) fn is_database_package(specifier: &str) -> bool {
+    let s = specifier.to_ascii_lowercase();
+    [
+        "prisma",
+        "drizzle",
+        "sql",
+        "postgres",
+        "mongo",
+        "database",
+        "supabase",
+        "firebase",
+        "neon",
+        "planetscale",
+        "zenstack",
+        "knex",
+        "kysely",
+        "sequelize",
+        "typeorm",
+        "firestore",
+    ]
+    .iter()
+    .any(|w| s.contains(w))
+        || s.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| matches!(w, "db" | "pg" | "orm" | "turso" | "xata"))
 }
 
 /// How much is at stake in a table.
@@ -303,13 +387,33 @@ fn singular(word: &str) -> String {
 
 pub(super) fn stake_of(table: &str) -> Stake {
     let words: Vec<String> = words_of(table).iter().map(|w| singular(w)).collect();
-    if words.iter().any(|w| MONEY.contains(&w.as_str())) {
+    if lists_kinds(&words) {
+        Stake::Plain
+    } else if words.iter().any(|w| MONEY.contains(&w.as_str())) {
         Stake::Money
     } else if words.iter().any(|w| PERSONAL.contains(&w.as_str())) {
         Stake::Personal
     } else {
         Stake::Plain
     }
+}
+
+/// Lists that every app shows alike: `currency`, `lead_Industry_Type`.
+pub(super) fn is_the_same_for_everybody(table: &str) -> bool {
+    let words: Vec<String> = words_of(table).iter().map(|w| singular(w)).collect();
+    words.last().is_some_and(|w| is_a_list(w)) || lists_kinds(&words)
+}
+
+fn is_a_list(word: &str) -> bool {
+    matches!(
+        word,
+        "currency" | "country" | "language" | "locale" | "timezone" | "industry"
+    )
+}
+
+/// `lead_Industry_Type` holds industries and no lead.
+fn lists_kinds(words: &[String]) -> bool {
+    matches!(words, [.., list, last] if is_a_list(list) && matches!(last.as_str(), "type" | "code" | "name"))
 }
 
 /// Two spellings of one table: `Invoice`, `invoices` and `invoice`.
@@ -335,10 +439,23 @@ mod tests {
         ] {
             assert_eq!(stake_of(t), Stake::Money, "{t}");
         }
-        for t in ["users", "patient_files", "Addresses", "UserProfile"] {
+        for t in [
+            "users",
+            "patient_files",
+            "Addresses",
+            "UserProfile",
+            "user_language",
+        ] {
             assert_eq!(stake_of(t), Stake::Personal, "{t}");
         }
-        for t in ["posts", "reorderHints", "borders", "userless", "plans"] {
+        for t in [
+            "posts",
+            "reorderHints",
+            "borders",
+            "userless",
+            "plans",
+            "lead_country_codes",
+        ] {
             assert_eq!(stake_of(t), Stake::Plain, "{t}");
         }
         assert_eq!(table_key("OrderItems"), table_key("order_item"));
@@ -365,6 +482,23 @@ mod tests {
             "issue",
         ] {
             assert!(!sounds_like_a_check(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_database_package_is_told_from_the_client_of_a_service() {
+        for p in [
+            "@prisma/client",
+            "drizzle-orm/node-postgres",
+            "@acme/db",
+            "pg",
+            "@libsql/client",
+            "@mikro-orm/core",
+        ] {
+            assert!(is_database_package(p), "{p}");
+        }
+        for p in ["stripe", "@react-email/form", "resend", "@acme/platform"] {
+            assert!(!is_database_package(p), "{p}");
         }
     }
 

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use regex::Regex;
 use tree_sitter::Node;
 
-use super::flow::{Class, Target, World};
+use super::flow::{Class, Id, Target, World};
 use super::words;
 use crate::extract::ecma_walk::{descendants, named_children, parse_path, text, unquote};
 
@@ -24,9 +24,9 @@ pub(super) struct Gate {
     pub line: usize,
     /// `None` when the file names no `matcher`: it then runs for every address.
     matcher: Option<Vec<Option<Pattern>>>,
-    guarded: Vec<String>,
-    open: Vec<String>,
-    unclear: Vec<String>,
+    guarded: Vec<Named>,
+    open: Vec<Named>,
+    unclear: Vec<Named>,
     /// The code decides by something that is not a list of addresses (a regular expression).
     unread_condition: bool,
     /// Set when the file could not be followed, with the reason.
@@ -91,11 +91,27 @@ impl Gate {
                 if id.0 == file {
                     gate.line = world.func(id).line.max(1);
                 }
-                let asks = |f, i| {
-                    matches!(
-                        world.class(f, i),
-                        Class::Lookup | Class::Enforce | Class::Credential
-                    )
+                let asks = |f, i| match world.class(f, i) {
+                    Class::Enforce => true,
+                    Class::Lookup => is_sign_in_code(world, f, i),
+                    _ => false,
+                };
+                let reads = |f, i| matches!(world.class(f, i), Class::Lookup | Class::Credential);
+                // A cookie may as well say where somebody came from.
+                let is_about_sign_in = |f, i: usize| {
+                    let call = &world.func(f).calls[i];
+                    let text = call.args_text.to_ascii_lowercase();
+                    let is_proof = matches!(world.class(f, i), Class::Credential)
+                        && PROOF.iter().any(|p| text.contains(p))
+                        || call
+                            .strings
+                            .first()
+                            .is_some_and(|s| words::is_credential_header(s) && s != "cookie");
+                    is_proof
+                        || text.contains("401")
+                        || text.contains("403")
+                        || (matches!(call.last(), "redirect" | "rewrite" | "URL")
+                            && SIGN_IN.iter().any(|p| text.contains(p)))
                 };
                 let refuses = |f, i: usize| {
                     let call = &world.func(f).calls[i];
@@ -106,8 +122,22 @@ impl Gate {
                         || (REFUSING_WRAPPERS.contains(&call.last())
                             && matches!(world.class(f, i), Class::Lookup))
                 };
-                let is_auth = world.is_auth_instance(id);
-                if is_auth || (world.reaches(id, &asks) && world.reaches(id, &refuses)) {
+                if world.reaches(id, &|f, i| {
+                    makes(world, f, i, "clerkMiddleware") && signed_out(world, f) == Signed::Unclear
+                }) {
+                    gate.unread = Some(
+                        "it asks who somebody is, and the code does not show whether it turns the signed out away"
+                            .to_string(),
+                    );
+                    return Some(gate);
+                }
+                let is_auth =
+                    world.is_auth_instance(id) && signed_out(world, id) == Signed::TurnedAway;
+                let is_asking = || {
+                    world.reaches(id, &asks)
+                        || (world.reaches(id, &reads) && world.reaches(id, &is_about_sign_in))
+                };
+                if is_auth || (world.reaches(id, &refuses) && is_asking()) {
                     gate.read_conditions(world, id);
                     return Some(gate);
                 }
@@ -171,14 +201,20 @@ impl Gate {
                 return if unread { Cover::Unclear } else { Cover::No };
             }
         }
-        let on = |list: &[String]| list.iter().any(|p| starts_at(address, p));
-        if on(&self.open) && !on(&self.guarded) {
-            return Cover::No;
+        // The longest address that fits says most about this one.
+        let longest = |list: &[Named]| {
+            list.iter()
+                .filter(|p| p.is.is_match(address))
+                .map(|p| p.weight)
+                .max()
+        };
+        match (longest(&self.open), longest(&self.guarded)) {
+            (Some(open), Some(guarded)) if open == guarded => return Cover::Unclear,
+            (open, guarded) if open > guarded => return Cover::No,
+            (_, Some(_)) => return Cover::Yes,
+            _ => {}
         }
-        if on(&self.guarded) {
-            return Cover::Yes;
-        }
-        if on(&self.unclear) || self.unread_condition {
+        if longest(&self.unclear).is_some() || self.unread_condition {
             return Cover::Unclear;
         }
         if self.guarded.is_empty() {
@@ -282,7 +318,15 @@ impl Gate {
                             self.read_address(node, value, root, source);
                         }
                     }
-                    "regex" if in_condition(node, source) => self.unread_condition = true,
+                    "regex" => {
+                        let Some(says) = polarity(node, root, source) else {
+                            continue;
+                        };
+                        match Named::of_expression(text(node, source)) {
+                            Some(named) => self.list(says).push(named),
+                            None => self.unread_condition = true,
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -293,30 +337,176 @@ impl Gate {
         let Some(says) = polarity(node, root, source) else {
             return;
         };
-        let address = value
-            .split(['(', ':', '*', '?'])
-            .next()
-            .unwrap_or(value)
-            .to_string();
-        let list = match says {
-            _ if is_sign_in_address(&address) => &mut self.open,
+        let start = value.split(['(', ':', '*', '?']).next().unwrap_or(value);
+        let says = if is_sign_in_address(start) {
+            Says::Open
+        } else {
+            says
+        };
+        match Named::of_text(value) {
+            Some(named) => self.list(says).push(named),
+            None => self.unread_condition = true,
+        }
+    }
+
+    fn list(&mut self, says: Says) -> &mut Vec<Named> {
+        match says {
             Says::Guarded => &mut self.guarded,
             Says::Open => &mut self.open,
             Says::Unclear => &mut self.unclear,
-        };
-        list.push(address);
+        }
     }
 }
 
 /// Whether `address` is `prefix` or lies below it. `/` alone means the first page only.
-fn starts_at(address: &str, prefix: &str) -> bool {
-    let p = prefix.trim_end_matches('/');
-    if p.is_empty() {
-        return address == "/";
+/// An address, or a group of them, that the gate's own code names.
+struct Named {
+    is: Regex,
+    /// How much of it is plain text. The one that says most counts.
+    weight: usize,
+}
+
+impl Named {
+    /// `'/dashboard'` with everything below it, `'/events/:id'` and `'/dashboard(.*)'`.
+    fn of_text(value: &str) -> Option<Self> {
+        let value = match value.split_once('?') {
+            Some((path, _)) if !path.contains('(') && !path.contains(':') => path,
+            _ => value,
+        };
+        let changes = value.find(['(', ':', '*']);
+        let is = match changes {
+            Some(_) => {
+                Pattern::read(&value.replace("/*", "/(.*)"))
+                    .filter(|p| p.not.is_empty())?
+                    .is
+            }
+            None => {
+                let plain = value.trim_end_matches('/');
+                let end = if plain.is_empty() { "/$" } else { "(?:/|$)" };
+                Regex::new(&format!("^{}{end}", regex::escape(plain))).ok()?
+            }
+        };
+        Some(Named {
+            is,
+            weight: plain_text(value),
+        })
     }
-    address
-        .strip_prefix(p)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+
+    /// `/^\/admin/`: JavaScript and this reader agree on all but looking ahead and behind.
+    fn of_expression(literal: &str) -> Option<Self> {
+        let (body, _flags) = literal.strip_prefix('/')?.rsplit_once('/')?;
+        let body = body.replace("\\/", "/");
+        Some(Named {
+            is: Regex::new(&body).ok()?,
+            weight: plain_text(&body),
+        })
+    }
+}
+
+/// The letters of an address that stand for themselves.
+fn plain_text(value: &str) -> usize {
+    value
+        .split('/')
+        .filter(|s| !s.starts_with(':'))
+        .flat_map(str::chars)
+        .filter(|c| c.is_alphanumeric())
+        .count()
+}
+
+/// What a cookie with a proof of who somebody is has in its name.
+const PROOF: &[&str] = &[
+    "session", "token", "auth", "jwt", "sid", "user", "login", "logged", "account", "sb-",
+    "access", "member",
+];
+/// What the address of a sign in page has in it.
+const SIGN_IN: &[&str] = &[
+    "login", "signin", "sign-in", "sign_in", "log-in", "auth", "signup", "sign-up", "register",
+];
+
+/// Whether a call asks a sign in package or the sign in of a hosted service.
+fn is_sign_in_code(world: &World<'_>, id: Id, index: usize) -> bool {
+    let call = &world.func(id).calls[index];
+    words::is_lookup_method(&call.path)
+        || match world.target(id, call) {
+            Target::External { specifier, .. } => {
+                words::is_auth_package(&specifier)
+                    && (!makes(world, id, index, "clerkMiddleware")
+                        || signed_out(world, id) == Signed::TurnedAway)
+            }
+            // `auth()` of next-auth asks, a middleware kept under a name does what it does.
+            Target::Func(f) => {
+                world.is_auth_instance(f)
+                    && (!(0..world.func(f).calls.len())
+                        .any(|i| makes(world, f, i, "clerkMiddleware"))
+                        || signed_out(world, f) == Signed::TurnedAway)
+            }
+            _ => false,
+        }
+}
+
+/// What a proxy made by a sign in package does with somebody who is signed out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signed {
+    TurnedAway,
+    /// `clerkMiddleware()` and `export { auth as proxy }` find out who is asking and let
+    /// everybody on, unless their settings say otherwise.
+    LetOn,
+    /// It asks who somebody is, and what follows from it is not plain.
+    Unclear,
+}
+
+fn makes(world: &World<'_>, id: Id, index: usize, wanted: &str) -> bool {
+    matches!(world.target(id, &world.func(id).calls[index]), Target::External { specifier, name }
+        if words::is_auth_package(&specifier)
+            && (name == wanted
+                || (name == "default" && specifier == "next-auth" && wanted == "NextAuth")))
+}
+
+fn signed_out(world: &World<'_>, id: Id) -> Signed {
+    let any = |wanted: &str| (0..world.func(id).calls.len()).any(|i| makes(world, id, i, wanted));
+    if any("clerkMiddleware") {
+        let turns_away = world.reaches(id, &|f, i| {
+            let call = &world.func(f).calls[i];
+            let text = call.args_text.to_ascii_lowercase();
+            matches!(
+                call.last(),
+                "protect" | "redirectToSignIn" | "redirectToSignUp"
+            ) || text.contains("401")
+                || text.contains("403")
+                || (matches!(call.last(), "redirect" | "rewrite" | "URL")
+                    && SIGN_IN.iter().any(|p| text.contains(p)))
+        });
+        if turns_away {
+            return Signed::TurnedAway;
+        }
+        let asks = world.reaches(id, &|f, i| world.func(f).calls[i].root() == "auth");
+        return if asks { Signed::Unclear } else { Signed::LetOn };
+    }
+    if any("NextAuth") {
+        let mut files = vec![id.0];
+        let mut next = 0;
+        while let Some(&file) = files.get(next) {
+            next += 1;
+            if world.source(file).contains("authorized") {
+                return Signed::TurnedAway;
+            }
+            for more in world.loads(file) {
+                if !files.contains(&more) {
+                    files.push(more);
+                }
+            }
+        }
+        return Signed::LetOn;
+    }
+    Signed::TurnedAway
+}
+
+/// The page where somebody signs in or up. A page about OAuth clients is none.
+pub(super) fn is_sign_in_page(address: &str) -> bool {
+    is_sign_in_address(address)
+        && !address
+            .split('/')
+            .any(|s| matches!(s, "oauth" | "callback" | "verify" | "confirm" | "session"))
 }
 
 /// The addresses a sign in flow needs open: `/login`, `/api/auth/callback`.
@@ -336,22 +526,70 @@ pub(super) fn is_sign_in_address(address: &str) -> bool {
         "forgot-password",
         "reset-password",
         "verify-email",
-        "verify",
         "callback",
         "oauth",
         "magic-link",
+    ];
+    /// Steps of signing in when they stand alone, and anything else below another address:
+    /// `/verify` and `/orders/verify`.
+    const ALONE: &[&str] = &["verify", "confirm", "session", "csrf"];
+    /// The beginning of a step below an `auth` folder.
+    const BELOW_AUTH: &[&str] = &[
+        "[",
+        "verif",
         "confirm",
         "session",
         "csrf",
+        "join",
+        "resend",
+        "unlock",
+        "saml",
+        "sso",
+        "token",
+        "userinfo",
+        "authorize",
+        "otp",
+        "2fa",
+        "mfa",
+        "two-factor",
+        "totp",
+        "passkey",
+        "webauthn",
+        "magic",
+        "invit",
+        "accept",
+        "email",
+        "password",
+        "forgot",
+        "reset",
+        "refresh",
+        "provider",
+        "error",
+        "social",
+        "google",
+        "github",
+        "jwks",
+        "exchange",
+        "code",
+        "new-",
+        "check-email",
+        "complete",
     ];
-    let parts: Vec<&str> = address.split('/').filter(|s| !s.is_empty()).collect();
-    parts.iter().enumerate().any(|(i, p)| {
-        STEPS.contains(p)
-            || (*p == "auth"
-                && parts
-                    .get(i + 1)
-                    .is_none_or(|n| STEPS.contains(n) || n.starts_with('[')))
-    })
+    let parts: Vec<&str> = address
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .skip_while(|s| *s == "api")
+        .collect();
+    let auth = parts.iter().position(|p| *p == "auth");
+    parts.iter().any(|p| STEPS.contains(p))
+        || (parts.len() == 1 && ALONE.contains(&parts[0]))
+        || auth.is_some_and(|a| {
+            let below = &parts[a + 1..];
+            below.is_empty()
+                || below
+                    .iter()
+                    .any(|p| BELOW_AUTH.iter().any(|b| p.starts_with(b)))
+        })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -401,7 +639,7 @@ fn by_name(name: &str) -> Option<Says> {
 /// What an address literal is used for, or `None` when it is no condition (a redirect target).
 fn polarity(node: Node<'_>, root: Node<'_>, source: &str) -> Option<Says> {
     let mut negated = false;
-    let mut compared = false;
+    let mut compared = node.kind() == "regex";
     let mut child = node;
     while let Some(parent) = child.parent() {
         match parent.kind() {
@@ -567,16 +805,6 @@ fn by_use(name: &str, root: Node<'_>, source: &str, depth: usize) -> Says {
         }
     }
     Says::Unclear
-}
-
-fn in_condition(node: Node<'_>, source: &str) -> bool {
-    node.parent()
-        .filter(|p| p.kind() == "member_expression" || p.kind() == "arguments")
-        .and_then(|p| p.parent())
-        .is_some_and(|c| {
-            let t = text(c, source);
-            t.contains("pathname") || t.contains("path")
-        })
 }
 
 fn pair_value<'t>(node: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> {

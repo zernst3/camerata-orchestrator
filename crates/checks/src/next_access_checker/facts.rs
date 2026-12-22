@@ -139,6 +139,8 @@ pub(super) struct Func {
     /// Variable to the plain path it was given (`const inv = db.invoice`).
     pub var_paths: HashMap<String, Vec<String>>,
     pub params: Vec<Slot>,
+    /// A `catch` of its own answers "no": `catch { return false }`.
+    pub catches: bool,
     /// Names taken out of a module loaded in place, with the position of that `import(...)`.
     pub dynamic_names: Vec<(String, usize)>,
     /// Names bound inside the function, parameters included.

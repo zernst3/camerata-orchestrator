@@ -76,6 +76,7 @@ impl<'t, 's> Builder<'t, 's> {
         b.fill_calls(node);
         b.read_conditions();
         b.read_returns(node);
+        b.out.catches = b.answers_no_when_it_fails();
         b.out
     }
 
@@ -585,7 +586,9 @@ impl<'t, 's> Builder<'t, 's> {
                     let mut refuses = end(yes).max(end(no));
                     // `if (session) redirect('/home')` sends the signed in away and lets
                     // everybody else on: that is no check.
-                    if no.is_none() && is_plain_presence(condition) {
+                    if no.is_none() && is_plain_presence(condition)
+                        || self.is_about_a_caught_error(condition)
+                    {
                         refuses = None;
                     }
                     out.push(Cond {
@@ -628,6 +631,43 @@ impl<'t, 's> Builder<'t, 's> {
             }
         }
         self.out.conds = out;
+    }
+
+    fn answers_no_when_it_fails(&self) -> bool {
+        let returns = |n: &Node<'t>| {
+            let given = named_children(*n);
+            n.kind() == "return_statement"
+                && given
+                    .first()
+                    .is_none_or(|g| matches!(self.text(*g), "false" | "null" | "undefined"))
+        };
+        (self.nodes.iter())
+            .filter(|n| returns(n))
+            .any(|n| self.is_inside_a_catch(*n))
+    }
+
+    fn is_inside_a_catch(&self, node: Node<'t>) -> bool {
+        std::iter::successors(self.above.get(&node.id()), |n| self.above.get(&n.id()))
+            .any(|n| n.kind() == "catch_clause")
+    }
+
+    /// `catch (error) { if (!isExpected(error)) throw error; }` passes an error on. It says
+    /// nothing about who is asking.
+    fn is_about_a_caught_error(&self, condition: Node<'t>) -> bool {
+        let mut at = condition;
+        while let Some(&up) = self.above.get(&at.id()) {
+            if up.kind() == "catch_clause" {
+                let names = up
+                    .child_by_field_name("parameter")
+                    .map(|p| bound_names(p, self.source))
+                    .unwrap_or_default();
+                return walk_value(condition).into_iter().any(|n| {
+                    n.kind() == "identifier" && names.iter().any(|name| name == self.text(n))
+                });
+            }
+            at = up;
+        }
+        false
     }
 
     /// Whether a branch ends the function (or the request).

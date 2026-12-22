@@ -2,7 +2,7 @@
 //! client. The client decides who is asked for permission: a direct connection or a client with
 //! the secret key skips the database's own rules, a client with the visitor's session does not.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::facts::{Call, CallKind, Dep, Func, Shape};
 use super::flow::{Id, Target, World};
@@ -20,6 +20,14 @@ pub(super) struct DataOp {
     pub by_id: bool,
     /// The record is asked for with a token of its own (a share link).
     pub by_token: bool,
+    /// The row is found by a token and by nothing else that is easier to guess.
+    pub found_by_token: bool,
+    /// Only the number of rows is asked for.
+    pub counts: bool,
+    /// It takes rows away or writes over them, and does more than add one to a number.
+    pub overwrites: bool,
+    /// Something says which rows: `where: { name }`.
+    pub has_filter: bool,
 }
 
 /// Through what the data is reached.
@@ -118,9 +126,19 @@ pub(super) fn read(world: &World<'_>, id: Id, index: usize) -> Option<DataOp> {
     let direct = |op, table: Option<String>| Some(finish(func, index, op, table, Source::Direct));
 
     if call.path.len() >= 3 {
+        let table = &call.path[call.path.len() - 2];
+        // `createHash('sha256').update(text)`: a call is no table.
+        let is_called = call.on.is_some_and(|c| {
+            func.calls[c].path.len() + 1 == call.path.len() && func.calls[c].last() == table
+        });
         // `prisma.invoice.findMany`, `db.query.invoices.findMany`.
-        if let Some(op) = words::prisma_op(last) {
-            return direct(op, Some(call.path[call.path.len() - 2].clone()));
+        if let Some(op) = words::prisma_op(last).filter(|_| !is_called) {
+            let source = if asks_a_service(world, id, call) {
+                Source::Service
+            } else {
+                Source::Direct
+            };
+            return Some(finish(func, index, op, Some(table.clone()), source));
         }
         if call.path.iter().any(|p| p == "admin")
             && call.path.iter().any(|p| p == "auth")
@@ -202,10 +220,95 @@ pub(super) fn read(world: &World<'_>, id: Id, index: usize) -> Option<DataOp> {
             }
         }
     }
+    if last == "save" {
+        if let Some((op, table)) = saved(world, id, call) {
+            return direct(op, Some(table));
+        }
+    }
     if call.kind == CallKind::Call && matches!(call.root(), "fetch" | "axios" | "ky" | "got") {
         return service(func, index);
     }
     None
+}
+
+/// The record that `save` writes: a new one (`new Invoice(form)`) or one that was read before.
+fn saved(world: &World<'_>, id: Id, call: &Call) -> Option<(Op, String)> {
+    let func = world.func(id);
+    let from = call
+        .on
+        .or_else(|| func.var_calls.get(call.root()).copied())?;
+    let made = &func.calls[from];
+    let op = match made.kind {
+        CallKind::New if made.path.len() == 1 => Op::Create,
+        CallKind::Call if made.path.len() == 2 && words::model_op(made.last()).is_some() => {
+            Op::Change
+        }
+        _ => return None,
+    };
+    Some((op, is_model(world, id, made.root())?))
+}
+
+/// Whether a call is made on the client of another service (`stripe.customers.update`): what its
+/// client is made of comes from packages, and none of them is a database.
+fn asks_a_service(world: &World<'_>, id: Id, call: &Call) -> bool {
+    let mut origin = Origin {
+        world,
+        packages: Vec::new(),
+        seen: HashSet::new(),
+    };
+    match call.on.map(|c| &world.func(id).calls[c]) {
+        Some(made) if made.path.len() == 1 => origin.made(id, made, 0),
+        _ => origin.named(id, call.root(), 0),
+    }
+    let packages = origin.packages;
+    !packages.is_empty() && !packages.iter().any(|p| words::is_database_package(p))
+}
+
+/// The packages a client is made with.
+struct Origin<'w, 'a> {
+    world: &'w World<'a>,
+    packages: Vec<String>,
+    seen: HashSet<Id>,
+}
+
+impl Origin<'_, '_> {
+    fn named(&mut self, id: Id, name: &str, depth: usize) {
+        let world = self.world;
+        let func = world.func(id);
+        if func.locals.contains(name) && !func.is_value {
+            if let Some(&c) = func.var_calls.get(name) {
+                self.made(id, &func.calls[c], depth + 1);
+            }
+            return;
+        }
+        self.follow(world.top_level(id.0, name), depth);
+    }
+
+    fn made(&mut self, id: Id, made: &Call, depth: usize) {
+        let to = if made.kind == CallKind::New && made.path.len() == 1 {
+            self.world.top_level(id.0, made.root())
+        } else {
+            self.world.target(id, made)
+        };
+        self.follow(to, depth);
+    }
+
+    fn follow(&mut self, to: Target, depth: usize) {
+        match to {
+            Target::External { specifier, .. } => self.packages.push(specifier),
+            // Code that is not there is a generated database client most of the time.
+            Target::Missing { .. } => self.packages.push("database".to_string()),
+            Target::Func(f) if depth <= 6 && self.seen.insert(f) => {
+                let world = self.world;
+                for call in &world.func(f).calls {
+                    if matches!(call.kind, CallKind::Call | CallKind::New) {
+                        self.made(f, call, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn table_name(call: &Call) -> Option<String> {
@@ -252,9 +355,30 @@ fn finish(func: &Func, index: usize, op: Op, table: Option<String>, source: Sour
     let named_by_request = ["params", "formdata", "body", "input", "query.", "id"]
         .iter()
         .any(|w| text.contains(w));
+    let found_by_token = op == Op::Read && {
+        let filter = text.find("where").map(|at| &text[at..]).unwrap_or_default();
+        let end = ["select:", "include:", "with:", "columns:"]
+            .iter()
+            .filter_map(|w| filter.find(w))
+            .min()
+            .unwrap_or(filter.len());
+        filter[..end].contains("token")
+            || chain(func, index).iter().any(|c| {
+                matches!(c.last(), "eq" | "match" | "where")
+                    && c.args_text.to_ascii_lowercase().contains("token")
+            })
+    };
     DataOp {
+        overwrites: op == Op::Change && !text.contains("increment"),
         op,
-        table,
+        found_by_token,
+        has_filter: !func.calls[index].args.is_empty(),
+        counts: matches!(
+            func.calls[index].last(),
+            "count" | "countDocuments" | "estimatedDocumentCount" | "$count"
+        ),
+        // `db[kind]`: which table it is, is worked out while the app runs.
+        table: table.filter(|t| t.starts_with(|c: char| c.is_alphanumeric() || c == '_')),
         source,
         deps,
         by_id: named_by_request && (text.contains("id") || op != Op::Create),
@@ -544,10 +668,10 @@ fn service(func: &Func, index: usize) -> Option<DataOp> {
         .rsplit('/')
         .find(|s| !s.is_empty() && !s.contains(['$', '{', '}', ':', '.']))
         .map(str::to_string);
-    let op = if ["post", "put", "patch", "delete"]
-        .iter()
-        .any(|m| text.contains(&format!("'{m}'")) || text.contains(&format!("\"{m}\"")))
-    {
+    let says = |m: &str| text.contains(&format!("'{m}'")) || text.contains(&format!("\"{m}\""));
+    let op = if says("post") {
+        Op::Create
+    } else if ["put", "patch", "delete"].into_iter().any(says) {
         Op::Change
     } else {
         Op::Read

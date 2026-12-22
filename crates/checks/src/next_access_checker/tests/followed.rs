@@ -13,7 +13,7 @@ fn planted(what: &str, app: &[(&str, &str)], at: &str, fixed: (&str, &str)) {
         ("middleware.ts", PROXY.1),
         (
             "middleware.js",
-            "export { auth as middleware } from './auth';\n",
+            "import { auth } from './auth';\nexport default auth((request) => {\n  if (!request.auth) return Response.redirect(new URL('/login', request.url));\n});\n",
         ),
     ] {
         let mut files = vec![AUTH, DB, gate];

@@ -112,7 +112,7 @@ The smoke test of the issue is `the_smoke_test_of_the_issue`: one finding that n
 **What could not be followed** has its own cases: a package that is not there, a missing file, a
 damaged proxy, a damaged page, a matcher worked out while the app is built, a proxy from a package.
 
-**Red first.** With the check answering nothing, 51 of its 82 tests fail. The 31 that pass hold silence
+**Red first.** With the check answering nothing, 93 of its 127 tests fail. The 34 that pass hold silence
 or read one part by itself.
 
 ## Mutants
@@ -132,6 +132,50 @@ Broken by hand, one at a time. Each made at least one test fail.
 | two apps share one fix | 1 | `two_apps_of_one_repository_are_two_fixes` |
 | an incomplete read still reports | 1 | `an_incomplete_read_reports_nothing_because_the_check_may_be_in_a_file_that_was_dropped` |
 | the app name counts as an object of the finding | 6 | `one_app_is_one_fix_with_every_place` |
+| a proxy that lets everybody on counts as a gate | 1 | `a_proxy_that_only_keeps_the_session_going_is_no_gate` |
+| a check handed to a wrapper is not seen | 1 | `a_check_that_a_wrapper_is_handed_by_name` |
+| every count is harmless | 1 | `an_address_that_says_whether_a_name_is_free_is_not_determined` |
+| a deletion on an open address is silence | 1 | `a_deletion_on_an_open_address_is_said` |
+| a list of addresses the app must not call counts as a check | 1 | `a_limit_on_where_the_app_calls_is_no_check` |
+| a list of kinds is personal by its first word | 2 | `a_list_of_reference_values_is_no_protected_data` |
+
+## Measured on real apps
+
+80 open source repositories, small to very large, App Router and Pages Router, last changed between
+2023 and 2026. Nearly all are Next.js apps with sign in. A few have no sign in or no place that the
+check reads, and nothing is reported there. They were read and never installed, built or run. Every
+reported place was judged by reading its code. Which apps they are stands nowhere in this repository.
+
+The first version was made without them. The first 12 apps (6 on Supabase) were used to correct it.
+The other 68 came in five groups, and each group was judged on its **first** run, before anything was
+corrected for it. That first run is the honest number.
+
+| Group | Apps | Reported at first | Wrong at first | Reported now | Wrong now | Not determined now |
+|---|---|---|---|---|---|---|
+| used to correct the check | 12 | 24 | 20, and 2 that can't be decided | 2 | 0 | 17 |
+| unseen 1 | 6 | 4 | 2 | 2 | 0 | 0 |
+| unseen 2 | 10 | 7 | 6 | 1 | 0 | 4 |
+| unseen 3 | 16 | 21 | 7 | 14 | 0 | 40 |
+| unseen 4 | 19 | 49 | 11 | 38 | 0 | 6 |
+| unseen 5 | 17 | 38 | 0 | 38 | 0 | 0 |
+
+- In the last group nothing had to be corrected because of a wrong report. Its 38 places are in 4 of
+  the 17 apps, so this is a good sign and no proof: the next group may hold a new shape.
+- The 95 places reported now are in 16 apps. Most are server actions that take the id of a person or
+  of an order from the caller. Some only read what every signed in person may see: right by the rule
+  and of low harm.
+- The first version crashed on 2 of the first 12 apps, on functions that call each other in a circle.
+  It is corrected and held by two tests in `edges.rs`. The largest app needs 14,000 of the 300,000
+  steps that are allowed.
+- More than 40 silent places were read too. Five shapes of misses were found, and each is reported or
+  said now: an address with a changing part (`/events/:id`) read as everything below it, a list of
+  addresses the app itself must not call read as a check, a key of the app spent for anybody, a
+  server action on an open page that deletes and a record made with `new` and written with `save`.
+
+Every shape of a wrong report is a planted case with made-up names in `tests/real_shapes.rs`, next to a twin that
+must still be reported. One older helper was wrong and is corrected: `planted` in `tests/followed.rs`
+used `export { auth as middleware }` of Auth.js with no `authorized` in its settings as a gate. That
+lets everybody on, so the helper has a real gate now.
 
 ## Tried to break it
 
@@ -141,8 +185,7 @@ Broken by hand, one at a time. Each made at least one test fail.
   stands behind it and says so in the report when it is reached.
 - 400 places give 400 rows. Each message names 25 others and counts the rest.
 - 15 published packages from npm with 15,000 files (among them `next` itself and three starters for
-  Next.js apps) gave no crash and no row. None of them holds a full app, so this says nothing about how
-  often a real app is reported.
+  Next.js apps) gave no crash and no row.
 
 ## Limits
 
@@ -154,16 +197,22 @@ Broken by hand, one at a time. Each made at least one test fail.
 - A webhook with no check of its signature that the proxy covers is reported as any other handler.
 - A tRPC, GraphQL or Hono handler answers from its own list of addresses. It is listed as not determined.
 - Firebase data is listed as not determined: its security rules have rules of their own here.
+- A check that runs only under a condition of its own counts as a check.
+- `where: { userId: session?.user.id }` with nobody signed in is not told from a query that is limited.
+- A page opened by an id that is hard to guess, and tables read along with another one, are not judged.
+- An action that nothing imports is judged by the pages that use its file.
+- An app with no gate and no check at all is outside this rule: nothing in it says what is protected.
+- A comparison with an id that the caller hands in does not count as a check and is not named by itself.
+- `['/x'].includes(path)` in a proxy is read as `/x` and everything below it.
 
 ## Checks run
 
-- `camerata-checks` 3,203 tests, `camerata-rules` 455 tests with a lock remade by hand and left out, 20
-  integration suites of the server with 70 tests: all pass. fmt and clippy with `-D warnings` on the
-  three crates: clean.
-- The unit tests of the server: 8,664 pass. One failure was a fault of this change, a client text that
-  said "repository" where it must say "repo", and is fixed. 15 more fail for reasons outside it: 11 need
-  `typst`, 2 delete tests and the home folder test fail in this container, and the golden file of counts
-  waits for the version of the library that the combined branch makes. It passes with the old rule texts.
+- `camerata-checks` 3,247 tests (127 of them of this check), `camerata-rules` 455 tests with a lock
+  remade by hand and left out, 20 integration suites of the server with 70 tests: all pass. fmt and
+  clippy with `-D warnings` on the three crates: clean.
+- The unit tests of the server: 8,689 pass. 15 fail for reasons outside this change: 11 need `typst`, 2
+  delete tests and the home folder test fail in this container, and the golden file of counts waits for
+  the version of the library that the combined branch makes. It passes with the old rule texts.
 - Not run to the end: two tests over 30,000 places and two over a repository of 1,000 and of 5,000 files
   (`runner_adoption_tests::a_resumed_30k_*`, `ai_audit::scale_tests`).
 
@@ -171,5 +220,4 @@ Broken by hand, one at a time. Each made at least one test fail.
 
 - The runs with a real model (3 of 3) and the sealed faults of #1663: other sessions do them. This check
   calls no model.
-- A run over a complete public Next.js app: this session may read no other repository.
 - No click-through and no image: no screen changes.
