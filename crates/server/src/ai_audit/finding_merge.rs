@@ -113,6 +113,9 @@ pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
     "ROUTE-PLACEMENT",
     // The list of addresses a sign-in service may send people back to.
     "SIGNIN",
+    // A cached answer that reaches other people, an address or a file path that a request
+    // chooses and a payment that is taken for another order.
+    "CACHE-SCOPE", "OUTBOUND-ADDRESS", "PATH-STAYS", "PAYMENT-MATCHES",
     // Explicit "security" naming (CI security-scan rules, security-headers/method-security
     // rules) — a rule that names itself "security" in its own id is Security almost by
     // definition, and this token catches `CICD-*-SECURITY-SCAN-1`,
