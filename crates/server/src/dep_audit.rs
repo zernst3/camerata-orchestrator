@@ -50,6 +50,7 @@ use crate::onboard::{CoverageNote, Finding};
 use crate::scan_tools::ToolProvisioningStop;
 
 mod manifests;
+mod outside_includes;
 
 /// The sentence a dependency row carries when the advisory source published no usable rating
 /// (its severity is a placeholder). A dependency row with this sentence is never lowered for a
@@ -93,7 +94,7 @@ pub const DEP_AUDIT_RULE_ID: &str = "DEP-AUDIT-1";
 pub const DEP_AUDIT_RULE_NODE: &str = "rule:DEP-AUDIT-1";
 
 /// The tool name carried on every dep-audit finding and coverage note.
-const TOOL_NAME: &str = "osv-scanner";
+pub(crate) const TOOL_NAME: &str = "osv-scanner";
 
 /// The phrase in the coverage note osv-scanner's "no lockfiles" outcome produces. That outcome is
 /// a completed scan with nothing to report, unlike every other note this module emits (the scan
@@ -241,13 +242,17 @@ pub(crate) fn in_repo(repo: Option<&str>, message: &str) -> String {
 }
 
 /// True when `message` opens with one of the osv-scanner notes that do not name their repository
-/// (#893): "Dependency manifests not audited ...", "Dependency files not read ..." or "N file(s)
-/// could not be copied into the private copy of the repository ...". Only the opening counts: a
+/// (#893): "Dependency manifests not audited ...", "Dependency files not read ...", "A
+/// requirements file names a file outside the repository ..." or "N file(s) could not be copied
+/// into the private copy of the repository ...". Only the opening counts: a
 /// note that starts by naming its repository ("found no lockfiles in acme/api") and goes on to a
 /// not-copied sentence already says which repository it means.
 fn opens_without_its_repo(message: &str) -> bool {
     let message = message.trim_start();
-    if message.starts_with(MANIFESTS_UNAUDITED) || message.starts_with(UNREAD_FILES) {
+    if message.starts_with(MANIFESTS_UNAUDITED)
+        || message.starts_with(UNREAD_FILES)
+        || message.starts_with(outside_includes::OPENING)
+    {
         return true;
     }
     let digits = message
@@ -272,6 +277,7 @@ pub fn note_means_scanned(note: &CoverageNote) -> bool {
         || note.message.contains(MANIFESTS_UNAUDITED)
         || note.message.contains(UNREAD_FILES)
         || note.message.contains(crate::scan_mirror::NOT_COPIED_PHRASE)
+        || note.message.contains(outside_includes::OUTSIDE_PHRASE)
 }
 
 /// True when a dep-audit coverage note leaves nothing unchecked, so "no known vulnerable
@@ -283,6 +289,7 @@ pub fn note_proves_clean(note: &CoverageNote) -> bool {
         && !note.message.contains(MANIFESTS_UNAUDITED)
         && !note.message.contains(UNREAD_FILES)
         && !note.message.contains(crate::scan_mirror::NOT_COPIED_PHRASE)
+        && !note.message.contains(outside_includes::OUTSIDE_PHRASE)
 }
 
 // ─── JSON parser (pure, unit-tested) ─────────────────────────────────────────
@@ -1382,14 +1389,12 @@ pub async fn run_dep_audit_listed(
     })
     .await;
     let mirror = match staged {
-        Ok(Ok(rels)) => crate::scan_mirror::Mirror::build(repo_dir, rels, repo)
-            .await
-            .map_err(|e| e.to_string()),
+        Ok(Ok(rels)) => osv_mirror(repo, repo_dir, rels).await,
         Ok(Err(why)) => Err(why),
         Err(e) => Err(e.to_string()),
     };
-    let mirror = match mirror {
-        Ok(m) => m,
+    let (mirror, outside) = match mirror {
+        Ok(made) => made,
         Err(why) => {
             return Ok((
                 Vec::new(),
@@ -1420,7 +1425,58 @@ pub async fn run_dep_audit_listed(
     );
     mirror.finish().await;
     let (note, files) = with_copy_failures(repo, note, files, &copy_failed);
-    Ok((findings, note, files))
+    Ok((findings, with_outside_includes(repo, note, &outside), files))
+}
+
+/// The private copy osv-scanner runs on, with every requirements line that leaves the repository
+/// blanked, and the files that held one. When that cannot be done there is no copy to run on.
+async fn osv_mirror(
+    repo: &str,
+    repo_dir: &Path,
+    rels: Vec<String>,
+) -> Result<(crate::scan_mirror::Mirror, Vec<String>), String> {
+    let given = rels.clone();
+    let mirror = crate::scan_mirror::Mirror::build(repo_dir, rels, repo)
+        .await
+        .map_err(|e| e.to_string())?;
+    let root = mirror.path().to_path_buf();
+    let blanked =
+        tokio::task::spawn_blocking(move || outside_includes::blank_in(&root, &given)).await;
+    match blanked {
+        Ok(Ok(files)) => Ok((mirror, files)),
+        failed => {
+            tracing::warn!(repo = %repo, detail = ?failed, "the requirements files were not checked");
+            mirror.finish().await;
+            Err("its requirements files could not be checked".to_string())
+        }
+    }
+}
+
+/// Add the sentence about requirements lines that leave the repository to the note of an audit
+/// that ran. An audit that did not run keeps its own note.
+fn with_outside_includes(
+    repo: &str,
+    note: Option<CoverageNote>,
+    outside: &[String],
+) -> Option<CoverageNote> {
+    if note.as_ref().is_some_and(|n| !note_means_scanned(n)) {
+        return note;
+    }
+    let Some(sentence) = outside_includes::sentence(outside) else {
+        return note;
+    };
+    Some(match note {
+        Some(mut n) => {
+            n.message = format!("{} {sentence}", n.message);
+            n
+        }
+        None => CoverageNote {
+            tool_failed: false,
+            repo: Some(repo.to_string()),
+            tool: TOOL_NAME.to_string(),
+            message: sentence,
+        },
+    })
 }
 
 /// The repositories the dependency audit runs over: all of `sources`, or none once the run's
@@ -1936,6 +1992,47 @@ mod tests {
         let ran_note = ran_note.expect("note");
         assert!(note_means_scanned(&ran_note) && !note_proves_clean(&ran_note));
         assert_eq!(ran_files.len(), 1);
+    }
+
+    /// The copy osv-scanner runs on names nothing outside the repository, the checkout keeps its
+    /// line, and the audit that ran on it is not a clean one.
+    #[tokio::test]
+    async fn osv_s_copy_holds_no_include_that_leaves_the_repository() {
+        let repo = tempfile::tempdir().unwrap();
+        let text = "django==4.2.7\n-r ../../other/requirements.txt\n";
+        std::fs::write(repo.path().join("requirements.txt"), text).unwrap();
+        let (mirror, outside) = osv_mirror(
+            "acme/web",
+            repo.path(),
+            vec!["requirements.txt".to_string()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(mirror.path().join("requirements.txt")).unwrap(),
+            "django==4.2.7\n\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.path().join("requirements.txt")).unwrap(),
+            text
+        );
+        mirror.finish().await;
+        let note = with_outside_includes("acme/web", None, &outside).expect("a note");
+        assert!(note.message.contains("requirements.txt"), "{note:?}");
+        assert!(note_means_scanned(&note) && !note_proves_clean(&note));
+        assert_eq!(client_note_text(&note, 1), note.message);
+        assert_eq!(
+            client_note_text(&note, 2),
+            format!("In acme/web: {}", note.message)
+        );
+        let failed = CoverageNote {
+            tool_failed: true,
+            repo: Some("acme/web".to_string()),
+            tool: TOOL_NAME.to_string(),
+            message: "dependency audit (osv-scanner) did not run".to_string(),
+        };
+        let kept = with_outside_includes("acme/web", Some(failed.clone()), &outside).unwrap();
+        assert_eq!(kept.message, failed.message, "the note is not rewritten");
     }
 
     /// osv-scanner is pointed at exactly the folder it is given: the scan passes the mirror.

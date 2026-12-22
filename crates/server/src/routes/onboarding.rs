@@ -2142,7 +2142,7 @@ pub(crate) async fn onboard_greenfield(
         }
         Err(e) => {
             return Json(
-                serde_json::json!({ "ok": false, "message": format!("scaffold task: {e}") }),
+                serde_json::json!({ "ok": false, "message": format!("scaffold task: {}", crate::crash_text::of_join(&e)) }),
             );
         }
     };

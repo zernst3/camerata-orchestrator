@@ -1509,6 +1509,36 @@ fn reconcile_tool_ledger_after(
             emitted,
         );
     }
+    record_tools_that_ran(report, corpus);
+}
+
+/// Write down which external tool ran on which repository, read off the rows the reconciliation has
+/// just corrected: a tool ran where at least one of its rules did.
+fn record_tools_that_ran(
+    report: &mut crate::onboard::ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) {
+    let mut ran: std::collections::BTreeSet<(String, &'static str)> =
+        std::collections::BTreeSet::new();
+    for rule in report.ledger.rules() {
+        if rule.tier != crate::scan_ledger::RuleTier::ExternalTool || !rule.ran {
+            continue;
+        }
+        let tool = external_tool_name_for_ledger_rule(&rule.rule_id, corpus);
+        if rule.repo.is_empty() {
+            ran.extend(report.repos.iter().map(|repo| (repo.clone(), tool)));
+        } else {
+            ran.insert((rule.repo.clone(), tool));
+        }
+    }
+    let ran = ran
+        .into_iter()
+        .map(|(repo, tool)| crate::scan_ledger::PreviewToolRan {
+            repo,
+            tool: tool.to_string(),
+        })
+        .collect();
+    report.ledger.record_preview_tools_ran(ran);
 }
 
 /// Whether finding `f` is evidence that the corpus rule `rule_id` was evaluated — either `f`

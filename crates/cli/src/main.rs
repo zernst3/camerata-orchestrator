@@ -841,6 +841,7 @@ fn fix_model_help() -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    camerata_server::crash_text::keep_off_the_console();
     // Record the operator's redaction switch BEFORE the .env loader runs: the .env is resolved
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.

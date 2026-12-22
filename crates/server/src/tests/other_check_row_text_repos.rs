@@ -139,3 +139,26 @@ fn a_tool_that_ran_on_one_repository_names_the_other_with_its_own_text() {
     assert_eq!(reason, expected);
     assert!(workbook_strings(&report).contains(&expected));
 }
+
+/// The tool ran on one repository only, so only that one's comment for it was overruled.
+#[test]
+fn a_comment_for_a_tool_counts_only_on_the_repository_the_tool_ran_on() {
+    for (invoked, want) in [(vec![A], 1), (vec![A, B], 2), (vec![], 0)] {
+        let mut report = reconciled((1, 0), &invoked);
+        for repo in [A, B] {
+            let files = [("app.py".to_string(), "run(x)  # nosemgrep\n".to_string())];
+            let places = crate::client_suppressions::find(repo, &files);
+            assert_eq!(places.len(), 1);
+            report.ledger.record_client_suppressions(repo, places);
+        }
+        assert_eq!(
+            report.ledger.client_suppressions_found(),
+            want,
+            "{invoked:?}"
+        );
+        assert!(report
+            .ledger
+            .client_suppression_places()
+            .all(|p| invoked.contains(&p.repo.as_str())));
+    }
+}

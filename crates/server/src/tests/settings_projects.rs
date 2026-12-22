@@ -2356,3 +2356,46 @@ async fn emit_project_local_route_runs_for_onboarded_project_no_workspace_guard(
         "message must explain the missing workspace, got: {msg}"
     );
 }
+
+/// Reconcile writes the rules it finds into the project, so only a POST does it: a GET, which any
+/// link or image can cause, is refused and changes nothing.
+#[tokio::test]
+async fn reconcile_changes_the_project_on_a_post_and_never_on_a_get() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".camerata")).unwrap();
+    std::fs::write(
+        repo.path().join(".camerata/rules.json"),
+        r#"[{"id":"SEC-NO-HARDCODED-SECRETS-1"}]"#,
+    )
+    .unwrap();
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let p = state
+        .projects
+        .create("Acme", vec!["acme/web".to_string()])
+        .unwrap();
+    state
+        .settings
+        .set_repo_path("acme/web", Some(repo.path().to_string_lossy().into_owned()));
+    let before = p.ruleset.selections.len();
+    let selected = |state: &AppState| -> Vec<String> {
+        let project = state.projects.get(&p.id).unwrap();
+        let rules = project.ruleset.selections.iter();
+        rules.map(|r| r.rule_id.clone()).collect()
+    };
+    let send = |method: &str| {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api/projects/{}/reconcile", p.id))
+            .body(Body::empty())
+            .unwrap();
+        router(state.clone()).oneshot(request)
+    };
+
+    let resp = send("GET").await.unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(selected(&state).len(), before, "a GET changed the project");
+
+    let resp = send("POST").await.unwrap();
+    assert_eq!(body_json(resp).await["ok"], serde_json::json!(true));
+    assert_eq!(selected(&state), ["SEC-NO-HARDCODED-SECRETS-1"]);
+}

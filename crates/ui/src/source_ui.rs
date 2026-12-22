@@ -14,7 +14,7 @@
 //! - `POST /api/projects/:id/repos/:repo/source/delete-preview`
 //! - `POST /api/projects/:id/repos/:repo/source/delete`  body `{ confirm, include_uncommitted }`
 //! - `GET  /api/projects/:id/source/records/:record/text`
-//! - `GET  /api/projects/:id/repos/:repo/source/remote`
+//! - `POST /api/projects/:id/repos/:repo/source/remote`
 //! - `POST /api/projects/:id/repos/:repo/source/refetch`  body `{ target }`
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
@@ -270,7 +270,7 @@ pub async fn fetch_record_text(project_id: &str, record_id: &str) -> Option<Stri
 /// Ask the remote for its default branch and head (for the re-fetch dialog).
 pub async fn probe_remote(project_id: &str, repo: &str) -> Result<RemoteProbe, ApiError> {
     let body =
-        call(reqwest::Client::new().get(repo_url(project_id, repo, "source/remote"))).await?;
+        call(reqwest::Client::new().post(repo_url(project_id, repo, "source/remote"))).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(&body, "GitHub could not be reached."));
     }
@@ -2006,7 +2006,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn probe_remote_reads_branch_and_head_and_the_error_code() {
         let (_server, _env) = mounted(
-            "GET",
+            "POST",
             "/api/projects/p1/repos/acme%2Fapp/source/remote",
             200,
             serde_json::json!({ "ok": true, "default_branch": "main", "head_sha": "9b7e21c0000", "head_date": null }),
@@ -2017,7 +2017,7 @@ mod tests {
         assert_eq!(found.head_sha, "9b7e21c0000");
 
         let (_server, _env) = mounted(
-            "GET",
+            "POST",
             "/api/projects/p1/repos/acme%2Fapp/source/remote",
             409,
             serde_json::json!({ "ok": false, "code": "no_token", "message": "No GitHub token is set." }),

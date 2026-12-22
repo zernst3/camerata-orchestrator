@@ -731,7 +731,12 @@ pub async fn detect_origin(path: &Path) -> Result<String, OriginError> {
     let dir = path.to_path_buf();
     tokio::task::spawn_blocking(move || detect_origin_blocking(&dir))
         .await
-        .map_err(|e| OriginError::Git(format!("the origin read stopped: {e}")))?
+        .map_err(|e| {
+            OriginError::Git(format!(
+                "the origin read stopped: {}",
+                crate::crash_text::of_join(&e)
+            ))
+        })?
 }
 
 /// [`detect_origin`] on the calling thread, for a caller that is not async.
@@ -981,7 +986,12 @@ pub async fn repo_resolution(
                 let (at, name) = (root.clone(), repo.to_string());
                 let same = tokio::task::spawn_blocking(move || root_is_repo_blocking(&at, &name))
                     .await
-                    .unwrap_or_else(|e| Err(format!("the origin read stopped: {e}")));
+                    .unwrap_or_else(|e| {
+                        Err(format!(
+                            "the origin read stopped: {}",
+                            crate::crash_text::of_join(&e)
+                        ))
+                    });
                 return match same {
                     Ok(()) => RepoResolution::not_root(repo, path_str, &root),
                     Err(why) => RepoResolution::on_disk(repo, Some(path_str), false, why),

@@ -1546,7 +1546,10 @@ pub(crate) async fn rescan_alternatives_handler(
                 continue;
             }
             Err(e) => {
-                run_notes.push(format!("{spec}: rescan task failed ({e})"));
+                run_notes.push(format!(
+                    "{spec}: rescan task failed ({})",
+                    crate::crash_text::of_join(&e)
+                ));
                 continue;
             }
         };

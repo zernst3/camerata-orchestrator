@@ -551,7 +551,12 @@ pub async fn rescan_changes_with(
                 crate::onboard::read_local_repo_files(&dir, &repo_scope)
             })
             .await
-            .map_err(|e| Refusal::conflict("scan_in_progress", format!("read task failed: {e}")))?
+            .map_err(|e| {
+                Refusal::conflict(
+                    "scan_in_progress",
+                    format!("read task failed: {}", crate::crash_text::of_join(&e)),
+                )
+            })?
             .map_err(|e| not_present_because(&name, &e.to_string()))?
             .files
         };

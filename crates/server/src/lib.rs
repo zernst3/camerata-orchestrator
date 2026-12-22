@@ -51,12 +51,14 @@ pub mod client_lock;
 pub mod client_provenance;
 pub mod client_run_hold;
 pub mod client_source;
+pub mod client_suppressions;
 pub mod client_text;
 pub mod connections;
 /// H5: the three-pass consensus option (off by default).
 pub mod consensus;
 pub mod conventions;
 mod corpus_freshness;
+pub mod crash_text;
 /// `POST /api/apps` (Part 2 of the Rust-fullstack scaffolder): drives
 /// `camerata-scaffold`, creates + pushes the GitHub repo, and registers the
 /// resulting Camerata project. See the module doc comment for the full flow.
@@ -1699,7 +1701,7 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
             "/api/projects/:id/ruleset",
             get(export_project_ruleset).post(import_project_ruleset),
         )
-        .route("/api/projects/:id/reconcile", get(reconcile_project))
+        .route("/api/projects/:id/reconcile", post(reconcile_project))
         .route(
             "/api/projects/:id/emit",
             post(emit_project).layer(delivery_gate.clone()),
@@ -2058,7 +2060,7 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
         )
         .route(
             "/api/projects/:id/repos/:repo/source/remote",
-            get(crate::client_source::refetch::remote_probe),
+            post(crate::client_source::refetch::remote_probe),
         )
         .route(
             "/api/projects/:id/repos/:repo/source/refetch",

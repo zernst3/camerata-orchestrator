@@ -1184,7 +1184,7 @@ async fn run_blocking(f: impl FnOnce() -> PurgeOutcome + Send + 'static) -> Purg
     tokio::task::spawn_blocking(f)
         .await
         .unwrap_or_else(|e| PurgeOutcome::Failed {
-            error: format!("removal task failed: {e}"),
+            error: format!("removal task failed: {}", crate::crash_text::of_join(&e)),
         })
 }
 

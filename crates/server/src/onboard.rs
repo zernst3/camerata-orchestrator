@@ -38,6 +38,7 @@ pub mod secret_only;
 pub mod selection;
 pub mod self_ref;
 pub mod source_file;
+mod submodules;
 pub mod symbol_refs;
 mod symbol_search;
 
@@ -2266,7 +2267,10 @@ pub async fn scan_repos(
                 }
             }
             Ok(Err(e)) => notes.push(format!("{spec}: scan failed ({e})")),
-            Err(e) => notes.push(format!("{spec}: scan task failed ({e})")),
+            Err(e) => notes.push(format!(
+                "{spec}: scan task failed ({})",
+                crate::crash_text::of_join(&e)
+            )),
         }
     }
 
@@ -2884,8 +2888,12 @@ pub async fn audit_repos_with_llm_controlled(
             })
         })
         .await
-        .unwrap_or_else(|e| Err(anyhow::anyhow!("scan task failed: {e}")))
-        {
+        .unwrap_or_else(|e| {
+            Err(anyhow::anyhow!(
+                "scan task failed: {}",
+                crate::crash_text::of_join(&e)
+            ))
+        }) {
             Ok((
                 ExtractedRepo {
                     files,
@@ -2911,6 +2919,7 @@ pub async fn audit_repos_with_llm_controlled(
                     not_inspected,
                     ai_detection_only: _,
                     symlinks,
+                    submodules,
                     names_not_text,
                     // Named in Coverage by type (#855); the operator tally is unchanged.
                     unclassified_types,
@@ -3188,6 +3197,7 @@ pub async fn audit_repos_with_llm_controlled(
                             .collect(),
                         generated,
                         symlink: symlinks,
+                        submodule: submodules,
                         name_not_text: names_not_text,
                         sizes: &skipped_sizes,
                         file_cap,
@@ -4279,7 +4289,7 @@ pub async fn audit_repos_with_llm_controlled(
                 // Zach's ruling: a first inspection does not honour a baseline file or waiver
                 // comments found in the client's repository. The rows stay open and the package
                 // prints how many it found.
-                record_first_inspection(&mut repo_findings, &files, &mut pipeline_ledger);
+                record_first_inspection(&mut repo_findings, spec, &files, &mut pipeline_ledger);
                 // Corpus-authored severity bounds (`min_severity` floor, `max_severity` ceiling,
                 // `deviation_ceiling`), applied to the LIVE findings so the triage view shows
                 // the same severity the PDF/xlsx will bill. Before this, the bounds ran only at
