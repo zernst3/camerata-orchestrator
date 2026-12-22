@@ -200,9 +200,9 @@ const DELIBERATELY_SCANNABLE: &[(&str, &str)] = &[
     ),
     (
         "SPIRIT-OPTIMIZE-1",
-        "Its remediation is written at a concrete code location (\"bake the performant pattern \
-         into THIS code's default shape\"), and N+1 queries, missing indexes and sequential \
-         awaits are all observable.",
+        "Its remediation is written at a concrete code location, and a slower pattern is there to \
+         read. What has a rule of its own (calls in line, a query for each row, indexes, caching) \
+         is reported under that rule (#1642).",
     ),
     (
         "ORCH-CONFORMANCE-1",

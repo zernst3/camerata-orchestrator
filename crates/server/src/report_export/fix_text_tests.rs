@@ -1039,7 +1039,8 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
 
 /// The number of option remediation texts in the shipped rule library. Update with the corpus.
 /// 538 since #371 (`AI-APP-NO-BROWSER-PROVIDER-CALLS-1`).
-const EXPECTED_CORPUS_TEXTS: usize = 538;
+/// 541 since #1642 (two texts of the slow work rule and one for calls that wait in line).
+const EXPECTED_CORPUS_TEXTS: usize = 541;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).

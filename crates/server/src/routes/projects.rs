@@ -1405,6 +1405,7 @@ pub(crate) async fn rescan_alternatives_handler(
                 }
                 let selected_option_id = chosen_options
                     .get(rid)
+                    .filter(|id| rule.options.iter().any(|o| &o.id == *id))
                     .cloned()
                     .or_else(|| rule.default_option.clone());
                 alternatives_by_rule.insert(

@@ -661,7 +661,10 @@ pub(crate) fn is_semantic_multi_option_rule(rule: &camerata_rules::Rule) -> bool
 /// option id, as persisted on `RuleSelection.chosen_option`); a rule absent from that map (or
 /// with no persisted choice) falls back to the corpus rule's own `default_option` — matching
 /// `Rule::resolved_option`'s own fallback order, just computed ahead of the LLM call so the
-/// prompt can mark "currently selected" honestly.
+/// prompt can mark "currently selected" honestly. A choice that names an option the rule no longer
+/// has is read as no choice (#1642): nothing in the code can follow an option that is gone, so
+/// taking it as the standard would make every place a departure. [`saved_choice_notes`] tells the
+/// operator.
 pub(crate) fn build_rule_alternatives<'a>(
     corpus: &camerata_rules::RuleSet,
     ids: impl Iterator<Item = &'a str>,
@@ -693,6 +696,7 @@ pub(crate) fn build_rule_alternatives<'a>(
             .collect();
         let selected_option_id = chosen_options
             .get(&upper)
+            .filter(|id| rule.options.iter().any(|o| &o.id == *id))
             .cloned()
             .or_else(|| rule.default_option.clone());
         out.push(crate::ai_audit::RuleAlternatives {
@@ -705,6 +709,50 @@ pub(crate) fn build_rule_alternatives<'a>(
         });
     }
     out
+}
+
+/// One line for the operator for each of `ids` whose saved choice (`chosen_options`, as in
+/// [`build_rule_alternatives`]) no longer means what it did when it was made (#1642): the rule no
+/// longer has the option, or now counts it as a problem. Sorted by rule id. A rule the library does
+/// not hold is not this function's to report.
+pub(crate) fn saved_choice_notes<'a>(
+    corpus: &camerata_rules::RuleSet,
+    ids: impl Iterator<Item = &'a str>,
+    chosen_options: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    let ids: std::collections::BTreeSet<String> =
+        ids.map(|id| id.trim().to_ascii_uppercase()).collect();
+    ids.iter()
+        .filter_map(|id| {
+            let chosen = chosen_options.get(id)?;
+            let rule = corpus.get_by_id(id)?;
+            let label = |option: &str| {
+                rule.options
+                    .iter()
+                    .find(|o| o.id == option)
+                    .map(|o| o.label.clone())
+            };
+            match rule.options.iter().find(|o| &o.id == chosen) {
+                Some(o) if o.violates => Some(format!(
+                    "{id}: this project chose \"{}\", which the rule counts as a problem. Choose \
+                     again in Rules.",
+                    o.label
+                )),
+                Some(_) => None,
+                None => Some(match rule.default_option.as_deref().and_then(label) {
+                    Some(default) => format!(
+                        "{id}: this project chose the option {chosen}, which the rule no longer \
+                         has. The rule's default is used instead: \"{default}\". Choose again in \
+                         Rules."
+                    ),
+                    None => format!(
+                        "{id}: this project chose the option {chosen}, which the rule no longer \
+                         has. Choose again in Rules."
+                    ),
+                }),
+            }
+        })
+        .collect()
 }
 
 /// A first inspection of a client repository. The baseline file and the waiver comments in that
