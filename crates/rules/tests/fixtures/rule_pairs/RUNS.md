@@ -79,6 +79,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a18-2 | A18/whole_row | ARCH-API-DTOS-1<br>ARCH-REPO-RETURNS-DOMAIN-1 | ARCH-RESPONSE-FIELD-PROJECTION-1 at `app/api/teams/current/members/route.ts:7` |
 | a19-1 | A19/in_the_body_of_the_answer | ARCH-NO-SECRETS-IN-URL-1 |  |
 | a19-2 | A19/inside_the_address_of_a_page |  | ARCH-NO-SECRETS-IN-URL-1 at `app/api/files/route.ts:20` |
+| a20-1 | A20/the_fields_of_the_request | ARCH-NO-LEAKY-ERROR-DETAILS-1 |  |
+| a20-2 | A20/the_fields_of_the_settings |  | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/orders/route.ts:10` |
 | a21-1 | A21/nobody_is_told |  | JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 at `components/TaskRow.tsx:8`<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 at `app/api/tasks/route.ts:6`<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 at `lib/refresh-prices.ts:8` |
 | a21-2 | A21/shown_or_logged | ARCH-OBSERVABILITY-SILENT-FAILURE-1<br>JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 |  |
 | a22-1 | A22/local_database | TESTING-DETERMINISTIC-1<br>JAVASCRIPT-TESTING-DETERMINISTIC-1 |  |
