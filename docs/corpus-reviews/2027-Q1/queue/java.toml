@@ -1,0 +1,1048 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: java.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
+#
+# Counts: 25 rules. CURRENT 0, SHIFTED 23, UNCERTAIN 2.
+#
+# SHIFTED (23); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - JAVA-EXCEPTION-HANDLING-1 [Fact, high, changes what is reported]
+#   Accept a catch block that says why nothing needs doing. Keep the rest.
+# - JAVA-IMMUTABILITY-FINAL-1 [Fact, high, changes what is reported]
+#   Add the framework exceptions. Report a class that is merely not final only where Checkstyle
+#   FinalClass would.
+# - JAVA-RESOURCE-MANAGEMENT-1 [Fact, high, changes what is reported]
+#   Limit the rule to resources that hold a handle and that the method keeps. Correct two source titles
+#   and links too: OS_OPEN_STREAM and ODR_OPEN_DATABASE_RESOURCE are cited with the title of their
+#   *_EXCEPTION_PATH variants.
+# - JAVA-SPRING-CONSTRUCTOR-INJECTION-1 [Fact, high, changes what is reported]
+#   Keep constructor injection as the default, exempt test classes and optional setters and correct the
+#   three claims.
+# - JAVA-SPRING-METHOD-SECURITY-1 [Fact, high, changes what is reported]
+#   Name the proxy limit and report controller-only checks just where the service has another entry
+#   point.
+# - JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1 [Fact, high, changes what is reported]
+#   Accept batch and subselect fetching and warn against a collection fetch join on a paged query.
+# - JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1 [Fact, high, changes what is reported]
+#   Allow @Transactional on repositories, add the self-call limit and the 6.2 setting and replace the
+#   e-mail example.
+# - JAVA-SPRING-VALID-REQUEST-VALIDATION-1 [Fact, high, changes what is reported]
+#   Name the constraint annotations, HandlerMethodValidationException and ResponseEntityExceptionHandler.
+# - JAVA-TESTING-DETERMINISTIC-1 [Fact, high, changes what is reported]
+#   Limit the option to static state and per-class instances and allow a declared order in integration
+#   tests.
+# - JAVA-TESTING-UNIT-TEST-LOCATION-1 [Fact, high, changes what is reported]
+#   Keep src/test/java as the requirement, accept Surefire's four name patterns and drop the package as a
+#   defect.
+# - JAVA-LOGGING-STRUCTURED-1 [Fact, medium, changes what is reported]
+#   Ask for an encoded format and drop the claim about stdout.
+# - JAVA-NO-HARDCODED-SECRETS-1 [Fact, medium]
+#   Put the vault and mounted files first and environment variables last. The hardcoded options stay as
+#   they are.
+# - JAVA-SPRING-CONFIGURATION-PROPERTIES-1 [Fact, medium]
+#   Split the registration advice by class and record and name the validation library.
+# - JAVA-TESTING-AAA-STRUCTURE-1 [Fact, medium, changes what is reported]
+#   Tell the reader to raise `maximumAsserts` and not to treat a second assertion as a fault.
+# - JAVA-TESTING-INTEGRATION-TEST-LOCATION-1 [Fact, medium, changes what is reported]
+#   Correct the setting names and phases and take the file system out of the list.
+# - JAVA-TESTING-MOCK-BOUNDARIES-1 [Fact, medium, changes what is reported]
+#   Correct what Mockito is said to say, align the title with the directive and use Clock.fixed for time.
+# - JAVA-SMALL-INTERFACES-1 [Choice, high, changes what is reported]
+#   Limit the option to dependencies that cross an architectural boundary, as the rule's own remediation
+#   already does.
+# - JAVA-SPRING-LAYERED-ARCHITECTURE-1 [Choice, high, changes what is reported]
+#   Question: how severe is a controller that makes one repository call? Suggested: low. High only when
+#   it makes several writes or decides a business rule.
+# - JAVA-SPRING-THIN-CONTROLLERS-1 [Choice, medium, changes what is reported]
+#   Correct the reasons and accept a DTO returned directly.
+# - JAVA-OPTIONAL-OVER-NULL-1 [Wording or source, medium]
+#   Correct the enforcement text and the title. The advice to prefer Optional for return values can stay
+#   once the Java page is opened.
+# - JAVA-SPRING-DTO-BOUNDARY-1 [Wording or source, medium]
+#   Correct the two sentences and cite the OWASP Mass Assignment page, which recommends DTOs. The cited
+#   Spring page is about validation.
+# - JAVA-SQL-PARAMETERIZED-1 [Wording or source, low]
+#   Correct the placeholder and the title. No change to what is reported.
+# - JAVA-TESTING-ASSERTIONS-ASSERTJ-1 [Wording or source, low]
+#   Correct the sentence. No change to what is reported.
+#
+# UNCERTAIN only because the cited page is on a blocked host (2). The publisher's released copy of the
+# same text or code supports each rule. Nothing to decide: open the page, then CURRENT if it matches.
+#   JAVA-PACKAGE-BY-FEATURE-1, JAVA-TESTING-NAMING-1
+#
+# Across this domain:
+# - Every cited Java address is on a blocked host, so no rule can be CURRENT. The verdicts rest on
+#   released packages: Spring Boot 4.2.1, Spring Framework 7.1.1, Spring Security 7.2.1, Hibernate
+#   7.4.18, JUnit 6.1.3, Mockito 5.25.0, PMD 7.30.0, Checkstyle 14.5.0 and SpotBugs 4.10.5.
+# - Contradictions: JAVA-TESTING-MOCK-BOUNDARIES-1 mocks Clock and JAVA-TESTING-DETERMINISTIC-1 uses
+#   Clock.fixed. JAVA-SPRING-DTO-BOUNDARY-1 maps in the controller in its remediation and calls that a
+#   fault in its options.
+# - JAVA-IMMUTABILITY-FINAL-1 clashes with the JPA rules: a final entity class breaks the Persistence
+#   specification.
+# - Severity: JAVA-TESTING-UNIT-TEST-LOCATION-1 has kind defect for a package layout that no opened page
+#   requires.
+# - Not checked: Oracle's pages, the Spring reference manual, the Maven site and Gradle's manual.
+
+[[entry]]
+rule = "JAVA-EXCEPTION-HANDLING-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule calls every empty catch block a fault, also one with a comment. Checkstyle, which it cites, by default accepts an empty catch block with a comment inside and has a setting for the variable name. PMD skips variables named `ignored` or `expected`."
+since = "unknown (Checkstyle has had the check since 6.4)"
+should_say = "In `title` replace \"every catch block either re-throws, logs or transforms the exception with context\" with \"every catch block re-throws, logs or transforms the exception with context or states why it can be ignored\". In `qualifies` replace \"or catch blocks with only a comment\" with \"or empty catch blocks where neither a comment nor the variable name (`ignored`, `expected`) says why\". In the directive of `log-or-rethrow-with-context` replace \"Empty catch blocks are forbidden.\" with \"An empty catch block is allowed only when a comment or the variable name says why the exception can be ignored.\". In the directive of `silent-catch-and-continue` replace \"Exceptions are caught and the block continues or returns without logging\" with \"Exceptions are caught and the block gives no reason and continues or returns without logging\"."
+seriousness = "high"
+recommend = "Fact. Accept a catch block that says why nothing needs doing. Keep the rest."
+
+[[entry.sources]]
+title = "Checkstyle 14.5.0, released package: javadoc of the checks"
+address = "https://repo.maven.apache.org/maven2/com/puppycrawl/tools/checkstyle/14.5.0/checkstyle-14.5.0-sources.jar"
+version = "14.5.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "SpotBugs, released package: bug descriptions (messages.xml)"
+address = "https://repo.maven.apache.org/maven2/com/github/spotbugs/spotbugs/4.10.5/spotbugs-4.10.5-sources.jar"
+version = "4.10.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#de-method-might-ignore-exception-de-might-ignore"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://checkstyle.org/checks/blocks/emptycatchblock.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://google.github.io/styleguide/javaguide.html#s6.2-caught-exceptions"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-IMMUTABILITY-FINAL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule wants every class final unless it is designed for extension. That breaks code: a JPA entity must not be final or have final persistent fields, a Spring @Configuration class must not be final by default. The cited Checkstyle FinalClass only asks it of private classes without a constructor and of classes with only private constructors. `unmodifiableList` is a view, so it is not an immutable list."
+since = "unknown"
+should_say = "In the directive of `final-by-default` replace \"Classes are marked final unless explicitly designed as base classes for extension.\" with \"Classes are marked final unless they are designed for extension or a framework has to subclass them. JPA entities, Spring @Configuration classes and beans that Spring proxies by subclass stay non-final.\". In the directive of `final-by-default` replace \"Fields are marked final unless they must be reassigned.\" with \"Fields are marked final unless they must be reassigned or are persistent fields of a JPA entity.\". In the directive of `final-by-default` replace \"Collections are immutable (unmodifiableList, ImmutableList) by default.\" with \"Collections are immutable (List.copyOf or Guava's ImmutableList) by default. Collections.unmodifiableList is only a view: changes to the list behind it show through.\". In the remediation of `final-by-default` replace \"Mark the class final unless it is explicitly designed as a base class for extension\" with \"Mark the class final unless it is designed for extension or a framework has to subclass it (JPA entity, Spring @Configuration class or proxied bean)\". In the why of the decision replace \"Collections should be immutable by default (Collections.unmodifiableList(...) or Guava's ImmutableList)\" with \"Collections should be immutable by default (List.copyOf(...) or Guava's ImmutableList)\"."
+seriousness = "high"
+recommend = "Fact. Add the framework exceptions. Report a class that is merely not final only where Checkstyle FinalClass would."
+
+[[entry.sources]]
+title = "Checkstyle 14.5.0, released package: javadoc of the checks"
+address = "https://repo.maven.apache.org/maven2/com/puppycrawl/tools/checkstyle/14.5.0/checkstyle-14.5.0-sources.jar"
+version = "14.5.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Jakarta Persistence 3.2.0, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/jakarta/persistence/jakarta.persistence-api/3.2.0/jakarta.persistence-api-3.2.0-sources.jar"
+version = "3.2.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-context: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-context/7.1.1/spring-context-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Collections.UnmodifiableList, with the Java documentation text"
+address = "https://learn.microsoft.com/en-us/dotnet/api/java.util.collections.unmodifiablelist?view=net-android-35.0"
+version = "2024-05-01"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://checkstyle.org/checks/design/finalclass.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://checkstyle.org/checks/design/visibilitymodifier.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-LOGGING-STRUCTURED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The title asks for machine-readable logs, but the option accepts {} placeholders, which give plain text. OWASP says to use a structured format such as JSON and that placeholders alone are not enough. The text also calls stdout itself lossy, while OWASP suggests sending the event stream to stdout and Spring Boot logs to the console by default. Spring Boot has had JSON output built in since 3.4."
+since = "Spring Boot 3.4"
+should_say = "In the directive of `structured-logging-framework` replace \"Logging is done via a logging framework (slf4j with Logback or Log4j2 is standard in Spring).\" with \"Logging is done via a logging framework (slf4j with Logback or Log4j2 is standard in Spring) and its output is encoded in a structured format such as JSON. In Spring Boot 3.4 and later the property logging.structured.format.console with the value ecs, gelf or logstash does that.\". In the why of `system-print-statements` replace \"hard to correlate with events and inefficient in containerized environments. Lost in logs or buffered unpredictably.\" with \"hard to correlate with events. A print call has no level, no timestamp and no logger name. Stdout itself is a good place for a logging framework to write to.\". In the why of the decision replace \"and gets lost or buffered in container environments\" with \"and carries no level or logger name\"."
+seriousness = "medium"
+recommend = "Fact. Ask for an encoded format and drop the claim about stdout."
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Cheat Sheet Series: Logging Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Spring Boot 4.2.1, released package: javadoc and configuration metadata"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot/4.2.1/spring-boot-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Spring Boot 4.2.1, released package: configuration metadata"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot/4.2.1/spring-boot-4.2.1.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#systemprintln"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-NO-HARDCODED-SECRETS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The ban on secrets in source still holds. What is wrong is how the rule ranks the alternatives: it puts environment variables first and says they enforce access control and allow rotation without redeployment. The OWASP cheat sheet advises against them unless other methods are not possible, because they show up in process listings, child processes and crash dumps. It lists mounted files first, which the rule does not mention."
+since = "unknown"
+should_say = "In `title` replace \"they are loaded from environment variables or secure vaults\" with \"they are loaded from a secure vault, a mounted secret file or, as a last choice, an environment variable\". In the directive of `environment-or-vault` replace \"from environment variables using System.getenv(...) or from a secure vault (Vault, AWS Secrets Manager, Azure Key Vault)\" with \"from a secure vault (Vault, AWS Secrets Manager, Azure Key Vault), from a file the platform mounts or, where neither is possible, from an environment variable\". In the why of the decision replace \"allow rotation without redeployment and enforce access control.\" with \"and a vault also enforces access control and records who read a secret. An environment variable is the weakest of these: it can leak through process listings, child processes and crash dumps.\". In the why of `environment-or-vault` replace \"can be rotated without redeployment\" with \"can be rotated without a code change\"."
+seriousness = "medium"
+recommend = "Fact. Put the vault and mounted files first and environment variables last. The hardcoded options stay as they are."
+
+[[entry.sources]]
+title = "Find Security Bugs 1.14.0, released package: bug descriptions (messages.xml)"
+address = "https://repo.maven.apache.org/maven2/com/h3xstream/findsecbugs/findsecbugs-plugin/1.14.0/findsecbugs-plugin-1.14.0.jar"
+version = "1.14.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Cheat Sheet Series: Secrets Management Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_PASSWORD"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_KEY"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-OPTIONAL-OVER-NULL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule says Checkstyle and SpotBugs have rules that flag @Nullable return types and recommend Optional. Neither released package has one. SpotBugs has the opposite check: a method declared to return Optional that returns null. The title also leaves out the rule's own accepted option, @Nullable checked at build time, which Spring Framework 7 uses in its own code."
+since = "unknown"
+should_say = "In `qualifies` replace \"Checkstyle/SpotBugs rules that flag @Nullable return types and recommend Optional\" with \"SpotBugs NP_OPTIONAL_RETURN_NULL, which flags a method that is declared to return Optional and returns null. No Checkstyle or SpotBugs rule asks for Optional in place of @Nullable\". In `title` replace \"null is used only for legacy compatibility or internal state\" with \"null is used only for legacy compatibility, for internal state or where @Nullable is checked at build time\". In the why of the decision replace \"Returning null is a contract violation;\" with \"Returning null without saying so in the signature hides a case from the caller;\"."
+seriousness = "medium"
+recommend = "Wording or source. Correct the enforcement text and the title. The advice to prefer Optional for return values can stay once the Java page is opened."
+
+[[entry.sources]]
+title = "SpotBugs, released package: bug descriptions (messages.xml)"
+address = "https://repo.maven.apache.org/maven2/com/github/spotbugs/spotbugs/4.10.5/spotbugs-4.10.5-sources.jar"
+version = "4.10.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Checkstyle 14.5.0, released package: javadoc of the checks"
+address = "https://repo.maven.apache.org/maven2/com/puppycrawl/tools/checkstyle/14.5.0/checkstyle-14.5.0-sources.jar"
+version = "14.5.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-web: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-web/7.1.1/spring-web-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-PACKAGE-BY-FEATURE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: PMD 7.30.0 still has LoosePackageCoupling, which reports use of a configured package hierarchy from outside it. It backs the enforcement of a boundary, not the choice between feature and layer. One line of the rule itself is off: `qualifies` says the structure reflects features and not layers, although the rule has no default and accepts layers."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches. Question: should `qualifies` name the chosen structure? Suggested: yes, replace \"not horizontal layers\" with \"or the layers, whichever the project chose\", so a layered project is not measured by feature."
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_design.html#loosepackagecoupling"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-RESOURCE-MANAGEMENT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule wants every AutoCloseable in a try-with-resources. PMD's CloseResource by default leaves out Stream, StringWriter and the byte array streams, because they hold nothing to release. Error Prone's cited check only covers five methods of `Files`. SpotBugs leaves out a resource that is stored in a field, passed on or returned. `java.nio.file.Files` is named as a resource but is a utility class that cannot be closed."
+since = "unknown"
+should_say = "In the directive of `try-with-resources-or-finally` replace \"Every resource that implements AutoCloseable (java.sql.Connection, java.nio.file.Files, java.io.Reader, etc.) is instantiated\" with \"Every AutoCloseable that holds a file, socket or database handle and that the method opens and keeps (java.sql.Connection, the stream from Files.lines, a file Reader) is instantiated\". In the directive of `try-with-resources-or-finally` replace \"For resources that must outlive the try block, they are explicitly closed in a finally block or wrapped in a lifecycle manager.\" with \"A resource that is returned, passed on or stored in a field is closed by its new owner. In-memory types such as StringWriter, ByteArrayOutputStream and a java.util.stream.Stream over a collection need no close.\". In `qualifies` replace \"every resource implementing AutoCloseable (Connection, Statement, Stream, Reader, Writer, etc.) is guarded\" with \"every AutoCloseable that holds an external handle and stays in the method that opened it is guarded\"."
+seriousness = "high"
+recommend = "Fact. Limit the rule to resources that hold a handle and that the method keeps. Correct two source titles and links too: OS_OPEN_STREAM and ODR_OPEN_DATABASE_RESOURCE are cited with the title of their *_EXCEPTION_PATH variants."
+
+[[entry.sources]]
+title = "SpotBugs, released package: bug descriptions (messages.xml)"
+address = "https://repo.maven.apache.org/maven2/com/github/spotbugs/spotbugs/4.10.5/spotbugs-4.10.5-sources.jar"
+version = "4.10.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Error Prone 2.54.0, released package: StreamResourceLeak"
+address = "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_core/2.54.0/error_prone_core-2.54.0-sources.jar"
+version = "2.54.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#os-method-may-fail-to-close-stream-on-exception-os-open-stream"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#odr-method-may-fail-to-close-database-resource-on-exception-odr-open-database-resource"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://errorprone.info/bugpattern/StreamResourceLeak"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SMALL-INTERFACES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The option `no-interfaces` makes any use of a concrete class a fault. The only source, PMD ExcessivePublicCount, counts public members (45 by default) and says nothing about needing an interface. A single implementation behind a concrete class is ordinary Spring code. The text on Mockito is also dated: since version 5 it mocks final classes by default."
+since = "Mockito 5.0.0"
+should_say = "In the directive of `no-interfaces` replace \"Callers depend on concrete classes rather than abstract interfaces.\" with \"Callers depend on a concrete class across an architectural boundary where a second implementation exists or is planned. A single implementation inside the application needs no interface.\". In the why of the decision replace \"can mock concrete, non-final, non-static classes directly via subclassing\" with \"can mock concrete classes directly and since Mockito 5 also final classes and methods by default\". In the why of `no-interfaces` replace \"makes swapping implementations impossible\" with \"makes swapping implementations harder\". In the why of `no-interfaces` replace \"Mockito has been able to mock non-final, non-static concrete classes via subclassing since 1.10+ and does so by default since Mockito 2\" with \"Mockito mocks concrete classes and since version 5 also final ones by default\"."
+seriousness = "high"
+recommend = "Choice. Limit the option to dependencies that cross an architectural boundary, as the rule's own remediation already does."
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Mockito 5.25.0, released package: javadoc of the Mockito class"
+address = "https://repo.maven.apache.org/maven2/org/mockito/mockito-core/5.25.0/mockito-core-5.25.0-sources.jar"
+version = "5.25.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-context: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-context/7.1.1/spring-context-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_design.html#excessivepubliccount"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-CONFIGURATION-PROPERTIES-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The directive lets a Java record be registered with @Bean. Spring Boot 4.2.1 binds a record through its constructor and tells the reader to use @ConfigurationPropertiesScan or @EnableConfigurationProperties when it is defined as a regular bean. The startup check is also not automatic: @Validated only does something when a Bean Validation library is on the classpath and unknown keys are ignored by default."
+since = "Spring Boot 3.0"
+should_say = "In the directive of `configuration-properties-for-grouped-config` replace \"The class is registered as a @Bean or discovered via @EnableConfigurationProperties and @ConfigurationPropertiesScan.\" with \"A class with setters is registered as a @Bean or found through @EnableConfigurationProperties or @ConfigurationPropertiesScan. A record is bound through its constructor, so only the last two work for it. @Validated needs a Bean Validation library such as spring-boot-starter-validation on the classpath, otherwise nothing is checked.\". In the why of the decision replace \"the binding is validated at startup via @Validated + Bean Validation annotations on the POJO\" with \"the binding is validated at startup via @Validated + Bean Validation annotations on the POJO (an unknown key is ignored by default, so only a constraint catches a misspelled one)\"."
+seriousness = "medium"
+recommend = "Fact. Split the registration advice by class and record and name the validation library."
+
+[[entry.sources]]
+title = "Spring Boot 4.2.1, released package: javadoc and configuration metadata"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot/4.2.1/spring-boot-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-CONSTRUCTOR-INJECTION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Three claims are wrong. Spring Boot has refused circular references at startup since 2.6 by default, also with field injection. A class with @Autowired fields can be tested with Mockito's @InjectMocks. The @Autowired javadoc of 7.1.1 supports fields and carries no warning, so \"officially marked as not recommended since Spring Framework 5\" has no proof here. The rule also reports test classes and setters for optional dependencies."
+since = "Spring Boot 2.6.0"
+should_say = "In `qualifies` replace \"no @Autowired appears on a field declaration\" with \"no @Autowired appears on a field declaration outside test classes\". In the directive of `setter-injection` replace \"Dependencies are declared as private fields and exposed via public setter methods annotated with @Autowired.\" with \"Required dependencies are declared as private fields and exposed via public setter methods annotated with @Autowired. A setter for an optional dependency with a sensible default is fine.\". In the why of the decision replace \"with field injection, the cycle is only detected later or not at all if proxies paper over it.\" with \"with field injection plain Spring resolves the cycle silently by default. Spring Boot refuses it at startup since 2.6 with either style.\". In the why of the decision replace \"requires @SpringBootTest or ReflectionTestUtils.setField, both of which couple the test to the Spring container or to reflection.\" with \"needs the Spring container or reflection, through @SpringBootTest, ReflectionTestUtils.setField or Mockito's @InjectMocks.\". In the why of `field-injection-autowired` replace \"makes testing require a Spring container or reflection and is officially marked as not recommended by Spring since Spring Framework 5. Forbidden in this project.\" with \"which allows reassignment. A test needs a Spring container or reflection. Spring still supports it, so this is a design fault and not a removed feature.\"."
+seriousness = "high"
+recommend = "Fact. Keep constructor injection as the default, exempt test classes and optional setters and correct the three claims."
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-beans: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-beans/7.1.1/spring-beans-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Spring Boot 4.2.1, released package: javadoc and configuration metadata"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot/4.2.1/spring-boot-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Mockito 5.25.0, released package: javadoc of the Mockito class"
+address = "https://repo.maven.apache.org/maven2/org/mockito/mockito-core/5.25.0/mockito-core-5.25.0-sources.jar"
+version = "5.25.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-test: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-test/7.1.1/spring-test-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-DTO-BOUNDARY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The remediation says to map the entity inside the controller. The same rule makes inline mapping in the controller a fault and its directive puts the mapping in the service or a mapper. The text on LazyInitializationException also leaves out Spring Boot's default: with spring.jpa.open-in-view on, the lazy access runs extra queries and does not throw."
+since = "unknown"
+should_say = "In the remediation of `dtos-at-http-boundary` replace \"map it to and from the JPA entity inside the controller or a dedicated mapper\" with \"map it to and from the JPA entity in the service layer or a dedicated mapper\". In the why of the decision replace \"and the LazyInitializationException that occurs when Jackson accesses a lazy collection after the transaction has closed.\" with \"and the trouble with lazy collections during serialization: a LazyInitializationException when spring.jpa.open-in-view is false or silent extra queries when it is true, which is Spring Boot's default.\"."
+seriousness = "medium"
+recommend = "Wording or source. Correct the two sentences and cite the OWASP Mass Assignment page, which recommends DTOs. The cited Spring page is about validation."
+
+[[entry.sources]]
+title = "Spring Boot JPA 4.2.1, released package"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-jpa/4.2.1/spring-boot-jpa-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP Cheat Sheet Series: Mass Assignment Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-LAYERED-ARCHITECTURE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule presents the dependency rules as Spring's and calls direct repository access for simple CRUD a fault with severity up to high, because more than one write can be half applied. Spring calls these annotations general-purpose and leaves their meaning to teams. Spring Data's own repository class is transactional, so one read or write from a controller is safe. The reason given only fits endpoints with several writes."
+since = "unknown"
+should_say = "In the why of the decision replace \"are not purely decorative: each layer carries a distinct responsibility and a distinct set of things it is allowed to depend on.\" with \"mark a role. Spring leaves it to the team which layer may depend on which. This project's choice is as follows.\". In the why of `controller-accesses-repository-directly` replace \"The controller bypasses the service layer's @Transactional boundary, so a request that performs more than one write can commit part of it and leave the rest unapplied.\" with \"One call to a Spring Data repository runs in its own transaction, so a single read or write is safe and is a matter of consistency only. A controller that makes more than one write has no transaction around them, so it can commit part of the work and leave the rest unapplied.\"."
+seriousness = "high"
+recommend = "Choice. Question: how severe is a controller that makes one repository call? Suggested: low. High only when it makes several writes or decides a business rule."
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-context: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-context/7.1.1/spring-context-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Spring Data JPA 4.2.1, released package: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/data/spring-data-jpa/4.2.1/spring-data-jpa-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-tx: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-tx/7.1.1/spring-tx-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-METHOD-SECURITY-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says a service method with @PreAuthorize is protected however it is called. By default the check sits in a proxy, so a call from the same class skips it without an error. A job without an Authentication gets an exception. The rule also makes @PreAuthorize on controllers a fault while it accepts URL rules, which have the same gap. OWASP prefers application-wide checks. The example adds a ROLE_ prefix that Spring Security says to leave out."
+since = "unknown (hasRole strips the prefix only for old code)"
+should_say = "In the why of the decision replace \"the service method is protected regardless of how it is called.\" with \"the service method is protected for every caller that reaches it through the Spring proxy. A call from another method of the same class skips the check without an error.\". In the why of the decision replace \"that calls the same service method gets the same check.\" with \"that calls the same service method gets the same check and has to set an Authentication first, otherwise the call fails with AuthenticationCredentialsNotFoundException.\". In the directive of `preauthorize-on-service-methods` replace \"@EnableMethodSecurity(prePostEnabled = true) is active.\" with \"@EnableMethodSecurity is active (prePostEnabled is true by default).\". In the directive of `preauthorize-on-service-methods` replace \"@PreAuthorize('hasRole(\"ROLE_ADMIN\")') or @PreAuthorize('hasAuthority(\"permission:name\")')\" with \"@PreAuthorize(\"hasRole('ADMIN')\") or @PreAuthorize(\"hasAuthority('permission:name')\")\". In the why of `preauthorize-on-service-methods` replace \"protects every entry point to the method, not only the HTTP handler\" with \"protects every entry point that calls the method through the Spring proxy, not only the HTTP handler\". In the directive of `preauthorize-on-controller-methods` replace \"@PreAuthorize is applied to controller action methods rather than service methods.\" with \"@PreAuthorize is applied to controller action methods only, while a job, a listener or another entry point reaches the same service method.\"."
+seriousness = "high"
+recommend = "Fact. Name the proxy limit and report controller-only checks just where the service has another entry point."
+
+[[entry.sources]]
+title = "Spring Security 7.2.1, released package spring-security-config: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/security/spring-security-config/7.2.1/spring-security-config-7.2.1-sources.jar"
+version = "7.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Spring Security 7.2.1, released package spring-security-core: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/security/spring-security-core/7.2.1/spring-security-core-7.2.1-sources.jar"
+version = "7.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-tx: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-tx/7.1.1/spring-tx-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP Cheat Sheet Series: Authorization Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule accepts only a fetch join or an entity graph. Hibernate also names batch fetching (@BatchSize, hibernate.default_batch_fetch_size) and subselect fetching as answers to N+1, so correct code would be reported. The proposed fix can do harm: Hibernate warns that paging with a collection fetch join is done in memory. @OneToOne is also EAGER by default, which the rule leaves out."
+since = "unknown"
+should_say = "In `title` replace \"load associations via fetch joins or @EntityGraph\" with \"load associations via fetch joins, @EntityGraph or batch fetching\". In the directive of `fetch-join-or-entity-graph` replace \"must be explicit for @ManyToOne which defaults to EAGER\" with \"must be explicit for @ManyToOne and @OneToOne, which default to EAGER\". In the directive of `fetch-join-or-entity-graph` replace \"without having loaded it via a fetch join or EntityGraph in the originating query.\" with \"without having loaded it via a fetch join or EntityGraph in the originating query or having set batch or subselect fetching for it (@BatchSize, hibernate.default_batch_fetch_size, @Fetch(SUBSELECT)). A paged query does not fetch join a collection, because Hibernate then reads all rows and pages in memory (warning HHH90003004).\". In the remediation of `fetch-join-or-entity-graph` replace \"Add a JPQL fetch join (JOIN FETCH) or an @EntityGraph to the repository method that needs the association loaded\" with \"Add a JPQL fetch join (JOIN FETCH) or an @EntityGraph to the repository method that needs the association loaded (batch fetching when the query is paged)\". In the why of `lazy-with-open-session-in-view` replace \"OSIV is disabled in this project (spring.jpa.open-in-view=false);\" with \"Set spring.jpa.open-in-view=false;\"."
+seriousness = "high"
+recommend = "Fact. Accept batch and subselect fetching and warn against a collection fetch join on a paged query."
+
+[[entry.sources]]
+title = "Jakarta Persistence 3.2.0, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/jakarta/persistence/jakarta.persistence-api/3.2.0/jakarta.persistence-api-3.2.0-sources.jar"
+version = "3.2.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Hibernate ORM 7.4.18.Final, released package: javadoc and log messages"
+address = "https://repo.maven.apache.org/maven2/org/hibernate/orm/hibernate-core/7.4.18.Final/hibernate-core-7.4.18.Final-sources.jar"
+version = "7.4.18.Final"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Data JPA 4.2.1, released package: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/data/spring-data-jpa/4.2.1/spring-data-jpa-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Spring Boot JPA 4.2.1, released package"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-jpa/4.2.1/spring-boot-jpa-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.entity-graph"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-THIN-CONTROLLERS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says controller logic cannot be unit-tested without the web layer or a Spring context. A controller is a plain class and MockMvc's standalone setup needs no Spring context. The directive also demands a ResponseEntity, while a @RestController method may return the DTO itself and set the status with @ResponseStatus. That thin controllers are better design still stands."
+since = "unknown"
+should_say = "In the directive of `thin-controllers-delegate-to-service` replace \"map the service result to a ResponseEntity with the appropriate status code and a DTO body.\" with \"return the service result as a DTO body with the appropriate status code, either directly (with @ResponseStatus where needed) or in a ResponseEntity.\". In the why of the decision replace \"so it cannot be unit-tested without spinning up the web layer (MockMvc or a full Spring context), it cannot be reused\" with \"so every test of it goes through request and response types, it cannot be reused\". In the why of the decision replace \"@Transactional on a controller method requires the Spring Security and MVC proxy chain to play together correctly with the transaction AOP;\" with \"@Transactional on a controller method makes the web handler the unit of work;\". In the why of `fat-controllers-inline-logic` replace \"so it cannot be unit-tested without spinning up the web layer, cannot be reused\" with \"so its tests go through request and response types, it cannot be reused\". In the why of `fat-controllers-inline-logic` replace \"also produces ambiguous AOP proxy semantics compared to the unambiguous service-layer placement\" with \"also ties the transaction to one HTTP handler\"."
+seriousness = "medium"
+recommend = "Choice. Correct the reasons and accept a DTO returned directly."
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-test: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-test/7.1.1/spring-test-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-web: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-web/7.1.1/spring-web-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-context: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-context/7.1.1/spring-context-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule bans @Transactional on repositories because each call would get its own transaction. That is only so when the service has none: the default propagation joins the caller's transaction. Spring Data's own repository class carries @Transactional and Spring's javadoc shows it on a repository. The rule leaves out that a call within the same class starts no transaction. Since 6.2 Spring advises one setting for rollback on checked exceptions."
+since = "Spring Framework 6.2 for the rollback setting, else unknown"
+should_say = "In `title` replace \"controllers and repositories do not own transactions\" with \"controllers do not own transactions and a repository joins the transaction of its caller\". In the directive of `transactional-on-service` replace \"@RestController and @Repository classes do not carry @Transactional.\" with \"@RestController classes do not carry @Transactional. A repository may, as Spring Data's own base class does, but it does not replace the transaction on the service. A call to a @Transactional method of the same class bypasses the proxy and starts no transaction.\". In the directive of `transactional-on-service` replace \"@Transactional(rollbackFor = Exception.class) is specified when checked exceptions must also trigger rollback\" with \"@Transactional(rollbackFor = Exception.class) or, for the whole application since Spring 6.2, @EnableTransactionManagement(rollbackOn = RollbackOn.ALL_EXCEPTIONS) is specified when checked exceptions must also trigger rollback\". In the why of the decision replace \"if it throws a RuntimeException, the transaction rolls back.\" with \"if it throws a RuntimeException or an Error, the transaction rolls back. After a checked exception it commits by default.\". In the why of the decision replace \"Placing @Transactional on a repository method means each individual data-access call is its own transaction, so\" with \"@Transactional on a repository method joins the caller's transaction if there is one. If the service has none, each data-access call is its own transaction, so\". In the why of the decision replace \"'create a user and send a welcome email'\" with \"'place an order and reduce the stock'\". In the why of `transactional-on-repository` replace \"a service method that calls three repository methods runs in three separate transactions\" with \"a service method without @Transactional that calls three repository methods runs in three separate transactions\". In the remediation of `transactional-on-service` replace \"and remove it from the controller and repository.\" with \"and remove it from the controller. Leave it on a repository that is also called without a service transaction.\"."
+seriousness = "high"
+recommend = "Fact. Allow @Transactional on repositories, add the self-call limit and the 6.2 setting and replace the e-mail example."
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-tx: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-tx/7.1.1/spring-tx-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Data JPA 4.2.1, released package: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/data/spring-data-jpa/4.2.1/spring-data-jpa-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SPRING-VALID-REQUEST-VALIDATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Since Spring 6.1 controller method validation is built in. A constraint such as @Min on a @RequestParam triggers it, @Valid alone on such a parameter does not. A failure raises HandlerMethodValidationException, which the rule never names, so a handler written by the rule misses it. Spring also returns status 400 without an own handler and Spring Boot can fill in the error body (spring.mvc.problemdetails.enabled)."
+since = "Spring Framework 6.1"
+should_say = "In `title` replace \"@Valid (or @Validated) is applied to @RequestBody and @RequestParam parameters to trigger Bean Validation before the method body runs\" with \"@Valid (or @Validated) is applied to @RequestBody parameters and constraints such as @Min go directly on @RequestParam parameters, so that Bean Validation runs before the method body\". In the directive of `valid-annotation-on-request-body` replace \"Every controller method parameter annotated with @RequestBody also carries @Valid\" with \"Every controller method parameter annotated with @RequestBody whose type declares constraints also carries @Valid\". In the directive of `valid-annotation-on-request-body` replace \"A @ControllerAdvice class handles MethodArgumentNotValidException and ConstraintViolationException\" with \"A @ControllerAdvice class, for example one that extends ResponseEntityExceptionHandler, handles MethodArgumentNotValidException and HandlerMethodValidationException\". In `qualifies` replace \"Conformance holds when every @RequestBody parameter carries @Valid and a global @ControllerAdvice handles MethodArgumentNotValidException to return a structured 400 response.\" with \"Conformance holds when every @RequestBody parameter whose type declares constraints carries @Valid and both MethodArgumentNotValidException and HandlerMethodValidationException end in a structured 400 response, from a global @ControllerAdvice or from Spring Boot's spring.mvc.problemdetails.enabled.\". In the remediation of `valid-annotation-on-request-body` replace \"handles MethodArgumentNotValidException globally\" with \"handles MethodArgumentNotValidException and HandlerMethodValidationException globally\"."
+seriousness = "high"
+recommend = "Fact. Name the constraint annotations, HandlerMethodValidationException and ResponseEntityExceptionHandler."
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-web: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-web/7.1.1/spring-web-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Framework 7.1.1, released package spring-webmvc: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/spring-webmvc/7.1.1/spring-webmvc-7.1.1-sources.jar"
+version = "7.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Boot Web MVC 4.2.1, released package: configuration metadata"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-webmvc/4.2.1/spring-boot-webmvc-4.2.1.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-SQL-PARAMETERIZED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The advice holds: Find Security Bugs and OWASP both ask for bound parameters and an allow-list for table and column names. One example is not valid: JPA has no `:?` placeholder, a positional parameter is written `?1`. The title also forbids what the directive allows, a table name from a fixed list."
+since = "unknown"
+should_say = "In the directive of `parameterized-queries` replace \":name/:? in JPA or parameterized ORM queries\" with \":name or ?1 in JPA or parameterized ORM queries\". In `title` replace \"strings are never built via concatenation\" with \"values are never concatenated into the SQL string\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the placeholder and the title. No change to what is reported."
+
+[[entry.sources]]
+title = "Find Security Bugs 1.14.0, released package: bug descriptions (messages.xml)"
+address = "https://repo.maven.apache.org/maven2/com/h3xstream/findsecbugs/findsecbugs-plugin/1.14.0/findsecbugs-plugin-1.14.0.jar"
+version = "1.14.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Cheat Sheet Series: SQL Injection Prevention Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Spring Data JPA 4.2.1, released package: javadoc"
+address = "https://repo.maven.apache.org/maven2/org/springframework/data/spring-data-jpa/4.2.1/spring-data-jpa-4.2.1-sources.jar"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://find-sec-bugs.github.io/bugs.htm#SQL_INJECTION_JDBC"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-AAA-STRUCTURE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule allows several assertions on the outcome of one call and then names PMD's UnitTestContainsTooManyAsserts as its enforcement. That check allows one assertion by default, so it flags tests that follow the rule. PMD itself says many asserts point to a complex test, not to several behaviors. The structure advice still stands."
+since = "unknown"
+should_say = "In `qualifies` replace \"UnitTestContainsTooManyAsserts (flags tests with too many assertions, indicating multiple behaviors under test)\" with \"UnitTestContainsTooManyAsserts (its property maximumAsserts is 1 by default, so raise it: several assertions on one outcome are fine)\". In the why of the decision replace \"indicate the test is verifying multiple independent behaviors and should be split.\" with \"can be a sign that the test is verifying multiple independent behaviors. Split it only when the assertions are about different actions.\". In the why of `monolithic-scenario` replace \"will flag these\" with \"can flag these\"."
+seriousness = "medium"
+recommend = "Fact. Tell the reader to raise `maximumAsserts` and not to treat a second assertion as a fault."
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "JUnit Jupiter 6.1.3, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3-sources.jar"
+version = "6.1.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldincludeassert"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestcontainstoomanyasserts"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.junit.org/5.14.1/writing-tests/annotations.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-ASSERTIONS-ASSERTJ-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The choice of AssertJ holds and spring-boot-starter-test 4.2.1 still brings it. One claim is wrong: the rule says assertThat(value).isTrue() prints the value and so gives more context than JUnit. In AssertJ 3.27.7 the message is \"Expecting value to be true but was false\", which is as bare as JUnit's. The gain comes from specific assertions, not from the library alone."
+since = "unknown"
+should_say = "In the why of `junit-assertions` replace \"assertThat(value).isTrue() fails with 'expected: true but was: false for <value>'. The additional context is significant for debugging CI failures.\" with \"AssertJ's isTrue() is just as bare ('Expecting value to be true but was false'). The useful context comes from a specific assertion such as assertThat(name).isEqualTo(expected).\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the sentence. No change to what is reported."
+
+[[entry.sources]]
+title = "AssertJ Core 3.27.7, released package: failure messages in the class files"
+address = "https://repo.maven.apache.org/maven2/org/assertj/assertj-core/3.27.7/assertj-core-3.27.7.jar"
+version = "3.27.7"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Spring Boot Starter Test 4.2.1, released package: POM"
+address = "https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-test/4.2.1/spring-boot-starter-test-4.2.1.pom"
+version = "4.2.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "JUnit Jupiter 6.1.3, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3-sources.jar"
+version = "6.1.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://assertj.github.io/doc/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldincludeassert"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-DETERMINISTIC-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule treats any order between tests and any unreset instance field as a fault. JUnit creates a new instance of the class for each test method by default, so instance fields do not leak. Its javadoc accepts a declared order for integration and functional tests. The order is not random either: it is fixed but not obvious. java.util.Random as the general advice for production code is not safe for secrets."
+since = "unknown"
+should_say = "In the directive of `static-shared-state` replace \"Test methods share mutable state through static fields or instance fields that are not reset between tests, implicitly depending on execution order.\" with \"Test methods share mutable state through static fields (or instance fields of a class with @TestInstance(Lifecycle.PER_CLASS)) that are not reset between tests and depend on an execution order that is not declared.\". In the why of `static-shared-state` replace \"JUnit 5 does not guarantee @Test execution order by default. Ordering-dependent tests produce intermittent failures that are nearly impossible to diagnose. Use @BeforeEach to reset all mutable state.\" with \"JUnit runs test methods in an order that is fixed but intentionally not obvious. A hidden dependency shows up when a test is added, renamed or run alone. Use @BeforeEach to reset shared state.\". In the directive of `no-sleep-no-clock-no-random` replace \"Each @Test method must be independent: it must not read state written by another @Test method.\" with \"Each @Test method must be independent: it must not read state written by another @Test method. The exception is an integration or functional test class that declares its order with @TestMethodOrder.\". In the directive of `no-sleep-no-clock-no-random` replace \"Any production code that uses random values must accept a java.util.Random or equivalent;\" with \"Any production code that uses random values must accept a java.util.Random or equivalent (a SecureRandom where the value is a token, key or password);\". In `qualifies` replace \"time-dependent logic uses an injected Clock mock\" with \"time-dependent logic uses an injected Clock (Clock.fixed in tests)\"."
+seriousness = "high"
+recommend = "Fact. Limit the option to static state and per-class instances and allow a declared order in integration tests."
+
+[[entry.sources]]
+title = "JUnit Jupiter 6.1.3, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3-sources.jar"
+version = "6.1.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "SpotBugs, released package: bug descriptions (messages.xml)"
+address = "https://repo.maven.apache.org/maven2/com/github/spotbugs/spotbugs/4.10.5/spotbugs-4.10.5-sources.jar"
+version = "4.10.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Java.Util.Random, with the Java documentation text"
+address = "https://learn.microsoft.com/en-us/dotnet/api/java.util.random?view=net-android-35.0"
+version = "2024-05-01"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#iju-assert-method-invoked-from-run-method"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.junit.org/5.14.1/writing-tests/annotations.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/articles/nonDeterminism.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-INTEGRATION-TEST-LOCATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The name patterns are right, the settings are not. Failsafe and Surefire have no `tagExpression`: the parameters are `groups` and `excludedGroups`. Failsafe runs the tests in the integration-test phase and only checks the result in verify. Surefire does not pick up *IT.java by default, so no exclusion is needed. The rule also counts a test that touches the file system as an integration test, while JUnit has @TempDir for such unit tests."
+since = "unknown"
+should_say = "In the why of the decision replace \"(Maven Surefire/Failsafe tagExpression, Gradle useJUnitPlatform tagsFilter)\" with \"(the parameters groups and excludedGroups of Maven Surefire and Failsafe or the tag filter of Gradle's useJUnitPlatform)\". In the why of the decision replace \"Maven Failsafe Plugin runs integration tests (verify phase)\" with \"Maven Failsafe Plugin runs integration tests (integration-test phase, with the result checked in the verify phase)\". In the why of the decision replace \"without any custom configuration\" with \"once its goals integration-test and verify are bound in the POM\". In the directive of `it-suffix-plus-tag` replace \"Use Maven Failsafe Plugin to run them in the verify phase. Configure Maven Surefire to exclude *IT.java files from the test phase so they never mix with unit tests.\" with \"Bind the goals integration-test and verify of the Maven Failsafe Plugin and run them with mvn verify. Maven Surefire does not match *IT.java by default, so an exclusion is needed only when its includes were changed.\". In `qualifies` replace \"(database, HTTP endpoint, message broker, file system)\" with \"(database, HTTP endpoint, message broker)\". In the remediation of `it-suffix-plus-tag` replace \"configure Surefire/Failsafe so unit tests exclude *IT.java files while Failsafe runs them in the verify phase\" with \"bind Failsafe's integration-test and verify goals so that mvn verify runs it\"."
+seriousness = "medium"
+recommend = "Fact. Correct the setting names and phases and take the file system out of the list."
+
+[[entry.sources]]
+title = "Maven Failsafe Plugin 3.7.0, released package: plugin descriptor"
+address = "https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-failsafe-plugin/3.7.0/maven-failsafe-plugin-3.7.0.jar"
+version = "3.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Maven Surefire Plugin 3.7.0, released package: plugin descriptor"
+address = "https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-surefire-plugin/3.7.0/maven-surefire-plugin-3.7.0.jar"
+version = "3.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "JUnit Jupiter 6.1.3, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3-sources.jar"
+version = "6.1.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.junit.org/5.14.1/writing-tests/annotations.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-MOCK-BOUNDARIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says Mockito explicitly warns against mocking concrete classes. The javadoc says the reverse: \"You can mock concrete classes, not just interfaces\". Its two real warnings are about the List interface and about value objects. The title bans every concrete class, while the directive only bans those the code under test owns. The advice to mock Clock clashes with JAVA-TESTING-DETERMINISTIC-1, which uses Clock.fixed."
+since = "unknown"
+should_say = "In `title` replace \"concrete classes and value objects are never mocked\" with \"value objects and the code's own concrete classes are never mocked\". In `qualifies` replace \"Mockito's own documentation explicitly warns against mocking concrete List implementations ('please don't mock the List class; use a real instance instead')\" with \"Mockito's own documentation asks readers not to mock a List ('please don't mock the List class')\". In the why of `mock-all-collaborators` replace \"Mockito explicitly warns against mocking concrete classes and value objects.\" with \"Mockito calls mocking a value object an anti-pattern. It does support mocking concrete classes.\". In the why of the decision replace \"and that 'please don't mock the List class; use a real instance instead.'\" with \"and asks readers to use a real List.\". In the directive of `mock-only-external-boundaries` replace \"only on interfaces or abstract types that represent external system boundaries\" with \"only on types that represent external system boundaries, normally interfaces\". In the directive of `mock-only-external-boundaries` replace \"message broker clients, Clock, SecureRandom or any collaborator\" with \"message broker clients, SecureRandom or any collaborator\". In the directive of `mock-only-external-boundaries` replace \"Use real instances for: collections, Strings, primitive wrappers\" with \"Use Clock.fixed(...) for time. Use real instances for: collections, Strings, primitive wrappers\"."
+seriousness = "medium"
+recommend = "Fact. Correct what Mockito is said to say, align the title with the directive and use Clock.fixed for time."
+
+[[entry.sources]]
+title = "Mockito 5.25.0, released package: javadoc of the Mockito class"
+address = "https://repo.maven.apache.org/maven2/org/mockito/mockito-core/5.25.0/mockito-core-5.25.0-sources.jar"
+version = "5.25.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://site.mockito.org/javadoc/current/org/mockito/Mockito.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/Mockito.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-NAMING-1"
+rule_version = 2
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: JUnit Jupiter 6.1.3 still has @DisplayName and DisplayNameGenerator.ReplaceUnderscores, which replaces underscores with spaces. PMD 7.30.0 still has UnitTestShouldUseTestAnnotation. That check only looks at public methods, so a leftover package-private test method is not caught."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match. The text says JUnit 5 throughout. JUnit 6 is out and works the same here, so \"JUnit 5 and later\" is better."
+
+[[entry.sources]]
+title = "JUnit Jupiter 6.1.3, released package: API javadoc"
+address = "https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3-sources.jar"
+version = "6.1.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PMD 7.30.0, released package: Java rule definitions (category/java)"
+address = "https://repo.maven.apache.org/maven2/net/sourceforge/pmd/pmd-java/7.30.0/pmd-java-7.30.0-sources.jar"
+version = "7.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.junit.org/6.0.2/writing-tests/display-names.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldusetestannotation"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "JAVA-TESTING-UNIT-TEST-LOCATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule makes a test class in another package a defect and requires the name ending `Test`. Maven only sets the root src/test/java. Surefire picks up tests from any package and also `Test*`, `*Tests` and `*TestCase`, as the rule itself lists. A test through the public API from another package is correct code."
+since = "unknown"
+should_say = "In `title` replace \"every test class sits in the same package as the class under test\" with \"a test class that needs package-private access sits in the same package as the class under test\". In `qualifies` replace \"lives under src/test/java/<same-package-path-as-production-class> and is named <ProductionClass>Test.java\" with \"lives under src/test/java and has a name Surefire finds\". In the directive of `mirror-package-in-src-test-java` replace \"Name test classes <ProductionClass>Test.java.\" with \"Name test classes <ProductionClass>Test.java or use another name that Surefire finds, such as <ProductionClass>Tests.java.\". In the directive of `separate-test-package` replace \"Test classes live in a different package from the class under test (e.g., com/example/test/service/UserServiceTest.java).\" with \"Test classes live in a different package and production members were made public only so that the tests can reach them.\"."
+seriousness = "high"
+recommend = "Fact. Keep src/test/java as the requirement, accept Surefire's four name patterns and drop the package as a defect."
+
+[[entry.sources]]
+title = "Apache Maven Model Builder 3.10.3, released package: super POM"
+address = "https://repo.maven.apache.org/maven2/org/apache/maven/maven-model-builder/3.10.3/maven-model-builder-3.10.3.jar"
+version = "3.10.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Maven Surefire Plugin 3.7.0, released package: plugin descriptor"
+address = "https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-surefire-plugin/3.7.0/maven-surefire-plugin-3.7.0.jar"
+version = "3.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html"
+why = "host not allowed by the session's network settings"
