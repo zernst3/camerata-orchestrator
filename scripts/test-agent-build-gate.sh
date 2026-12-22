@@ -97,10 +97,7 @@ if run_gate; then fail "cat:pipeline next to another category accepted"; fi
 grep -q 'outside the pipeline' "$base/out" || fail "cat:pipeline next to another category: wrong reason"
 # a category that is not pipeline passes
 issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"cat:inspection"}]' open
-run_gate || fail "cat:inspection story refused: $(cat "$base/out")"
-
-issue zernst3 '[{"name":"agent-build"},{"name":"refined"},{"name":"cat:inspection"}]' open
-run_gate || fail "both labels refused: $(cat "$base/out")"
+run_gate || fail "agent-build, refined and cat:inspection refused: $(cat "$base/out")"
 
 # wrong actor (dispatcher), and a wrong triggering actor (a re-run by someone else)
 issue zernst3 "$LABELS" open

@@ -4,8 +4,8 @@
 # changes itself, owner rule 2026-12-21) or sit on the short exception list below, with the reason.
 # Reads .github/workflows/*.yml of this checkout and, when the clone has it, of
 # origin/feat/audit-report-export (its workflows run more scripts than main's). Comment lines are
-# skipped; a glob (a name with a *) is skipped, the files it covers are checked one by one by
-# the name patterns. Names are lower case printable ASCII, as in the check. Kept to bash 3.2.
+# skipped. A glob (a name with a *) is skipped and NOT proven here: the script test job runs
+# scripts/test-*.sh, and a new test of ordinary work (the disk guard test, say) stays unprotected. Names are lower case printable ASCII, as in the check. Kept to bash 3.2.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
