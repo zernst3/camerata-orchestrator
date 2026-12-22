@@ -26,14 +26,20 @@
 //! prompt for that prong, while its own findings stay deterministic facts
 //! ([`ArchChecker::defects_need_review`] is `false`).
 //!
+//! A name that only server files read is reported with less weight ([`super::key_readers`]). The demo
+//! key of the local stack in a test file and the role of another service are held for a reviewer.
+//!
 //! A finding never carries the key. Its `object` (the finding's snippet) is the variable name,
 //! and the message names the file, line and variable, never the value.
 
 use camerata_secrets::{detect_shapes, SecretShape};
 
+use super::caller_check::held;
+use super::key_readers::only_on_the_server;
 use crate::arch_checker::{
-    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL,
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH,
 };
+use crate::extract::paths::is_test_path;
 
 pub const RULE_SERVICE_ROLE_CLIENT: &str = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1";
 
@@ -114,6 +120,17 @@ const OTHER_SECRET_WORDS: &[&str] = &[
     "ZOOM",
 ];
 
+/// Words that say `SERVICE_ROLE` is the role of a cloud service and no key of Supabase.
+const CLOUD_ROLE_WORDS: &[&str] = &["ARN", "AWS", "ECS", "EKS", "GCP", "IAM", "K8S"];
+
+/// Parts of the keys that every local Supabase stack uses and its documentation prints: claims and
+/// signature of the legacy `service_role` key, and the start of the new secret key.
+const DEMO_KEYS: &[&str] = &[
+    "eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.\
+     EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU",
+    "sb_secret_N7UND0UgjKTVK-",
+];
+
 /// The shapes `camerata-secrets` knows for the service-role / secret Supabase key.
 const SECRET_SHAPES: &[SecretShape] = &[
     SecretShape::SupabaseSecretKey,
@@ -155,10 +172,12 @@ impl ArchChecker for SupabaseServiceRoleClientChecker {
                 let hit = if is_env {
                     check_env_line(line)
                 } else {
-                    check_config_line(line)
+                    check_config_line(code_of(path, line))
                 };
                 if let Some(hit) = hit {
-                    out.push(violation(path, index + 1, &hit));
+                    let correct = hit.correct_because(path, line, is_env);
+                    let server = only_on_the_server(repo.files, &hit.name);
+                    out.push(violation(path, index + 1, &hit, correct, server));
                 }
             }
         }
@@ -175,6 +194,28 @@ struct Hit {
     name: String,
     /// What in the NAME marks the key, or `None` when only the VALUE has the key shape.
     marker: Option<&'static str>,
+}
+
+impl Hit {
+    /// Why the rule's text calls the line correct, `None` when it does not.
+    fn correct_because(&self, path: &str, line: &str, is_env: bool) -> Option<&'static str> {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        let in_tests = is_env && (file.starts_with(".env.test") || is_test_path(path));
+        let value = line.split_once('=').map_or("", |(_, value)| value);
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        let demo = |part: &&str| {
+            value.starts_with(*part) || (value.starts_with("eyJ") && value.ends_with(*part))
+        };
+        if in_tests && DEMO_KEYS.iter().any(|part| demo(&part)) {
+            return Some(
+                "this is the well-known demo key of the local Supabase stack in a test file",
+            );
+        }
+        let name = self.name.to_ascii_uppercase();
+        let cloud = name.split('_').any(|word| CLOUD_ROLE_WORDS.contains(&word));
+        (cloud && !name.contains("SUPABASE") && !value_has_secret_shape(line))
+            .then_some("the name stands for the role of another service")
+    }
 }
 
 /// What the variable ships. Each is closed in another way, so each has its own advice.
@@ -242,28 +283,84 @@ impl Key {
     }
 }
 
-fn violation(path: &str, line: usize, hit: &Hit) -> ArchViolation {
+/// `correct`: why the text calls it correct. `server`: only server files read the variable.
+fn violation(
+    path: &str,
+    line: usize,
+    hit: &Hit,
+    correct: Option<&str>,
+    server: bool,
+) -> ArchViolation {
     let why = match hit.marker {
-        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so the build inlines the value into the shipped JavaScript"),
-        None => "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes the build inline it into the shipped JavaScript".to_string(),
+        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so a build inlines the value into the JavaScript of every browser file that reads it"),
+        None => "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes a build inline it into the JavaScript of every browser file that reads it".to_string(),
     };
+    let mut message = format!(
+        "`{}` ({path}:{line}) puts {} behind a client-bundled variable: {why}.",
+        hit.name,
+        hit.key.name(),
+    );
+    if let Some(why) = correct {
+        message = format!("{} {message}", held(why));
+    }
+    if server {
+        message.push_str(
+            " In this repository only server files read it, so nothing has leaked yet as far as the \
+             code shows. The first browser file that reads it ships the key to every visitor. Give \
+             it a name without the client prefix now, and replace the key if a browser file read \
+             it before.",
+        );
+    } else {
+        message.push_str(&format!(
+            " {} {} Remove the client prefix and keep the value in a server-only variable used from \
+             a server route or Edge Function.",
+            hit.key.effect(),
+            hit.key.fix()
+        ));
+    }
+    message.push_str(" The anon / publishable key is the one designed to ship in the browser.");
     ArchViolation {
-        grade: ViolationGrade::Defect,
+        grade: if correct.is_some() {
+            ViolationGrade::Review
+        } else {
+            ViolationGrade::Defect
+        },
         rule_id: RULE_SERVICE_ROLE_CLIENT.to_string(),
         file: path.to_string(),
         line,
         object: Some(hit.name.clone()),
-        severity: SEVERITY_CRITICAL,
-        message: format!(
-            "`{}` ({path}:{line}) puts {} behind a client-bundled variable: {why}. {} {} \
-             Remove the client prefix and keep the value in a server-only variable used from a server route or Edge Function. \
-             The anon / publishable key is the one designed to ship in the browser.",
-            hit.name,
-            hit.key.name(),
-            hit.key.effect(),
-            hit.key.fix(),
-        ),
+        severity: if server {
+            SEVERITY_HIGH
+        } else {
+            SEVERITY_CRITICAL
+        },
+        message,
     }
+}
+
+/// `line` without a comment at its end, in a file that can hold one. `//` counts only outside quotes
+/// and after white space or the end of a value, so a URL or a pattern is none.
+fn code_of<'a>(path: &str, line: &'a str) -> &'a str {
+    if path.ends_with(".json") || path.ends_with(".toml") {
+        return line;
+    }
+    let mut quote = None;
+    let mut previous = ' ';
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some(open) if c == open && previous != '\\' => quote = None,
+            Some(_) => {}
+            None if matches!(c, '\'' | '"' | '`') => quote = Some(c),
+            None if line[i..].starts_with("//")
+                && (previous.is_whitespace() || matches!(previous, ',' | ';')) =>
+            {
+                return &line[..i];
+            }
+            None => {}
+        }
+        previous = c;
+    }
+    line
 }
 
 /// `NAME=value` (optionally `export NAME=value`), comments and blank lines skipped.

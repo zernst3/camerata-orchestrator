@@ -53,6 +53,7 @@ pub mod dynamic_sql_exec_checker;
 mod fixed_values;
 mod function_access;
 mod harmless_types;
+mod key_readers;
 pub mod privileged_no_authz_checker;
 mod query_text;
 mod replay_files;
@@ -77,3 +78,5 @@ mod function_rules_tests;
 mod rls_text_tests;
 #[cfg(test)]
 mod search_path_text_tests;
+#[cfg(test)]
+mod service_role_text_tests;
