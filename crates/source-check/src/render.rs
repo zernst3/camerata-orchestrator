@@ -64,8 +64,8 @@ pub fn render_text(report: &SourceCheckReport) -> String {
     );
     let _ = writeln!(
         out,
-        "  Internal sources not fetched: {}",
-        c.internal_sources_skipped
+        "  Internal sources not fetched: {} (documents not found in the repository: {})",
+        c.internal_sources_skipped, c.internal_sources_missing
     );
     let _ = writeln!(
         out,
@@ -81,6 +81,11 @@ pub fn render_text(report: &SourceCheckReport) -> String {
     );
 
     write_links(&mut out, "DEAD LINKS", &report.dead);
+    write_links(
+        &mut out,
+        "REPOSITORY DOCUMENTS NOT FOUND",
+        &report.missing_documents,
+    );
 
     if !report.changed.is_empty() {
         let _ = writeln!(

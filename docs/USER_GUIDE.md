@@ -1168,7 +1168,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    rule only, **Review stacked**, **Confirm all 12** and **False positive all 12** (the same
    decisions as the toolbar's, on every row of the rule in this table; false positive asks for
    its reason first), and, for a rule with more than one adopted alternative, **Option: \<name\>**
-   (see "Rule alternatives" below). When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). Nothing wraps to a second line: when the window is narrow the
+   (see "Rule alternatives" below). When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). **Confirm all** and **False positive all** are off for the moment it takes the release gate to answer when the screen opens; their tooltip says so. Nothing wraps to a second line: when the window is narrow the
    sentence is cut first and the buttons never hide. A defect rule has no rule-level decision (each
    defect is its own accusation), so its header carries the rule id, the count and the Option
    button when it has one. A file's header carries its path and count. In the By file cut the rule
@@ -1214,7 +1214,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
    the **Confirm all N** on a rule's group header, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group headers and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a major or unsure finding, or one a rule raises to critical or high at export; a major problem is one rated critical or high), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one) and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded or hold no rule. **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group headers and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a major or unsure finding, or one a rule raises to critical or high at export; a major problem is one rated critical or high), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed; a failed read is made again when you press, so try once more in a moment), "Each of these findings needs a decision of its own..." (every finding in the group needs one) and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded or hold no rule. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so
@@ -3747,6 +3747,7 @@ to the corpus is a human decision.
 camerata corpus check-sources                       # text report on stdout
 camerata corpus check-sources --json --out report.json
 camerata corpus check-sources --no-save             # dry run: records nothing
+camerata corpus check-sources --no-save --strict    # link check: exit 1 unless every source works
 ```
 
 For every `[[sources]]` URL in every rule it records one of five outcomes:
@@ -3769,13 +3770,25 @@ the last ACCEPTED text. A changed section is shown as removed and added sentence
 page no longer contains is listed separately, and the sidecar records since when, so an export treats it
 like a dead link (some pages build their content with JavaScript, so check before assuming the section
 was removed). A page larger than 5 MiB is cut at that size; its sections are listed as not checked and
-nothing is hashed from a partial page. Sources that are repo documents rather than web URLs are counted
-but not fetched. The report ends with the rules that have no source at all. The section counts at the
+nothing is hashed from a partial page. Sources that are repo documents rather than web URLs are not
+fetched; each is looked up in the repository instead. One that is not there is listed under "repository
+documents not found". The report ends with the rules that have no source at all. The section counts at the
 top add up: unchanged, changed, unreviewed from earlier runs and not re-read, new baseline, anchor not
 found, and not verified together equal the cited sections.
 
-Known limit: a "soft 404" (a page that answers 200 with a "not found" body, or redirects every missing
-page to a home page) looks like a healthy page here. A moved or emptied section still shows up as a
+**The link check (`--strict`).** The run prints the same report, then exits 1 if any cited source did not
+check out: a dead link, a link that lands on a site's home page, a cited section that is not on its page, a
+cited section that was not checked because its page is over the size limit, a repo document that does not
+exist or a link with no verdict (unreachable or refused). The last kind is why the flag exists: a run from
+a machine whose network blocks most hosts reports "dead 0" and would otherwise look like a pass. A missing
+section can be a false alarm on a page that builds its content with JavaScript: open the page, and if the
+section is there, cite the page without the anchor or cite a page that can be checked. A plain redirect
+does not fail the check, but the report lists the new address. Read the new page before you change a
+rule's source, then bump the rule's `version` and run `camerata corpus lock`. Repo documents are looked up
+in the checkout the program was built from, so run it from there.
+
+Known limit: a "soft 404" that answers 200 with a "not found" body looks like a healthy page here. A
+redirect to the site's home page is flagged, a redirect to any other page is not. A moved or emptied section still shows up as a
 missing anchor or a changed section, but a vanished page behind a soft 404 does not show up as dead.
 Part B is where that gets caught.
 
@@ -5801,6 +5814,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This project has no completed inspection to review. Run an audit first." | The server refused the review read: the project has no completed inspection. | Run an audit first. |
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
+| "Reading your decisions" in place of the Queue | The screen has just opened and your earlier decisions are still being read. The Queue shows once they are. | Wait a moment. If they cannot be read, one of the next two messages says so. |
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
 | "Export blocked: N held rows need a decision." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Open **Held work by Fix** under the line and work it Fix by Fix: **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |

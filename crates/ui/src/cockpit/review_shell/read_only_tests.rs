@@ -108,3 +108,64 @@ async fn the_latest_inspection_shows_no_read_only_banner() {
     assert!(!html.contains(BANNER), "{html}");
     assert_eq!(shell_reads(&server).await, vec![String::new()]);
 }
+
+/// The shell's answers to its reads in turn: held, held (late), then nothing held.
+struct ShellTurns(std::sync::atomic::AtomicUsize, ReviewShellView);
+
+impl wiremock::Respond for ShellTurns {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let turn = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut view = self.1.clone();
+        view.counts.held = if turn < 2 { 7 } else { 0 };
+        let answer = ResponseTemplate::new(200).set_body_json(view);
+        if turn == 1 {
+            answer.set_delay(std::time::Duration::from_millis(600))
+        } else {
+            answer
+        }
+    }
+}
+
+/// The shell beside a button that stands for a decision: the counter every read follows.
+fn shell_and_a_decision() -> Element {
+    let mut refresh = use_signal(|| 0u32);
+    use_context_provider(|| crate::cockpit::tree::ShellRefresh(refresh));
+    let decide = "decide";
+    rsx! {
+        button { "data-control": decide, onclick: move |_| refresh += 1 }
+        ReviewShellHost { project_id: "p1".to_string(), p { "the flat view" } }
+    }
+}
+
+/// Two decisions in quick succession: the read asked for after the first lands last and does not
+/// put the strip back to the counts before the second.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_strip_stays_on_its_newest_read() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review"))
+        .respond_with(ShellTurns(
+            std::sync::atomic::AtomicUsize::new(0),
+            shell("insp-late", false).await,
+        ))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(shell_and_a_decision);
+    page.until("the strip", |html| html.contains("Held 7"))
+        .await;
+    page.click("decide");
+    page.pump(100).await;
+    page.click("decide");
+    page.until("the newest counts", |html| {
+        html.contains("review-strip") && !html.contains("Held 7")
+    })
+    .await;
+    page.pump(1200).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert!(
+        !html.contains("Held 7"),
+        "the older counts came back: {html}"
+    );
+}
