@@ -555,6 +555,33 @@ pub fn inline_code_ranges(text: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
+/// The [`inline_code_ranges`] of `text` that are shaped like code and not like wording (#1111):
+/// no white space, and a mark that prose does not carry inside one word (`/`, `_`, `::`, `(`, a
+/// dot between two letters or digits, or a capital right after a small letter). A route such as
+/// `` `/api/compliance/export` `` is code. A single word in backticks, a hyphenated one or a
+/// sentence is not, so backticks alone never excuse a claim.
+pub fn code_shaped_spans(text: &str) -> Vec<(usize, usize)> {
+    inline_code_ranges(text)
+        .into_iter()
+        .filter(|&(a, b)| is_code_shaped(&text[a..b]))
+        .collect()
+}
+
+fn is_code_shaped(span: &str) -> bool {
+    if span.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let chars: Vec<char> = span.chars().collect();
+    span.contains(['/', '_', '('])
+        || span.contains("::")
+        || chars
+            .windows(2)
+            .any(|w| w[0].is_lowercase() && w[1].is_uppercase())
+        || chars
+            .windows(3)
+            .any(|w| w[1] == '.' && w[0].is_alphanumeric() && w[2].is_alphanumeric())
+}
+
 /// [`framework_claim_hits`] less the hits that sit inside a whole occurrence of one of
 /// `rule_ids` ([`rule_id_ranges`]).
 pub fn framework_claim_hits_outside_rule_ids(

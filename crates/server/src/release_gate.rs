@@ -44,7 +44,7 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
-mod framework_claims;
+pub(crate) mod framework_claims;
 mod grid_places;
 pub mod held;
 pub mod holds;

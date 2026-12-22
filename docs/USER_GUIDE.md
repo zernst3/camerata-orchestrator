@@ -1723,7 +1723,10 @@ server refuses a blank reason either way.
    text stays beside the written fix, so a run made before the fix stage did this still shows a fix
    for every merged rule.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
-   for instance).
+   for instance). A flag `claim_word:compliant` (or another word) means the row's text uses a word
+   a client file never carries. The models are told not to use these words and the explanation
+   and fix are asked for once more when they do. If the word is still there, **Edit** the text:
+   the flag goes when the word does. Left as it is, the export is refused and names the place.
 10. **Decision.** The row's decision in words with its reason; `inherited from its group` when it came
     from a group decision; for a stale decision the buttons **Reapply** and **Discard**. Under the
     buttons, after a fresh decision on a row that showed a stale one, the line "Replaces the earlier

@@ -7,8 +7,8 @@
 //! package files.
 
 use camerata_rules::{
-    framework_claim_hits, framework_claim_hits_about, inline_code_ranges, load_corpus,
-    rule_text_with_framework_claim_words, rules_with_framework_claim_words, ClaimKind,
+    code_shaped_spans, framework_claim_hits, framework_claim_hits_about, inline_code_ranges,
+    load_corpus, rule_text_with_framework_claim_words, rules_with_framework_claim_words, ClaimKind,
     FrameworkRegistry, RuleSet, FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES,
     FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
 };
@@ -665,4 +665,51 @@ fn inline_code_is_the_text_between_paired_backticks_on_one_line() {
         ["certified"]
     );
     assert_eq!(spans("`a` `b` `c"), ["a", "b"]);
+}
+
+// ── Code-shaped inline code (#1111) ──────────────────────────────────────────
+
+/// The text of every code-shaped span of `text`.
+fn code_of(text: &str) -> Vec<&str> {
+    code_shaped_spans(text)
+        .into_iter()
+        .map(|(a, b)| &text[a..b])
+        .collect()
+}
+
+#[test]
+fn a_route_a_path_and_an_identifier_in_backticks_are_code() {
+    for code in [
+        "/api/compliance/export",
+        "src/compliance.rs",
+        "is_compliant",
+        "isCompliant",
+        "Audit::certify",
+        "certify(user)",
+        "config.compliance",
+    ] {
+        let text = format!("The handler reads `{code}` first.");
+        assert_eq!(code_of(&text), [code], "{text}");
+    }
+}
+
+#[test]
+fn a_word_a_hyphenated_word_or_a_sentence_in_backticks_is_not_code() {
+    for quoted in [
+        "compliance",
+        "certified",
+        "Certified.",
+        "SOC2-certified",
+        "This is certified",
+        "it is compliant/certified",
+        "A.",
+    ] {
+        let text = format!("The page says `{quoted}` in its footer.");
+        assert!(code_of(&text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_route_outside_backticks_is_not_a_code_span() {
+    assert!(code_of("GET /api/compliance/export returns it.").is_empty());
 }

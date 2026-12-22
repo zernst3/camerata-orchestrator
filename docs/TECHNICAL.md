@@ -4564,6 +4564,22 @@ against a runaway bill, not a saving, so it fails loudly:
   the export button; the job progress counts refused passes as NOT RUN, not done; and
   the server adds an "INCOMPLETE" note to the report message.
 
+**List 1 on model-written text (#1111).** The words are caught while the run is still in the
+operator's hands, not only by the gate at export (`crates/server/src/client_wording.rs`). Every
+prompt whose reply a client reads (the finder and the deep tier's three lenses, the full detail,
+the fix, the group review with its rule summary and the agent finder's two briefs) carries one
+instruction that forbids them (`client_wording_rule!`), and uses none of them itself. The detail
+and fix stages read a reply for them and ask once more, naming the word. At seal every row gets a
+`claim_word:<word>` review flag for each list 1 word in its detail, its fix or the agent finder's
+reasons, and the review read model reads the flags again from the current text, so a reviewer's
+edit clears them. Excused as at the gate: rule ids, the rows' repositories, files and folders, and
+inline code in backticks that is shaped like code (`code_shaped_spans`: no white space, and a
+`/`, `_`, `::`, `(`, a dot between letters or digits or a capital after a small letter), so a word
+alone in backticks is still read. The gate applies the same excuse and, because the PDF sets code
+without backticks, also excuses the quoted code it reads off `json/inspection.json` and the PDF
+data's code runs wherever it stands. List 2 (the words refused near a framework name) is read by
+the gate alone, and so are the group summaries of the review tree.
+
 **Review flags (M4): wording is a flag, never a lock.** The detail and fix stages check the
 model's prose with string tests (a name the statement made is missing, an exploit precondition
 nobody made, an identifier the evidence does not hold, a fix that contradicts its detail or
@@ -4571,7 +4587,8 @@ describes the tool). A reviewer reads every row, so these checks no longer re-as
 times, hold a run or refuse an export. A reply that fails one gets exactly one re-ask, carrying the
 check's feedback line. If the second reply fails too, the better one ships and the failure is
 recorded on the row as a review flag: `precondition_added`, `unverified_name:<token>` (detail),
-`fix_ungrounded`, `contradiction`, `methodology_leak` (fix). The flags of a row are one sorted JSON
+`fix_ungrounded`, `contradiction`, `methodology_leak` (fix), `claim_word:<word>` (written at seal
+from the text that ships, see above). The flags of a row are one sorted JSON
 list in the `review_flags` capture (`crate::review_flags`), a bookkeeping key like
 `evidence_unverified`. "Better" means: for the detail, a reply that adds no precondition and drops
 fewer names (when every reply adds one, the scan's own statement plus the checked fix direction

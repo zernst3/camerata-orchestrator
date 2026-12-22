@@ -147,7 +147,7 @@ fn the_system_prompt_is_pinned_to_the_prompt_schema_version() {
             crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
             digest.as_str()
         ),
-        (7, "82875645ddfec1dc"),
+        (8, "4139b3d5a28dc02f"),
         "the audit system prompt changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );
 }
@@ -191,10 +191,10 @@ fn the_terse_prompts_are_pinned_to_the_prompt_schema_version() {
             hash(crate::ai_audit::detail_regen::detail_regen_system_prompt()).as_str(),
         ),
         (
-            7,
-            "5bc27c39facb8c9d",
-            "fb0d0667d9ea0281",
-            "6892c53159a68e5f"
+            8,
+            "08e5dc3aee2ae852",
+            "42d1dbeef46c130a",
+            "97f017a301c7b8a0"
         ),
         "a terse-output prompt changed: bump AUDIT_PROMPT_SCHEMA_VERSION and update this pin"
     );

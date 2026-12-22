@@ -226,6 +226,8 @@ pub fn group_review_system_prompt() -> String {
     for r in OutlierReason::ALL {
         p.push_str(&format!("- {}: {}\n", r.as_str(), outlier_meaning(r)));
     }
+    p.push_str(crate::client_wording::WORDING_PARAGRAPH);
+    p.push('\n');
     p
 }
 
@@ -323,7 +325,8 @@ pub(crate) fn rule_summary_system_prompt() -> String {
          `path:line` exactly as listed. Do not state how many sites there are or how many share a \
          cause: the report counts them itself, and a count in your prose is checked against it.\n\n\
          Answer with one JSON object and nothing else: {\"summary\": \"...\"}\n",
-    )
+    ) + crate::client_wording::WORDING_PARAGRAPH
+        + "\n"
 }
 
 // ── Reading a reply ────────────────────────────────────────────────────────────────────────

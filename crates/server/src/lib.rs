@@ -52,6 +52,7 @@ pub mod client_provenance;
 pub mod client_run_hold;
 pub mod client_source;
 pub mod client_text;
+mod client_wording;
 pub mod connections;
 /// H5: the three-pass consensus option (off by default).
 pub mod consensus;

@@ -494,6 +494,7 @@ pub fn classify_finding(f: &crate::onboard::Finding) -> RowContent {
 /// row set is final, so the mark and the flags describe the rows that ship.
 pub fn mark_rows(findings: &mut [crate::onboard::Finding]) -> ContentCheck {
     let mut tally = ContentCheck::default();
+    let wording = crate::client_wording::RowWording::of(findings.iter());
     for f in findings.iter_mut() {
         tally.rows_seen += 1;
         let content = classify_finding(f);
@@ -509,11 +510,12 @@ pub fn mark_rows(findings: &mut [crate::onboard::Finding]) -> ContentCheck {
                 .join("; ");
             f.captures.insert(JUNK_CONTENT_CAPTURE.to_string(), reasons);
         }
-        let flags: Vec<String> = content
+        let mut flags: Vec<String> = content
             .wording
             .iter()
             .map(|w| w.flag().to_string())
             .collect();
+        flags.extend(wording.flags_of(f));
         tally.wording_flags += flags.len();
         if !flags.is_empty() || !crate::review_flags::flags_of(f).is_empty() {
             crate::review_flags::set_stage_flags(f, crate::review_flags::FlagStage::Content, flags);

@@ -185,11 +185,11 @@ pub struct DeepReport {
 /// GAPS. The prompt is explicit that this is a GAP ANALYSIS, not a SOC-2 report, and that no
 /// certification is implied — the same honesty guardrail the product UI enforces (#55/#62).
 pub fn soc2_gap_system_prompt() -> String {
-    r#"You are a security/compliance engineer performing a SOC-2 READINESS GAP ANALYSIS of a codebase for Camerata.
+    r#"You are a security engineer performing a SOC-2 READINESS GAP ANALYSIS of a codebase for Camerata.
 
 IMPORTANT — what this is and is NOT:
 - This is a GAP ANALYSIS: you map what the code + repo evidently DO against SOC-2 control expectations and report where they fall short. Call it a "gap analysis".
-- This is NOT a "SOC-2 report". A SOC-2 report is a CPA firm's attestation about an organization's controls operating over months. You produce neither an attestation nor a certification. Never imply the project IS or WILL BE certified.
+- This is NOT a "SOC-2 report". A SOC-2 report is a CPA firm's attestation about an organization's controls operating over months. You produce no attestation. Never imply the project has passed SOC-2 or will pass it.
 - You see STATIC CODE only — not the running system, not the org's policies/HR/vendor processes. For controls that depend on organizational evidence you cannot see, say so (status "unknown"), do not guess "met".
 
 Map against the SOC-2 Common Criteria (Security) — at minimum consider:
@@ -209,7 +209,7 @@ For EACH control you assess, emit one entry with:
 - "observed": what in the repo informed the status (a file/pattern you saw, or that you saw nothing).
 - "gap": for "partial"/"gap", the concrete shortfall and the remediation direction; empty for "met"/"unknown".
 
-Report GAPS generously — recall over precision; a human reviews everything. Do not invent evidence. Do not claim certification.
+Report GAPS generously — recall over precision; a human reviews everything. Do not invent evidence.
 
 Return ONLY a JSON object, no prose, no markdown fences:
 {
@@ -220,6 +220,7 @@ Return ONLY a JSON object, no prose, no markdown fences:
 }
 If you genuinely cannot assess anything, return {"summary":"…","gaps":[]}."#
         .to_string()
+        + crate::client_wording::WORDING_PARAGRAPH
         + crate::onboard::redact::MODEL_REDACTION_NOTICE
 }
 
@@ -264,6 +265,7 @@ Return ONLY a JSON object, no prose, no markdown fences, in EXACTLY this shape:
 }
 If the code is genuinely clean, return {"findings":[],"proposed_rules":[],"needs_files":[]}."#
         .to_string()
+        + crate::client_wording::WORDING_PARAGRAPH
         + crate::onboard::redact::MODEL_REDACTION_NOTICE;
     if !terse {
         return base;
@@ -313,6 +315,7 @@ Return ONLY a JSON object, no prose, no markdown fences:
 `kind` is one of: "entry-point" | "trust-boundary" | "data-store" | "dependency" | "other".
 If you genuinely cannot derive a model, return {"summary":"…","threats":[]}."#
         .to_string()
+        + crate::client_wording::WORDING_PARAGRAPH
         + crate::onboard::redact::MODEL_REDACTION_NOTICE
 }
 

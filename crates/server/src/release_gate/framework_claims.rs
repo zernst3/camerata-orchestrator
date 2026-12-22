@@ -172,7 +172,7 @@ impl ClaimContext {
         let owned = entries
             .get(INSPECTION_JSON)
             .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-            .map(|doc| (owned_names(&doc), client_names(&doc)))
+            .map(|doc| (names_and_code(&doc), client_names(&doc)))
             .unwrap_or_default();
         Self::new(&owned.0).naming_the_client(&owned.1)
     }
@@ -185,7 +185,10 @@ impl ClaimContext {
             return Vec::new();
         };
         let ids: Vec<&str> = self.rule_ids.iter().map(String::as_str).collect();
-        let hits = camerata_rules::framework_claim_hits_outside_rule_ids(text, registry, &ids);
+        let mut hits = camerata_rules::framework_claim_hits_outside_rule_ids(text, registry, &ids);
+        // Inline code that is shaped like code (`/api/compliance/export`) is not wording (#1111).
+        let shaped = camerata_rules::code_shaped_spans(text);
+        hits.retain(|h| !shaped.iter().any(|&(a, b)| a <= h.start && h.end <= b));
         if hits.is_empty() || (self.owned.is_empty() && self.bare.is_empty()) {
             return hits.into_iter().map(|h| (h, None)).collect();
         }
@@ -218,6 +221,16 @@ impl ClaimContext {
             }
         }
         out
+    }
+
+    /// The list 1 words of `text` that nothing excuses, lower case (#1111: the check of model
+    /// written prose before it reaches the gate).
+    pub(crate) fn list_one_words(&self, text: &str) -> std::collections::BTreeSet<String> {
+        self.hits(text, false)
+            .into_iter()
+            .filter(|(hit, _)| hit.kind == camerata_rules::ClaimKind::Word)
+            .map(|(hit, _)| hit.found.to_ascii_lowercase())
+            .collect()
     }
 
     /// A ticket file's Labels cell less every label that is a rule id of [`Self::rule_ids`] in
@@ -293,6 +306,44 @@ fn owned_ranges(text: &str, owned: &[String]) -> Vec<(usize, usize)> {
         }
     }
     ranges
+}
+
+/// The client's own names in `doc` and the code our own text quotes there. The PDF sets inline
+/// code without its backticks, so it is read off the JSON and excused wherever it stands, the way
+/// a name is (#1111).
+fn names_and_code(doc: &Value) -> Vec<String> {
+    let mut out = owned_names(doc);
+    out.extend(quoted_code(doc));
+    out
+}
+
+/// Every code-shaped inline code span ([`camerata_rules::code_shaped_spans`]) of every string in
+/// `doc`, backticks excluded, and every code run of the PDF's data (`{"code": true, "text"}`,
+/// [`crate::report_export::fix_text`]) that is shaped the same way.
+fn quoted_code(doc: &Value) -> Vec<String> {
+    fn walk(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => out.extend(
+                camerata_rules::code_shaped_spans(text)
+                    .into_iter()
+                    .map(|(a, b)| text[a..b].to_string()),
+            ),
+            Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            Value::Object(map) => {
+                let run = map.get("text").and_then(Value::as_str);
+                if let (Some(true), Some(run)) = (map.get("code").and_then(Value::as_bool), run) {
+                    if !camerata_rules::code_shaped_spans(&format!("`{run}`")).is_empty() {
+                        out.push(run.to_string());
+                    }
+                }
+                map.values().for_each(|v| walk(v, out));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(doc, &mut out);
+    out
 }
 
 /// The [`OWNED_KEYS`] that hold a path of the client's: its folders are its names too.
@@ -376,7 +427,7 @@ pub fn owned_names_of(documents: &[&[u8]]) -> Vec<String> {
     let mut out: Vec<String> = documents
         .iter()
         .filter_map(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-        .flat_map(|doc| owned_names(&doc))
+        .flat_map(|doc| names_and_code(&doc))
         .collect();
     out.sort();
     out.dedup();

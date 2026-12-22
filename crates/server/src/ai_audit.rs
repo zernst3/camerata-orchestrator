@@ -345,6 +345,8 @@ mod redaction_tests;
 mod routing_evidence_tests;
 
 #[cfg(test)]
+mod claim_word_tests;
+#[cfg(test)]
 mod dash_tests;
 
 #[cfg(test)]

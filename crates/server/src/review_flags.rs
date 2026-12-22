@@ -41,6 +41,11 @@ pub const CONTRADICTION: &str = "contradiction";
 /// Fix stage: the fix describes how the finding was detected instead of what to change.
 pub const METHODOLOGY_LEAK: &str = "methodology_leak";
 
+/// Content check (and re-read after an edit): the row's text uses a word of the framework wording
+/// contract's list 1, which the release gate refuses. The flag is `claim_word:<word>`
+/// ([`crate::client_wording`]).
+pub const CLAIM_WORD: &str = "claim_word";
+
 /// The pipeline stage that writes a flag. The ledger counts per stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FlagStage {

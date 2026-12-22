@@ -49,6 +49,10 @@ Write your problems as JSON to `_camerata/out/problems-1.json`, at most 40 to a 
     safety_rules!(),
     "
 
+",
+    crate::client_wording::client_wording_rule!(),
+    "
+
 When you have written down everything you found, and not before, open `_camerata/checklist.md` and follow it.
 
 If you see a problem in a file that is outside your part, do not put it in your problems. Write it to `_camerata/out/leads.json`: `path`, `line`, `what`.
@@ -74,6 +78,10 @@ Write your problems as JSON to `_camerata/out/problems-1.json`, at most 40 to a 
 
 ",
     safety_rules!(),
+    "
+
+",
+    crate::client_wording::client_wording_rule!(),
     "
 
 Then write `_camerata/out/leads-answers.json`: for each lead, its number and either `covered_by` (a problem number) or `new_problem` (the number of the problem you wrote for it)."
