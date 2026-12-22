@@ -4,7 +4,7 @@ use crate::tree::keys::{tree_command, CursorKind, TreeCommand};
 use crate::tree::order::ReviewOrder;
 use crate::tree::state::TreeIndex;
 use crate::tree::tests::data;
-use crate::tree::views::{StateTab, ViewState};
+use crate::tree::views::{Chip, StateTab, ViewState};
 use crate::triage::{FocusMove, KeyMods, PaneFocus};
 use camerata_api_types::decisions::{DecisionState, Scope};
 use camerata_api_types::review_view::Marker;
@@ -82,6 +82,7 @@ fn a_decision_key_after_the_row_left_decides_nothing_under_each_tab_in_both_orde
 
             st.row_decided(&key, &saved(&key, to));
             assert!(st.cursor_row_left(), "{tab:?}: the row has left");
+            assert_eq!(st.why_no_key(), ROW_LEFT);
             for k in ["c", "i", "f", "t", "C", "e", "m", "a", "u"] {
                 assert_eq!(press(&st, k), Some(TreeCommand::RowLeft), "{tab:?}: {k}");
             }
@@ -119,6 +120,44 @@ fn under_all_a_decided_row_can_be_decided_again() {
         "the row says so before the next page lands"
     );
     assert!(matches!(press(&st, "t"), Some(TreeCommand::Site(_))));
+}
+
+/// Whether a decision releases a held row, or takes a mark off a row, is the server's to say: the
+/// row stays on screen until its page is read again. No key decides it a second time meanwhile.
+#[test]
+fn under_held_and_under_a_chip_a_saved_row_takes_no_key_until_it_is_read_again() {
+    for (tab, chips) in [
+        (StateTab::Held, vec![]),
+        (StateTab::All, vec![Chip::Outlier]),
+    ] {
+        let (idx, mut st) = table(StateTab::All, ReviewOrder::default());
+        st.set_view(ViewState {
+            tab,
+            chips: chips.into_iter().collect(),
+            ..ViewState::default()
+        });
+        let (node, key) = sites(&idx, &st).first().expect("a row").clone();
+        let decidable = |st: &TreeState| matches!(press(st, "t"), Some(TreeCommand::Site(_)));
+        st.focus_site(&node, &key);
+        assert!(decidable(&st));
+        st.row_decided(&key, &saved(&key, DecisionState::Confirmed));
+        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft), "{tab:?}");
+        assert_eq!(st.why_no_key(), ROW_SAVED);
+
+        // Another group's page says nothing about the row; its own page does, whatever it says.
+        let (other, _) = sites(&idx, &st)
+            .into_iter()
+            .find(|(n, _)| *n != node)
+            .expect("another group");
+        st.apply_page(&data().sites_page(&other, None, 500).expect("a page"));
+        assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
+        let mut read_failed = st.clone();
+        st.apply_page(&data().sites_page(&node, None, 500).expect("a page"));
+        assert!(decidable(&st), "{tab:?}: read again and still here");
+        // A read that failed leaves the row as it was: the reviewer is not locked out.
+        read_failed.apply_failure(&node, "down");
+        assert!(decidable(&read_failed));
+    }
 }
 
 #[test]

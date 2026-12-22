@@ -251,6 +251,8 @@ pub struct TreeState {
     pub cursor: Option<TreeRef>,
     /// Outlier site keys the reviewer ticked into a batch (spec section 5, "Tick an outlier").
     pub ticked: BTreeSet<String>,
+    /// Rows decided and not read again since: see [`super::after_decision`].
+    pub settling: BTreeSet<String>,
     /// Carried rules the reviewer unticked out of the next place decision (D2).
     pub place_unticked: BTreeSet<String>,
     /// A sub-group the reviewer asked to enter with Enter before its first page was in: the
@@ -614,6 +616,7 @@ impl TreeState {
                 });
             }
         }
+        self.settled(page.rows.iter().map(|r| &r.site_key));
         self.untick_hidden();
     }
 
@@ -632,6 +635,7 @@ impl TreeState {
         let entry = self.loaded.entry(node.to_string()).or_default();
         entry.load = Load::Failed(message.to_string());
         entry.refreshing = false;
+        self.settle_group(node);
         if self.enter_when_loaded.as_deref() == Some(node) {
             self.enter_when_loaded = None;
         }
