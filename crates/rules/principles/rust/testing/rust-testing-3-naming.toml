@@ -1,5 +1,5 @@
 id = "RUST-TESTING-3"
-version = 4
+version = 5
 title = "Test functions use snake_case names that read as sentences describing the scenario"
 domain = "rust:testing"
 layer = "language"
@@ -8,12 +8,12 @@ kind = "decision"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Mechanical via the non_snake_case lint (deny-by-default for all Rust function names, including #[test] functions). Beyond the mechanical name-case gate, the scenario-description convention is prose-enforced at review: names like 'test_add' are acceptable but 'add_returns_sum_of_two_positive_numbers' is preferred because it makes test-failure output self-documenting. The clippy::tests_outside_test_module lint (restriction category) catches #[test] functions outside a #[cfg(test)] block: opt-in per repo."
+qualifies = "Mechanical via the non_snake_case lint (warn-by-default for all Rust function names, including #[test] functions, so it gates a merge only where warnings are denied). Beyond the mechanical name-case gate, the scenario-description convention is prose-enforced at review: names like 'test_add' are acceptable but 'add_returns_sum_of_two_positive_numbers' is preferred because it makes test-failure output self-documenting. The clippy::tests_outside_test_module lint (restriction category) catches #[test] functions outside a #[cfg(test)] block: opt-in per repo."
 
 [[sources]]
 url = "https://doc.rust-lang.org/book/ch11-01-writing-tests.html"
 title = "The Rust Book: Ch 11.1: Writing Tests (test function naming examples)"
-linter = "rustc: non_snake_case (deny by default)"
+linter = "rustc: non_snake_case (warn by default)"
 
 [[sources]]
 url = "https://rust-lang.github.io/api-guidelines/naming.html"
@@ -28,7 +28,7 @@ linter = "clippy: tests_outside_test_module"
 [decision]
 question = "How are test functions named?"
 default = "snake-case-scenario-description"
-why = "Rust enforces snake_case for function names via the built-in non_snake_case lint (deny by default), so camelCase or PascalCase test names fail the compiler without a local #[allow]. The Rust Book (Ch 11.1) and API Guidelines (C-CASE / RFC 430) both treat snake_case as the universal function naming convention, which applies equally to test functions. Within the snake_case constraint, scenario-describing names (e.g., 'returns_zero_for_empty_input', 'panics_when_divisor_is_zero') are strongly preferred over generic ones (e.g., 'test1', 'test_add') because cargo test output uses the test function name as the sole identification label: a name that reads as a sentence makes a failing test self-documenting without needing to open the file. The 'it_' and 'should_' prefixes popular in BDD-style frameworks are used by some Rust teams but are not canonically endorsed by The Rust Book; they are acceptable but not the adopted default here."
+why = "Rust enforces snake_case for function names via the built-in non_snake_case lint (warn by default), so camelCase or PascalCase test names give a warning and fail the build only where warnings are denied. The Rust Book (Ch 11.1) and API Guidelines (C-CASE / RFC 430) both treat snake_case as the universal function naming convention, which applies equally to test functions. Within the snake_case constraint, scenario-describing names (e.g., 'returns_zero_for_empty_input', 'panics_when_divisor_is_zero') are strongly preferred over generic ones (e.g., 'test1', 'test_add') because cargo test output uses the test function name as the sole identification label: a name that reads as a sentence makes a failing test self-documenting without needing to open the file. The 'it_' and 'should_' prefixes popular in BDD-style frameworks are used by some Rust teams and appear in The Rust Book's own examples; they are acceptable but not the adopted default here."
 
 [[option]]
 id = "snake-case-scenario-description"
@@ -38,7 +38,7 @@ remediation = """
 Rename the test function to a snake_case name that describes the scenario and expected outcome (for example returns_none_when_key_absent), instead of a bare test_/it_/should_ prefix with no scenario description. Verify by confirming the test's name alone communicates what's being tested and what the expected outcome is.
 """
 effort = "low"
-why = "snake_case is mechanically enforced by the compiler; scenario-description names make cargo test failure output self-documenting."
+why = "snake_case is checked by a compiler lint that warns by default; scenario-description names make cargo test failure output self-documenting."
 
 [[option]]
 id = "test-prefix-then-function-name"
@@ -50,4 +50,4 @@ why = "Acceptable for a single-scenario function but produces uninformative fail
 id = "bdd-style-it-should-prefix"
 label = "BDD-style 'it_' or 'should_' prefix"
 directive = "Test functions are named with an 'it_' or 'should_' prefix in BDD style, e.g., 'it_returns_zero_for_empty_input', 'should_panic_when_key_absent'."
-why = "Readable but not endorsed by The Rust Book and adds a prefix that is redundant in a test module where every function is already known to be a test: the 'it_' or 'should_' prefix conveys information the module context already provides, making names longer without adding semantic content."
+why = "Readable and used in The Rust Book's own examples (`it_works`, `it_adds_two`), but it adds a prefix that is redundant in a test module where every function is already known to be a test: the 'it_' or 'should_' prefix conveys information the module context already provides, making names longer without adding semantic content."
