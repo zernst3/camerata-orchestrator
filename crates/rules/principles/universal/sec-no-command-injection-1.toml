@@ -53,10 +53,12 @@ set of values to hardcoded methods, or validate the value against a fixed allowl
 it as a symbol. Verify in a test environment, never on the live server. For a command, feed
 `x; echo $((40+2))` and then `x'; echo $((40+2)) '`, because quotes around the value can hide the
 fault (for Windows cmd.exe, `x & ver` and then `x" & ver "`); for eval(), feed `40+2`; for method
-dispatch, feed the name of a harmless real method that is not on the allowlist. Each input must be refused or treated
-as plain text. If `42` (or the Windows version) appears where your input should be, or the method
+dispatch, feed the name of a harmless real method that is not on the allowlist. Each input must be
+refused or treated as plain text. If `42` (or the Windows version) appears where your input should be, or the method
 runs, the input was executed. If the output isn't shown, an empty result proves nothing: log what
 the called program receives and confirm the whole input arrives as one argument.
+A clean test is not proof: also read the code and confirm that the value no longer goes into a
+shell command or an eval().
 """
 effort = "medium"
 finding_headline = "Your `<path>` file lets a value it did not construct itself choose what command or method gets executed."
