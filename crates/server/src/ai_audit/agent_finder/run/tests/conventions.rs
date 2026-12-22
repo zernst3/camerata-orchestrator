@@ -295,3 +295,54 @@ async fn options_are_added_across_the_pieces_of_a_repository() {
     assert_eq!(recs[0].assessed_sites, Some(6));
     assert_eq!(kinds_of(&rows, "ARCH-LAYER-1"), vec!["deviation"]);
 }
+
+/// The owner's ruling of 2026-12-22 (#1221), with the rule as it ships: an app whose pages and
+/// handlers call the database directly everywhere gets the one descriptive row and no problem.
+#[tokio::test]
+async fn a_small_app_without_a_layer_is_described_once_and_not_faulted() {
+    const RULE: &str = "ARCH-REPO-PER-AGGREGATE-1";
+    let shipped = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path())
+        .await
+        .0;
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(camerata_rules::bare_rule("ARCH-ONE-1", "universal"));
+    corpus.push(shipped.get_by_id(RULE).expect("the shipped rule").clone());
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![],
+        vec![],
+        vec![
+            answer_clean("ARCH-ONE-1", "src/a.rs", 1),
+            json!({
+                "rule": RULE, "answer": "clean",
+                "places": [{"path": "src/a.rs", "line": 1}],
+                "options": [{
+                    "id": "the-domain-layer-declares-no-repository-abstract",
+                    "count": 5, "places": ["src/a.rs:1", "src/b.rs:2"]
+                }]
+            }),
+        ],
+    ));
+    let rules = vec![
+        AuditRule::new("ARCH-ONE-1", "Keep one thing in one place."),
+        AuditRule::new(RULE, "One repository per aggregate."),
+    ];
+    let (rows, _, _, failed, _, _) =
+        run_with(&agent, &repo_files(), &rules, &corpus, &options()).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(
+        kinds_of(&rows, RULE),
+        vec!["convention_observed"],
+        "{rows:?}"
+    );
+    let row = rows.iter().find(|f| f.rule_id == RULE).expect("the row");
+    assert_eq!(row.severity, "info");
+    assert!(
+        row.detail.contains(
+            "Pages and handlers call the database directly. That is fine for a small app. As it \
+             grows, a change to a table touches more places."
+        ),
+        "{}",
+        row.detail
+    );
+}
