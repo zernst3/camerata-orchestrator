@@ -199,3 +199,21 @@ async fn a_composite_key_that_starts_with_the_foreign_key_is_its_index() {
     ])
     .await;
 }
+
+#[tokio::test]
+async fn only_no_store_keeps_a_token_out_of_a_cache() {
+    check(&[Case {
+        rule: "ARCH-NO-STORE-SENSITIVE-RESPONSES-1",
+        correct_code: &["sets Cache-Control: no-store explicitly"],
+        still_a_fault: &["private, no-cache or max-age=0 without no-store is not enough"],
+        gone: &["equivalent"],
+    }])
+    .await;
+
+    let corpus = corpus().await;
+    let rule = corpus
+        .get_by_id("ARCH-NO-STORE-SENSITIVE-RESPONSES-1")
+        .expect("rule");
+    let applies_when = rule.qualifies().unwrap_or_default();
+    assert!(!applies_when.contains("equivalent"), "{applies_when}");
+}
