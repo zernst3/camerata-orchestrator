@@ -84,7 +84,7 @@ const OTHER_SECRET_WORDS: &[&str] = &[
     "BITBUCKET",
     "CAPTCHA",
     "CLERK",
-    "CLIENT",
+    "CRON",
     "DISCORD",
     "FACEBOOK",
     "FIGMA",
@@ -93,6 +93,7 @@ const OTHER_SECRET_WORDS: &[&str] = &[
     "GOOGLE",
     "HCAPTCHA",
     "HOOK",
+    "HOOKS",
     "KAKAO",
     "KEYCLOAK",
     "LINKEDIN",
@@ -168,15 +169,82 @@ impl ArchChecker for SupabaseServiceRoleClientChecker {
 
 /// What a line was flagged for.
 struct Hit {
+    /// What the variable ships, for the advice.
+    key: Key,
     /// The client-prefixed variable name (a name is not a secret).
     name: String,
     /// What in the NAME marks the key, or `None` when only the VALUE has the key shape.
     marker: Option<&'static str>,
 }
 
+/// What the variable ships. Each is closed in another way, so each has its own advice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// `sb_secret_...`: replaced on its own, the other keys keep working.
+    Secret,
+    /// The legacy `service_role` key: a JWT signed by the legacy JWT secret and switched off
+    /// together with the legacy `anon` key.
+    LegacyServiceRole,
+    /// The secret that signs the project's tokens. No API key replaces it.
+    LegacyJwtSecret,
+}
+
+impl Key {
+    /// `text` is the value, or the line that holds it.
+    fn of(name: &str, text: &str) -> Self {
+        let name = name.to_ascii_uppercase();
+        if name.contains("JWT_SECRET") {
+            Self::LegacyJwtSecret
+        } else if detect_shapes(text, &[SecretShape::SupabaseServiceRoleJwt])
+            .iter()
+            .any(camerata_secrets::SecretMatch::is_secret)
+            || (name.contains("SERVICE_ROLE") && !text.contains("sb_secret_"))
+        {
+            Self::LegacyServiceRole
+        } else {
+            Self::Secret
+        }
+    }
+
+    /// What it is, as the object of "puts".
+    fn name(self) -> &'static str {
+        match self {
+            Self::Secret | Self::LegacyServiceRole => "a Supabase service-role / secret key",
+            Self::LegacyJwtSecret => "the project's legacy JWT secret",
+        }
+    }
+
+    /// What a visitor who copies it can do.
+    fn effect(self) -> &'static str {
+        match self {
+            Self::Secret | Self::LegacyServiceRole => {
+                "That key bypasses every Row Level Security policy, so every visitor to the site can read and write the project's data."
+            }
+            Self::LegacyJwtSecret => {
+                "That secret signs the project's access tokens, so every visitor to the site can sign a token as any user or as the `service_role` role and read and write the project's data with it."
+            }
+        }
+    }
+
+    /// How the leak is closed in Supabase.
+    fn fix(self) -> &'static str {
+        match self {
+            Self::Secret => {
+                "Replace the key now in the Supabase dashboard under Settings > API Keys (treat it as already exposed) and delete the exposed one there."
+            }
+            Self::LegacyServiceRole => {
+                "Replace the key now with a new secret key in the Supabase dashboard under Settings > API Keys (treat it as already exposed) and move the browser and mobile clients from the anon key to a publishable key. Then disable the legacy keys there, which stops the service_role key and the anon key together, and revoke the legacy JWT secret on the JWT signing keys page, because it signed the exposed key."
+            }
+            Self::LegacyJwtSecret => {
+                "Treat it as already exposed. A new API key does not change it: move the project to JWT signing keys in the Supabase dashboard, move every client from the legacy anon and service_role keys to a publishable or secret key, disable the legacy keys and revoke the legacy JWT secret."
+            }
+        }
+    }
+}
+
 fn violation(path: &str, line: usize, hit: &Hit) -> ArchViolation {
     let why = match hit.marker {
-        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so the build inlines the key into the shipped JavaScript"),
+        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so the build inlines the value into the shipped JavaScript"),
         None => "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes the build inline it into the shipped JavaScript".to_string(),
     };
     ArchViolation {
@@ -187,12 +255,13 @@ fn violation(path: &str, line: usize, hit: &Hit) -> ArchViolation {
         object: Some(hit.name.clone()),
         severity: SEVERITY_CRITICAL,
         message: format!(
-            "`{}` ({path}:{line}) puts a Supabase service-role / secret key behind a client-bundled variable: {why}. \
-             That key bypasses every Row Level Security policy, so every visitor to the site can read and write the \
-             project's data. Replace the key now in the Supabase dashboard under Settings > API Keys (treat it as already exposed), remove the \
-             client prefix, and keep the key in a server-only variable used from a server route or Edge Function. \
-             The anon / publishable key is the one designed to ship in the browser and is not affected.",
-            hit.name
+            "`{}` ({path}:{line}) puts {} behind a client-bundled variable: {why}. {} {} \
+             Remove the client prefix and keep the value in a server-only variable used from a server route or Edge Function. \
+             The anon / publishable key is the one designed to ship in the browser.",
+            hit.name,
+            hit.key.name(),
+            hit.key.effect(),
+            hit.key.fix(),
         ),
     }
 }
@@ -214,12 +283,14 @@ fn check_env_line(line: &str) -> Option<Hit> {
     if let Some(marker) = secret_marker(name) {
         return Some(Hit {
             name: name.to_string(),
+            key: Key::of(name, value),
             marker: Some(marker),
         });
     }
     let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
     value_has_secret_shape(value).then(|| Hit {
         name: name.to_string(),
+        key: Key::of(name, value),
         marker: None,
     })
 }
@@ -244,12 +315,14 @@ fn check_config_line(line: &str) -> Option<Hit> {
     {
         return Some(Hit {
             name: name.to_string(),
+            key: Key::of(name, line),
             marker: Some(marker),
         });
     }
     let first = prefixed.first()?;
     value_has_secret_shape(line).then(|| Hit {
         name: (*first).to_string(),
+        key: Key::of(first, line),
         marker: None,
     })
 }
@@ -271,6 +344,7 @@ fn secret_marker(name: &str) -> Option<&'static str> {
     }
     let words: Vec<&str> = upper.split('_').filter(|w| !w.is_empty()).collect();
     if !upper.contains("SUPABASE")
+        || words.ends_with(&["CLIENT", "SECRET"])
         || words
             .iter()
             .any(|w| PUBLIC_KEY_WORDS.contains(w) || OTHER_SECRET_WORDS.contains(w))
@@ -547,6 +621,92 @@ mod tests {
             "{}",
             vs[0].message
         );
+    }
+
+    fn message_for(line: &str) -> String {
+        let hits = run(&files(&[("apps/web/.env", line)]));
+        assert_eq!(hits.len(), 1, "{line}: {hits:?}");
+        hits[0].message.clone()
+    }
+
+    #[test]
+    fn a_leaked_legacy_key_is_told_every_step_that_closes_it() {
+        for line in [
+            "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=\n".to_string(),
+            format!(
+                "VITE_BACKEND={}\n",
+                planted(SecretShape::SupabaseServiceRoleJwt).value
+            ),
+        ] {
+            let message = message_for(&line);
+            // Disabling the legacy keys stops the anon key too, so the clients move first.
+            let clients = message.find("move the browser and mobile clients from the anon key");
+            let disable = message.find("disable the legacy keys");
+            let revoke = message.find("revoke the legacy JWT secret");
+            assert!(
+                clients.is_some() && clients < disable && disable < revoke,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_leaked_secret_key_is_told_nothing_about_the_legacy_keys() {
+        for line in [
+            "NEXT_PUBLIC_SUPABASE_SECRET_KEY=\n",
+            "NEXT_PUBLIC_SB_SECRET=\n",
+        ] {
+            let message = message_for(line);
+            assert!(message.contains("Settings > API Keys"), "{message}");
+            assert!(!message.contains("legacy"), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_jwt_secret_is_named_for_what_it_is_and_gets_its_own_fix() {
+        for name in [
+            "NEXT_PUBLIC_SUPABASE_JWT_SECRET",
+            "VITE_SUPABASE_JWT_SECRET",
+        ] {
+            let message = message_for(&format!("{name}=\n"));
+            assert!(
+                message.contains("puts the project's legacy JWT secret behind"),
+                "{message}"
+            );
+            assert!(
+                message.contains("signs the project's access tokens"),
+                "{message}"
+            );
+            assert!(
+                message.contains("A new API key does not change it"),
+                "{message}"
+            );
+            assert!(
+                message.contains("revoke the legacy JWT secret"),
+                "{message}"
+            );
+            assert!(!message.contains("service-role / secret key"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_client_secret_is_another_services_and_a_client_secret_key_is_not() {
+        assert!(run(&files(&[(
+            ".env",
+            "VITE_SUPABASE_AUTH_ACME_CLIENT_SECRET=\n"
+        )]))
+        .is_empty());
+        assert_eq!(
+            run(&files(&[(".env", "VITE_SUPABASE_CLIENT_SECRET_KEY=\n")])).len(),
+            1
+        );
+        // The shared secret of a scheduled job or of an auth hook is not the project's key.
+        for name in ["VITE_SUPABASE_CRON_SECRET", "VITE_SUPABASE_HOOKS_SECRET"] {
+            assert!(
+                run(&files(&[(".env", &format!("{name}=\n"))])).is_empty(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
