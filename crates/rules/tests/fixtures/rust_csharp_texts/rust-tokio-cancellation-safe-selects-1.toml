@@ -1,0 +1,12 @@
+rule = "RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1"
+gone = [
+    "without explicit reasoning",
+]
+
+[[silent]]
+code = "loop { tokio::select! { Some(m) = rx.recv() => handle(m), _ = shutdown.changed() => break } }"
+because = "A select! over futures that Tokio lists as cancellation safe, such as recv, needs nothing more"
+
+[[reported]]
+code = "tokio::select! { r = socket.read_exact(&mut frame) => use_frame(r?), _ = tick.tick() => ping().await } // in a loop"
+because = "(such as read_exact, write_all or a function with several separate writes)"
