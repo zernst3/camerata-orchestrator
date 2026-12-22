@@ -1185,6 +1185,7 @@ fn check_coverage(
             "citation_kind",
             "citation_label",
             "rule_id",
+            "result",
         ],
         &[],
     );
@@ -1210,7 +1211,7 @@ fn check_coverage(
         .filter(|r| r["Result"] != "Alternative chosen")
         .collect();
     assert_sheet_matches("Rules checked", &checked, &refs, &projection);
-    // The Result, derived from the datasets: clean is clean; a rule with a problem row reads
+    // The Result, derived from the datasets: clean is clean only when the rule ran; a rule with a problem row reads
     // "Found n places"; a rule with no problem row whose rows are conventions reads "Convention
     // noted, no problem"; one whose rows are unfinished reads "Could not be completed".
     let rule_in = |set: &[Value], id: &str| set.iter().any(|r| text(r, "rule_id") == id);
@@ -1225,7 +1226,14 @@ fn check_coverage(
             .iter()
             .any(|f| is_findings_sheet_kind(f) && text(f, "rule_id") == id);
         let expected = if n == 0 {
-            "Clean".to_string()
+            // Clean only when the file says the rule ran everywhere it applies.
+            match text(r, "result").as_str() {
+                "clean" => "Clean",
+                "nothing_to_check" => "Nothing to check here",
+                "partly_checked" | "not_checked" => "Not fully checked, see the Not checked sheet",
+                other => panic!("{id} has no place on the sheet and reads {other:?}"),
+            }
+            .to_string()
         } else if !has_problem && rule_in(conventions, &id) {
             "Convention noted, no problem".to_string()
         } else if !has_problem && rule_in(not_assessed, &id) {

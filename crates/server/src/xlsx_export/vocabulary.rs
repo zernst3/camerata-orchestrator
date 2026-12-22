@@ -544,7 +544,7 @@ pub const TERM_ALSO_MATCHES: &str = "Also matches";
 /// What the Rules checked sheet holds, on Start here and in the Glossary: its rows are the rules,
 /// then one row for each repo.
 pub const RULES_CHECKED_PURPOSE: &str =
-    "Every rule we ran and what it found, then the rule groups applied to each repo.";
+    "Every rule we set out to check and what came of it, then the rule groups applied to each repo.";
 
 /// The Not checked sheet's Kind of gap values.
 pub const GAP_RULE_COULD_NOT_COMPLETE: &str = "Rule could not be completed";
@@ -600,7 +600,7 @@ pub fn places_word(n: usize) -> &'static str {
 pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
     let n = c.reviewed_in_person;
     let mut out = if n == 0 {
-        "No place was reviewed in person.".to_string()
+        format!("No place was reviewed in person among those on the {ALL_PROBLEMS} sheet.")
     } else {
         format!(
             "{} {} reviewed in person.",
@@ -621,9 +621,14 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
              its fix, whatever the budget.",
         );
     }
+    let unread = if n == 0 {
+        "Those places"
+    } else {
+        "The other places"
+    };
     out.push_str(&format!(
-        " The other places were checked by the engine against the code, so their \
-         {H_REVIEWED_IN_PERSON} cell is blank."
+        " {unread} were checked by the engine against the code where they quote a line \
+         of it, so their {H_REVIEWED_IN_PERSON} cell is blank."
     ));
     out
 }
@@ -1445,7 +1450,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Reviewed in person",
-        "Yes when a person read the problem in your code. Blank means the engine checked it against your files without a person reading it.",
+        "Yes when a person read the problem in your code. Blank means it was not reviewed in person: the engine checked it against your files where it quotes a line of them.",
         "All problems; Dependencies",
     ),
     e(
@@ -1827,7 +1832,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Places covered",
-        "How many places a group decision covers.",
+        "How many places a group decision covers. Blank for a decision on one place.",
         "Reviewer decisions",
     ),
     e(

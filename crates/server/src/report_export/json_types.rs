@@ -362,14 +362,21 @@ pub struct CategoryRowJson {
     pub high: usize,
     pub medium: usize,
     pub low: usize,
-    /// `"Clean"` | `"Attention"` | `"Action-needed"` — a status CHIP, never a letter grade.
+    /// `"Clean"` | `"Attention"` | `"Action-needed"`, a status CHIP, never a letter grade. An area
+    /// with an open medium or low problem is `"Attention"`. An area with no problem is `"Clean"` only when the ledger shows its rules were checked: else it is
+    /// `"Partly checked"`, `"Not checked"` or `"Nothing to check"`.
     pub status: String,
-    /// Rules in this category that were actually audited this run (from
-    /// `provenance.audited_rule_ids`), so "checked vs found" is visible.
+    /// The rules of this category that were checked this run by the ledger's record
+    /// ([`super::rule_results`]), never the rules that were merely selected.
     pub audited_rules: usize,
-    /// Of the audited rules in this category, how many produced ZERO real (non-FP)
-    /// findings — the category's own "clean rule" count.
+    /// Of the checked rules, how many the ledger shows clean everywhere they apply.
     pub clean_rules: usize,
+    /// Selected rules not checked, or not in full, in at least one repo they apply to.
+    pub rules_with_gap: usize,
+    /// Selected rules with nothing in their scope in any repo.
+    pub rules_nothing_to_check: usize,
+    /// The finished cell of the four counts, the one text the PDF prints.
+    pub rules_line: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1104,6 +1111,9 @@ pub struct DependencySnapshotJson {
     /// Honesty line(s) about dep-audit coverage (e.g. osv-scanner unavailable this run).
     pub coverage_notes: Vec<String>,
     pub clean: bool,
+    /// The sentence printed when there is no row and `clean` is false: the audit did not check
+    /// everything, or every advisory was ruled out. Empty otherwise.
+    pub empty_line: String,
     /// "4 advisories: 1 critical, 3 high": the count the PDF states. Empty when there are none.
     pub summary_line: String,
     /// The worst few advisories ([`PDF_MAX_DEPENDENCIES`]), the PDF's only dependency rows.

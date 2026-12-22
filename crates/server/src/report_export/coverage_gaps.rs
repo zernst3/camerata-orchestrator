@@ -671,10 +671,14 @@ pub fn rules_applied(
 /// letter capitalised. A repo with no lockfiles at all is a completed check, not a gap.
 pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
     let mut gaps: Vec<String> = Vec::new();
-    // `provenance.osv_scanner_version` is stamped only when the deterministic tier (and with it
-    // the dependency audit) ran. `None` is an AI-only scan: nothing was checked, and no note
-    // says so, because the audit never started.
-    if report.provenance.osv_scanner_version.is_none() {
+    // An audit that never started, or that ran in no repo, may leave no note of its own.
+    let failure_noted = report
+        .coverage_notes
+        .iter()
+        .any(|n| n.tool == "osv-scanner" && !crate::dep_audit::note_proves_clean(n));
+    if report.provenance.osv_scanner_version.is_none()
+        || (!super::dependency_claim::audit_ran(report) && !failure_noted)
+    {
         gaps.push(
             "Dependency audit (osv-scanner) did not run in this inspection, so known vulnerable \
              dependencies were not checked."

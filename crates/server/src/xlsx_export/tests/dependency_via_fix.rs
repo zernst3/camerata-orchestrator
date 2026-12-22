@@ -130,7 +130,7 @@ fn row<'a>(report: &'a ScanReport, package: &str) -> &'a Finding {
 /// The What to do cell of `package` on the Dependencies sheet.
 fn sheet_action(deps: &[DepRow], package: &str) -> String {
     let sorted = sheets::sorted_deps(deps);
-    let table = sheets::dependencies_table(&sorted, None);
+    let table = sheets::dependencies_table(&sorted, String::new(), None);
     let col = table
         .cols
         .iter()

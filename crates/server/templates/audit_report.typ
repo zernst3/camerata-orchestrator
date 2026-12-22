@@ -269,7 +269,7 @@
 }
 
 #let status_kind(status) = {
-  if status == "Clean" { "clean" } else if status == "Attention" { "attention" } else { "action" }
+  if status in ("Clean", "Not checked", "Partly checked", "Nothing to check") { "clean" } else if status == "Attention" { "attention" } else { "action" }
 }
 
 // S2: severity as a chip, not the lightest gray ink on the page — a "critical" finding's
@@ -608,7 +608,7 @@
       heat_cell(row.high, "high"),
       heat_cell(row.medium, "medium"),
       heat_cell(row.low, "low"),
-      [#str(row.audited_rules) checked · #str(row.clean_rules) clean],
+      [#row.rules_line],
       [#chip(row.status, status_kind(row.status))],
     )).flatten()
   )
@@ -682,7 +682,7 @@
 ]
 
 #if d.escalations.items.len() == 0 [
-  No place was picked out for this list in this inspection. Every problem is on the All problems sheet.
+  No place was picked for this list in this inspection. Every problem is on the All problems sheet.
 ] else [
   #text(size: 9pt, style: "italic", fill: ink_faint)[#d.escalations.intro]
   #v(4pt)
@@ -820,9 +820,8 @@
 #if d.dependency_snapshot.clean [
   No known vulnerable dependencies detected.
 ] else if d.dependency_snapshot.rows.len() == 0 [
-  // M11: no rows is not the same as clean. The audit did not run, or left manifests out, so
-  // this section cannot say that no dependency is vulnerable.
-  Dependencies were not fully checked in this inspection, so this report cannot say that none are vulnerable. The notes below say what was not checked.
+  // M11: no rows is not the same as clean. The report says why it cannot say so.
+  #d.dependency_snapshot.empty_line
 ] else [
   #d.dependency_snapshot.summary_line.
   #for row in d.dependency_snapshot.worst [

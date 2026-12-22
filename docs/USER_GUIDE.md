@@ -4024,7 +4024,8 @@ and a monthly inspection of what changed. The evidence comment Camerata posts on
 
 **The report says "inspection", never "scan".** Every fixed sentence the client reads calls the work
 an inspection (#1129): a run with no problems reads "The inspection found no problems to review in
-this run.", the disclaimer speaks of the code "at the time of the inspection", the cover counts
+this run." (when rules were not fully checked the next sentence says how many and that there may be
+problems the report does not show), the disclaimer speaks of the code "at the time of the inspection", the cover counts
 **Files inspected**, and a check that did not run says it did not run "in this inspection". A run
 saved before this change keeps the words it was saved with in the lines written during the
 inspection (a preview tool's row, a convention row, a runtime feed that could not be reached, the
@@ -4236,7 +4237,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). |
 | **Dependencies** | The dependency audit. |
-| **Rules checked** | Every rule that ran and what it found, clean rules included. |
+| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
 | **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. |
@@ -4361,7 +4362,10 @@ reached, the Not checked sheet says "Runtime end-of-life data unavailable in thi
 data unavailable in this inspection", and the report makes no claim about what was not checked. What a
 repository declares is not proof of what runs in production.
 
-The Rules checked sheet's Result column reads "Clean" or "Found N places" rather than a bare integer. Two coverage honesty
+The Rules checked sheet's Result column reads "Clean" or "Found N places" rather than a bare integer. It reads
+"Not fully checked, see the Not checked sheet" for a rule that did not run or ran on part of the code and
+"Nothing to check here" for a rule with no file to look at. Neither counts as checked or clean in the scorecard
+or on Start here. Two coverage honesty
 properties are worth knowing because they were both once wrong: a rule that found something and then
 had its row merged into another rule's row **never** renders as clean, and a whole tool tier failing
 is disclosed in the artifacts rather than only in Camerata's internal log.

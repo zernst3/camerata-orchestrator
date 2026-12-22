@@ -9870,7 +9870,7 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 
 `event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a line cut off part way is reported as torn wherever it sits (#492 round 2 ruling) and any other unreadable line as unreadable; blank lines are skipped. A cut line is a write that never finished: the last line with no line end that does not read, or a line whose JSON runs out before it closes, also when the rest of it is the zero bytes a crash can leave. A cut write never returned, so no run started from it. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
 
-**Outcomes.** Running, Waiting for review, Reviewed, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
+**Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
 
 **Transitions.** A slot's outcome is its latest line. `transition` holds the table, and a test writes it out in full:
 
@@ -10065,6 +10065,37 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 **Known limits.** Imports are not followed into other files (the same default as 6u). MCP servers in config files (`.mcp.json`) are not read, since no SDK in the call table reads them. The Claude Agent SDK and OpenAI Agents SDK are not in the call table, so their tools wait for their call sites. Raw SQL stores and the embedding model are out of scope (#460).
 
 **Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
+
+## 6z4. What the client package may call checked
+
+`provenance.audited_rule_ids` is every rule that was SELECTED. It never proves that a rule ran. Three
+producers answer that for every surface of the package, so the PDF, the workbook and the machine files
+cannot differ:
+
+- `report_export::rule_results` gives each selected rule one `RuleResult` from the ledger: `Found`,
+  `Clean`, `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The scorecard, the Rules
+  checked sheet, the first line of Start here, `counts.other.rules_checked`, the healthy list and the
+  `result` column of `coverage.csv` and `coverage.json` all read it. A report whose ledger has no rule
+  entry (one saved before the ledger) falls back to its findings.
+- `report_export::dependency_claim` says whether the dependency audit ran and checked everything. It
+  reads the `osv` feed of the vulnerability data stamp beside the pinned scanner version, because the
+  version is stamped also when the audit failed in every repo.
+- `MethodFacts::deterministic_deselected` stops the method text from describing deterministic checks
+  that the run turned off.
+
+The status of a scorecard area reads the same results. An area with an open problem is `Action-needed`
+(critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
+problem in it is open; else it is `Partly checked`, `Not checked` or `Nothing to check`. When no problem
+was found, the first sentence of the summary is followed by the number of rules that were not fully
+checked.
+
+`release_gate::rule_claim` checks the first one again from the ledger's own `ran` flags, without the
+producer: a package that calls a rule checked, clean or healthy when no entry shows it ran is refused
+under the content check.
+
+A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
+(`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts
+disagreed with the PDF and the release gate refused every such package.
 
 ## 7. Persistence
 

@@ -88,7 +88,7 @@ fn the_readme_names_each_file_at_its_new_path() {
     for expected in [
         "json/inspection.json\n  The whole inspection in one file.",
         "json/decisions.json\n  Every decision record",
-        "csv/ and json/\n  The main tables of the workbook, as CSV and as JSON",
+        "csv/ and json/\n  One file for each table of the workbook named here, as CSV and as JSON",
         "hold the same rows as json/inspection.json, as one\n  flat table.",
         "manifest.json\n  The list of the files in this ZIP with a checksum for each. It stays at the top\n  level because it describes the whole ZIP.",
     ] {

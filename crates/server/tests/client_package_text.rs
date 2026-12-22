@@ -256,18 +256,18 @@ async fn the_sentences_a_client_would_find_untrue_are_put_right() {
         // Three places were reviewed in person; none was picked out for the list below that line.
         (
             "No place was sent for review in person",
-            "No place was picked out for this list in this inspection.",
+            "No place was picked for this list in this inspection.",
         ),
         // Twelve rules, one of which could not be completed: counted once, not twice.
         (
             "We checked 12 rules",
-            "We checked 11 rules against this codebase. 9 found something to look at; the other 2 \
-             were checked and found clean. A further 1 could not be evaluated",
+            "We checked 11 rules against this codebase. 8 found something to look at; the other 3 \
+             were checked and found clean. A further 1 could not be fully checked",
         ),
         // The Rules checked sheet has one row more than there are rules, for each repo.
         (
             "Every rule we ran and what it found.",
-            "Every rule we ran and what it found, then the rule groups applied to each repo.",
+            "Every rule we set out to check and what came of it, then the rule groups applied to each repo.",
         ),
         // A ticket has no rows below its description.
         ("listed as rows below", "1 place, listed on the All problems sheet"),
@@ -297,8 +297,8 @@ async fn the_sentences_a_client_would_find_untrue_are_put_right() {
             "the critical and high tasks in the order to do them",
         ),
         (
-            "One file for each table of the workbook",
-            "The main tables of the workbook, as CSV and as JSON",
+            "One file for each table of the workbook, as CSV",
+            "One file for each table of the workbook named here, as CSV and as JSON",
         ),
     ] {
         assert!(!all.contains(old), "the package still says {old:?}");

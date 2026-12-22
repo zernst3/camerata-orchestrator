@@ -62,7 +62,10 @@ pub(crate) fn join_and(parts: &[String]) -> String {
 /// reviewed report says how many source rows a reviewer ruled out.
 pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     if c.rows.total == 0 {
-        return "The inspection found no problems to review in this run.".to_string();
+        return format!(
+            "The inspection found no problems to review in this run.{}",
+            no_problem_caveat(c)
+        );
     }
     let p = &c.problems;
     let found = if p.total == 0 {
@@ -114,6 +117,7 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
             crate::xlsx_export::vocabulary::RULED_OUT,
         ));
     }
+    s.push_str(&no_problem_caveat(c));
     s
 }
 
@@ -219,7 +223,11 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
         problem_rows,
         noun(r.dependency, "dependency advisory", "dependency advisories"),
         noun(r.convention, "convention row", "convention rows"),
-        noun(r.not_checked, "not checked row", "not checked rows"),
+        noun(
+            r.not_checked,
+            "row for a rule that could not be completed",
+            "rows for rules that could not be completed",
+        ),
         format!("{} ruled out", n(r.ruled_out)),
     ];
     let core = format!(
@@ -230,7 +238,7 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     let review = if state.is_draft() {
         "This export has not yet had a human review."
     } else if c.review.reviewed_in_person == 0 {
-        "No place was reviewed in person; the engine checked every place against the code."
+        "No place was reviewed in person among those on the All problems sheet."
     } else {
         // Not "reviewed by a human reviewer": a person read only part of the places, and the
         // method text states how many.
@@ -238,6 +246,23 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
          problems sheet shows which places."
     };
     format!("{core} {review}{}", suppressions_sentence(c))
+}
+
+/// What follows "found no problems" when rules were not checked in full; empty when a problem was
+/// found or every rule was checked.
+fn no_problem_caveat(c: &ReportCounts) -> String {
+    let gaps = c.other.rules_with_gap;
+    if gaps == 0 || c.problems.total > 0 {
+        return String::new();
+    }
+    format!(
+        " {} {} not fully checked, so there may be problems this report does not show. The {} \
+         sheet names {}.",
+        noun(gaps, "rule", "rules"),
+        word(gaps, "was", "were"),
+        crate::xlsx_export::vocabulary::NOT_CHECKED,
+        word(gaps, "it", "them"),
+    )
 }
 
 /// The sentence that says how many waivers and baseline entries the client's repository held and
@@ -286,6 +311,15 @@ pub(crate) fn next_steps(
             noun(c.rows.ruled_out, "source row", "source rows"),
             is_are(c.rows.ruled_out),
         ));
+    }
+    if c.tasks.by_severity.sum() == 0 && c.problems.for_action + c.problems.needs_decision == 0 {
+        return format!(
+            "There are three steps from here. First, the fixes: this inspection leaves no fix to \
+             do.{status} Second, a retest: the reviewing engineer re-inspects the {rescan_object} \
+             after a later fix and writes a short addendum showing which items are closed. Third, \
+             ongoing coverage: a monthly inspection of what changed plus on-call architect \
+             availability for anything new {introduces} between engagements."
+        );
     }
     format!(
         "There are three steps from here. First, the fixes above get done, by the \

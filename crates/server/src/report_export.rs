@@ -781,8 +781,10 @@ mod citations_fixes;
 mod classification;
 pub mod counts;
 pub(crate) mod counts_prose;
+pub(crate) mod dependency_claim;
 mod json_types;
 mod marking;
+pub(crate) mod rule_results;
 
 pub use citations_fixes::*;
 pub use classification::*;
@@ -1442,11 +1444,14 @@ pub fn build_report_json_with_counts(
         conventions,
         problem_counts,
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
+    // What the ledger says of each selected rule: selection alone is never "checked".
+    use rule_results::RuleResult;
+    let rule_results = rule_results::rule_results(report, dispositions);
     let mut scorecard_rows: Vec<CategoryRowJson> = Vec::new();
     for (category, entries) in &by_category {
         let [critical, high, medium, low] = problem_counts.get(category).copied().unwrap_or([0; 4]);
         let mut open_high_or_critical = false;
-        let mut open_medium = false;
+        let mut open_lesser = false;
         let mut rule_ids_with_findings: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         for entry in entries.iter() {
@@ -1467,21 +1472,10 @@ pub fn build_report_json_with_counts(
             if still_open {
                 match severity {
                     "critical" | "high" => open_high_or_critical = true,
-                    "medium" => open_medium = true,
-                    _ => {}
+                    _ => open_lesser = true,
                 }
             }
         }
-        let status = if critical + high + medium + low == 0 {
-            // No problem in this area: it is never marked for action.
-            "Clean"
-        } else if open_high_or_critical {
-            "Action-needed"
-        } else if open_medium {
-            "Attention"
-        } else {
-            "Clean"
-        };
         // C5-1: fold in every rule id absorbed into THIS category via `also_matches` (see the
         // doc comment on `matched_rule_ids_by_category` above) — a rule that only survived as a
         // merged member still genuinely matched and must count toward `audited_rules`/never
@@ -1496,25 +1490,52 @@ pub fn build_report_json_with_counts(
             .map(String::as_str)
             .filter(|rid| category_for(rid, corpus) == *category)
             .collect();
-        // C4-P2: "rules checked" for this category is the UNION of the declared-audited set
-        // (`audited_in_category` — the deterministic/preview rules Camerata ran against this
-        // repo) and every DISTINCT rule id that actually fired a finding here. An AI-tier
+        // Each selected rule counts by what the ledger says of it. A row under the rule (a
+        // convention, or a problem a reviewer moved to another area) keeps it from reading clean
+        // here. A report with no ledger has only its findings to go by.
+        let tally = rule_results::ResultTally::of(audited_in_category.iter().map(|rid| {
+            let has_row = rule_ids_with_findings.contains(*rid);
+            match rule_results.get(*rid).copied() {
+                Some(RuleResult::Clean) | None if has_row => RuleResult::NotShownClean,
+                Some(result) => result,
+                None => RuleResult::Clean,
+            }
+        }));
+        let nothing_found = critical + high + medium + low == 0;
+        // C4-P2: "rules checked" for this category is the selected rules the ledger shows as
+        // checked, plus every DISTINCT other rule id that fired a finding here. An AI-tier
         // finding's invented rule id is never in `provenance.audited_rule_ids` (the AI tier
         // doesn't pre-declare which ids it might invent), so without this a category whose
-        // only findings are AI-tier reads "0 rules checked" next to a nonzero finding count —
-        // a logical impossibility (you cannot find a violation of a rule you never checked).
-        // `clean_rules` is deliberately UNCHANGED: "clean" means a DECLARED rule that produced
-        // zero findings, which an ad hoc AI-tier id (by definition fired at least once to even
-        // exist here) can never be.
-        let audited_rules = audited_in_category.len()
+        // only findings are AI-tier reads "0 rules checked" next to a nonzero finding count:
+        // you cannot find a violation of a rule you never checked. "Clean" is said of a
+        // selected rule only, which an ad hoc id can never be.
+        let audited_rules = tally.checked
             + rule_ids_with_findings
                 .iter()
                 .filter(|rid| !audited_in_category.contains(&rid.as_str()))
                 .count();
-        let clean_rules = audited_in_category
-            .iter()
-            .filter(|rid| !rule_ids_with_findings.contains(**rid))
-            .count();
+        let clean_rules = tally.clean;
+        let status = if nothing_found && audited_rules == 0 {
+            // Not one rule of the area was checked, so nothing is known to be clean.
+            if tally.with_gap > 0 {
+                "Not checked"
+            } else {
+                "Nothing to check"
+            }
+        } else if nothing_found && tally.with_gap > 0 {
+            "Partly checked"
+        } else if nothing_found {
+            // No problem in this area: it is never marked for action.
+            "Clean"
+        } else if open_high_or_critical {
+            "Action-needed"
+        } else if open_lesser {
+            // Medium or low: an area with a problem still open is never clean.
+            "Attention"
+        } else {
+            // Every problem in it is accepted.
+            "Clean"
+        };
         scorecard_rows.push(CategoryRowJson {
             category: category.clone(),
             critical,
@@ -1524,6 +1545,9 @@ pub fn build_report_json_with_counts(
             status: status.to_string(),
             audited_rules,
             clean_rules,
+            rules_with_gap: tally.with_gap,
+            rules_nothing_to_check: tally.nothing_to_check,
+            rules_line: rule_results::scorecard_rules_line(audited_rules, clean_rules, tally),
         });
     }
     // Nice-to-have: Action-needed -> Attention -> Clean, not BTreeMap-alphabetical — the
@@ -1533,7 +1557,8 @@ pub fn build_report_json_with_counts(
             match status {
                 "Action-needed" => 0,
                 "Attention" => 1,
-                _ => 2,
+                "Not checked" | "Partly checked" => 2,
+                _ => 3,
             }
         }
         (rank(&a.status), &a.category).cmp(&(rank(&b.status), &b.category))
@@ -1598,6 +1623,15 @@ pub fn build_report_json_with_counts(
     let mut healthy_rules: Vec<HealthyRuleJson> = healthy_candidate_ids
         .iter()
         .filter(|rid| !rule_ids_with_any_finding.contains(rid.as_str()))
+        // The scorecard and Rules checked read the same result: a rule they do not call clean
+        // (nothing in its scope here, a row that carries it) is not healthy either. With several
+        // services the per-service cells below decide.
+        .filter(|rid| {
+            report.repos.len() > 1
+                || rule_results
+                    .get(rid.as_str())
+                    .is_none_or(|r| *r == RuleResult::Clean)
+        })
         .filter_map(|rid| {
             let (clean_in, not_applicable_in) = if several_services {
                 healthy_repos_for(report, rid, dispositions)
@@ -1673,19 +1707,13 @@ pub fn build_report_json_with_counts(
         .filter(|n| n.tool == "osv-scanner")
         .map(|n| crate::dep_audit::client_note_text(n, report.repos.len()))
         .collect();
-    // M11: "clean" means checked and nothing found. A dependency audit that did not run (no
-    // network, a timeout, an unreadable result) or that left manifests unaudited used to leave
-    // the rows empty and so read as clean. Only a run that proves it checked everything may say
-    // so.
-    // An AI-only scan never started osv-scanner (`osv_scanner_version` is `None`): it checked
-    // nothing, so it cannot say nothing was found.
-    let dependency_clean = dep_rows.is_empty()
-        && report.provenance.osv_scanner_version.is_some()
-        && report
-            .coverage_notes
-            .iter()
-            .filter(|n| n.tool == "osv-scanner")
-            .all(crate::dep_audit::note_proves_clean);
+    // Checked in full and nothing found: a failed, skipped or partial audit never reads as clean.
+    let dependency_clean = dependency_claim::none_found(report);
+    let dep_empty_line = if dependency_clean || !dep_rows.is_empty() {
+        String::new()
+    } else {
+        dependency_claim::no_open_advisory(report, "The notes below say what was not checked.")
+    };
     let (dep_summary_line, dep_worst, dep_more_line) = dependency_summary(&dep_rows);
     let audited_files = report.ledger.audited_dependency_files();
     let (checked_line, checked_listed, checked_more_line) =
@@ -1694,6 +1722,7 @@ pub fn build_report_json_with_counts(
         rows: dep_rows,
         coverage_notes: dep_coverage_notes,
         clean: dependency_clean,
+        empty_line: dep_empty_line,
         summary_line: dep_summary_line,
         worst: dep_worst,
         more_line: dep_more_line,
@@ -1916,9 +1945,9 @@ pub fn build_report_json_with_counts(
         .count();
     if no_wired_detector_count > 0 {
         failed_pass_notes.push(format!(
-            "{} could not be mechanically checked this run and {} reviewed by the model \
-             instead.",
+            "{} {} no automatic check and {} not checked in this inspection.",
             counts_prose::noun(no_wired_detector_count, "rule", "rules"),
+            counts_prose::word(no_wired_detector_count, "has", "have"),
             counts_prose::word(no_wired_detector_count, "was", "were"),
         ));
     }
@@ -2134,6 +2163,7 @@ pub fn build_report_json_with_counts(
     let method_facts = MethodFacts {
         finder: finder_of(report),
         review: counts.review.clone(),
+        deterministic_deselected: deterministic_deselected(report),
     };
     let methodology = MethodologyJson {
         reconciliation: counts_prose::methodology_line(counts, review_state),
@@ -2142,7 +2172,7 @@ pub fn build_report_json_with_counts(
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
         deterministic_note: {
-            let base = deterministic_note_for(method_facts.finder, {
+            let base = deterministic_note_for(&method_facts, {
                 let t = &report.ledger.input().skipped_totals.secret_only;
                 t.ran.then(|| t.any())
             });
@@ -3175,6 +3205,8 @@ mod fn_batch_c_followup_tests;
 
 #[cfg(test)]
 mod method_truth_tests;
+#[cfg(test)]
+mod true_only_when_tests;
 
 #[cfg(test)]
 mod fn_batch_c_incremental_tests;
