@@ -28,16 +28,7 @@ mod rehearsal;
 
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
-
-use support::{Screen, Seed, Stack};
-
-/// The Inspection tab, where the seeded project lands (`full_app.rs` holds the same screen).
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{Seed, Stack, INSPECTION};
 
 /// The eslint workspace the `eslint` link under `tooling` points to, once its install is
 /// complete (its whole-tree record is written last).
@@ -73,20 +64,11 @@ fn a_changed_eslint_is_reinstalled_from_its_failed_part_and_the_resume_runs_it_c
     let tooling = stack.app_server().tooling().to_path_buf();
 
     // Start an inspection as a person does, with the finder's pieces held.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
+    stack.propose_rules();
+    stack.press_inspect_button();
+    stack.wait_for_start_on();
     let held = stack.app_server().finder_gate.hold();
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
 
     // The start installed eslint (the seed is a TypeScript repository) and checked its tree.
     // Change the install before eslint runs.
