@@ -152,6 +152,7 @@ fn report_with(findings: Vec<Finding>) -> ScanReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 

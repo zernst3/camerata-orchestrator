@@ -45,6 +45,7 @@ pub fn build_report(
         volume_by_repo: Default::default(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 
