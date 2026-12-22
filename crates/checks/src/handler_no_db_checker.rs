@@ -234,8 +234,8 @@ impl DatabaseLayer {
     fn sentence(&self) -> String {
         match self {
             Self::Measured { through, total } => format!(
-                "{through} of the {total} database calls found in this repo go through a separate \
-                 layer, and this one goes around it"
+                "{through} of the {total} database calls found in this repo go through a \
+                 separate layer, and this one goes around it"
             ),
             Self::Declared | Self::None => {
                 "handlers must delegate to a service/repository".to_string()
