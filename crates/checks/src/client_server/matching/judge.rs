@@ -105,7 +105,10 @@ impl Judge<'_> {
                 service,
                 path,
                 proof,
-            } => self.on_server(service, &path, proof, call, true, steps),
+            } => {
+                let outcome = self.on_server(service, &path, proof, call, true, steps);
+                self.with_slash(address, outcome)
+            }
             Goes::Unknown(why) => Outcome::NotCompared(why),
             Goes::Base(_) => {
                 self.only_fit(call, &address.path, steps)
@@ -113,6 +116,31 @@ impl Judge<'_> {
                         self.map.no_server(Reason::BaseNotProven),
                     ))
             }
+        }
+    }
+
+    /// Hono and Fastify tell `/orders` and `/orders/` apart, and the server in front of them often
+    /// does not.
+    fn with_slash(&self, address: &Address, outcome: Outcome) -> Outcome {
+        let services = &self.map.servers.services;
+        let tells_apart = |id| {
+            let service = services.iter().find(|s| s.id == id);
+            let known = [Framework::Hono, Framework::Fastify];
+            service.is_some_and(|s| known.iter().any(|f| s.frameworks.contains(f)))
+        };
+        match outcome {
+            Outcome::Fits {
+                server,
+                routes,
+                proof,
+                only_address: None,
+            } if address.trailing_slash && tells_apart(server) => Outcome::Fits {
+                server,
+                routes,
+                proof,
+                only_address: Some(Reason::TrailingSlash),
+            },
+            outcome => outcome,
         }
     }
 
@@ -179,18 +207,18 @@ impl Judge<'_> {
             let Ok(exact) = tree.routes(path, Hole::One, false, steps) else {
                 return not(Reason::TooManySteps);
             };
-            return self.fits(
-                service,
-                if exact.is_empty() {
-                    &may_answer
-                } else {
-                    &exact
-                },
-                &may_answer,
-                proof,
-                call,
-                || opening.or_else(|| sent().map(|_| Reason::Rewritten)),
-            );
+            if exact.is_empty() {
+                // It fits only when the value stands for several segments or for none.
+                return Outcome::Fits {
+                    server: service.id,
+                    routes: may_answer.into_iter().collect(),
+                    proof,
+                    only_address: Some(Reason::SeveralAddresses),
+                };
+            }
+            return self.fits(service, &exact, &may_answer, proof, call, || {
+                opening.or_else(|| sent().map(|_| Reason::Rewritten))
+            });
         }
         match sent() {
             Some(Sent::Outside) => return Outcome::Outside,
@@ -241,7 +269,9 @@ impl Judge<'_> {
         call: &AppCall,
         hidden: impl Fn() -> Option<Reason>,
     ) -> Outcome {
-        let is_catch_all = |i: &usize| service.routes[*i].pattern.is_catch_all();
+        // What follows the name of a Supabase function is a matter of the function.
+        let is_functions = service.frameworks.contains(&Framework::Supabase);
+        let is_catch_all = |i: &usize| !is_functions && service.routes[*i].pattern.is_catch_all();
         let mut routes: Vec<usize> = found.iter().copied().filter(|i| !is_catch_all(i)).collect();
         let fits = |routes: Vec<usize>, only_address| Outcome::Fits {
             server: service.id,

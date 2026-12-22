@@ -65,6 +65,7 @@ pub enum Reason {
     FewFunctions,
     SeveralAddresses,
     CatchAll,
+    TrailingSlash,
     MethodAtRunTime,
     MethodsNotShown,
     TooManySteps,
@@ -97,6 +98,9 @@ impl fmt::Display for Reason {
             }
             Reason::FewFunctions => "some functions the app calls are not in the inspected code",
             Reason::SeveralAddresses => "several addresses fit",
+            Reason::TrailingSlash => {
+                "the address ends with a slash, which this server may tell apart"
+            }
             Reason::CatchAll => "a catch-all answers",
             Reason::MethodAtRunTime => "the method is chosen while the app runs",
             Reason::MethodsNotShown => "the server's methods are not shown",

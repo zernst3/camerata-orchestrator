@@ -13,7 +13,8 @@ use crate::client_server::server::Route;
 pub(super) enum Hole {
     /// `/orders/${id}` has one segment there.
     One,
-    /// It may be nothing or several segments. For the question whether an address is missing.
+    /// It may be several segments, and nothing at the end of the address. For the question whether
+    /// an address is missing.
     AnyNumber,
 }
 
@@ -145,7 +146,9 @@ impl Tree {
                     let next: Vec<usize> = one.into_iter().flatten().chain(texts).collect();
                     *steps += next.len() as u64;
                     if hole == Hole::AnyNumber {
-                        if before.is_empty() && !inside {
+                        // Only at the end can the value be empty: in the middle that would leave
+                        // two slashes.
+                        if before.is_empty() && !inside && i + 1 == path.len() {
                             open.push((at, i + 1, false));
                         }
                         let many = [node.many, node.many_or_none].into_iter().flatten();
