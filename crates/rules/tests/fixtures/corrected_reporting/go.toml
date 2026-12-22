@@ -14,3 +14,11 @@ correct_text = "Inside a testing/synctest bubble (Go 1.25) time.Sleep and time.N
 unsafe = "go work(); time.Sleep(100 * time.Millisecond); if !done { t.Error() }"
 unsafe_text = "Tests never wait on or read the real clock."
 gone = ["Tests never call time.Sleep or time.Now directly", "no random seeds"]
+
+[[case]]
+rule = "GO-GRPC-STATUS-CODES-CORRECT-1"
+correct = "return nil, status.Error(codes.DeadlineExceeded, \"store did not answer in time\")"
+correct_text = "an exhausted quota or resource is codes.ResourceExhausted, an expired deadline is codes.DeadlineExceeded"
+unsafe = "return nil, status.Error(codes.Internal, err.Error()) for a missing record"
+unsafe_text = "missing resources are codes.NotFound"
+gone = ["PERMISSION_DENIED for auth", "is safe to retry", "(safe to retry)", "request timed out waiting on it", "codes.INVALID_ARGUMENT"]
