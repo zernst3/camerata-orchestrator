@@ -133,6 +133,7 @@ pub async fn handle_rescan_changes(
                     .iter()
                     .map(|r| format!("  {}", r.line())),
             );
+            lines.extend(rules.more_line().map(|more| format!("  {more}")));
         }
     }
     if answer.nothing_changed {

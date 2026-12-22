@@ -470,6 +470,10 @@ pub(super) fn FindingsSourceSection(
                         let story_id = story_id;
                         let unit_project = project_id;
                         move |_| {
+                            // A second press before the button is drawn as busy starts nothing.
+                            if busy() {
+                                return;
+                            }
                             let active = project.read().clone().flatten().map(|p| p.id);
                             let Some(project_id) = rescan_project_id(unit_project.as_deref(), active) else {
                                 crate::toast::push_toast(

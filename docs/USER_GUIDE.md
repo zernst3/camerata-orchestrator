@@ -2894,15 +2894,19 @@ machine**. Findings, the review screen and every export stay; only the code goes
   neither changed it says "Nothing changed since the inspected commit." When rules the inspection
   ran with were corrected since, it says "The code hasn't changed since the last inspection, but
   3 rules have. Run a full inspection to use them." and lists the changed rules that have findings
-  in that inspection, with how many. When the record of the rules it ran with can't be read, it
+  in that inspection, with how many. It names ten rules at most and says how many more
+  there are. When the record of the rules it ran with can't be read, it
   says they can't be compared and why. **Run a full inspection** opens the **Inspection** tab.
   Nothing starts by itself and the saved inspection stays as it is. A changed rule the inspection
   did not use is not mentioned, and neither is a new version number or review date on the same text.
 - *Source at `9b7e21c`, 14 commits newer than the inspection (`3f2a9c1`)*: the operator has moved on. The
   primary button is **Rescan changes**, which inspects only what changed since the inspection and
   keeps the findings for everything else. **Full re-inspection** runs the whole scan again.
-  When rules changed since the inspection too, the rescan says how many and reads every file
-  again, because no finding made under an old rule is kept.
+  When rules changed since the inspection too, the rescan says how many and what happens to the
+  files that did not change. When a rule the inspection was asked to check changed, every file is
+  inspected again. When only other rules changed (the checks that always run report under rules
+  nobody selected), the AI reviewer reads only the files of this rescan and its findings in the
+  other files stay as they are: run a full inspection to have every file read again.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or

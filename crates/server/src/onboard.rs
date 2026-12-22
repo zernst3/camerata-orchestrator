@@ -1987,6 +1987,38 @@ pub fn inspectable_rules_for_scan(
         .collect()
 }
 
+/// What decides whether the AI findings of a file that did not change may be kept: the
+/// fingerprint of `scan_rules` (which rules, each with its content in `corpus`) and the question
+/// the AI review answers. A prior manifest is reused only when both match
+/// ([`crate::scan_cache::ScanManifest::is_reusable_baseline`]). The engine decides with it, and
+/// **Rescan changes** uses it to say what the engine will do (#1635). `scan_rules` is the
+/// selection after [`inspectable_rules_for_scan`].
+pub(crate) fn reuse_keys(
+    scan_rules: &[SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    model: Option<&str>,
+    calibration_model: Option<&str>,
+    efficiency: &crate::efficiency::EfficiencyConfig,
+) -> (String, crate::scan_cache::AiScanKey) {
+    let rules_fp = crate::scan_cache::rules_fingerprint_with_content(scan_rules.iter().map(|r| {
+        (
+            r.id.as_str(),
+            r.repos.as_slice(),
+            corpus
+                .and_then(|c| c.get_by_id(&r.id))
+                .map(camerata_rules::Rule::content_hash),
+        )
+    }));
+    let ai_key = crate::scan_cache::AiScanKey::new(
+        &crate::ai_audit::resolve_audit_model(model),
+        calibration_model,
+        scan_rules,
+    )
+    .with_terse_output(efficiency.terse_output)
+    .with_applies_to_routing(efficiency.applies_to_routing);
+    (rules_fp, ai_key)
+}
+
 /// [`semantic_rule_ids_for_repo`] for callers outside this crate (the W16 end-to-end test,
 /// which drives the real arming → prompt → ledger → export chain link by link). Same function,
 /// same no-filter contract; exported separately so the internal one keeps its `pub(crate)`
@@ -2562,16 +2594,7 @@ pub async fn audit_repos_with_llm_controlled(
     // the report states exactly which rule SET produced these findings.
     // Each rule's corpus content hash is part of it (when the corpus is loaded), so a corpus
     // edit to a rule (its scope, its options) forces a full rescan rather than reusing findings
-    // produced under the old rule.
-    let rules_fp = crate::scan_cache::rules_fingerprint_with_content(selected.iter().map(|r| {
-        (
-            r.id.as_str(),
-            r.repos.as_slice(),
-            corpus
-                .and_then(|c| c.get_by_id(&r.id))
-                .map(camerata_rules::Rule::content_hash),
-        )
-    }));
+    // produced under the old rule. ([`reuse_keys`], below, computes it.)
     // The set ACTUALLY audited this run (NOT `proposed_rules`, which is only the starter-set
     // proposal) — powers the "what's healthy" (audited rules with zero findings) derivation.
     let audited_rule_ids: Vec<String> = selected.iter().map(|r| r.id.clone()).collect();
@@ -2584,13 +2607,13 @@ pub async fn audit_repos_with_llm_controlled(
     // It must ALSO have answered the same question: the key covers the resolved audit model, the
     // calibration model, the prompt-schema version and every selected rule's directive text. A
     // changed model, prompt or directive re-scans instead of reusing the stale answer.
-    let ai_key = crate::scan_cache::AiScanKey::new(
-        &crate::ai_audit::resolve_audit_model(model),
-        calibration_model,
+    let (rules_fp, ai_key) = reuse_keys(
         selected,
-    )
-    .with_terse_output(controls.efficiency.terse_output)
-    .with_applies_to_routing(controls.efficiency.applies_to_routing);
+        corpus,
+        model,
+        calibration_model,
+        &controls.efficiency,
+    );
     // Rank 5 `result_cache`: OFF forces a full AI re-scan (the same as `--full`), whatever the
     // prior manifest holds.
     let effective_prior = incremental_prior

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camerata_api_types::rescan::{ChangedRule, RescanRules};
+use camerata_api_types::rescan::{ChangedRule, RescanRules, MOST_LISTED};
 use camerata_rules::RuleSet;
 
 use crate::onboard::{Finding, ScanReport};
@@ -24,8 +24,34 @@ use crate::run_store::rule_snapshot::{RefusalKind, SnapshotRefusal};
 pub(super) enum Code {
     /// Nothing starts: the sentence offers a full inspection.
     Same,
-    /// The rescan starts, and with changed rules it reads every file again.
-    Changed,
+    /// The rescan starts, and the sentence says what it does with the files that did not change.
+    Changed(UnchangedFiles),
+}
+
+/// What the rescan that starts does with the files that did not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnchangedFiles {
+    /// The engine reads every file again: a rule it was asked to check changed, or the model, the
+    /// prompt or a setting did.
+    ReadAgain,
+    /// The engine keeps its AI reviewer's findings there. A rule nobody selected that the checks
+    /// that always run report under can change without changing this.
+    Kept,
+    /// The AI review cannot run at all, which the inspection itself says: nothing is claimed.
+    NoReview,
+}
+
+impl UnchangedFiles {
+    fn sentence(self) -> &'static str {
+        match self {
+            Self::ReadAgain => " Every file is inspected again.",
+            Self::Kept => {
+                " Only the files of this rescan are read again: the AI reviewer's findings in the \
+                 other files stay as they are. Run a full inspection to have every file read again."
+            }
+            Self::NoReview => "",
+        }
+    }
 }
 
 /// What to say about the rules of the inspection behind `report`; `None` when every rule it used
@@ -76,10 +102,13 @@ pub(super) fn compare(
         .collect();
     with_findings
         .sort_by(|a, b| (b.findings, a.rule_id.as_str()).cmp(&(a.findings, b.rule_id.as_str())));
+    let more_with_findings = with_findings.len().saturating_sub(MOST_LISTED);
+    with_findings.truncate(MOST_LISTED);
     Some(RescanRules {
         compared: true,
         changed: changed.len(),
         with_findings,
+        more_with_findings,
         message: changed_message(changed.len(), code),
     })
 }
@@ -95,11 +124,9 @@ fn changed_message(changed: usize, code: Code) -> String {
             "The code hasn't changed since the last inspection, but {count} {have}. Run a full \
              inspection to use {them}."
         ),
-        // The engine carries no finding forward across a rule change (its rule fingerprint
-        // covers each rule's content), so the rescan it starts reads everything.
-        Code::Changed => format!(
-            "{count} {have} also changed since the last inspection, so every file is inspected \
-             again."
+        Code::Changed(files) => format!(
+            "{count} {have} also changed since the last inspection.{}",
+            files.sentence()
         ),
     }
 }
@@ -111,14 +138,16 @@ fn not_compared(why: &str, code: Code) -> RescanRules {
             "The code hasn't changed since the last inspection, but the rules it ran with can't \
              be compared with today's: {why}. Run a full inspection to use today's rules."
         ),
-        Code::Changed => {
-            format!("The rules the last inspection ran with can't be compared with today's: {why}.")
-        }
+        Code::Changed(files) => format!(
+            "The rules the last inspection ran with can't be compared with today's: {why}.{}",
+            files.sentence()
+        ),
     };
     RescanRules {
         compared: false,
         changed: 0,
         with_findings: Vec::new(),
+        more_with_findings: 0,
         message,
     }
 }

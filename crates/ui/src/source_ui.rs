@@ -1119,12 +1119,17 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     // The last press's answer when only the rules changed (#1635), inline for the same reason.
     let mut rules_answer = use_signal(|| Option::<RescanRules>::None);
     rsx! {
-        button {
-            class: "btn-run",
-            "data-control": CTRL_RESCAN_CHANGES,
-            disabled: busy(),
-            title: "Retest only the files that changed since the inspection",
-            onclick: move |_| {
+        RescanControls {
+            busy: busy(),
+            read_importers: read_importers(),
+            refused: refused(),
+            rules: rules_answer(),
+            on_read_importers: move |_| read_importers.toggle(),
+            on_rescan: move |_| {
+                // A second press that lands before the button is drawn as busy starts nothing.
+                if busy() {
+                    return;
+                }
                 let (pid, rp) = (project_id.clone(), repo.clone());
                 busy.set(true);
                 refused.set(None);
@@ -1156,27 +1161,49 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     busy.set(false);
                 });
             },
-            if busy() { "Starting\u{2026}" } else { "Rescan changes" }
+        }
+    }
+}
+
+/// What **Rescan changes** draws, from props alone: the button, the box beside it and the last
+/// press's answer under them.
+#[component]
+pub fn RescanControls(
+    busy: bool,
+    read_importers: bool,
+    refused: Option<ApiError>,
+    rules: Option<RescanRules>,
+    on_read_importers: EventHandler<()>,
+    on_rescan: EventHandler<()>,
+) -> Element {
+    rsx! {
+        button {
+            class: "btn-run",
+            "data-control": CTRL_RESCAN_CHANGES,
+            disabled: busy,
+            title: "Retest only the files that changed since the inspection",
+            onclick: move |_| on_rescan.call(()),
+            if busy { "Starting\u{2026}" } else { "Rescan changes" }
         }
         label { class: "audit-thorough-toggle rescan-read-importers", title: READ_IMPORTERS_HELP,
             input {
                 r#type: "checkbox",
                 "data-control": CTRL_READ_IMPORTERS,
-                checked: read_importers(),
-                disabled: busy(),
+                checked: read_importers,
+                disabled: busy,
                 "aria-description": READ_IMPORTERS_HELP,
-                onclick: move |_| read_importers.toggle(),
+                onclick: move |_| on_read_importers.call(()),
             }
             span { "{READ_IMPORTERS_LABEL}" }
         }
-        if let Some(e) = refused() {
+        if let Some(e) = refused {
             crate::cockpit::RuleLibraryRefusalNote {
                 id: "rescan-rule-library-refusal",
                 message: e.message,
                 rule_file: e.rule_file,
             }
         }
-        if let Some(rules) = rules_answer() {
+        if let Some(rules) = rules {
             RescanRulesNote { id: "rescan-rules-answer", rules }
         }
     }
@@ -1198,6 +1225,9 @@ pub fn RescanRulesNote(id: String, rules: RescanRules) -> Element {
                     for rule in rules.with_findings.iter() {
                         li { key: "{rule.rule_id}", "{rule.line()}" }
                     }
+                }
+                if let Some(more) = rules.more_line() {
+                    p { class: "section-hint", "{more}" }
                 }
             }
             button {

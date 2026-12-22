@@ -154,7 +154,7 @@ async fn rules_that_could_not_be_compared_are_said() {
 #[serial_test::serial(process_env)]
 async fn a_started_rescan_says_the_rules_changed_too() {
     let said =
-        "2 rules have also changed since the last inspection, so every file is inspected again.";
+        "2 rules have also changed since the last inspection. Every file is inspected again.";
     let (_server, _env) = stub(serde_json::json!({
         "ok": true, "job_id": "job-1", "notes": [], "changed_files": 6,
         "from_sha": "3f2a9c14e0b7aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -190,4 +190,67 @@ async fn an_answer_with_nothing_changed_is_as_before() {
         })
         .await;
     assert!(!html.contains("Run a full inspection"), "{html}");
+}
+
+/// Two presses before the button is drawn as busy: one request and one answer.
+async fn a_double_press_asks_once(view: fn() -> Element) {
+    let (server, _env) = stub(only_the_rules()).await;
+    let mut page = Mounted::mount(view);
+    page.until("the button", |h| h.contains("Rescan changes"))
+        .await;
+    page.click(CTRL_RESCAN_CHANGES);
+    page.click(CTRL_RESCAN_CHANGES);
+    let html = page
+        .until("the answer about the rules", |h| h.contains(REST))
+        .await;
+    assert_eq!(html.matches(REST).count(), 1, "{html}");
+    let sent = posts(&server).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_double_press_on_the_card_asks_once() {
+    a_double_press_asks_once(WorkspaceCard).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_double_press_on_a_unit_asks_once() {
+    a_double_press_asks_once(UnitRetest).await;
+}
+
+/// A second answer takes the first one's place, and a list that was cut says so.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_next_answer_replaces_the_last_one() {
+    let (server, _env) = stub(only_the_rules()).await;
+    let mut page = Mounted::mount(WorkspaceCard);
+    page.until("the button", |h| h.contains("Rescan changes"))
+        .await;
+    page.click(CTRL_RESCAN_CHANGES);
+    page.until("the first answer", |h| h.contains(REST)).await;
+    server.reset().await;
+    let mut second = rules("Now 40 rules have changed.");
+    second["more_with_findings"] = serde_json::json!(30);
+    wiremock::Mock::given(method("POST"))
+        .and(path(ROUTE))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true, "nothing_changed": false, "rules": second,
+            })),
+        )
+        .mount(&server)
+        .await;
+    page.click(CTRL_RESCAN_CHANGES);
+    let html = page
+        .until("the second answer", |h| {
+            h.contains("Now 40 rules have changed.")
+        })
+        .await;
+    assert!(!html.contains(REST), "{html}");
+    assert!(
+        html.contains("30 more changed rules have findings."),
+        "{html}"
+    );
 }

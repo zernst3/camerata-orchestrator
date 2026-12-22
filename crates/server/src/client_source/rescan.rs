@@ -616,18 +616,18 @@ pub async fn rescan_changes_with(
     let importers_read = importer_limit.map(|_| importers_read(&searches));
     // #1635: the rules come before "nothing changed": findings under a rule that was corrected
     // since are not today's answer, whether or not the code moved.
-    let rules = rescan_rules::compare(
-        &entry.report,
-        crate::export_rules::rules_for_export(state, &project.id, &entry.report),
-        &corpus.unwrap_or_default(),
-        if anything_differs {
-            rescan_rules::Code::Changed
-        } else {
-            rescan_rules::Code::Same
-        },
-    );
+    let corpus = corpus.unwrap_or_default();
+    let compared = |code| {
+        rescan_rules::compare(
+            &entry.report,
+            crate::export_rules::rules_for_export(state, &project.id, &entry.report),
+            &corpus,
+            code,
+        )
+    };
     if !anything_differs {
-        return Ok(rules.map_or(RescanOutcome::NothingChanged, RescanOutcome::RulesDiffer));
+        return Ok(compared(rescan_rules::Code::Same)
+            .map_or(RescanOutcome::NothingChanged, RescanOutcome::RulesDiffer));
     }
 
     let request = project_scan_request(&project, &repo_names)
@@ -635,6 +635,9 @@ pub async fn rescan_changes_with(
         .map_err(|e| {
             Refusal::conflict("scan_in_progress", format!("could not build the scan: {e}"))
         })?;
+    let rules = compared(rescan_rules::Code::Changed(unchanged_files(
+        state, &project, &request, &corpus, &prior,
+    )));
 
     let job_id = crate::start_audit_job(
         state,
@@ -666,6 +669,60 @@ pub async fn rescan_changes_with(
         importers: importers_read,
         rules,
     })
+}
+
+/// What the job that `request` starts does with the files `prior` lists as unchanged: keep the
+/// AI findings there or read every file again. The engine's own decision
+/// ([`crate::onboard::reuse_keys`]) on the same rules, library, models and settings, so what
+/// **Rescan changes** says is what the inspection does (#1635).
+fn unchanged_files(
+    state: &AppState,
+    project: &crate::project::Project,
+    request: &crate::AuditReq,
+    corpus: &camerata_rules::RuleSet,
+    prior: &ScanManifest,
+) -> rescan_rules::UnchangedFiles {
+    use crate::project::StepKind;
+    use rescan_rules::UnchangedFiles;
+    if matches!(
+        crate::resolve_backend_for_project(state, Some(project)),
+        crate::llm::BackendResolution::Blocked { .. }
+    ) {
+        return UnchangedFiles::NoReview;
+    }
+    let efficiency = request.run_controls_for_project(Some(project)).efficiency;
+    let selected: Vec<crate::onboard::SelectedRule> = request
+        .rules
+        .iter()
+        .filter(|r| !r.id.trim().is_empty())
+        .map(|r| crate::onboard::SelectedRule {
+            id: r.id.clone(),
+            directive: r.directive.clone(),
+            repos: r.repos.clone(),
+        })
+        .collect();
+    let model =
+        crate::project_step_model_or(Some(project), StepKind::Audit, request.model.as_deref());
+    let calibration = crate::project_step_model_or(
+        Some(project),
+        StepKind::Calibration,
+        request.calibration_model.as_deref(),
+    );
+    let (rules_fp, ai_key) = crate::onboard::reuse_keys(
+        &crate::onboard::inspectable_rules_for_scan(&selected, Some(corpus)),
+        Some(corpus),
+        Some(&model),
+        Some(&calibration),
+        &efficiency,
+    );
+    let kept = efficiency.result_cache
+        && prior.is_reusable_baseline(&rules_fp, &ai_key)
+        && prior.files.values().any(|unchanged| !unchanged.is_empty());
+    if kept {
+        UnchangedFiles::Kept
+    } else {
+        UnchangedFiles::ReadAgain
+    }
 }
 
 /// Every repository's importers as one list, by repository then path.

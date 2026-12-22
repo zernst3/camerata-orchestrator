@@ -11090,8 +11090,9 @@ and `last_reviewed`. A rule the library no longer holds has changed.
   report under rules nobody selected. Any other changed rule is no news. An id the record does not
   hold (a made up name, a tool's own rule) is skipped.
 - **The answer** is `camerata_api_types::rescan::RescanRules`: `compared`, `changed`,
-  `with_findings` (`rule_id`, `title` as the inspection read it and `findings`) and `message`, which
-  every screen shows word for word.
+  `with_findings` (`rule_id`, `title` as the inspection read it and `findings`, at most
+  `MOST_LISTED`), `more_with_findings` (how many more there are) and `message`, which every screen
+  shows word for word.
 
 | Code | Rules | Outcome |
 |---|---|---|
@@ -11099,7 +11100,17 @@ and `last_reviewed`. A rule the library no longer holds has changed.
 | same | changed | `RulesDiffer`: `{ ok, nothing_changed: false, rules }`, no job |
 | same | record unreadable | `RulesDiffer` with `compared: false` and the reason in `message`, no job |
 | changed | same | `Started`, as before, with `rules: null` |
-| changed | changed or unreadable | `Started`, as before, with `rules`. The engine's rule fingerprint covers each selected rule's content, so it carries nothing forward and reads every file |
+| changed | changed or unreadable | `Started`, as before, with `rules`, whose sentence says what happens to the files that did not change |
+
+What happens to those files is the engine's own decision, made in one place
+(`onboard::reuse_keys` and `ScanManifest::is_reusable_baseline`) and asked by `rescan.rs`
+(`unchanged_files`) with the same rules, library, models and settings. The rule fingerprint covers
+the content of each **selected** rule only. So a corrected rule that was selected, a changed
+selection, another model or the result cache switched off reads every file again
+(`UnchangedFiles::ReadAgain`). A corrected rule that nobody selected, which a check that always
+runs reports under, leaves the AI reviewer's findings in unchanged files as they are
+(`UnchangedFiles::Kept`). With no way to run the AI review the sentence claims neither
+(`UnchangedFiles::NoReview`).
 
 Nothing is written to the inspection's findings. `source_ui::RescanRulesNote` shows the answer under
 the button on the Workspace card and on a unit's retest, with **Run a full inspection**, which only
@@ -11108,8 +11119,8 @@ opens the Inspection tab. The card offers **Rescan changes** at the inspected co
 (`camerata_client::Client::rescan_changes`). Rules newly selected or dropped in the project's settings
 are not compared: a full inspection uses them.
 
-Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs` and the
-click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
+Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs`, the
+`rescan-rules/*` gallery states and the click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 

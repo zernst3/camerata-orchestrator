@@ -9,7 +9,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use camerata_api_types::rescan::{ChangedRule, RescanRules};
+use camerata_api_types::rescan::{ChangedRule, RescanRules, MOST_LISTED};
 use camerata_rules::RuleSet;
 use camerata_test_env::EnvGuard;
 use http_body_util::BodyExt;
@@ -328,9 +328,16 @@ fn library_copy(dir: &std::path::Path) -> std::path::PathBuf {
     to
 }
 
+const RIG_RULE_FILE: &str = "api-layer/arch-currency-consistency-1.toml";
+const ALWAYS_ON_FILE: &str = "universal/arch-no-secrets-in-url-1.toml";
+
 /// Correct the title of [`RIG_RULE`] in the library copy, as a corrected rule file would.
 fn correct_the_rule(library: &std::path::Path) {
-    let file = library.join("api-layer/arch-currency-consistency-1.toml");
+    correct(library, RIG_RULE_FILE);
+}
+
+fn correct(library: &std::path::Path, file: &str) {
+    let file = library.join(file);
     let text = std::fs::read_to_string(&file).unwrap();
     let corrected = text.replacen("\ntitle = \"", "\ntitle = \"Corrected: ", 1);
     assert_ne!(text, corrected, "the rule file was edited");
@@ -395,7 +402,7 @@ async fn changed_code_and_changed_rules_starts_as_before_and_says_the_rules_chan
     assert_eq!(rules.with_findings[0].rule_id, RIG_RULE);
     assert_eq!(
         rules.message,
-        "1 rule has also changed since the last inspection, so every file is inspected again."
+        "1 rule has also changed since the last inspection. Every file is inspected again."
     );
     assert_eq!(wait_for_job(&rig.fx, &job_id).await, "done");
     assert!(
@@ -417,4 +424,194 @@ async fn changed_code_and_the_same_rules_says_nothing_about_the_rules() {
     };
     assert_eq!(rules, None);
     assert_eq!(wait_for_job(&rig.fx, &job_id).await, "done");
+}
+
+const KEPT: &str = "1 rule has also changed since the last inspection. Only the files of this \
+                    rescan are read again: the AI reviewer's findings in the other files stay as \
+                    they are. Run a full inspection to have every file read again.";
+const ALL_READ: &str =
+    "1 rule has also changed since the last inspection. Every file is inspected again.";
+
+/// An inspection that was asked for [`RIG_RULE`] and also holds a finding of a check that always
+/// runs ([`ALWAYS_ON`]). Then `prepare` changes something, one file is edited and the rescan
+/// starts. Returns what it says about the rules and whether the file that did not change was read
+/// again.
+async fn rescan_after(
+    prepare: impl FnOnce(&super::rescan_tests::Rig, &std::path::Path),
+) -> (Option<RescanRules>, bool) {
+    let folder = tempfile::TempDir::new().unwrap();
+    let library = library_copy(folder.path());
+    let _library = EnvGuard::set("CAMERATA_CORPUS_PATH", &library);
+    let rig = rig();
+    write_file(
+        &rig.fx.checkout,
+        "src/link.ts",
+        concat!(
+            "export const link = \"https://api.example.test/v1?api",
+            "_key=made0up0value0123456789\";\n"
+        ),
+    );
+    commit_all(&rig.fx.checkout, "a link");
+    let entry = first_inspection(&rig).await;
+    assert!(
+        entry.report.findings.iter().any(|f| f.rule_id == ALWAYS_ON),
+        "a check that always runs reported: {:?}",
+        entry.report.findings
+    );
+    assert!(!entry
+        .report
+        .provenance
+        .audited_rule_ids
+        .contains(&ALWAYS_ON.to_string()));
+    prepare(&rig, &library);
+    write_file(&rig.fx.checkout, "src/changed.ts", "export const n = 2;\n");
+    commit_all(&rig.fx.checkout, "edit");
+    rig.forget_prompts();
+    let RescanOutcome::Started { job_id, rules, .. } = rescan(&rig.fx).await else {
+        panic!("the rescan starts");
+    };
+    assert_eq!(wait_for_job(&rig.fx, &job_id).await, "done");
+    let read_again = rig.prompts().contains(super::rescan_tests::STABLE_MARKER);
+    (rules, read_again)
+}
+
+/// The review of PR 1699: a rule nobody selected changed, so the engine keeps what it found in
+/// the files that did not change, and the sentence says that.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_changed_rule_that_was_not_selected_leaves_unchanged_files_as_they_are_and_says_so() {
+    let (rules, read_again) = rescan_after(|_, library| correct(library, ALWAYS_ON_FILE)).await;
+    let rules = rules.expect("the changed rule has a finding");
+    assert_eq!(rules.with_findings[0].rule_id, ALWAYS_ON);
+    assert!(!read_again, "the unchanged file was not sent to the model");
+    assert_eq!(rules.message, KEPT);
+}
+
+/// Its twin: the same project with a selected rule corrected.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_changed_rule_that_was_selected_reads_every_file_again_and_says_so() {
+    let (rules, read_again) = rescan_after(|_, library| correct(library, RIG_RULE_FILE)).await;
+    assert!(read_again, "the unchanged file was sent to the model again");
+    assert_eq!(rules.expect("the rule changed").message, ALL_READ);
+}
+
+/// The engine also reads every file again when the model changed, whichever rule did.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_new_model_reads_every_file_again_whichever_rule_changed() {
+    let (rules, read_again) = rescan_after(|rig, library| {
+        correct(library, ALWAYS_ON_FILE);
+        rig.fx
+            .state
+            .projects
+            .set_step_model(
+                &rig.fx.project_id,
+                crate::project::StepKind::Audit,
+                "claude-haiku-4-5".to_string(),
+            )
+            .unwrap();
+    })
+    .await;
+    assert!(read_again, "the unchanged file was sent to the model again");
+    assert_eq!(rules.expect("the rule changed").message, ALL_READ);
+}
+
+/// A record that cannot be read: the sentence still says what happens to the other files.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_damaged_record_with_changed_code_says_what_happens_to_the_other_files() {
+    let (rules, read_again) = rescan_after(|rig, _| {
+        let inspections = &rig.fx.state.inspections;
+        let digest = inspections
+            .latest(&rig.fx.project_id)
+            .and_then(|e| e.rule_digest)
+            .expect("the rules are kept");
+        inspections
+            .keep_rule_snapshot(&digest, b"not a rule record")
+            .unwrap();
+    })
+    .await;
+    let rules = rules.expect("nothing was compared, and that is said");
+    assert!(!rules.compared);
+    assert!(!read_again);
+    assert!(
+        rules.message.ends_with(
+            "read. Only the files of this rescan are read again: the AI reviewer's \
+                        findings in the other files stay as they are. Run a full inspection to \
+                        have every file read again."
+        ),
+        "{}",
+        rules.message
+    );
+}
+
+/// With no way to run the AI review, nothing is claimed about files being read.
+#[test]
+fn without_an_ai_review_the_sentence_claims_no_reading() {
+    let mut report = report_at(REPO, "0123456789012345678901234567890123456789");
+    report.provenance.audited_rule_ids = vec![USED.to_string()];
+    let rules = super::rescan_rules::compare(
+        &report,
+        Ok(library_with_older(&[USED])),
+        bundled_rules(),
+        super::rescan_rules::Code::Changed(super::rescan_rules::UnchangedFiles::NoReview),
+    )
+    .unwrap();
+    assert_eq!(
+        rules.message,
+        "1 rule has also changed since the last inspection."
+    );
+}
+
+/// The library changes between two presses: each answer is about the library at its own press.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn each_press_compares_with_the_library_as_it_is_then() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let library = library_copy(folder.path());
+    let _library = EnvGuard::set("CAMERATA_CORPUS_PATH", &library);
+    let fx = inspected(vec![finding(USED, 1)], Some(bundled_rules()));
+    let file = library.join(RIG_RULE_FILE);
+    let as_it_was = std::fs::read_to_string(&file).unwrap();
+    let before = saved(&fx);
+    assert!(matches!(rescan(&fx).await, RescanOutcome::NothingChanged));
+    correct_the_rule(&library);
+    assert_eq!(rules_of(rescan(&fx).await).changed, 1);
+    std::fs::write(&file, as_it_was).unwrap();
+    assert!(matches!(rescan(&fx).await, RescanOutcome::NothingChanged));
+    assert_eq!(saved(&fx), before, "the saved inspection is as it was");
+}
+
+/// Real size: 13 repositories, 8,500 findings and every rule of the library corrected. The answer
+/// lists [`MOST_LISTED`] rules, counts the rest and stays small, and the comparison is done well
+/// inside a press.
+#[test]
+fn a_large_correction_at_real_size_lists_a_few_rules_and_counts_the_rest() {
+    let ids: Vec<String> = bundled_rules().iter().map(|r| r.id.0.clone()).collect();
+    let older = library_with_older(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut report = report_at(REPO, "0123456789012345678901234567890123456789");
+    report.provenance.audited_rule_ids = ids.clone();
+    report.findings = (0..8_500)
+        .map(|i| Finding {
+            repo: format!("acme/app-{}", i % 13),
+            ..finding(&ids[i % 200], i + 1)
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let rules = super::rescan_rules::compare(
+        &report,
+        Ok(older),
+        bundled_rules(),
+        super::rescan_rules::Code::Same,
+    )
+    .unwrap();
+    let took = started.elapsed();
+    assert_eq!(rules.changed, ids.len());
+    assert_eq!(rules.with_findings.len(), MOST_LISTED);
+    assert_eq!(rules.more_with_findings, 200 - MOST_LISTED);
+    let size = serde_json::to_string(&rules).unwrap().len();
+    assert!(size < 8_000, "the answer is {size} bytes");
+    println!("compared in {took:?}, {size} bytes");
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
 }
