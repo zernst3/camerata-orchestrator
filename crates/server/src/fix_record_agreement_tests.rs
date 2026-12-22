@@ -27,23 +27,23 @@ fn line_for(outcome: FindingOutcome) -> Result<String, RecordError> {
 fn each_outcome_prints_its_fix_record_line() {
     assert_eq!(
         line_of("cart"),
-        "Fixed in Fix 1, Family F-1, merged at a1a1a1a"
+        "Fixed in Fix 1, Unit of Work U-1, merged at a1a1a1a"
     );
     assert_eq!(
         line_of("login"),
-        "Fixed in Fix 3, Family F-2, merged at b2b2b2b"
+        "Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b"
     );
     assert_eq!(
         line_of("token"),
-        "Fix 4 in Family F-2, merged at b2b2b2b, not verified"
+        "Fix 4 in Unit of Work U-2, merged at b2b2b2b, not verified"
     );
     assert_eq!(
         line_of("upload"),
-        "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged"
+        "Fixed in Fix 5, Unit of Work U-3, delivered at c3c3c3c, not merged"
     );
     assert_eq!(
         line_of("search"),
-        "Fixed in Fix 6, Family F-4, not delivered"
+        "Fixed in Fix 6, Unit of Work U-4, not delivered"
     );
     assert_eq!(line_of("theme"), "Not requested");
     assert_eq!(line_of("cookie"), "Accepted by the client");
@@ -54,15 +54,15 @@ fn each_outcome_prints_its_fix_record_line() {
 fn the_other_outcomes_print_their_own_words() {
     assert_eq!(
         line_for(in_fix("fx05", WorkState::Delivered, false)).unwrap(),
-        "Fix 5 in Family F-3, delivered at c3c3c3c, not verified, not merged"
+        "Fix 5 in Unit of Work U-3, delivered at c3c3c3c, not verified, not merged"
     );
     assert_eq!(
         line_for(in_fix("fx06", WorkState::StillOpen, false)).unwrap(),
-        "Fix 6 in Family F-4: Still open"
+        "Fix 6 in Unit of Work U-4: Still open"
     );
     assert_eq!(
         line_for(in_fix("fx06", WorkState::CouldNotVerify, false)).unwrap(),
-        "Fix 6 in Family F-4: Could not verify"
+        "Fix 6 in Unit of Work U-4: Could not verify"
     );
     assert_eq!(
         line_for(FindingOutcome::Accepted {
@@ -129,35 +129,35 @@ fn a_line_that_cannot_be_written_is_refused() {
         "The fix record cannot be written: the hand-over does not name Fix fx99."
     );
 
-    // Fix 5 is in F-3, delivered but not merged: a Merged outcome contradicts it.
+    // Fix 5 is in U-3, delivered but not merged: a Merged outcome contradicts it.
     let r = line_for(in_fix("fx05", WorkState::Merged, true)).unwrap_err();
     assert_eq!(
         r.sentence(),
-        "The fix record cannot be written: Fix 5 reads Merged but Family F-3 is delivered, not merged."
+        "The fix record cannot be written: Fix 5 reads Merged but Unit of Work U-3 is delivered, not merged."
     );
-    // Fix 6 is in F-4, never delivered.
+    // Fix 6 is in U-4, never delivered.
     let r = line_for(in_fix("fx06", WorkState::Delivered, true)).unwrap_err();
     assert_eq!(
         r.sentence(),
-        "The fix record cannot be written: Fix 6 reads Delivered but Family F-4 is not delivered."
+        "The fix record cannot be written: Fix 6 reads Delivered but Unit of Work U-4 is not delivered."
     );
     let r = line_for(in_fix("fx01", WorkState::Delivered, true)).unwrap_err();
     assert_eq!(
         r.sentence(),
-        "The fix record cannot be written: Fix 1 reads Delivered but Family F-1 is merged."
+        "The fix record cannot be written: Fix 1 reads Delivered but Unit of Work U-1 is merged."
     );
 
-    // A Family is as far as its least advanced Fix, so a delivered or merged Family cannot hold
-    // a Fix below Verified.
+    // A Unit of Work is as far as its least advanced Fix, so a delivered or merged Unit of Work
+    // cannot hold a Fix below Verified.
     let r = line_for(in_fix("fx03", WorkState::StillOpen, false)).unwrap_err();
     assert_eq!(
         r.sentence(),
-        "The fix record cannot be written: Fix 3 reads Still open but Family F-2 is merged."
+        "The fix record cannot be written: Fix 3 reads Still open but Unit of Work U-2 is merged."
     );
     let r = line_for(in_fix("fx05", WorkState::ToDo, false)).unwrap_err();
     assert_eq!(
         r.sentence(),
-        "The fix record cannot be written: Fix 5 reads To do but Family F-3 is delivered, not merged."
+        "The fix record cannot be written: Fix 5 reads To do but Unit of Work U-3 is delivered, not merged."
     );
     for state in [
         WorkState::ToDo,
@@ -172,12 +172,12 @@ fn a_line_that_cannot_be_written_is_refused() {
                     line_for(in_fix(fix, state, false)),
                     Err(RecordError::DeliveryDisagrees { .. })
                 ),
-                "{fix} at {state:?} in a delivered or merged Family"
+                "{fix} at {state:?} in a delivered or merged Unit of Work"
             );
         }
         assert!(
             line_for(in_fix("fx06", state, false)).is_ok(),
-            "{state:?} in F-4"
+            "{state:?} in U-4"
         );
     }
 
@@ -200,7 +200,7 @@ fn a_line_that_cannot_be_written_is_refused() {
             .sentence(),
         "The fix record cannot be written: Fix 6 reads Verified but is not marked fixed."
     );
-    // Not requested is in no Family; a Not requested Fix that is in a Family is not.
+    // Not requested is in no Unit of Work; a Not requested Fix that is in a Unit of Work is not.
     assert_eq!(
         line_for(in_fix("fx07", WorkState::Merged, true))
             .unwrap_err()
@@ -211,7 +211,7 @@ fn a_line_that_cannot_be_written_is_refused() {
         line_for(in_fix("fx03", WorkState::NotRequested, false))
             .unwrap_err()
             .sentence(),
-        "The fix record cannot be written: Fix 3 reads Not requested but Family F-2 holds it."
+        "The fix record cannot be written: Fix 3 reads Not requested but Unit of Work U-2 holds it."
     );
 }
 
@@ -284,8 +284,8 @@ fn the_statuses_print_the_verification_views_words() {
 #[test]
 fn the_held_line_is_one_sentence_naming_both_values() {
     assert_eq!(
-        held_sentence("Fixed in Fix 3, Family F-2, merged at b2b2b2b", StillOpen),
-        "The fix record says \"Fixed in Fix 3, Family F-2, merged at b2b2b2b\" but the re-inspection says \"Still open\"."
+        held_sentence("Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b", StillOpen),
+        "The fix record says \"Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b\" but the re-inspection says \"Still open\"."
     );
 }
 
@@ -342,27 +342,27 @@ fn every_critical_and_high_row_shows_its_fix_record_line() {
             (
                 row("cart"),
                 "critical",
-                "Fixed in Fix 1, Family F-1, merged at a1a1a1a"
+                "Fixed in Fix 1, Unit of Work U-1, merged at a1a1a1a"
             ),
             (
                 row("login"),
                 "high",
-                "Fixed in Fix 3, Family F-2, merged at b2b2b2b"
+                "Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b"
             ),
             (
                 row("token"),
                 "high",
-                "Fix 4 in Family F-2, merged at b2b2b2b, not verified"
+                "Fix 4 in Unit of Work U-2, merged at b2b2b2b, not verified"
             ),
             (
                 row("upload"),
                 "high",
-                "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged"
+                "Fixed in Fix 5, Unit of Work U-3, delivered at c3c3c3c, not merged"
             ),
             (
                 row("search"),
                 "critical",
-                "Fixed in Fix 6, Family F-4, not delivered"
+                "Fixed in Fix 6, Unit of Work U-4, not delivered"
             ),
             (row("cookie"), "high", "Accepted by the client"),
         ]
@@ -382,7 +382,7 @@ fn a_disagreement_is_held_with_one_sentence_and_refuses_export() {
     assert_eq!(held[0].row_id, row("login"));
     assert_eq!(
         held[0].held.as_deref(),
-        Some("The fix record says \"Fixed in Fix 3, Family F-2, merged at b2b2b2b\" but the re-inspection says \"Still open\".")
+        Some("The fix record says \"Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b\" but the re-inspection says \"Still open\".")
     );
     assert_eq!(
         report.gate_line().as_deref(),
@@ -408,8 +408,8 @@ fn the_reverse_disagreement_is_held_too_and_the_count_is_plural() {
     assert_eq!(
         held,
         vec![
-            "Fixed in Fix 1, Family F-1, merged at a1a1a1a",
-            "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged",
+            "Fixed in Fix 1, Unit of Work U-1, merged at a1a1a1a",
+            "Fixed in Fix 5, Unit of Work U-3, delivered at c3c3c3c, not merged",
         ]
     );
     assert_eq!(
@@ -424,7 +424,7 @@ fn a_settlement_of_the_same_two_values_releases_the_row() {
     set(&mut rows, "login", StillOpen);
     let settlement = Settlement {
         row_id: row("login"),
-        record_line: "Fixed in Fix 3, Family F-2, merged at b2b2b2b".to_string(),
+        record_line: "Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b".to_string(),
         status: StillOpen,
     };
     let report = check_agreement(&hand_over(), &rows, std::slice::from_ref(&settlement)).unwrap();
@@ -449,17 +449,17 @@ fn a_settlement_of_other_values_does_not_release_the_row() {
     set(&mut rows, "login", NotReinspected);
     let stale_status = Settlement {
         row_id: row("login"),
-        record_line: "Fixed in Fix 3, Family F-2, merged at b2b2b2b".to_string(),
+        record_line: "Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b".to_string(),
         status: StillOpen,
     };
     let stale_line = Settlement {
         row_id: row("login"),
-        record_line: "Fixed in Fix 3, Family F-2, merged at 0000000".to_string(),
+        record_line: "Fixed in Fix 3, Unit of Work U-2, merged at 0000000".to_string(),
         status: NotReinspected,
     };
     let other_row = Settlement {
         row_id: row("cart"),
-        record_line: "Fixed in Fix 3, Family F-2, merged at b2b2b2b".to_string(),
+        record_line: "Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b".to_string(),
         status: NotReinspected,
     };
     let report =
@@ -543,7 +543,7 @@ fn the_report_serialises_the_column_and_the_held_line() {
     let login = &json["rows"][1];
     assert_eq!(
         login["record_line"],
-        "Fixed in Fix 3, Family F-2, merged at b2b2b2b"
+        "Fixed in Fix 3, Unit of Work U-2, merged at b2b2b2b"
     );
     assert_eq!(login["status"], "still_open");
     assert!(login["held"].as_str().unwrap().contains("Still open"));
@@ -555,8 +555,8 @@ fn the_report_serialises_the_column_and_the_held_line() {
 
 // ---- A finding several Fixes hold (product owner ruling on #793, 2026-12-10) ----------------
 
-/// The upload finding held by Fix 5 (F-3, delivered, not merged; it is counted there) and by
-/// Fix 3 (F-2, merged). Listed out of Fix order on purpose.
+/// The upload finding held by Fix 5 (U-3, delivered, not merged; it is counted there) and by
+/// Fix 3 (U-2, merged). Listed out of Fix order on purpose.
 fn upload_held_by_fix_3_and_fix_5() -> HandOver {
     let mut h = hand_over();
     h.shared = vec![shared(
@@ -581,7 +581,7 @@ fn a_held_finding_several_fixes_hold_names_each_fix_and_how_far_it_got() {
     // The Fix record column still prints the line of the Fix it is counted under.
     assert_eq!(
         held[0].record_line,
-        "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged"
+        "Fixed in Fix 5, Unit of Work U-3, delivered at c3c3c3c, not merged"
     );
     assert_eq!(
         report.gate_line().as_deref(),
@@ -591,7 +591,7 @@ fn a_held_finding_several_fixes_hold_names_each_fix_and_how_far_it_got() {
     // Settled with the column's line and the status, it is released like any held row.
     let settled = [Settlement {
         row_id: row("upload"),
-        record_line: "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged".to_string(),
+        record_line: "Fixed in Fix 5, Unit of Work U-3, delivered at c3c3c3c, not merged".to_string(),
         status: Fixed,
     }];
     let report = check_agreement(&upload_held_by_fix_3_and_fix_5(), &rows, &settled).unwrap();
@@ -624,7 +624,7 @@ fn the_same_finding_held_by_one_fix_reads_as_before() {
     let report = check_agreement(&hand_over(), &rows, &[]).unwrap();
     assert_eq!(
         report.held()[0].held.as_deref(),
-        Some("The fix record says \"Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged\" but the re-inspection says \"Fixed\".")
+        Some("The fix record says \"Fixed in Fix 5, Unit of Work U-3, delivered at c3c3c3c, not merged\" but the re-inspection says \"Fixed\".")
     );
 }
 
@@ -658,7 +658,7 @@ fn shared_fixes_that_do_not_hold_together_refuse_the_check() {
                 "upload",
                 &[("fx05", WorkState::Delivered), ("fx01", WorkState::Delivered)],
             )],
-            "The fix record cannot be written: Fix 1 reads Delivered but Family F-1 is merged.".to_string(),
+            "The fix record cannot be written: Fix 1 reads Delivered but Unit of Work U-1 is merged.".to_string(),
         ),
         (
             vec![shared("upload", &[("fx05", WorkState::Delivered)])],
@@ -706,7 +706,7 @@ fn shared_fixes_that_do_not_hold_together_refuse_the_check() {
                 "upload",
                 &[("fx05", WorkState::Delivered), ("fx06", WorkState::Merged)],
             )],
-            "The fix record cannot be written: Fix 6 reads Merged but Family F-4 is not delivered.".to_string(),
+            "The fix record cannot be written: Fix 6 reads Merged but Unit of Work U-4 is not delivered.".to_string(),
         ),
     ];
     for (entries, sentence) in cases {

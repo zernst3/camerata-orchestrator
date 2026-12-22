@@ -1,5 +1,5 @@
-//! The exhaustive sweep over every combination of the evidence enums, and the Family order over
-//! every pair of states (#404). Helpers come from `fix_state_tests.rs`.
+//! The exhaustive sweep over every combination of the evidence enums, and the Unit of Work order
+//! over every pair of states (#404). Helpers come from `fix_state_tests.rs`.
 
 use super::tests::{approved, claimed, cnv, findings, no_new_problems, recheck, sha, CUR, OLD};
 use super::*;
@@ -266,7 +266,8 @@ fn no_input_without_a_passing_recheck_is_verified_fixed() {
     }
 }
 
-// ── Family order ────────────────────────────────────────────────────────────────────────────
+// ── Unit of Work order
+// ────────────────────────────────────────────────────────────────────────────
 
 /// Every state, least advanced first: the order the module docs state, written out again here.
 fn the_order() -> Vec<FixState> {
@@ -296,7 +297,7 @@ fn the_least_advanced_fix_decides_over_every_pair() {
         for (j, b) in order.iter().enumerate() {
             let want = if i <= j { a } else { b };
             assert_eq!(
-                family_state(&[a.clone(), b.clone()]).as_ref(),
+                unit_state(&[a.clone(), b.clone()]).as_ref(),
                 Some(want),
                 "{a:?} with {b:?}"
             );
@@ -305,11 +306,11 @@ fn the_least_advanced_fix_decides_over_every_pair() {
 }
 
 #[test]
-fn a_family_counts_as_fixed_only_when_every_requested_fix_does() {
+fn a_unit_counts_as_fixed_only_when_every_requested_fix_does() {
     let order = the_order();
     for a in &order {
         for b in &order {
-            let fam = family_state(&[a.clone(), b.clone()]).unwrap();
+            let fam = unit_state(&[a.clone(), b.clone()]).unwrap();
             let requested: Vec<&FixState> = [a, b]
                 .into_iter()
                 .filter(|s| **s != FixState::NotRequested)
@@ -321,36 +322,36 @@ fn a_family_counts_as_fixed_only_when_every_requested_fix_does() {
 }
 
 #[test]
-fn family_edges() {
-    assert_eq!(family_state(&[]), None);
+fn unit_edges() {
+    assert_eq!(unit_state(&[]), None);
     assert_eq!(
-        family_state(&[FixState::Building]),
+        unit_state(&[FixState::Building]),
         Some(FixState::Building)
     );
     assert_eq!(
-        family_state(&[FixState::NotRequested, FixState::NotRequested]),
+        unit_state(&[FixState::NotRequested, FixState::NotRequested]),
         Some(FixState::NotRequested)
     );
     // Same rank: the first decides, payload included.
     let a = FixState::Stopped { reason: "a".into() };
     let b = FixState::Stopped { reason: "b".into() };
-    assert_eq!(family_state(&[a.clone(), b.clone()]), Some(a.clone()));
-    assert_eq!(family_state(&[b.clone(), a]), Some(b));
+    assert_eq!(unit_state(&[a.clone(), b.clone()]), Some(a.clone()));
+    assert_eq!(unit_state(&[b.clone(), a]), Some(b));
     // A known failure is never hidden behind a Fix that is only missing evidence.
     let failing = claimed(vec![Hold::NewlyFailingTests {
         tests: vec!["t".into()],
     }]);
     assert_eq!(
-        family_state(&[claimed(vec![Hold::NoReCheck]), failing.clone()]),
+        unit_state(&[claimed(vec![Hold::NoReCheck]), failing.clone()]),
         Some(failing.clone())
     );
     assert_eq!(
-        family_state(&[cnv(vec![CouldNotVerify::RulesChanged]), failing.clone()]),
+        unit_state(&[cnv(vec![CouldNotVerify::RulesChanged]), failing.clone()]),
         Some(failing)
     );
     // Three Fixes: the least advanced is found wherever it sits.
     assert_eq!(
-        family_state(&[
+        unit_state(&[
             FixState::VerifiedFixed,
             FixState::AwaitingApproval,
             FixState::StillOpen

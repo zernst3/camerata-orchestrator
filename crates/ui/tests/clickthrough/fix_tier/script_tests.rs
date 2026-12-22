@@ -1,6 +1,6 @@
 //! Unit tests of the stub script builder (#789): the only unit tests the story names. The merge
-//! checks build each Family's branch in a real git repository made from the sealed commit's files
-//! and merge the branches in both orders.
+//! checks build each Unit of Work's branch in a real git repository made from the sealed commit's
+//! files and merge the branches in both orders.
 
 use std::path::Path;
 use std::process::Command;
@@ -90,29 +90,29 @@ fn merges_after(dir: &Path, first: &str, second: &str) -> bool {
 fn the_planner_groups_the_included_fixes_and_joins_the_two_that_share_a_file() {
     let script = Script::shop_planted();
     let plan: Vec<(&str, &str, Vec<&str>)> = script
-        .families
+        .units
         .iter()
         .map(|f| (f.id.as_str(), f.repository, f.fixes.clone()))
         .collect();
     assert_eq!(
         plan,
         vec![
-            ("F-1", API, vec!["Fix 1"]),
-            ("F-2", API, vec!["Fix 2"]),
-            ("F-3", WEB, vec!["Fix 3"]),
-            ("F-4", WEB, vec!["Fix 4"]),
-            ("F-5", WEB, vec!["Fix 5", "Fix 6"]),
+            ("U-1", API, vec!["Fix 1"]),
+            ("U-2", API, vec!["Fix 2"]),
+            ("U-3", WEB, vec!["Fix 3"]),
+            ("U-4", WEB, vec!["Fix 4"]),
+            ("U-5", WEB, vec!["Fix 5", "Fix 6"]),
         ]
     );
     assert_eq!(
-        script.family("F-5").why_joined,
+        script.unit("U-5").why_joined,
         vec!["both edit src/logger.ts".to_string()]
     );
-    assert!(script.family("F-1").why_joined.is_empty());
+    assert!(script.unit("U-1").why_joined.is_empty());
 }
 
 #[test]
-fn the_excluded_fix_is_in_no_family_and_its_change_is_on_no_branch() {
+fn the_excluded_fix_is_in_no_unit_and_its_change_is_on_no_branch() {
     let script = Script::shop_planted();
     assert_eq!(script.excluded, vec![shop_planted::EXCLUDED]);
     assert!(!script.included().contains(&shop_planted::EXCLUDED));
@@ -120,11 +120,11 @@ fn the_excluded_fix_is_in_no_family_and_its_change_is_on_no_branch() {
         script.included(),
         vec!["Fix 1", "Fix 2", "Fix 3", "Fix 4", "Fix 5", "Fix 6"]
     );
-    for family in &script.families {
+    for unit in &script.units {
         assert!(
-            !family.files.contains_key("app/admin.py"),
+            !unit.files.contains_key("app/admin.py"),
             "{} writes the excluded Fix's file",
-            family.id
+            unit.id
         );
     }
     for delivery in &script.deliveries {
@@ -133,54 +133,54 @@ fn the_excluded_fix_is_in_no_family_and_its_change_is_on_no_branch() {
 }
 
 #[test]
-fn only_the_family_of_the_test_changing_fix_edits_an_existing_test() {
+fn only_the_unit_of_the_test_changing_fix_edits_an_existing_test() {
     let script = Script::shop_planted();
     let changing: Vec<(&str, Vec<String>)> = script
-        .families
+        .units
         .iter()
         .filter(|f| !f.changed_tests.is_empty())
         .map(|f| (f.id.as_str(), f.changed_tests.clone()))
         .collect();
     assert_eq!(
         changing,
-        vec![("F-2", vec!["tests/test_auth.py".to_string()])]
+        vec![("U-2", vec!["tests/test_auth.py".to_string()])]
     );
     assert_eq!(
-        script.family_of(shop_planted::CHANGES_A_TEST).id,
-        "F-2",
-        "the sample's test-changing Fix is in that Family"
+        script.unit_of(shop_planted::CHANGES_A_TEST).id,
+        "U-2",
+        "the sample's test-changing Fix is in that Unit of Work"
     );
-    assert!(script.family("F-2").files["tests/test_auth.py"].contains("== 64"));
+    assert!(script.unit("U-2").files["tests/test_auth.py"].contains("== 64"));
 }
 
 #[test]
-fn only_the_family_of_the_fix_needing_a_decision_waits_for_the_owner() {
+fn only_the_unit_of_the_fix_needing_a_decision_waits_for_the_owner() {
     let script = Script::shop_planted();
     let waiting: Vec<(&str, Vec<&str>)> = script
-        .families
+        .units
         .iter()
         .filter(|f| !f.needs_decision.is_empty())
         .map(|f| (f.id.as_str(), f.needs_decision.clone()))
         .collect();
-    assert_eq!(waiting, vec![("F-5", vec![shop_planted::NEEDS_DECISION])]);
+    assert_eq!(waiting, vec![("U-5", vec![shop_planted::NEEDS_DECISION])]);
 }
 
 #[test]
-fn critical_and_high_families_are_rechecked_at_once_and_the_rest_wait_for_the_batch() {
+fn critical_and_high_units_are_rechecked_at_once_and_the_rest_wait_for_the_batch() {
     let script = Script::shop_planted();
     let at_once: Vec<&str> = script
-        .families
+        .units
         .iter()
         .filter(|f| f.rechecked_at_once)
         .map(|f| f.id.as_str())
         .collect();
-    assert_eq!(at_once, vec!["F-1", "F-2"]);
+    assert_eq!(at_once, vec!["U-1", "U-2"]);
     let batch: Vec<&str> = script
         .recheck_batch()
         .iter()
         .map(|d| d.id.as_str())
         .collect();
-    assert_eq!(batch, vec!["F-3", "F-5"], "after the pair is joined");
+    assert_eq!(batch, vec!["U-3", "U-5"], "after the pair is joined");
 }
 
 #[test]
@@ -236,36 +236,36 @@ fn the_conflicting_pair_is_found_and_really_conflicts_in_either_order() {
             conflict.second.as_str(),
             conflict.paths.clone()
         ),
-        ("F-3", "F-4", vec![shop_planted::PAIR_OVERLAP.to_string()])
+        ("U-3", "U-4", vec![shop_planted::PAIR_OVERLAP.to_string()])
     );
     assert_eq!(
         (
             script
-                .family_of(shop_planted::CONFLICTING_PAIR[0])
+                .unit_of(shop_planted::CONFLICTING_PAIR[0])
                 .id
                 .as_str(),
             script
-                .family_of(shop_planted::CONFLICTING_PAIR[1])
+                .unit_of(shop_planted::CONFLICTING_PAIR[1])
                 .id
                 .as_str()
         ),
-        ("F-3", "F-4")
+        ("U-3", "U-4")
     );
     // The planner predicted them apart: their findings live in different files.
-    assert!(script.plan.families[2].writes != script.plan.families[3].writes);
+    assert!(script.plan.units[2].writes != script.plan.units[3].writes);
 
-    let (first, second) = (script.family("F-3"), script.family("F-4"));
+    let (first, second) = (script.unit("U-3"), script.unit("U-4"));
     let repo = repository_with(
         WEB,
-        &[("F-3".into(), &first.files), ("F-4".into(), &second.files)],
+        &[("U-3".into(), &first.files), ("U-4".into(), &second.files)],
     );
     assert!(
-        !merges_after(repo.path(), "F-3", "F-4"),
-        "F-4 merged cleanly after F-3: the pair does not conflict"
+        !merges_after(repo.path(), "U-3", "U-4"),
+        "U-4 merged cleanly after U-3: the pair does not conflict"
     );
     assert!(
-        !merges_after(repo.path(), "F-4", "F-3"),
-        "F-3 merged cleanly after F-4: the pair does not conflict"
+        !merges_after(repo.path(), "U-4", "U-3"),
+        "U-3 merged cleanly after U-4: the pair does not conflict"
     );
 }
 
@@ -280,10 +280,10 @@ fn every_delivered_pull_request_merges_cleanly_whichever_is_merged_first() {
     assert_eq!(
         delivered,
         vec![
-            ("F-1", None),
-            ("F-2", None),
-            ("F-3", Some("F-4")),
-            ("F-5", None)
+            ("U-1", None),
+            ("U-2", None),
+            ("U-3", Some("U-4")),
+            ("U-5", None)
         ]
     );
     let joined = &script.deliveries[2];
@@ -326,25 +326,25 @@ fn each_delivery_gets_its_own_pull_request_and_the_one_holding_the_decision_is_c
         ends,
         vec![
             (
-                "F-1",
+                "U-1",
                 101,
                 "https://github.com/acme/shop-api/pull/101",
                 PullRequestEnd::Merged
             ),
             (
-                "F-2",
+                "U-2",
                 102,
                 "https://github.com/acme/shop-api/pull/102",
                 PullRequestEnd::Merged
             ),
             (
-                "F-3",
+                "U-3",
                 103,
                 "https://github.com/acme/shop-web/pull/103",
                 PullRequestEnd::Merged
             ),
             (
-                "F-5",
+                "U-5",
                 104,
                 "https://github.com/acme/shop-web/pull/104",
                 PullRequestEnd::ClosedWithoutMerging

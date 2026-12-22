@@ -8,8 +8,8 @@
 //!   so in the chat at step 3 and it greys out under "Not requested";
 //! - **one Fix needing a decision**: [`NEEDS_DECISION`] (Fix 5), whose finding reads "Decide
 //!   before it can be fixed" in the Owner queue at step 5;
-//! - **one Family that changes a test**: the Family of [`CHANGES_A_TEST`] (Fix 2), whose
-//!   scripted builder edits an existing test, so the Owner queue reads "A test was changed.
+//! - **one Unit of Work that changes a test**: the Unit of Work of [`CHANGES_A_TEST`] (Fix 2),
+//!   whose scripted builder edits an existing test, so the Owner queue reads "A test was changed.
 //!   Review it." at step 5;
 //! - **one conflicting pair**: [`CONFLICTING_PAIR`] (Fix 3 and Fix 4). The planner predicts
 //!   them apart (their findings live in different files), but both scripted builders also add a
@@ -17,7 +17,7 @@
 //!   finds the conflict before delivery.
 //!
 //! One planted problem per severity tier (critical, high, medium, low). Fix 5 and Fix 6 live in
-//! the same file, so the planner joins them into one Family ("both edit src/logger.ts").
+//! the same file, so the planner joins them into one Unit of Work ("both edit src/logger.ts").
 //!
 //! Only Fix 1's planted problem is found by the deterministic checks the seed's inspection runs
 //! with no model (it is the critical one the release gate holds); Fix 2 to Fix 7 are found by a
@@ -27,7 +27,7 @@
 //!
 //! Every name is made up, nothing is shaped like a secret and the code is a few lines per file.
 //! Each Fix carries the change its scripted builder writes ([`Change`]), as exact text to find and
-//! the text that replaces it, so the stub script builder (`script.rs`) can compose a Family's
+//! the text that replaces it, so the stub script builder (`script.rs`) can compose a Unit of Work's
 //! branch from them and the tests can check it with real git.
 
 /// The web shop: TypeScript.
@@ -70,8 +70,8 @@ pub struct File {
     pub text: &'static str,
 }
 
-/// One edit a scripted builder makes: `find` must occur exactly once in the file as the Family's
-/// branch has it at that point, and is replaced by `replace`.
+/// One edit a scripted builder makes: `find` must occur exactly once in the file as the Unit of
+/// Work's branch has it at that point, and is replaced by `replace`.
 #[derive(Debug, Clone, Copy)]
 pub struct Change {
     pub path: &'static str,
@@ -89,8 +89,8 @@ pub enum Severity {
 }
 
 impl Severity {
-    /// A Family holding a critical or high finding is re-checked as soon as its review passes;
-    /// the rest wait for **Re-check now** (owner ruling A7).
+    /// A Unit of Work holding a critical or high finding is re-checked as soon as its review
+    /// passes; the rest wait for **Re-check now** (owner ruling A7).
     pub fn rechecked_at_once(self) -> bool {
         matches!(self, Severity::Critical | Severity::High)
     }

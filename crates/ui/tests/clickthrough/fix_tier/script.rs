@@ -2,17 +2,17 @@
 //!
 //! Only the model provider and the code host are stubbed in the walk. This module builds what the
 //! stubs answer, from the planted sample (`shop_planted.rs`) and nothing else, so the walk and its
-//! doubles agree on every Family, branch file, test change, conflict and pull request:
+//! doubles agree on every Unit of Work, branch file, test change, conflict and pull request:
 //!
-//! - **the plan**: the real Fix family planner ([`plan_families`], #668) over the included Fixes
+//! - **the plan**: the real Fix unit planner ([`plan_units`], #668) over the included Fixes
 //!   and the files their findings live in, as the app plans them on **Confirm scope**;
-//! - **the scripted builders**: per planned Family, the files its builder writes (each Fix's
+//! - **the scripted builders**: per planned Unit of Work, the files its builder writes (each Fix's
 //!   changes applied in package order to the sealed commit's text), the existing test files it
 //!   edits and the Fixes that need the owner's decision first;
-//! - **the conflicts**: each pair of Families of one repository whose real diffs touch the same
-//!   file although the plan predicted them apart;
-//! - **the delivery**: the Families after each conflicting pair is joined (#670), in merge order,
-//!   with the pull request the code host double opens for each and how it ends on **Refresh
+//! - **the conflicts**: each pair of Units of Work of one repository whose real diffs touch the
+//!   same file although the plan predicted them apart;
+//! - **the delivery**: the Units of Work after each conflicting pair is joined (#670), in merge
+//!   order, with the pull request the code host double opens for each and how it ends on **Refresh
 //!   pull requests**;
 //! - **the baselines**: what the container runner's double reports for **Run baseline**.
 //!
@@ -22,19 +22,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camerata_app_core::fix_family::{plan_families, FamilyPlan, FixId, FixInput, SharedFiles};
+use camerata_app_core::fix_unit::{plan_units, UnitPlan, FixId, FixInput, SharedFiles};
 
 use super::shop_planted::{self, Fix};
 
-/// One Family as its scripted builder leaves it.
+/// One Unit of Work as its scripted builder leaves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FamilyRun {
-    /// The planner's id (`F-1`, in merge order).
+pub struct UnitRun {
+    /// The planner's id (`U-1`, in merge order).
     pub id: String,
     pub repository: &'static str,
     /// Its Fixes, in package order.
     pub fixes: Vec<&'static str>,
-    /// Every file the builder wrote, with its whole text after the Family's changes.
+    /// Every file the builder wrote, with its whole text after the Unit of Work's changes.
     pub files: BTreeMap<String, String>,
     /// The existing test files the builder edited (an edit pauses the run for the owner).
     pub changed_tests: Vec<String>,
@@ -47,10 +47,10 @@ pub struct FamilyRun {
     pub why_joined: Vec<String>,
 }
 
-/// Two Families whose real diffs touch the same files although the plan predicted them apart.
+/// Two Units of Work whose real diffs touch the same files although the plan predicted them apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
-    /// The Family that comes first in merge order.
+    /// The Unit of Work that comes first in merge order.
     pub first: String,
     pub second: String,
     pub paths: Vec<String>,
@@ -63,14 +63,14 @@ pub enum PullRequestEnd {
     ClosedWithoutMerging,
 }
 
-/// One Family as it is delivered, after its conflicting partner (if any) was joined into it.
+/// One Unit of Work as it is delivered, after its conflicting partner (if any) was joined into it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
-    /// The Family's id: the first of a joined pair keeps its own.
+    /// The Unit of Work's id: the first of a joined pair keeps its own.
     pub id: String,
     pub repository: &'static str,
     pub fixes: Vec<&'static str>,
-    /// The Family joined into this one, if any ("Joined with F-4").
+    /// The Unit of Work joined into this one, if any ("Joined with U-4").
     pub joined_with: Option<String>,
     /// Every file the delivered commit changes, with its whole text.
     pub files: BTreeMap<String, String>,
@@ -108,13 +108,13 @@ impl Baseline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     /// The planner's plan of the included Fixes.
-    pub plan: FamilyPlan,
+    pub plan: UnitPlan,
     /// The Fixes the client does not want, in package order.
     pub excluded: Vec<&'static str>,
-    /// One per planned Family, in merge order.
-    pub families: Vec<FamilyRun>,
+    /// One per planned Unit of Work, in merge order.
+    pub units: Vec<UnitRun>,
     pub conflicts: Vec<Conflict>,
-    /// One per delivered Family, in merge order.
+    /// One per delivered Unit of Work, in merge order.
     pub deliveries: Vec<Delivery>,
     pub baselines: Vec<Baseline>,
 }
@@ -126,23 +126,23 @@ impl Script {
             .unwrap_or_else(|e| panic!("the planted sample's script does not build: {e}"))
     }
 
-    /// The Family with `id`.
-    pub fn family(&self, id: &str) -> &FamilyRun {
-        self.families
+    /// The Unit of Work with `id`.
+    pub fn unit(&self, id: &str) -> &UnitRun {
+        self.units
             .iter()
             .find(|f| f.id == id)
-            .unwrap_or_else(|| panic!("the script has no Family {id}"))
+            .unwrap_or_else(|| panic!("the script has no Unit of Work {id}"))
     }
 
-    /// The Family holding `fix`.
-    pub fn family_of(&self, fix: &str) -> &FamilyRun {
-        self.families
+    /// The Unit of Work holding `fix`.
+    pub fn unit_of(&self, fix: &str) -> &UnitRun {
+        self.units
             .iter()
             .find(|f| f.fixes.contains(&fix))
-            .unwrap_or_else(|| panic!("no Family holds {fix}"))
+            .unwrap_or_else(|| panic!("no Unit of Work holds {fix}"))
     }
 
-    /// The delivered Families that wait for **Re-check now**: those with no critical or high
+    /// The delivered Units of Work that wait for **Re-check now**: those with no critical or high
     /// finding. The count is the button's "(n)".
     pub fn recheck_batch(&self) -> Vec<&Delivery> {
         self.deliveries
@@ -158,7 +158,7 @@ impl Script {
     /// The included Fixes, in package order.
     pub fn included(&self) -> Vec<&'static str> {
         let mut fixes: Vec<&'static str> = self
-            .families
+            .units
             .iter()
             .flat_map(|f| f.fixes.iter().copied())
             .collect();
@@ -204,7 +204,7 @@ pub fn build(package: &[Fix], excluded: &[&str]) -> Result<Script, String> {
             upgrade: None,
         })
         .collect();
-    let plan = plan_families(&inputs, &SharedFiles::new())
+    let plan = plan_units(&inputs, &SharedFiles::new())
         .map_err(|e| format!("the planner refused the package: {e:?}"))?;
 
     let fix_of = |id: &FixId| -> &Fix {
@@ -214,9 +214,9 @@ pub fn build(package: &[Fix], excluded: &[&str]) -> Result<Script, String> {
             .expect("the plan holds only included Fixes")
     };
 
-    let mut families = Vec::new();
-    for family in &plan.families {
-        let fixes: Vec<&Fix> = family.fixes.iter().map(fix_of).collect();
+    let mut units = Vec::new();
+    for unit in &plan.units {
+        let fixes: Vec<&Fix> = unit.fixes.iter().map(fix_of).collect();
         let repository = fixes.first().map_or("", |f| f.repository);
         let files = compose(repository, &fixes)?;
         let changed_tests = files
@@ -224,8 +224,8 @@ pub fn build(package: &[Fix], excluded: &[&str]) -> Result<Script, String> {
             .filter(|p| shop_planted::is_test_file(p) && exists_at_seal(repository, p))
             .cloned()
             .collect();
-        families.push(FamilyRun {
-            id: family.id.as_str().to_string(),
+        units.push(UnitRun {
+            id: unit.id.as_str().to_string(),
             repository,
             fixes: fixes.iter().map(|f| f.id).collect(),
             files,
@@ -236,12 +236,12 @@ pub fn build(package: &[Fix], excluded: &[&str]) -> Result<Script, String> {
                 .filter(|id| *id == shop_planted::NEEDS_DECISION)
                 .collect(),
             rechecked_at_once: fixes.iter().any(|f| f.severity.rechecked_at_once()),
-            why_joined: family.why_joined.iter().map(|r| r.text()).collect(),
+            why_joined: unit.why_joined.iter().map(|r| r.text()).collect(),
         });
     }
 
-    let conflicts = conflicts_of(&families);
-    let deliveries = deliver(&families, &conflicts, package)?;
+    let conflicts = conflicts_of(&units);
+    let deliveries = deliver(&units, &conflicts, package)?;
     let baselines = shop_planted::BASELINES
         .iter()
         .map(|(repository, passed, failed)| Baseline {
@@ -258,7 +258,7 @@ pub fn build(package: &[Fix], excluded: &[&str]) -> Result<Script, String> {
             .map(|f| f.id)
             .filter(|id| excluded.contains(id))
             .collect(),
-        families,
+        units,
         conflicts,
         deliveries,
         baselines,
@@ -278,7 +278,7 @@ fn compose(repository: &str, fixes: &[&Fix]) -> Result<BTreeMap<String, String>,
     for fix in fixes {
         if fix.repository != repository {
             return Err(format!(
-                "{} is in {} but its Family is in {repository}.",
+                "{} is in {} but its Unit of Work is in {repository}.",
                 fix.id, fix.repository
             ));
         }
@@ -312,11 +312,11 @@ fn compose(repository: &str, fixes: &[&Fix]) -> Result<BTreeMap<String, String>,
     Ok(files)
 }
 
-/// Each pair of Families of one repository whose builders wrote a file in common.
-fn conflicts_of(families: &[FamilyRun]) -> Vec<Conflict> {
+/// Each pair of Units of Work of one repository whose builders wrote a file in common.
+fn conflicts_of(units: &[UnitRun]) -> Vec<Conflict> {
     let mut out = Vec::new();
-    for (i, first) in families.iter().enumerate() {
-        for second in &families[i + 1..] {
+    for (i, first) in units.iter().enumerate() {
+        for second in &units[i + 1..] {
             if first.repository != second.repository {
                 continue;
             }
@@ -338,12 +338,12 @@ fn conflicts_of(families: &[FamilyRun]) -> Vec<Conflict> {
     out
 }
 
-/// The delivered Families: each conflicting pair joined into its first Family (its Fixes
+/// The delivered Units of Work: each conflicting pair joined into its first Unit of Work (its Fixes
 /// composed again, in package order, on the sealed commit), with the pull request the code host
-/// double opens for each, numbered from 101 in merge order. The pull request of the Family
+/// double opens for each, numbered from 101 in merge order. The pull request of the Unit of Work
 /// holding the Fix that needed a decision is closed without merging; the rest are merged.
 fn deliver(
-    families: &[FamilyRun],
+    units: &[UnitRun],
     conflicts: &[Conflict],
     package: &[Fix],
 ) -> Result<Vec<Delivery>, String> {
@@ -352,15 +352,15 @@ fn deliver(
         .map(|c| (c.second.as_str(), c.first.as_str()))
         .collect();
     let mut out: Vec<Delivery> = Vec::new();
-    for family in families {
-        if joined_into.contains_key(family.id.as_str()) {
+    for unit in units {
+        if joined_into.contains_key(unit.id.as_str()) {
             continue;
         }
-        let partners: Vec<&FamilyRun> = families
+        let partners: Vec<&UnitRun> = units
             .iter()
-            .filter(|f| joined_into.get(f.id.as_str()) == Some(&family.id.as_str()))
+            .filter(|f| joined_into.get(f.id.as_str()) == Some(&unit.id.as_str()))
             .collect();
-        let mut fixes: Vec<&'static str> = family.fixes.clone();
+        let mut fixes: Vec<&'static str> = unit.fixes.clone();
         for partner in &partners {
             fixes.extend(partner.fixes.iter().copied());
         }
@@ -371,18 +371,18 @@ fn deliver(
                 package
                     .iter()
                     .find(|f| f.id == *id)
-                    .expect("a Family's Fix is in the package")
+                    .expect("a Unit of Work's Fix is in the package")
             })
             .collect();
-        let files = compose(family.repository, &composed)?;
+        let files = compose(unit.repository, &composed)?;
         let number = 101 + u32::try_from(out.len()).expect("a small delivery");
         out.push(Delivery {
-            id: family.id.clone(),
-            repository: family.repository,
+            id: unit.id.clone(),
+            repository: unit.repository,
             joined_with: partners.first().map(|p| p.id.clone()),
             files,
             pull_request: number,
-            url: format!("https://github.com/{}/pull/{number}", family.repository),
+            url: format!("https://github.com/{}/pull/{number}", unit.repository),
             ends: if fixes.contains(&shop_planted::NEEDS_DECISION) {
                 PullRequestEnd::ClosedWithoutMerging
             } else {

@@ -10,28 +10,28 @@
 //! # The line
 //!
 //! Read from the finding's outcome in the hand-over ([`FindingWork`], from
-//! [`crate::fix_work_counts`]) and the Family that holds its Fix:
+//! [`crate::fix_work_counts`]) and the Unit of Work that holds its Fix:
 //!
 //! | Outcome | Line |
 //! |---|---|
-//! | In a merged Fix, verified fixed | Fixed in Fix 3, Family F-2, merged at `<commit>` |
-//! | In a merged Fix, not verified | Fix 3 in Family F-2, merged at `<commit>`, not verified |
-//! | In a delivered Fix, verified fixed | Fixed in Fix 3, Family F-2, delivered at `<commit>`, not merged |
-//! | In a delivered Fix, not verified | Fix 3 in Family F-2, delivered at `<commit>`, not verified, not merged |
-//! | In a verified Fix never delivered | Fixed in Fix 3, Family F-2, not delivered |
+//! | In a merged Fix, verified fixed | Fixed in Fix 3, Unit of Work U-2, merged at `<commit>` |
+//! | In a merged Fix, not verified | Fix 3 in Unit of Work U-2, merged at `<commit>`, not verified |
+//! | In a delivered Fix, verified fixed | Fixed in Fix 3, Unit of Work U-2, delivered at `<commit>`, not merged |
+//! | In a delivered Fix, not verified | Fix 3 in Unit of Work U-2, delivered at `<commit>`, not verified, not merged |
+//! | In a verified Fix never delivered | Fixed in Fix 3, Unit of Work U-2, not delivered |
 //! | In a Fix not requested | Not requested |
-//! | In a Fix in any other state, in a Family not delivered | Fix 3 in Family F-2: `<state>` (Still open, Could not verify and so on) |
+//! | In a Fix in any other state, in a Unit of Work not delivered | Fix 3 in Unit of Work U-2: `<state>` (Still open, Could not verify and so on) |
 //! | Accepted at Fix time | Accepted by the client |
 //! | Accepted in the sealed inspection | Accepted in the original inspection |
 //! | Ruled out at Fix time | Ruled out by the client |
 //! | Ruled out in the sealed inspection | Ruled out in the original inspection |
 //! | Not attempted | Not attempted: information only, or Not attempted: awaiting a decision |
 //!
-//! The word "fixed" appears only on a finding that counts as fixed (#404, #413). `<commit>` is
-//! the Family's delivered commit, shortened to seven characters. A line that cannot be written
-//! (the Fix is not in the hand-over, or the outcome and the Family's delivery disagree) is a
-//! [`RecordError`]: the record is refused, never guessed. A Family is as far as its least
-//! advanced Fix, so a delivered or merged Family holding a Fix below Verified (To do,
+//! The word "fixed" appears only on a finding that counts as fixed (#404, #413). `<commit>` is the
+//! Unit of Work's delivered commit, shortened to seven characters. A line that cannot be written
+//! (the Fix is not in the hand-over, or the outcome and the Unit of Work's delivery disagree) is a
+//! [`RecordError`]: the record is refused, never guessed. A Unit of Work is as far as its least
+//! advanced Fix, so a delivered or merged Unit of Work holding a Fix below Verified (To do,
 //! Building, Awaiting approval, Could not verify or Still open) is such a disagreement.
 //!
 //! # The agreement check
@@ -64,7 +64,7 @@
 //! Fix it is counted under, and a settlement names that line. A shared entry that does not
 //! hold together with the finding (fewer than two Fixes, one named twice, the finding listed
 //! twice or held by no Fix, the counted Fix missing at its state, a Fix not named or a state
-//! that contradicts its Family) is a [`RecordError`] and refuses the check. One Fix reads as
+//! that contradicts its Unit of Work) is a [`RecordError`] and refuses the check. One Fix reads as
 //! before.
 //!
 //! # Not built here
@@ -77,7 +77,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::fix_verification_start::{short_commit, FamilyDelivery, HandOver, SharedFinding};
+use crate::fix_verification_start::{short_commit, UnitDelivery, HandOver, SharedFinding};
 use crate::fix_work_counts::{
     DecidedBy, FindingOutcome, FindingWork, FixId, NotAttemptedReason, WorkState,
 };
@@ -161,13 +161,13 @@ pub fn held_sentence(record_line: &str, status: ReinspectionStatus) -> String {
 pub enum RecordError {
     /// `fix` is the Fix id the finding names (the hand-over gives it no printed name).
     FixNotNamed { fix: String },
-    /// The outcome's state and the holding Family's delivery contradict each other. `family`
-    /// is empty for a Fix that was not requested; `family_is` is the Family's delivery in words.
+    /// The outcome's state and the holding Unit of Work's delivery contradict each other. `unit` is
+    /// empty for a Fix that was not requested; `unit_is` is the Unit of Work's delivery in words.
     DeliveryDisagrees {
         fix: String,
-        family: String,
+        unit: String,
         reads: &'static str,
-        family_is: &'static str,
+        unit_is: &'static str,
     },
     /// A fixed mark on a state that never counts as fixed, or none on Verified.
     FixedMarkDisagrees { fix: String, marked_fixed: bool },
@@ -191,22 +191,22 @@ impl RecordError {
                 format!("{CANNOT_WRITE} the hand-over does not name Fix {fix}.")
             }
             Self::DeliveryDisagrees {
-                fix, family, reads, ..
-            } if family.is_empty() => {
+                fix, unit, reads, ..
+            } if unit.is_empty() => {
                 format!("{CANNOT_WRITE} {fix} reads {reads} but it was not requested.")
             }
             Self::DeliveryDisagrees {
                 fix,
-                family,
+                unit,
                 reads: "Not requested",
                 ..
-            } => format!("{CANNOT_WRITE} {fix} reads Not requested but Family {family} holds it."),
+            } => format!("{CANNOT_WRITE} {fix} reads Not requested but Unit of Work {unit} holds it."),
             Self::DeliveryDisagrees {
                 fix,
-                family,
+                unit,
                 reads,
-                family_is,
-            } => format!("{CANNOT_WRITE} {fix} reads {reads} but Family {family} is {family_is}."),
+                unit_is,
+            } => format!("{CANNOT_WRITE} {fix} reads {reads} but Unit of Work {unit} is {unit_is}."),
             Self::FixedMarkDisagrees {
                 fix,
                 marked_fixed: true,
@@ -224,28 +224,28 @@ impl RecordError {
     }
 }
 
-/// One Fix of the hand-over: its printed name and the Family that holds it (`None`: not
+/// One Fix of the hand-over: its printed name and the Unit of Work that holds it (`None`: not
 /// requested).
 #[derive(Debug, Clone, Copy)]
 struct FixEntry<'a> {
     label: &'a str,
-    /// The Fix's place in the hand-over (its Families in order, then the Fixes not requested):
+    /// The Fix's place in the hand-over (its Units of Work in order, then the Fixes not requested):
     /// the Fix order a sentence naming several Fixes follows.
     order: usize,
-    family: Option<(&'a str, &'a FamilyDelivery)>,
+    unit: Option<(&'a str, &'a UnitDelivery)>,
 }
 
-/// The fix record of one hand-over: every Fix with its printed name and its Family.
+/// The fix record of one hand-over: every Fix with its printed name and its Unit of Work.
 #[derive(Debug, Clone)]
 pub struct FixRecord<'a> {
     fixes: HashMap<&'a FixId, FixEntry<'a>>,
 }
 
-fn delivery_words(delivery: &FamilyDelivery) -> &'static str {
+fn delivery_words(delivery: &UnitDelivery) -> &'static str {
     match delivery {
-        FamilyDelivery::NotDelivered => "not delivered",
-        FamilyDelivery::Delivered { .. } => "delivered, not merged",
-        FamilyDelivery::Merged { .. } => "merged",
+        UnitDelivery::NotDelivered => "not delivered",
+        UnitDelivery::Delivered { .. } => "delivered, not merged",
+        UnitDelivery::Merged { .. } => "merged",
     }
 }
 
@@ -256,12 +256,12 @@ impl<'a> FixRecord<'a> {
     pub fn new(hand_over: &'a HandOver) -> Self {
         let mut fixes = HashMap::new();
         let mut order = 0..;
-        for family in hand_over.repositories.iter().flat_map(|r| &r.families) {
-            for fix in &family.fixes {
+        for unit in hand_over.repositories.iter().flat_map(|r| &r.units) {
+            for fix in &unit.fixes {
                 fixes.entry(&fix.id).or_insert(FixEntry {
                     label: &fix.label,
                     order: order.next().unwrap_or(usize::MAX),
-                    family: Some((family.id.as_str(), &family.delivery)),
+                    unit: Some((unit.id.as_str(), &unit.delivery)),
                 });
             }
         }
@@ -269,7 +269,7 @@ impl<'a> FixRecord<'a> {
             fixes.entry(&fix.id).or_insert(FixEntry {
                 label: &fix.label,
                 order: order.next().unwrap_or(usize::MAX),
-                family: None,
+                unit: None,
             });
         }
         Self { fixes }
@@ -330,7 +330,7 @@ impl<'a> FixRecord<'a> {
         }
         let mut named = Vec::with_capacity(shared.held_by.len());
         for h in &shared.held_by {
-            // Each holder's state must fit its Family, as a line of its own would.
+            // Each holder's state must fit its Unit of Work, as a line of its own would.
             self.fix_line(&h.fix, h.state, h.state == WorkState::Verified)?;
             let entry = self.fixes[&h.fix];
             named.push((entry.order, format!("{}: {}", entry.label, h.state.label())));
@@ -361,13 +361,13 @@ impl<'a> FixRecord<'a> {
                 marked_fixed: fixed,
             });
         }
-        let disagrees = |family: &str, family_is: &'static str| RecordError::DeliveryDisagrees {
+        let disagrees = |unit: &str, unit_is: &'static str| RecordError::DeliveryDisagrees {
             fix: label.to_string(),
-            family: family.to_string(),
+            unit: unit.to_string(),
             reads: state.label(),
-            family_is,
+            unit_is,
         };
-        let Some((family, delivery)) = entry.family else {
+        let Some((unit, delivery)) = entry.unit else {
             return if state == WorkState::NotRequested {
                 Ok("Not requested".to_string())
             } else {
@@ -376,38 +376,38 @@ impl<'a> FixRecord<'a> {
         };
         let is = delivery_words(delivery);
         match (state, delivery) {
-            (WorkState::NotRequested, _) => Err(disagrees(family, is)),
-            (WorkState::Merged, FamilyDelivery::Merged { commit }) => {
+            (WorkState::NotRequested, _) => Err(disagrees(unit, is)),
+            (WorkState::Merged, UnitDelivery::Merged { commit }) => {
                 let at = short_commit(commit);
                 Ok(if fixed {
-                    format!("Fixed in {label}, Family {family}, merged at {at}")
+                    format!("Fixed in {label}, Unit of Work {unit}, merged at {at}")
                 } else {
-                    format!("{label} in Family {family}, merged at {at}, not verified")
+                    format!("{label} in Unit of Work {unit}, merged at {at}, not verified")
                 })
             }
-            (WorkState::Delivered, FamilyDelivery::Delivered { commit }) => {
+            (WorkState::Delivered, UnitDelivery::Delivered { commit }) => {
                 let at = short_commit(commit);
                 Ok(if fixed {
-                    format!("Fixed in {label}, Family {family}, delivered at {at}, not merged")
+                    format!("Fixed in {label}, Unit of Work {unit}, delivered at {at}, not merged")
                 } else {
                     format!(
-                        "{label} in Family {family}, delivered at {at}, not verified, not merged"
+                        "{label} in Unit of Work {unit}, delivered at {at}, not verified, not merged"
                     )
                 })
             }
-            (WorkState::Verified, FamilyDelivery::NotDelivered) => {
-                Ok(format!("Fixed in {label}, Family {family}, not delivered"))
+            (WorkState::Verified, UnitDelivery::NotDelivered) => {
+                Ok(format!("Fixed in {label}, Unit of Work {unit}, not delivered"))
             }
             (WorkState::Merged | WorkState::Delivered | WorkState::Verified, _) => {
-                Err(disagrees(family, is))
+                Err(disagrees(unit, is))
             }
-            // A Family is as far as its least advanced Fix: a Fix below Verified is only ever
-            // in a Family that is not delivered.
-            (other, FamilyDelivery::NotDelivered) => {
-                Ok(format!("{label} in Family {family}: {}", other.label()))
+            // A Unit of Work is as far as its least advanced Fix: a Fix below Verified is only ever
+            // in a Unit of Work that is not delivered.
+            (other, UnitDelivery::NotDelivered) => {
+                Ok(format!("{label} in Unit of Work {unit}: {}", other.label()))
             }
-            (_, FamilyDelivery::Delivered { .. } | FamilyDelivery::Merged { .. }) => {
-                Err(disagrees(family, is))
+            (_, UnitDelivery::Delivered { .. } | UnitDelivery::Merged { .. }) => {
+                Err(disagrees(unit, is))
             }
         }
     }

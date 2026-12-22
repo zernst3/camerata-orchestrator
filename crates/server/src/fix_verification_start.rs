@@ -1,13 +1,13 @@
 //! Start the verification from a closed Fix engagement (#792, part): the hand-over reader.
 //!
 //! Closing a Fix engagement (#414) writes a hand-over: the base inspection, the commit per
-//! repository that holds the merged fixes, every Family with how far it got (merged, delivered
-//! but not merged, not delivered) and the fix outcome of every finding of the sealed package
-//! ([`FindingWork`], from [`crate::fix_work_counts`]). The verification inspection (#394) starts
-//! from it. [`read_hand_over`] is the one function that reads it: it checks the hand-over is
-//! whole, pins the original inspection's rule library, applies "merged work only" (Part B
-//! default of 2026-11-27) and returns the [`VerificationStart`] the start dialog shows and the
-//! start request sends.
+//! repository that holds the merged fixes, every Unit of Work with how far it got (merged,
+//! delivered but not merged, not delivered) and the fix outcome of every finding of the sealed
+//! package ([`FindingWork`], from [`crate::fix_work_counts`]). The verification inspection (#394)
+//! starts from it. [`read_hand_over`] is the one function that reads it: it checks the hand-over is
+//! whole, pins the original inspection's rule library, applies "merged work only" (Part B default
+//! of 2026-11-27) and returns the [`VerificationStart`] the start dialog shows and the start
+//! request sends.
 //!
 //! The function is pure. It reads no file, stores nothing and calls no model: the caller loads
 //! the engagement, its hand-over and the pinned rule library and passes what it found.
@@ -22,21 +22,22 @@
 //! 3. The hand-over names no base inspection, or no rule library for it.
 //! 4. The original inspection's rule library could not be loaded, or the library that loaded
 //!    is not the one the original inspection ran (its fingerprint differs).
-//! 5. The hand-over does not hold together: a repository or a Family listed twice, a Fix in two
-//!    Families (or in a Family and among the Fixes not requested), a merged or delivered Family
-//!    without its commit, a repository with a merged Family but no merged commit, a finding
-//!    listed twice, or a finding held by a Fix the hand-over does not name.
-//! 6. No Family is merged in any repository: there is no merged work to verify.
+//! 5. The hand-over does not hold together: a repository or a Unit of Work listed twice, a Fix
+//!    in two Units of Work (or in a Unit of Work and among the Fixes not requested), a merged or
+//!    delivered Unit of Work without its commit, a repository with a merged Unit of Work but no
+//!    merged commit, a finding listed twice, or a finding held by a Fix the hand-over does not
+//!    name.
+//! 6. No Unit of Work is merged in any repository: there is no merged work to verify.
 //!
 //! # Merged work only
 //!
-//! The verification inspects each repository at its merged commit, and only the Families
-//! merged into it count as delivered work. Every other Family (delivered but not merged, or not
-//! delivered) is listed in [`VerificationStart::not_merged`], counted and named in the dialog
-//! ("The verification covers merged work only. 2 Families are not merged.", then "Not merged:
-//! F-3 in acme-shop/web (delivered, not merged) and F-4 in acme-shop/api (not delivered).") and
-//! carried into the package as not merged. A repository with no merged Family is listed with no
-//! commit and is not inspected; its Families are still named on the not merged line.
+//! The verification inspects each repository at its merged commit, and only the Units of Work
+//! merged into it count as delivered work. Every other Unit of Work (delivered but not merged, or
+//! not delivered) is listed in [`VerificationStart::not_merged`], counted and named in the dialog
+//! ("The verification covers merged work only. 2 Units of Work are not merged.", then "Not merged:
+//! U-3 in acme-shop/web (delivered, not merged) and U-4 in acme-shop/api (not delivered).") and
+//! carried into the package as not merged. A repository with no merged Unit of Work is listed with
+//! no commit and is not inspected; its Units of Work are still named on the not merged line.
 //!
 //! # Reopening blocks export
 //!
@@ -92,44 +93,44 @@ pub struct BaseInspection {
     pub rules_fingerprint: String,
 }
 
-/// How far a Family got.
+/// How far a Unit of Work got.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FamilyDelivery {
+pub enum UnitDelivery {
     NotDelivered,
     /// Delivered as a pull request at `commit`; the client has not merged it.
     Delivered {
         commit: String,
     },
-    /// The client merged the pull request; `commit` is the Family's delivered commit.
+    /// The client merged the pull request; `commit` is the Unit of Work's delivered commit.
     Merged {
         commit: String,
     },
 }
 
-/// One Fix of a Family: its id and the name the package prints for it ("Fix 3").
+/// One Fix of a Unit of Work: its id and the name the package prints for it ("Fix 3").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandOverFix {
     pub id: FixId,
     pub label: String,
 }
 
-/// One Family as the close wrote it.
+/// One Unit of Work as the close wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HandOverFamily {
-    /// The Family id in merge order (`F-2`).
+pub struct HandOverUnit {
+    /// The Unit of Work's id (`U-2`).
     pub id: String,
     pub fixes: Vec<HandOverFix>,
-    pub delivery: FamilyDelivery,
+    pub delivery: UnitDelivery,
 }
 
 /// One repository as the close wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandOverRepository {
     pub repository: String,
-    /// The commit of the client's branch that holds the merged Families; `None` when nothing
+    /// The commit of the client's branch that holds the merged Units of Work; `None` when nothing
     /// was merged into this repository.
     pub merged_commit: Option<String>,
-    pub families: Vec<HandOverFamily>,
+    pub units: Vec<HandOverUnit>,
 }
 
 /// What closing a Fix engagement hands over to the verification (#414 writes it).
@@ -137,7 +138,7 @@ pub struct HandOverRepository {
 pub struct HandOver {
     pub base: BaseInspection,
     pub repositories: Vec<HandOverRepository>,
-    /// The Fixes the client did not request (#672): in no Family, named for the fix record.
+    /// The Fixes the client did not request (#672): in no Unit of Work, named for the fix record.
     pub not_requested: Vec<HandOverFix>,
     /// The fix outcome of every finding of the sealed package.
     pub findings: Vec<FindingWork>,
@@ -182,17 +183,17 @@ pub struct StartInput<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RepositoryToInspect {
     pub repository: String,
-    /// The commit to inspect; `None` when no Family was merged here (not inspected).
+    /// The commit to inspect; `None` when no Unit of Work was merged here (not inspected).
     pub commit: Option<String>,
-    /// The Families merged into it, in the hand-over's order.
-    pub merged_families: Vec<String>,
+    /// The Units of Work merged into it, in the hand-over's order.
+    pub merged_units: Vec<String>,
 }
 
-/// One Family the verification does not cover.
+/// One Unit of Work the verification does not cover.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct NotMergedFamily {
+pub struct NotMergedUnit {
     pub repository: String,
-    pub family: String,
+    pub unit: String,
     /// Delivered as a pull request the client has not merged (`false`: never delivered).
     pub delivered: bool,
 }
@@ -208,7 +209,7 @@ pub struct VerificationStart {
     /// The engagement close this start read (`EngagementStatus::Closed::closed_at`).
     pub hand_over_closed_at: String,
     pub repositories: Vec<RepositoryToInspect>,
-    pub not_merged: Vec<NotMergedFamily>,
+    pub not_merged: Vec<NotMergedUnit>,
     /// The fix outcome per finding, carried into the package.
     pub findings: Vec<FindingWork>,
 }
@@ -226,30 +227,30 @@ pub struct StartDialog {
 pub const DIALOG_TITLE: &str = "Start verification inspection";
 /// The line that says the rules are pinned.
 pub const SAME_RULE_LIBRARY: &str = "Same rule library as the original inspection.";
-/// The start button when some Families are not merged.
+/// The start button when some Units of Work are not merged.
 pub const START_MERGED_ONLY: &str = "Start with merged work only";
-/// The start button when every Family is merged.
+/// The start button when every Unit of Work is merged.
 pub const START_VERIFICATION: &str = "Start verification";
 /// The button that refreshes the pull request states before starting.
 pub const REFRESH_PULL_REQUESTS: &str = "Refresh pull requests";
 
 impl VerificationStart {
-    /// "The verification covers merged work only. N Families are not merged.", or `None` when
-    /// every Family is merged.
+    /// "The verification covers merged work only. N Units of Work are not merged.", or `None` when
+    /// every Unit of Work is merged.
     #[must_use]
     pub fn not_merged_line(&self) -> Option<String> {
         match self.not_merged.len() {
             0 => None,
-            1 => Some("The verification covers merged work only. 1 Family is not merged.".into()),
+            1 => Some("The verification covers merged work only. 1 Unit of Work is not merged.".into()),
             n => Some(format!(
-                "The verification covers merged work only. {n} Families are not merged."
+                "The verification covers merged work only. {n} Units of Work are not merged."
             )),
         }
     }
 
-    /// "Not merged: F-3 in acme-shop/web (delivered, not merged) and F-4 in acme-shop/api (not
-    /// delivered).": each Family that is not merged, with its repository and how far it got, or
-    /// `None` when every Family is merged.
+    /// "Not merged: U-3 in acme-shop/web (delivered, not merged) and U-4 in acme-shop/api (not
+    /// delivered).": each Unit of Work that is not merged, with its repository and how far it got,
+    /// or `None` when every Unit of Work is merged.
     #[must_use]
     pub fn not_merged_names_line(&self) -> Option<String> {
         if self.not_merged.is_empty() {
@@ -264,14 +265,14 @@ impl VerificationStart {
                 } else {
                     "not delivered"
                 };
-                format!("{} in {} ({how_far})", f.family, f.repository)
+                format!("{} in {} ({how_far})", f.unit, f.repository)
             })
             .collect();
         Some(format!("Not merged: {}.", join_and(&names)))
     }
 
     /// The dialog: the original inspection, the pinned rules, one line per repository, the not
-    /// merged line and the line naming each Family that is not merged.
+    /// merged line and the line naming each Unit of Work that is not merged.
     #[must_use]
     pub fn dialog(&self) -> StartDialog {
         let mut lines = vec![
@@ -287,7 +288,7 @@ impl VerificationStart {
                     "{}: inspect commit {}, merged {}.",
                     repo.repository,
                     short_commit(commit),
-                    join_and(&repo.merged_families)
+                    join_and(&repo.merged_units)
                 ),
                 None => format!("{}: nothing merged, not inspected.", repo.repository),
             });
@@ -326,15 +327,15 @@ pub enum StartRefusal {
     RepositoryTwice {
         repository: String,
     },
-    FamilyTwice {
-        family: String,
+    UnitTwice {
+        unit: String,
     },
     /// `fix` is the Fix's printed name.
     FixTwice {
         fix: String,
     },
     NoCommit {
-        family: String,
+        unit: String,
     },
     NoMergedCommit {
         repository: String,
@@ -343,7 +344,7 @@ pub enum StartRefusal {
         row_id: String,
     },
     /// `fix` is the Fix id the finding names (the hand-over gives it no printed name).
-    FixInNoFamily {
+    FixInNoUnit {
         fix: String,
     },
     NothingMerged,
@@ -376,21 +377,21 @@ impl StartRefusal {
             Self::RepositoryTwice { repository } => {
                 format!("Not started: the hand-over lists repository {repository} twice.")
             }
-            Self::FamilyTwice { family } => {
-                format!("Not started: the hand-over lists Family {family} twice.")
+            Self::UnitTwice { unit } => {
+                format!("Not started: the hand-over lists Unit of Work {unit} twice.")
             }
             Self::FixTwice { fix } => format!("Not started: the hand-over lists {fix} twice."),
-            Self::NoCommit { family } => format!("Not started: Family {family} has no commit."),
+            Self::NoCommit { unit } => format!("Not started: Unit of Work {unit} has no commit."),
             Self::NoMergedCommit { repository } => {
-                format!("Not started: {repository} has merged Families but no merged commit.")
+                format!("Not started: {repository} has merged Units of Work but no merged commit.")
             }
             Self::FindingTwice { row_id } => {
                 format!("Not started: the hand-over lists finding {row_id} twice.")
             }
-            Self::FixInNoFamily { fix } => format!(
+            Self::FixInNoUnit { fix } => format!(
                 "Not started: a finding is held by Fix {fix}, which the hand-over does not name."
             ),
-            Self::NothingMerged => "Not started: no Family is merged yet. Refresh pull requests \
+            Self::NothingMerged => "Not started: no Unit of Work is merged yet. Refresh pull requests \
                                     once the client merges."
                 .to_string(),
         }
@@ -435,7 +436,7 @@ pub fn read_hand_over(input: StartInput<'_>) -> Result<VerificationStart, StartR
     check_findings(hand_over)?;
 
     // 6. Some merged work.
-    if repositories.iter().all(|r| r.merged_families.is_empty()) {
+    if repositories.iter().all(|r| r.merged_units.is_empty()) {
         return Err(StartRefusal::NothingMerged);
     }
 
@@ -451,13 +452,13 @@ pub fn read_hand_over(input: StartInput<'_>) -> Result<VerificationStart, StartR
     })
 }
 
-/// The repositories to inspect and the Families not merged, after checking each repository,
-/// Family and Fix is listed once and every delivery has its commit.
+/// The repositories to inspect and the Units of Work not merged, after checking each repository,
+/// Unit of Work and Fix is listed once and every delivery has its commit.
 fn read_repositories(
     hand_over: &HandOver,
-) -> Result<(Vec<RepositoryToInspect>, Vec<NotMergedFamily>), StartRefusal> {
+) -> Result<(Vec<RepositoryToInspect>, Vec<NotMergedUnit>), StartRefusal> {
     let mut seen_repositories = BTreeSet::new();
-    let mut seen_families = BTreeSet::new();
+    let mut seen_units = BTreeSet::new();
     let mut seen_fixes = BTreeSet::new();
     let mut repositories = Vec::with_capacity(hand_over.repositories.len());
     let mut not_merged = Vec::new();
@@ -468,43 +469,43 @@ fn read_repositories(
                 repository: repo.repository.clone(),
             });
         }
-        let mut merged_families = Vec::new();
-        for family in &repo.families {
-            if !seen_families.insert(family.id.as_str()) {
-                return Err(StartRefusal::FamilyTwice {
-                    family: family.id.clone(),
+        let mut merged_units = Vec::new();
+        for unit in &repo.units {
+            if !seen_units.insert(unit.id.as_str()) {
+                return Err(StartRefusal::UnitTwice {
+                    unit: unit.id.clone(),
                 });
             }
-            for fix in &family.fixes {
+            for fix in &unit.fixes {
                 if !seen_fixes.insert(&fix.id) {
                     return Err(StartRefusal::FixTwice {
                         fix: fix.label.clone(),
                     });
                 }
             }
-            match &family.delivery {
-                FamilyDelivery::Merged { commit } | FamilyDelivery::Delivered { commit }
+            match &unit.delivery {
+                UnitDelivery::Merged { commit } | UnitDelivery::Delivered { commit }
                     if blank(commit) =>
                 {
                     return Err(StartRefusal::NoCommit {
-                        family: family.id.clone(),
+                        unit: unit.id.clone(),
                     })
                 }
-                FamilyDelivery::Merged { .. } => merged_families.push(family.id.clone()),
-                FamilyDelivery::Delivered { .. } => not_merged.push(NotMergedFamily {
+                UnitDelivery::Merged { .. } => merged_units.push(unit.id.clone()),
+                UnitDelivery::Delivered { .. } => not_merged.push(NotMergedUnit {
                     repository: repo.repository.clone(),
-                    family: family.id.clone(),
+                    unit: unit.id.clone(),
                     delivered: true,
                 }),
-                FamilyDelivery::NotDelivered => not_merged.push(NotMergedFamily {
+                UnitDelivery::NotDelivered => not_merged.push(NotMergedUnit {
                     repository: repo.repository.clone(),
-                    family: family.id.clone(),
+                    unit: unit.id.clone(),
                     delivered: false,
                 }),
             }
         }
         let merged_commit = repo.merged_commit.as_deref().filter(|c| !blank(c));
-        if !merged_families.is_empty() && merged_commit.is_none() {
+        if !merged_units.is_empty() && merged_commit.is_none() {
             return Err(StartRefusal::NoMergedCommit {
                 repository: repo.repository.clone(),
             });
@@ -512,12 +513,12 @@ fn read_repositories(
         repositories.push(RepositoryToInspect {
             repository: repo.repository.clone(),
             // A repository with nothing merged is not inspected, whatever commit it names.
-            commit: if merged_families.is_empty() {
+            commit: if merged_units.is_empty() {
                 None
             } else {
                 merged_commit.map(str::to_string)
             },
-            merged_families,
+            merged_units,
         });
     }
     for fix in &hand_over.not_requested {
@@ -535,7 +536,7 @@ fn check_findings(hand_over: &HandOver) -> Result<(), StartRefusal> {
     let named: BTreeSet<&FixId> = hand_over
         .repositories
         .iter()
-        .flat_map(|r| &r.families)
+        .flat_map(|r| &r.units)
         .flat_map(|f| &f.fixes)
         .chain(&hand_over.not_requested)
         .map(|f| &f.id)
@@ -549,7 +550,7 @@ fn check_findings(hand_over: &HandOver) -> Result<(), StartRefusal> {
         }
         if let FindingOutcome::InFix { fix, .. } = &work.outcome {
             if !named.contains(fix) {
-                return Err(StartRefusal::FixInNoFamily {
+                return Err(StartRefusal::FixInNoUnit {
                     fix: fix.as_str().to_string(),
                 });
             }

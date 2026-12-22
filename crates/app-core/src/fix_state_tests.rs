@@ -1,5 +1,5 @@
 //! Tests for the Fix state function (#404): one row per rule, the per-finding breakdown and the
-//! output shape. The exhaustive sweep and the Family order are in `fix_state_sweep_tests.rs`,
+//! output shape. The exhaustive sweep and the Unit of Work order are in `fix_state_sweep_tests.rs`,
 //! which shares the helpers marked `pub(super)` here.
 
 use super::*;

@@ -57,7 +57,7 @@
 //! ## A place held by more than one Fix
 //!
 //! A shared place is counted once, under the LEAST advanced of the Fixes that hold it, in the
-//! order of [`camerata_app_core::fix_state::family_state`] (#404): Not requested never decides
+//! order of [`camerata_app_core::fix_state::unit_state`] (#404): Not requested never decides
 //! while a requested Fix holds the place, and among Fixes of the same rank the first listed
 //! decides. It counts as fixed only when EVERY Fix that holds it counts as fixed, so a place
 //! shared by a Verified Fix and a Not requested Fix is counted under Verified but is not in
@@ -82,7 +82,7 @@
 //! |------------------------------------|-------------------|---------------------------------------|
 //! | Not requested                      | Not requested     | counted on its own                    |
 //! | To do                              | To do             |                                       |
-//! | Stopped                            | To do             | the Family is back to "Ready to run" (#401) |
+//! | Stopped                            | To do             | the Unit of Work is back to "Ready to run" (#401) |
 //! | Building                           | Building          |                                       |
 //! | Claimed fixed, evidence missing    | Building          | a commit, evidence not good yet       |
 //! | Claimed fixed, a known failure     | Still open        | tests newly failing, review sent back or new problems |
@@ -136,7 +136,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use camerata_app_core::fix_state::{family_state, FixState, Hold};
+use camerata_app_core::fix_state::{unit_state, FixState, Hold};
 use serde::Serialize;
 
 use crate::report_export::counts::{tier_of, SeverityCounts};
@@ -1207,7 +1207,7 @@ fn finish(out: FixWorkCounts) -> Result<FixWorkCounts, CountsError> {
 /// counted under: the least advanced in the #404 order, the first listed among equals.
 fn least_advanced(fixes: &[FixWork], holders: &[usize]) -> usize {
     let states: Vec<FixState> = holders.iter().map(|&i| fixes[i].state.clone()).collect();
-    let least = family_state(&states);
+    let least = unit_state(&states);
     holders
         .iter()
         .zip(&states)

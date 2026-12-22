@@ -1,13 +1,13 @@
 //! The made-up `acme-shop` Fix engagement hand-over shared by the verification start (#792) and
 //! the fix record agreement (#793) tests. Made-up data only.
 //!
-//! Two repositories. `acme-shop/web` has its merged commit and three Families: F-1 (Fix 1) and
-//! F-2 (Fix 3 and Fix 4) merged, F-3 (Fix 5) delivered but not merged. `acme-shop/api` has no
-//! merged commit and one Family, F-4 (Fix 6), approved and never delivered. Fix 7 was not
+//! Two repositories. `acme-shop/web` has its merged commit and three Units of Work: U-1 (Fix 1) and
+//! U-2 (Fix 3 and Fix 4) merged, U-3 (Fix 5) delivered but not merged. `acme-shop/api` has no
+//! merged commit and one Unit of Work, U-4 (Fix 6), approved and never delivered. Fix 7 was not
 //! requested. Eight findings, one per outcome the fix record prints.
 
 use crate::fix_verification_start::{
-    BaseInspection, EngagementStatus, FamilyDelivery, HandOver, HandOverFamily, HandOverFix,
+    BaseInspection, EngagementStatus, UnitDelivery, HandOver, HandOverUnit, HandOverFix,
     HandOverRepository, HeldBy, PinnedLibrary, SharedFinding,
 };
 use crate::fix_work_counts::{
@@ -47,26 +47,26 @@ pub(crate) fn shared(name: &str, held_by: &[(&str, WorkState)]) -> SharedFinding
     }
 }
 
-pub(crate) fn family(
+pub(crate) fn unit(
     id: &str,
     fixes: Vec<HandOverFix>,
-    delivery: FamilyDelivery,
-) -> HandOverFamily {
-    HandOverFamily {
+    delivery: UnitDelivery,
+) -> HandOverUnit {
+    HandOverUnit {
         id: id.to_string(),
         fixes,
         delivery,
     }
 }
 
-pub(crate) fn merged(commit: &str) -> FamilyDelivery {
-    FamilyDelivery::Merged {
+pub(crate) fn merged(commit: &str) -> UnitDelivery {
+    UnitDelivery::Merged {
         commit: commit.to_string(),
     }
 }
 
-pub(crate) fn delivered(commit: &str) -> FamilyDelivery {
-    FamilyDelivery::Delivered {
+pub(crate) fn delivered(commit: &str) -> UnitDelivery {
+    UnitDelivery::Delivered {
         commit: commit.to_string(),
     }
 }
@@ -143,23 +143,23 @@ pub(crate) fn hand_over() -> HandOver {
             HandOverRepository {
                 repository: WEB.to_string(),
                 merged_commit: Some(WEB_MERGED.to_string()),
-                families: vec![
-                    family("F-1", vec![fix("fx01", "Fix 1")], merged(F1_COMMIT)),
-                    family(
-                        "F-2",
+                units: vec![
+                    unit("U-1", vec![fix("fx01", "Fix 1")], merged(F1_COMMIT)),
+                    unit(
+                        "U-2",
                         vec![fix("fx03", "Fix 3"), fix("fx04", "Fix 4")],
                         merged(F2_COMMIT),
                     ),
-                    family("F-3", vec![fix("fx05", "Fix 5")], delivered(F3_COMMIT)),
+                    unit("U-3", vec![fix("fx05", "Fix 5")], delivered(F3_COMMIT)),
                 ],
             },
             HandOverRepository {
                 repository: API.to_string(),
                 merged_commit: None,
-                families: vec![family(
-                    "F-4",
+                units: vec![unit(
+                    "U-4",
                     vec![fix("fx06", "Fix 6")],
-                    FamilyDelivery::NotDelivered,
+                    UnitDelivery::NotDelivered,
                 )],
             },
         ],

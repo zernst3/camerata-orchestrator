@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use camerata_app_core::fix_state::{family_state, CouldNotVerify, FixState, Hold};
+use camerata_app_core::fix_state::{unit_state, CouldNotVerify, FixState, Hold};
 
 use super::*;
 use crate::report_export::counts::ProblemCounts;
@@ -446,7 +446,7 @@ fn the_identity_holds_for_every_mix_of_states() {
                     );
                     // The shared place: the least advanced of Fix 2 and Fix 3, fixed only when
                     // both are.
-                    let least = family_state(&[s2.clone(), s3.clone()]).unwrap();
+                    let least = unit_state(&[s2.clone(), s3.clone()]).unwrap();
                     let shared_state = WorkState::of(&least);
                     let shared_fixed = s2.counts_as_fixed() && s3.counts_as_fixed();
                     let counted = [

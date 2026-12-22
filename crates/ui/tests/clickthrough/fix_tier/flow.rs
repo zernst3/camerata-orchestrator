@@ -30,7 +30,7 @@
 //!
 //! Controls are found by the flow's own labels, matched exactly ([`Walk::click`]): **Confirm**
 //! never presses **Confirm scope**. A label may carry a count in brackets (**Owner queue (2)**).
-//! A row's state is checked in the row that names its Family ([`Walk::gate_row`]).
+//! A row's state is checked in the row that names its Unit of Work ([`Walk::gate_row`]).
 //!
 //! # A ratchet, never a red gate
 //!
@@ -90,12 +90,12 @@ const READY: Step = Step {
 const SCOPE: Step = Step {
     n: "3",
     name: "Confirm scope",
-    built_by: "#399 (the Fixes view), #672 (scope by chat) and #668 (Families)",
+    built_by: "#399 (the Fixes view), #672 (scope by chat) and #668 (Units of Work)",
 };
 const RUN: Step = Step {
     n: "4",
     name: "Run",
-    built_by: "#401 (Run a Family) and #667 (the Agents view)",
+    built_by: "#401 (Run a Unit of Work) and #667 (the Agents view)",
 };
 const ANSWER: Step = Step {
     n: "5",
@@ -144,7 +144,7 @@ const CLOSE: Step = Step {
 struct Harness {
     /// #972: the container runner's double when the machine has no container tool.
     container_double: bool,
-    /// #973: the builder and reviewer runs of a Family answered by the stub script.
+    /// #973: the builder and reviewer runs of a Unit of Work answered by the stub script.
     scripted_fix_runs: bool,
     /// #971: the code host double (fork, push, pull requests and their state), for steps 8 to
     /// 10. The either-order merge at step 9 is [`pushed_pull_requests_merge_either_order`].
@@ -295,7 +295,8 @@ impl Walk<'_> {
         );
     }
 
-    /// Wait for a `selector` labelled exactly `label` (see [`WALK_JS`]); else stop as [`Self::gate`].
+    /// Wait for a `selector` labelled exactly `label` (see [`WALK_JS`]); else stop as
+    /// [`Self::gate`].
     fn gate_exact(&self, step: Step, selector: &str, label: &str) {
         let expr = format!("!!{}", labelled(selector, label));
         self.gate_on(
@@ -305,7 +306,7 @@ impl Walk<'_> {
         );
     }
 
-    /// Wait for a table row holding both `row` (a Family's id, a repository) and `text` (its
+    /// Wait for a table row holding both `row` (a Unit of Work's id, a repository) and `text` (its
     /// state); else stop as [`Self::gate`]. Two texts in two rows are not a row's state.
     fn gate_row(&self, step: Step, row: &str, text: &str) {
         self.gate(step, "tr", row);
@@ -345,7 +346,7 @@ impl Walk<'_> {
         self.press_target(&labelled(selector, label));
     }
 
-    /// Click the table row holding `row` (a Family's id): it opens that Family.
+    /// Click the table row holding `row` (a Unit of Work's id): it opens that Unit of Work.
     fn click_row(&self, step: Step, row: &str) {
         self.gate(step, "tr", row);
         self.stack.click("tr", row);
@@ -495,10 +496,10 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     walk.gate(SCOPE, "body", shop_planted::EXCLUDED);
     walk.press(SCOPE, "button", "Confirm");
     walk.gate(SCOPE, "body", "Not requested");
-    // The rest are grouped into Families, each with its branch and the files it may write.
-    for family in &script.families {
-        walk.gate(SCOPE, "tr", &family.id);
-        for why in &family.why_joined {
+    // The rest are grouped into Units of Work, each with its branch and the files it may write.
+    for unit in &script.units {
+        walk.gate(SCOPE, "tr", &unit.id);
+        for why in &unit.why_joined {
             walk.gate(SCOPE, "body", why);
         }
     }
@@ -511,7 +512,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
         "scripted Fix builder and reviewer runs",
     );
     let sent = walk.press(RUN, "button", "Run");
-    assert!(!sent.is_empty(), "Run starts the Families: {sent:?}");
+    assert!(!sent.is_empty(), "Run starts the Units of Work: {sent:?}");
     walk.click(RUN, "button", "Agents");
     walk.gate(RUN, "tr", "Builder");
     walk.gate(RUN, "tr", "Reviewer");
@@ -525,7 +526,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     walk.gate(
         ANSWER,
         "tr",
-        &script.family_of(shop_planted::CHANGES_A_TEST).id,
+        &script.unit_of(shop_planted::CHANGES_A_TEST).id,
     );
     walk.click(ANSWER, "button", "View change");
     walk.gate(ANSWER, "body", "tests/test_auth.py");
@@ -562,7 +563,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     assert_eq!(
         server_state(&stack, &shop_id),
         approved,
-        "the engagement, Families, evidence and approvals came back"
+        "the engagement, Units of Work, evidence and approvals came back"
     );
     walk.click(RESTART, ".cockpit-nav-tab", "Console");
     for delivery in &script.deliveries {
@@ -578,7 +579,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     );
     walk.click(DELIVERY_SETUP, "button", "Readiness");
     for (row, choice) in [
-        ("Delivery mode", "A pull request per Family"),
+        ("Delivery mode", "A pull request per Unit of Work"),
         ("Base branch", "main"),
         ("Access", "Fork under your account"),
     ] {
@@ -597,7 +598,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
         "button",
         &format!("Deliver approved ({delivered})"),
     );
-    // The preview: each approved Family, the joined pair with its reason and the pair check.
+    // The preview: each approved Unit of Work, the joined pair with its reason and the pair check.
     for delivery in &script.deliveries {
         walk.gate(DELIVER, "tr", &delivery.id);
         if let Some(partner) = &delivery.joined_with {
@@ -613,7 +614,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     assert_eq!(
         sent.len(),
         delivered,
-        "one delivery request per Family: {sent:?}"
+        "one delivery request per Unit of Work: {sent:?}"
     );
     for delivery in &script.deliveries {
         walk.gate(DELIVER, "a", &delivery.url);

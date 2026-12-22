@@ -12,7 +12,6 @@
 
 pub mod checkpoint;
 pub mod escalation;
-pub mod fix_family;
 pub mod fix_state;
 pub mod inspection_schedule;
 pub mod launchd_drift;
@@ -28,6 +27,7 @@ pub mod schedule;
 pub mod schedule_due;
 pub mod schedule_history;
 pub mod uow;
+pub mod work_units;
 
 // The shared governance prompt kernel, re-exported at the crate root so prompt builders can
 // reach it as `camerata_app_core::{GOVERNANCE_KERNEL, GOVERNANCE_KERNEL_READONLY, kernel_for}`.

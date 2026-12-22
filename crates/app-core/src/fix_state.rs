@@ -1,9 +1,9 @@
 //! Fix states (#404): the one place a Fix's state comes from.
 //!
-//! A Fix's state is computed from its evidence by [`fix_state`], never set by hand, by an agent
-//! or by a request. Claimed fixed, verified fixed and could not verify are different states, and a
-//! Fix that was not verified never counts as fixed ([`FixState::counts_as_fixed`]). A Family's
-//! state is derived from its Fixes by [`family_state`]: the least advanced Fix decides.
+//! A Fix's state is computed from its evidence by [`fix_state`], never set by hand, by an agent or
+//! by a request. Claimed fixed, verified fixed and could not verify are different states, and a Fix
+//! that was not verified never counts as fixed ([`FixState::counts_as_fixed`]). A Unit of Work's
+//! state is derived from its Fixes by [`unit_state`]: the least advanced Fix decides.
 //!
 //! This module is pure. It produces no evidence (the test run is #405, the re-check #406, the
 //! approval #407, delivery #408 to #411) and stores nothing; callers gather the evidence and call
@@ -71,9 +71,9 @@
 //! on the current commit and found none. A Fix with no findings never passes the re-check: there
 //! is nothing to verify, and an empty list must not read as "all resolved".
 //!
-//! # Family order
+//! # Unit of Work order
 //!
-//! [`family_state`] returns the least advanced state of a Family's Fixes, by this total order
+//! [`unit_state`] returns the least advanced state of a Unit of Work's Fixes, by this total order
 //! from least to most advanced:
 //!
 //! Stopped, To do, Building, Still open, Claimed fixed with a known failure, Could not verify,
@@ -81,17 +81,17 @@
 //! verified), Merged (not verified), Verified fixed, Delivered (verified), Merged (verified), Not
 //! requested.
 //!
-//! Why: a Stopped run needs the owner before anything else moves, so it decides first. Still
-//! open and a known failure are known to be wrong and go back to the builder, so they sit below
-//! Could not verify, which needs the owner to rerun or decide; all three sit below Claimed fixed
-//! that only waits for evidence, which may still become verified on its own. Every state that does
-//! not count as fixed ranks below every state that does, so a Family counts as fixed only when
-//! every requested Fix in it does. Not requested ranks last so that it never decides a Family
-//! that holds requested work; a Family of only excluded Fixes is Not requested. Among Fixes of the
-//! same rank, the first one decides.
+//! Why: a Stopped run needs the owner before anything else moves, so it decides first. Still open
+//! and a known failure are known to be wrong and go back to the builder, so they sit below Could
+//! not verify, which needs the owner to rerun or decide; all three sit below Claimed fixed that
+//! only waits for evidence, which may still become verified on its own. Every state that does not
+//! count as fixed ranks below every state that does, so a Unit of Work counts as fixed only when
+//! every requested Fix in it does. Not requested ranks last so that it never decides a Unit of Work
+//! that holds requested work; a Unit of Work of only excluded Fixes is Not requested. Among Fixes
+//! of the same rank, the first one decides.
 //!
-//! A Family is built, approved and delivered as one commit on one branch, so its Fixes share their
-//! run, approval and delivery; mixed delivery states inside one Family come only from
+//! A Unit of Work is built, approved and delivered as one commit on one branch, so its Fixes share
+//! their run, approval and delivery; mixed delivery states inside one Unit of Work come only from
 //! inconsistent input, and the order then reports the verification gap first.
 
 use camerata_api_types::uow::{RetestEvidence, SourceFinding};
@@ -174,7 +174,7 @@ pub enum ReviewEvidence {
     SentBack { commit: CommitSha },
 }
 
-/// The owner's latest approval record for the Fix's Family (#407). A revoked approval is
+/// The owner's latest approval record for the Fix's Unit of Work (#407). A revoked approval is
 /// `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalEvidence {
@@ -364,7 +364,7 @@ impl FixState {
         )
     }
 
-    /// The place in the Family order, least advanced first (see the module docs).
+    /// The place in the Unit of Work order, least advanced first (see the module docs).
     fn progress_rank(&self) -> u8 {
         match self {
             Self::Stopped { .. } => 0,
@@ -643,10 +643,11 @@ fn voided_approval(commit: &CommitSha, approval: &ApprovalEvidence) -> Option<Co
     }
 }
 
-/// The state of a Family: the least advanced of its Fixes' states (see the module docs for the
-/// order). Among Fixes of the same rank the first decides. `None` for a Family with no Fixes.
+/// The state of a Unit of Work: the least advanced of its Fixes' states (see the module docs for
+/// the order). Among Fixes of the same rank the first decides. `None` for a Unit of Work with no
+/// Fixes.
 #[must_use]
-pub fn family_state(fixes: &[FixState]) -> Option<FixState> {
+pub fn unit_state(fixes: &[FixState]) -> Option<FixState> {
     let mut least: Option<&FixState> = None;
     for s in fixes {
         if least.is_none_or(|l| s.progress_rank() < l.progress_rank()) {

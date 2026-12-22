@@ -21,7 +21,7 @@ fn refusal(hand_over: &HandOver) -> StartRefusal {
 
 fn all_merged() -> HandOver {
     let mut h = hand_over();
-    h.repositories[0].families.truncate(2);
+    h.repositories[0].units.truncate(2);
     h.repositories.truncate(1);
     h.findings
         .retain(|f| !matches!(&f.outcome, FindingOutcome::InFix { fix, .. } if fix.as_str() == "fx05" || fix.as_str() == "fx06"));
@@ -39,7 +39,7 @@ fn reads_the_base_inspection_the_pinned_rules_and_the_kind() {
 }
 
 #[test]
-fn inspects_each_repository_at_its_merged_commit_with_merged_families_only() {
+fn inspects_each_repository_at_its_merged_commit_with_merged_units_only() {
     let start = read(&closed(), &hand_over()).unwrap();
     assert_eq!(
         start.repositories,
@@ -47,31 +47,31 @@ fn inspects_each_repository_at_its_merged_commit_with_merged_families_only() {
             RepositoryToInspect {
                 repository: WEB.to_string(),
                 commit: Some(WEB_MERGED.to_string()),
-                merged_families: vec!["F-1".to_string(), "F-2".to_string()],
+                merged_units: vec!["U-1".to_string(), "U-2".to_string()],
             },
             RepositoryToInspect {
                 repository: API.to_string(),
                 commit: None,
-                merged_families: vec![],
+                merged_units: vec![],
             },
         ]
     );
 }
 
 #[test]
-fn lists_every_family_that_is_not_merged() {
+fn lists_every_unit_that_is_not_merged() {
     let start = read(&closed(), &hand_over()).unwrap();
     assert_eq!(
         start.not_merged,
         vec![
-            NotMergedFamily {
+            NotMergedUnit {
                 repository: WEB.to_string(),
-                family: "F-3".to_string(),
+                unit: "U-3".to_string(),
                 delivered: true,
             },
-            NotMergedFamily {
+            NotMergedUnit {
                 repository: API.to_string(),
-                family: "F-4".to_string(),
+                unit: "U-4".to_string(),
                 delivered: false,
             },
         ]
@@ -85,7 +85,7 @@ fn carries_the_fix_outcome_of_every_finding() {
 }
 
 #[test]
-fn the_dialog_names_the_inspection_the_rules_each_repository_and_the_unmerged_families() {
+fn the_dialog_names_the_inspection_the_rules_each_repository_and_the_unmerged_units() {
     let start = read(&closed(), &hand_over()).unwrap();
     let dialog = start.dialog();
     assert_eq!(dialog.title, "Start verification inspection");
@@ -94,53 +94,53 @@ fn the_dialog_names_the_inspection_the_rules_each_repository_and_the_unmerged_fa
         vec![
             "Original inspection: insp-acme-shop-0412 of 2026-10-02.".to_string(),
             "Same rule library as the original inspection.".to_string(),
-            "acme-shop/web: inspect commit 1111111, merged F-1 and F-2.".to_string(),
+            "acme-shop/web: inspect commit 1111111, merged U-1 and U-2.".to_string(),
             "acme-shop/api: nothing merged, not inspected.".to_string(),
-            "The verification covers merged work only. 2 Families are not merged.".to_string(),
-            "Not merged: F-3 in acme-shop/web (delivered, not merged) and F-4 in acme-shop/api (not delivered).".to_string(),
+            "The verification covers merged work only. 2 Units of Work are not merged.".to_string(),
+            "Not merged: U-3 in acme-shop/web (delivered, not merged) and U-4 in acme-shop/api (not delivered).".to_string(),
         ]
     );
     assert_eq!(dialog.start_label, "Start with merged work only");
 }
 
 #[test]
-fn three_merged_families_are_listed_without_a_serial_comma() {
+fn three_merged_units_are_listed_without_a_serial_comma() {
     let mut h = all_merged();
     h.repositories[0]
-        .families
-        .push(family("F-5", vec![fix("fx08", "Fix 8")], merged(F3_COMMIT)));
+        .units
+        .push(unit("U-5", vec![fix("fx08", "Fix 8")], merged(F3_COMMIT)));
     let start = read(&closed(), &h).unwrap();
     assert_eq!(
         start.dialog().lines[2],
-        "acme-shop/web: inspect commit 1111111, merged F-1, F-2 and F-5."
+        "acme-shop/web: inspect commit 1111111, merged U-1, U-2 and U-5."
     );
 }
 
 #[test]
-fn one_unmerged_family_is_singular() {
+fn one_unmerged_unit_is_singular() {
     let mut h = all_merged();
-    h.repositories[0].families.push(family(
-        "F-3",
+    h.repositories[0].units.push(unit(
+        "U-3",
         vec![fix("fx05", "Fix 5")],
         delivered(F3_COMMIT),
     ));
     let start = read(&closed(), &h).unwrap();
     assert_eq!(
         start.not_merged_line().as_deref(),
-        Some("The verification covers merged work only. 1 Family is not merged.")
+        Some("The verification covers merged work only. 1 Unit of Work is not merged.")
     );
     let lines = start.dialog().lines;
     assert_eq!(
         lines[lines.len() - 2..],
         [
-            "The verification covers merged work only. 1 Family is not merged.".to_string(),
-            "Not merged: F-3 in acme-shop/web (delivered, not merged).".to_string(),
+            "The verification covers merged work only. 1 Unit of Work is not merged.".to_string(),
+            "Not merged: U-3 in acme-shop/web (delivered, not merged).".to_string(),
         ]
     );
 }
 
 #[test]
-fn every_family_merged_has_no_not_merged_line_and_a_plain_start() {
+fn every_unit_merged_has_no_not_merged_line_and_a_plain_start() {
     let start = read(&closed(), &all_merged()).unwrap();
     assert!(start.not_merged.is_empty());
     assert_eq!(start.not_merged_line(), None);
@@ -245,14 +245,14 @@ fn a_hand_over_that_does_not_hold_together_is_refused_naming_the_part() {
     );
 
     let mut h = hand_over();
-    h.repositories[1].families[0].id = "F-1".to_string();
+    h.repositories[1].units[0].id = "U-1".to_string();
     assert_eq!(
         refusal(&h).sentence(),
-        "Not started: the hand-over lists Family F-1 twice."
+        "Not started: the hand-over lists Unit of Work U-1 twice."
     );
 
     let mut h = hand_over();
-    h.repositories[1].families[0]
+    h.repositories[1].units[0]
         .fixes
         .push(fix("fx01", "Fix 1"));
     assert_eq!(
@@ -270,18 +270,18 @@ fn a_hand_over_that_does_not_hold_together_is_refused_naming_the_part() {
     );
 
     let mut h = hand_over();
-    h.repositories[0].families[1].delivery = merged("  ");
+    h.repositories[0].units[1].delivery = merged("  ");
     assert_eq!(
         refusal(&h).sentence(),
-        "Not started: Family F-2 has no commit."
+        "Not started: Unit of Work U-2 has no commit."
     );
 
     let mut h = hand_over();
-    h.repositories[0].families[2].delivery = delivered("");
+    h.repositories[0].units[2].delivery = delivered("");
     assert_eq!(
         refusal(&h),
         StartRefusal::NoCommit {
-            family: "F-3".to_string()
+            unit: "U-3".to_string()
         }
     );
 
@@ -289,7 +289,7 @@ fn a_hand_over_that_does_not_hold_together_is_refused_naming_the_part() {
     h.repositories[0].merged_commit = None;
     assert_eq!(
         refusal(&h).sentence(),
-        "Not started: acme-shop/web has merged Families but no merged commit."
+        "Not started: acme-shop/web has merged Units of Work but no merged commit."
     );
 
     let mut h = hand_over();
@@ -327,14 +327,14 @@ fn a_hand_over_that_does_not_hold_together_is_refused_naming_the_part() {
 #[test]
 fn nothing_merged_is_refused() {
     let mut h = hand_over();
-    h.repositories[0].families[0].delivery = delivered(F1_COMMIT);
-    h.repositories[0].families[1].delivery = FamilyDelivery::NotDelivered;
+    h.repositories[0].units[0].delivery = delivered(F1_COMMIT);
+    h.repositories[0].units[1].delivery = UnitDelivery::NotDelivered;
     h.repositories[0].merged_commit = None;
     let r = refusal(&h);
     assert_eq!(r, StartRefusal::NothingMerged);
     assert_eq!(
         r.sentence(),
-        "Not started: no Family is merged yet. Refresh pull requests once the client merges."
+        "Not started: no Unit of Work is merged yet. Refresh pull requests once the client merges."
     );
 }
 
