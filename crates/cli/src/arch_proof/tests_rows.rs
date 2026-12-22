@@ -50,6 +50,7 @@ fn a_row_reads_with_its_counted_rule_first_and_its_other_places() {
                 path: "app/route.ts".into(),
                 line: 41
             }],
+            cited: vec![],
         }]
     );
     assert_eq!(rows[0].app(), "acme-x");
@@ -236,6 +237,22 @@ fn a_saved_run_counts_a_finder_named_row_under_the_rule_it_was_fitted_to() {
     assert_eq!(rows.rows[0].severity, "high");
     assert_eq!(rows.rows[1].rules, ["ARCH-EXAMPLE-2"]);
     assert!(rows.rows.iter().all(Row::is_report));
+}
+
+/// The finder's own row names the rules it cites. Those it is not filed under are kept, so a case
+/// found under a neighbour can be named as such.
+#[test]
+fn a_saved_run_keeps_the_rules_a_row_cites_but_is_not_filed_under() {
+    let mut cited = finding("ARCH-NEIGHBOUR-1", "medium");
+    cited.captures.insert(
+        camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE.into(),
+        "ARCH-NEIGHBOUR-1, ARCH-EXAMPLE-1".into(),
+    );
+    let plain = finding("ARCH-EXAMPLE-1", "medium");
+    let rows = rows_from_report(&saved_report(vec![cited, plain]), "run-1").unwrap();
+    assert_eq!(rows.rows[0].rules, ["ARCH-NEIGHBOUR-1"]);
+    assert_eq!(rows.rows[0].cited, ["ARCH-EXAMPLE-1"]);
+    assert!(rows.rows[1].cited.is_empty());
 }
 
 #[test]

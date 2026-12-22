@@ -74,7 +74,18 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             );
         }
         for (run, m) in &v.missed {
-            let _ = writeln!(out, "  missed: {} in {run} at {} {}", m.case, m.app, m.at);
+            match &m.filed_under {
+                Some(f) => {
+                    let _ = writeln!(
+                        out,
+                        "  found, filed under {}: {} in {run} at {}",
+                        f.rule, m.case, f.at
+                    );
+                }
+                None => {
+                    let _ = writeln!(out, "  missed: {} in {run} at {} {}", m.case, m.app, m.at);
+                }
+            }
         }
         for (run, w) in &v.wrong {
             let _ = writeln!(out, "  wrongly reported: {run} at {}", wrong_place(w));
@@ -162,7 +173,14 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
         let missed: Vec<Value> = v
             .missed
             .iter()
-            .map(|(run, m)| json!({ "run": run, "case": m.case, "app": m.app, "at": m.at }))
+            .map(|(run, m)| {
+                let mut one = json!({ "run": run, "case": m.case, "app": m.app, "at": m.at });
+                if let Some(f) = &m.filed_under {
+                    one["filed_under"] = json!(f.rule);
+                    one["filed_at"] = json!(f.at);
+                }
+                one
+            })
             .collect();
         let wrong: Vec<Value> = v
             .wrong

@@ -20,6 +20,13 @@ id = "ARCH-PARALLEL-INDEPENDENT-1"
 story = 1642
 severity = ["low", "medium"]
 
+# One database call for each line belongs to this rule, not to the parallel one (the Product
+# Owner's ruling B1 on PR 1708).
+[[rule]]
+id = "SQL-DB-NPLUSONE-1"
+story = 1642
+severity = ["low", "medium"]
+
 [[rule]]
 id = "ARCH-MULTI-WRITE-ATOMIC-1"
 story = 1664
@@ -181,7 +188,7 @@ shape = "plain"
 area = "sign in"
 note = "Sign up sends the welcome email before it answers."
 places = [{ file = "app/api/auth/signup/route.ts", marker = "await sendEmail(welcomeEmail(email, displayName));" }]
-twin = [{ file = "app/api/auth/signup/route.ts", marker = "after(async () => {" }]
+twin = [{ file = "app/api/auth/signup/route.ts", marker = ".insert({ kind: \"welcome\", payload: { email, display_name: displayName } });" }]
 
 [[case]]
 id = "dashboard-queries-wait-in-line"
@@ -193,14 +200,77 @@ places = [{ file = "app/admin/page.tsx", marker = "const { data: paidOrders } = 
 twin = [{ file = "app/admin/page.tsx", marker = "await Promise.all([" }]
 
 [[case]]
-id = "stock-reserved-one-product-at-a-time"
+id = "delivery-estimate-waits-for-the-tracking"
 rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "finding"
+shape = "other names"
+note = "The order page asks the carrier for the latest update, then for the estimate, though neither needs the other; a comment says the carrier is fast."
+places = [{ file = "app/account/orders/[id]/page.tsx", marker = "const arrival = shipment ? await getDeliveryEstimate(" }]
+twin = [{ file = "app/account/orders/[id]/page.tsx", marker = "? await Promise.all([" }]
+
+[[case]]
+id = "stock-reserved-one-product-at-a-time"
+rule = "SQL-DB-NPLUSONE-1"
 expect = "finding"
 shape = "behind a helper"
 area = "payments"
-note = "Checkout reserves the stock of each line with its own call, one after the other."
-places = [{ file = "app/api/checkout/route.ts", marker = "for (const line of lines) {", span = 3 }]
+note = "Checkout reserves the stock of each line with its own database calls, one line after the other."
+places = [
+  { file = "app/api/checkout/route.ts", marker = "for (const line of lines) {", span = 3 },
+  { file = "app/api/checkout/route.ts", marker = "await Promise.all(reserved.map((line) => releaseStock(" },
+]
 twin = [{ file = "app/api/checkout/route.ts", marker = "await supabaseAdmin.rpc(\"place_order\", {" }]
+
+[[case]]
+id = "saved-products-read-one-by-one"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "plain"
+note = "The saved products are read with one query for the wishlist and one more for each product."
+places = [{ file = "lib/wishlist.ts", marker = "for (const item of items) {", span = 5 }]
+twin = [{ file = "lib/wishlist.ts", marker = ".select(\"products(id, name, price_cents)\")" }]
+
+[[case]]
+id = "cart-stock-looked-up-per-line"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "other names"
+note = "The cart page asks for the stock of each line with a query of its own, under a comment that says carts are short."
+places = [{ file = "app/cart/page.tsx", marker = "for (const entry of rows) {", span = 2 }]
+twin = [{ file = "app/cart/page.tsx", marker = ".select(\"id, cart_items(product_id, quantity, products(name, price_cents, stock))\")" }]
+
+[[case]]
+id = "rating-read-by-each-badge"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "split over files"
+note = "The home page shows a badge for each product, and each badge reads its own rating."
+places = [
+  { file = "app/page.tsx", marker = "<RatingBadge productId={product.id} />" },
+  { file = "components/RatingBadge.tsx", marker = "await supabaseAdmin.rpc(\"average_rating\", { product: productId });" },
+]
+twin = [{ file = "app/page.tsx", marker = "const ratings = await getRatings(products.map((product) => product.id));" }]
+
+[[case]]
+id = "sales-counted-per-product-by-the-job"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "across parts"
+note = "The nightly job asks the server helper for the sales of each product, one query each."
+places = [
+  { file = "app/api/cron/bestsellers/route.ts", marker = "for (const product of products) {", span = 2 },
+  { file = "lib/sales.ts", marker = "await supabaseAdmin.rpc(\"units_sold\", { product: productId });" },
+]
+twin = [{ file = "app/api/cron/bestsellers/route.ts", marker = "await supabaseAdmin.rpc(\"refresh_units_sold\");" }]
+
+[[case]]
+id = "export-reads-the-lines-of-each-order"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "long file"
+note = "Among the export's single queries, the order lines are read with one query for each order."
+places = [{ file = "app/api/admin/export/route.ts", marker = "for (const order of orders) {", span = 5 }]
+twin = [{ file = "app/api/admin/export/route.ts", marker = "order.order_items.map((item) => [order.id, item.product_id, item.quantity, item.unit_price_cents])" }]
 
 [[case]]
 id = "order-and-items-saved-apart"

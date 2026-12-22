@@ -4,7 +4,9 @@
 //!
 //! - a planted case is **found** when a reported row of the rule sits on one of its places, or
 //!   points to one (a row's other places count), within the slack;
-//! - a planted case no such row sits on is **missed**;
+//! - a planted case no such row sits on is **missed**; when a row filed under another rule cites
+//!   the case's rule and sits on the case, the miss is named "found, filed under" that rule, and
+//!   it still counts as missed;
 //! - a reported row of the rule anywhere else is **wrongly reported**: on the twin, on a trap
 //!   or at a place nothing is planted;
 //! - the severity of each found case is checked against the rule's range: the corpus's when the
@@ -63,12 +65,24 @@ pub struct Found {
     pub rows: usize,
 }
 
-/// A planted case nothing reported.
+/// A planted case no row of its rule reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Missed {
     pub case: String,
     pub app: String,
     /// The case's first place, as `file:line`.
+    pub at: String,
+    /// A row filed under another rule that cites this case's rule and sits on the case. It is
+    /// named, so a person can see the case was found under a neighbour, and it is still a miss.
+    pub filed_under: Option<FiledUnder>,
+}
+
+/// Where a case was found under a neighbour rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FiledUnder {
+    /// The rule the row is filed under.
+    pub rule: String,
+    /// The row's place, as `app file:line`.
     pub at: String,
 }
 
@@ -125,9 +139,16 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
     let mut work = 0;
     // The rows of each rule of the keys, and the count of other rules reported in each judged app.
     let mut of_rule: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
+    // The rows that cite a rule of the keys without being filed under it.
+    let mut citing: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
     let mut outside_the_key: BTreeMap<String, usize> = BTreeMap::new();
     for row in &input.rows {
         work += 1;
+        for id in &row.cited {
+            if key_rules.contains_key(id.as_str()) && !row.rules.contains(id) {
+                citing.entry(id.as_str()).or_default().push(row);
+            }
+        }
         for id in &row.rules {
             if key_rules.contains_key(id.as_str()) {
                 of_rule.entry(id.as_str()).or_default().push(row);
@@ -148,12 +169,13 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
             not_assessed: Vec::new(),
         };
         let rows = of_rule.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
+        let neighbours = citing.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
         for key in judged
             .iter()
             .filter(|k| k.rules.iter().any(|r| &r.id == rule))
         {
             out.judged = true;
-            work += judge_key(key, rule, rows, slack, &mut out);
+            work += judge_key(key, rule, rows, neighbours, slack, &mut out);
         }
         rules.push(out);
     }
@@ -185,11 +207,13 @@ fn row_on(row: &Row, app: &str, places: &[Lines], slack: usize) -> bool {
 }
 
 /// Judge one rule over one key: its planted cases in the app, and every row of it in the app
-/// and the twin. `rows` are the rows of the rule. Returns the work: the rows looked at.
+/// and the twin. `rows` are the rows of the rule; `neighbours` the rows filed under another rule
+/// that cite it. Returns the work: the rows looked at.
 fn judge_key(
     key: &ResolvedKey,
     rule: &str,
     rows: &[&Row],
+    neighbours: &[&Row],
     slack: usize,
     out: &mut RuleRun,
 ) -> usize {
@@ -233,10 +257,19 @@ fn judge_key(
             }),
             None => {
                 let at = &case.places[0];
+                work += neighbours.len();
+                let filed_under = neighbours
+                    .iter()
+                    .find(|r| r.is_report() && row_on(r, &key.app, &case.places, slack))
+                    .map(|r| FiledUnder {
+                        rule: r.rules[0].clone(),
+                        at: format!("{} {}:{}", r.app(), r.path, r.line),
+                    });
                 out.missed.push(Missed {
                     case: case.id.clone(),
                     app: key.app.clone(),
                     at: format!("{}:{}", at.file, at.first),
+                    filed_under,
                 });
             }
         }

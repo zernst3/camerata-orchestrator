@@ -1,8 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { sendEmail } from "@/lib/email";
-import { welcomeEmail } from "@/lib/email-templates";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { reportError } from "@/lib/report-error";
 import { track } from "@/lib/analytics";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -40,13 +40,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ userId }, { status: 201 });
   }
 
-  // The welcome email and the analytics event run after the answer is sent.
+  // The welcome email goes on the outbox, which the outbox job sends and tries again; the
+  // answer does not wait for the mail service.
+  const { error: queueError } = await supabaseAdmin
+    .from("outbox")
+    .insert({ kind: "welcome", payload: { email, display_name: displayName } });
+  if (queueError) {
+    await reportError(queueError, { step: "queue the welcome email" });
+  }
+
+  // The analytics event is best effort and runs after the answer is sent.
   after(async () => {
-    try {
-      await sendEmail(welcomeEmail(email, displayName));
-    } catch (err) {
-      console.error("Welcome email failed", err);
-    }
     try {
       await track("signed_up", { userId });
     } catch (err) {

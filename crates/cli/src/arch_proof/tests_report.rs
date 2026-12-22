@@ -211,3 +211,84 @@ fn a_wrong_row_with_a_very_long_path_in_another_script_is_written_whole() {
         "the place is written whole"
     );
 }
+
+/// A row filed under a neighbour rule that cites the rule of a missed case, on that case, is
+/// named as what it is: found, filed under the neighbour. It is still a miss for the bar, so the
+/// EM sees it and decides (#1663).
+#[test]
+fn a_case_found_under_a_neighbour_rule_says_so_and_still_holds_the_rule_below_the_bar() {
+    let mut second = perfect_rows();
+    second.remove(1);
+    let mut neighbour = row(
+        "acme/acme-x",
+        "app/route.ts",
+        41,
+        "ARCH-NEIGHBOUR-1",
+        "medium",
+    );
+    neighbour.cited = vec!["ARCH-NEIGHBOUR-1".into(), RULE.into()];
+    second.push(neighbour);
+    let (runs, verdicts) = judged(vec![perfect_rows(), second, perfect_rows()], 3);
+    let out = text(&runs, &verdicts, 3);
+    assert!(
+        out.contains(
+            "found, filed under ARCH-NEIGHBOUR-1: page-and-route in run-2 at acme-x app/route.ts:41"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("missed: page-and-route"), "{out}");
+    assert!(out.contains("page-and-route found in 2 of 3 runs"), "{out}");
+    assert!(out.contains("below the bar"), "{out}");
+    assert!(!all_pass(&verdicts));
+    let value = json(&runs, &verdicts, &Bar::from(3));
+    let missed = &value["rules"][RULE]["missed"][0];
+    assert_eq!(missed["case"], json!("page-and-route"));
+    assert_eq!(missed["filed_under"], json!("ARCH-NEIGHBOUR-1"));
+    assert_eq!(missed["filed_at"], json!("acme-x app/route.ts:41"));
+}
+
+/// A citing row that is not on the case, or that cites another rule, leaves a plain miss.
+#[test]
+fn a_neighbour_row_away_from_the_case_or_citing_another_rule_leaves_a_plain_miss() {
+    let mut second = perfect_rows();
+    second.remove(1);
+    let mut away = row(
+        "acme/acme-x",
+        "app/other.ts",
+        41,
+        "ARCH-NEIGHBOUR-1",
+        "medium",
+    );
+    away.cited = vec![RULE.into()];
+    let mut elsewhere = row(
+        "acme/acme-x",
+        "app/route.ts",
+        41,
+        "ARCH-NEIGHBOUR-1",
+        "medium",
+    );
+    elsewhere.cited = vec!["ARCH-THIRD-1".into()];
+    second.extend([away, elsewhere]);
+    let (runs, verdicts) = judged(vec![perfect_rows(), second, perfect_rows()], 3);
+    let out = text(&runs, &verdicts, 3);
+    assert!(
+        out.contains("missed: page-and-route in run-2 at acme-x app/page.tsx:10"),
+        "{out}"
+    );
+    assert!(!out.contains("filed under"), "{out}");
+    let value = json(&runs, &verdicts, &Bar::from(3));
+    assert!(value["rules"][RULE]["missed"][0]
+        .get("filed_under")
+        .is_none());
+}
+
+/// A row of the rule itself that also cites it is simply found.
+#[test]
+fn a_row_of_the_rule_that_also_cites_it_is_found() {
+    let mut rows = perfect_rows();
+    rows[1].cited = vec![RULE.into(), "ARCH-NEIGHBOUR-1".into()];
+    let (runs, verdicts) = judged(vec![rows.clone(), rows.clone(), rows], 3);
+    let out = text(&runs, &verdicts, 3);
+    assert!(!out.contains("filed under"), "{out}");
+    assert!(all_pass(&verdicts), "{out}");
+}

@@ -4,10 +4,13 @@ import { formatCents } from "@/lib/format";
 import { CartLineQuantity } from "@/components/CartLineQuantity";
 import { CheckoutButton } from "@/components/CheckoutButton";
 
+// Fewer than this many left is shown beside the line.
+const LOW_STOCK = 5;
+
 type CartRow = {
   product_id: string;
   quantity: number;
-  products: { name: string; price_cents: number };
+  products: { name: string; price_cents: number; stock: number };
 };
 
 export default async function CartPage() {
@@ -21,7 +24,7 @@ export default async function CartPage() {
 
   const { data: cart } = await supabase
     .from("carts")
-    .select("id, cart_items(product_id, quantity, products(name, price_cents))")
+    .select("id, cart_items(product_id, quantity, products(name, price_cents, stock))")
     .eq("user_id", user.id)
     .eq("status", "open")
     .maybeSingle();
@@ -45,6 +48,7 @@ export default async function CartPage() {
           <li key={row.product_id}>
             {row.products.name}, {formatCents(row.products.price_cents)}
             <CartLineQuantity productId={row.product_id} initialQuantity={row.quantity} />
+            {row.products.stock < LOW_STOCK ? <small>Only {row.products.stock} left</small> : null}
           </li>
         ))}
       </ul>

@@ -4,6 +4,9 @@ import { formatCents } from "@/lib/format";
 import { CartLineQuantity } from "@/components/CartLineQuantity";
 import { CheckoutButton } from "@/components/CheckoutButton";
 
+// Fewer than this many left is shown beside the line.
+const LOW_STOCK = 5;
+
 type CartRow = {
   product_id: string;
   quantity: number;
@@ -31,6 +34,13 @@ export default async function CartPage() {
     return <p>Your cart is empty.</p>;
   }
 
+  // Carts hold a handful of lines, so each line's stock is looked up on its own.
+  const remaining = new Map<string, number>();
+  for (const entry of rows) {
+    const { data: level } = await supabase.from("products").select("stock").eq("id", entry.product_id).single();
+    remaining.set(entry.product_id, level?.stock ?? 0);
+  }
+
   const { data: profile } = await supabase
     .from("profiles")
     .select("default_payment_method")
@@ -45,6 +55,7 @@ export default async function CartPage() {
           <li key={row.product_id}>
             {row.products.name}, {formatCents(row.products.price_cents)}
             <CartLineQuantity productId={row.product_id} initialQuantity={row.quantity} />
+            {(remaining.get(row.product_id) ?? 0) < LOW_STOCK ? <small>Only {remaining.get(row.product_id) ?? 0} left</small> : null}
           </li>
         ))}
       </ul>

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/email";
-import { shippingEmail } from "@/lib/email-templates";
+import { shippingEmail, welcomeEmail } from "@/lib/email-templates";
 
 type OutboxMessage = { id: number; kind: string; payload: Record<string, string>; attempts: number };
 
@@ -39,6 +39,17 @@ export async function GET(request: Request) {
           // A run that stops after the send and before the mark sends again with the same key,
           // and Postbird sends the message once.
           await sendEmail(shippingEmail(email, order.id, tracking), { idempotencyKey: `outbox-${message.id}` });
+        } catch (err) {
+          await recordFailure(message, err instanceof Error ? err.message : String(err));
+          continue;
+        }
+        break;
+      }
+      case "welcome": {
+        try {
+          await sendEmail(welcomeEmail(message.payload.email, message.payload.display_name), {
+            idempotencyKey: `outbox-${message.id}`,
+          });
         } catch (err) {
           await recordFailure(message, err instanceof Error ? err.message : String(err));
           continue;

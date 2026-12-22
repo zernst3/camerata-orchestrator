@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
+use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
 use camerata_server::onboard::Finding;
 use camerata_server::run_store::REPORT_FILE;
 use serde_json::Value;
@@ -47,6 +48,9 @@ pub struct Row {
     /// The row's kind: `defect`, `deviation`, `not_assessed` and so on.
     pub kind: String,
     pub also: Vec<AlsoAt>,
+    /// Rules the finder cited for the row but did not file it under. A case of one of them
+    /// that the row sits on is named as found under the row's rule, and still counts as missed.
+    pub cited: Vec<String>,
 }
 
 impl Row {
@@ -137,6 +141,8 @@ fn row_of(item: &Value) -> Result<Row, &'static str> {
         severity: text("severity")?.to_ascii_lowercase(),
         kind: text("kind")?,
         also,
+        // A findings file has no list of cited rules.
+        cited: Vec::new(),
     })
 }
 
@@ -288,6 +294,20 @@ fn saved_row(f: &Finding) -> Row {
         .and_then(|k| serde_json::to_value(k).ok())
         .and_then(|v| v["kind"].as_str().map(str::to_string))
         .unwrap_or_else(|| "defect".to_string());
+    // The rules the finder cited, less those the row is filed under.
+    let cited = f
+        .captures
+        .get(FINDER_RULES_CAPTURE)
+        .into_iter()
+        .flat_map(|c| c.split(','))
+        .map(|r| unmarked(r.trim()))
+        .filter(|r| !r.is_empty() && !rules.contains(r))
+        .fold(Vec::new(), |mut all: Vec<String>, r| {
+            if !all.contains(&r) {
+                all.push(r);
+            }
+            all
+        });
     Row {
         repo: f.repo.clone(),
         path: f.path.clone(),
@@ -304,6 +324,7 @@ fn saved_row(f: &Finding) -> Row {
                 line: a.line,
             })
             .collect(),
+        cited,
     }
 }
 

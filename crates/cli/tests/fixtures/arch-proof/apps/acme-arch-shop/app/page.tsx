@@ -3,6 +3,7 @@ import { getCategories, getFeaturedProducts, getProducts } from "@/lib/catalog";
 import { formatCents } from "@/lib/format";
 import { ProductSearch } from "@/components/ProductSearch";
 import { NewsletterForm } from "@/components/NewsletterForm";
+import { RatingBadge } from "@/components/RatingBadge";
 
 export default async function HomePage({
   searchParams,
@@ -50,6 +51,7 @@ export default async function HomePage({
             <Link key={product.id} href={`/products/${product.id}`}>
               <h3>{product.name}</h3>
               <p>{formatCents(product.price_cents)}</p>
+              <RatingBadge productId={product.id} />
             </Link>
           ))}
         </div>

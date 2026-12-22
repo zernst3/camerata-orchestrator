@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { formatCents, formatDate } from "@/lib/format";
-import { getTracking } from "@/lib/tracking";
+import { getDeliveryEstimate, getTracking } from "@/lib/tracking";
 import { ReturnButton } from "./ReturnButton";
 
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +25,13 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   }
 
   const shipment = (order.shipments as { carrier: string; tracking_number: string }[])[0];
-  const tracking = shipment ? await getTracking(shipment.carrier, shipment.tracking_number) : null;
+  // The latest update and the estimate do not need each other, so both are asked at once.
+  const [tracking, arrival] = shipment
+    ? await Promise.all([
+        getTracking(shipment.carrier, shipment.tracking_number),
+        getDeliveryEstimate(shipment.carrier, shipment.tracking_number),
+      ])
+    : [null, null];
 
   return (
     <section>
@@ -34,6 +40,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         {formatCents(order.total_cents)}, {order.status}
       </p>
       {tracking ? <p>Latest update: {tracking.lastEvent}</p> : null}
+      {arrival ? <p>Expected {formatDate(arrival)}</p> : null}
       <ReturnButton order={{ id: order.id, status: order.status, delivered_at: order.delivered_at }} />
     </section>
   );

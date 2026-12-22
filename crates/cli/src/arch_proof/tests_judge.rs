@@ -97,6 +97,7 @@ pub(super) fn row(repo: &str, path: &str, line: usize, rule: &str, severity: &st
         severity: severity.into(),
         kind: "defect".into(),
         also: vec![],
+        cited: vec![],
     }
 }
 
@@ -150,6 +151,7 @@ fn a_case_nobody_reported_is_missed_with_its_first_place() {
             case: "page-and-route".into(),
             app: "acme-x".into(),
             at: "app/page.tsx:10".into(),
+            filed_under: None,
         }]
     );
 }
