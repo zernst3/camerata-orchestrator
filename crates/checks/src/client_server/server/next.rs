@@ -237,6 +237,7 @@ fn route_file<'s>(
             methods: Methods::of([method]),
             place,
             call: None,
+            in_front: Vec::new(),
             needs,
             gives,
         });
@@ -288,6 +289,7 @@ fn api_file(program: &Program<'_>, file: FileId, pattern: Pattern, app: &mut Nex
             place
         },
         call: None,
+        in_front: Vec::new(),
         needs,
         gives,
     });

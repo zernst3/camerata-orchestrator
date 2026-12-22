@@ -933,6 +933,25 @@ fn what_is_left_is_said_and_what_is_plain_is_not() {
             said: &[],
         },
         App {
+            name: "the same with a client from another file",
+            files: &[
+                MANY,
+                ("supabase/migrations/1.sql", "create table orders (id int);"),
+                (
+                    "lib/db.ts",
+                    "import { createClient } from '@supabase/supabase-js';\nexport const db = createClient('a', 'b');",
+                ),
+                (
+                    "app/api/x/route.ts",
+                    "import { db } from '../../../lib/db';\n\
+                     export async function GET(req) {\n  let query = db.from('orders').select();\n  \
+                     if (req.id) query = query.eq('id', req.id);\n  return Response.json(await query);\n}",
+                ),
+            ],
+            links: &["GET /api/x reads orders @ app/api/x/route.ts:3 exact"],
+            said: &[],
+        },
+        App {
             name: "a client of Supabase that is handed in",
             files: &[
                 MANY,
@@ -1104,4 +1123,351 @@ fn a_step_that_many_parts_reach_is_said_for_each_and_the_rest_is_counted() {
         .collect();
     assert_eq!(said.iter().filter(|n| n.part.is_some()).count(), 25);
     assert_eq!(said.iter().map(|n| n.count).sum::<u32>(), 30, "{said:#?}");
+}
+
+#[test]
+fn a_name_with_two_meanings_gives_both() {
+    check(&[
+        App {
+            name: "a client of one of two companies",
+            files: &[
+                ("package.json", r#"{ "dependencies": { "next": "15", "resend": "4", "stripe": "17" } }"#),
+                (
+                    "app/api/x/route.ts",
+                    "import Stripe from 'stripe';\nimport { Resend } from 'resend';\n\
+                     const client: any = process.env.A ? new Stripe('x') : new Resend('y');\n\
+                     export async function GET() { await client.things.create({}); }",
+                ),
+            ],
+            links: &[
+                "GET /api/x calls Resend @ app/api/x/route.ts:4 derived",
+                "GET /api/x calls Stripe @ app/api/x/route.ts:4 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "one of two tables",
+            files: &[
+                DRIZZLE,
+                (
+                    "app/api/x/route.ts",
+                    "import { drizzle } from 'drizzle-orm/node-postgres';\nimport { pgTable, text } from 'drizzle-orm/pg-core';\n\
+                     const db = drizzle('x');\nconst orders = pgTable('orders', { id: text('id') });\n\
+                     const carts = pgTable('carts', { id: text('id') });\n\
+                     export async function GET(req) {\n  const table = req.cart ? carts : orders;\n  await db.select().from(table);\n}",
+                ),
+            ],
+            links: &[
+                "GET /api/x reads carts @ app/api/x/route.ts:8 derived",
+                "GET /api/x reads orders @ app/api/x/route.ts:8 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a model of Prisma by a key",
+            files: &[
+                PRISMA,
+                (
+                    "app/api/x/route.ts",
+                    "import { PrismaClient } from '@prisma/client';\nconst prisma: any = new PrismaClient();\n\
+                     export async function GET(req) { await prisma[req.model].findMany(); }",
+                ),
+            ],
+            links: &[],
+            said: &["name_built_at_run_time reads store - @ app/api/x/route.ts:3 x1"],
+        },
+    ]);
+}
+
+#[test]
+fn classes_and_events_are_followed_or_said() {
+    check(&[
+        App {
+            name: "the method and the constructor of the class it extends",
+            files: &[
+                NEXT,
+                REPO,
+                PLAIN_REPO,
+                (
+                    "app/api/x/route.ts",
+                    "import { OrderRepo } from '../../../lib/repo';\n\
+                     class Base { constructor() { fetch('https://made.example/a'); } async all() { await fetch('https://base.example/a'); } }\n\
+                     class Mine extends Base {\n  constructor() { super(); }\n  async all() { return super.all(); }\n}\n\
+                     export async function GET() { await new Mine().all(); }",
+                ),
+            ],
+            links: &[
+                PLAIN_ALL,
+                PLAIN_FINDS,
+                "GET /api/x calls base.example @ app/api/x/route.ts:2 derived",
+                "GET /api/x calls made.example @ app/api/x/route.ts:2 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a client that a getter makes",
+            files: &[
+                STRIPE,
+                HOOK,
+                (
+                    "app/api/x/route.ts",
+                    "import Stripe from 'stripe';\nclass Till {\n  get client() { return new Stripe('x'); }\n  \
+                     async take() { await this.client.charges.create({}); }\n}\n\
+                     export async function GET() { await new Till().take(); }",
+                ),
+            ],
+            links: &[
+                "GET /api/x calls Stripe @ app/api/x/route.ts:4 derived",
+                HOOK_LINK,
+            ],
+            said: &[],
+        },
+        App {
+            name: "an event that other code answers",
+            files: &[
+                NEXT,
+                PAY,
+                PLAIN,
+                (
+                    "lib/bus.ts",
+                    "import { EventEmitter } from 'node:events';\nimport { pay } from './pay';\n\
+                     export const bus = new EventEmitter();\nbus.on('paid', pay);",
+                ),
+                (
+                    "app/api/x/route.ts",
+                    "import { bus } from '../../../lib/bus';\nexport async function GET() { bus.emit('paid'); }",
+                ),
+            ],
+            links: &[PLAIN_DROPS, PLAIN_PAYS],
+            said: &["action_not_shown calls - bus.emit @ app/api/x/route.ts:2 x1"],
+        },
+        App {
+            name: "code that is loaded late",
+            files: &[
+                NEXT,
+                PAY,
+                PLAIN,
+                (
+                    "app/api/x/route.ts",
+                    "export async function GET(req) {\n  const { pay } = await import('../../../lib/pay');\n  await pay();\n  \
+                     const other = await import(req.name);\n  await other.run();\n}",
+                ),
+            ],
+            links: &[PLAIN_DROPS, PLAIN_PAYS, X_PAYS],
+            said: &["action_not_shown calls - import() @ app/api/x/route.ts:4 x1"],
+        },
+    ]);
+}
+
+#[test]
+fn what_a_package_or_the_language_only_hands_on_is_said() {
+    check(&[
+        App {
+            name: "a client of HTTP in a let",
+            files: &[
+                ("package.json", r#"{ "dependencies": { "next": "15", "axios": "1" } }"#),
+                (
+                    "app/api/x/route.ts",
+                    "import axios from 'axios';\nlet api: any;\n\
+                     function client() { if (!api) api = axios.create({ baseURL: 'https://pay.example' }); return api; }\n\
+                     export async function GET() { await client().post('/charge'); }",
+                ),
+            ],
+            links: &[],
+            said: &[
+                "action_not_shown calls - client().post @ app/api/x/route.ts:4 x1",
+                "action_not_shown calls outside_service - @ app/api/x/route.ts:3 x1",
+            ],
+        },
+        App {
+            name: "an object in a context",
+            files: &[
+                NEXT,
+                PAY,
+                PLAIN,
+                (
+                    "lib/api.tsx",
+                    "import { createContext, useContext } from 'react';\nimport { pay } from './pay';\n\
+                     const Api = createContext<any>(null);\nexport const useApi = () => useContext(Api);\n\
+                     export function Box({ children }) { return <Api.Provider value={{ pay }}>{children}</Api.Provider>; }",
+                ),
+                (
+                    "app/layout.tsx",
+                    "import { Box } from '../lib/api';\nexport default function L({ children }) { return <Box>{children}</Box>; }",
+                ),
+                (
+                    "app/page.tsx",
+                    "import { useApi } from '../lib/api';\n\
+                     export default function P() { const api = useApi(); return <b onClick={() => api.pay()} />; }",
+                ),
+            ],
+            links: &[
+                "/ calls pay.example @ lib/pay.ts:1 derived",
+                PLAIN_DROPS,
+                PLAIN_PAYS,
+            ],
+            said: &["action_not_shown calls - api.pay @ app/page.tsx:2 x1"],
+        },
+        App {
+            name: "a client that is made by a proxy and one that is kept by the language",
+            files: &[
+                NEXT,
+                (
+                    "app/api/x/route.ts",
+                    "const db: any = new Proxy({}, { get: () => load() });\n\
+                     export async function GET() {\n  await db.orders.all();\n  await (globalThis as any).mail.send({});\n  \
+                     globalThis.crypto.randomUUID();\n}",
+                ),
+            ],
+            links: &[],
+            said: &[
+                "action_not_shown calls - db.orders.all @ app/api/x/route.ts:3 x1",
+                "action_not_shown calls - globalThis.mail.send @ app/api/x/route.ts:4 x1",
+            ],
+        },
+        App {
+            name: "what a component gets",
+            files: &[
+                NEXT,
+                (
+                    "app/page.tsx",
+                    "import React, { useState } from 'react';\n\
+                     class Row extends React.Component<any> { render() { return <b onClick={() => this.props.onSave()} />; } }\n\
+                     function Name({ onSave, ...rest }) { const [on, setOn] = useState(false); return <i onClick={() => { setOn(!on); onSave(); }} {...rest} />; }\n\
+                     export default function P() { return <><Row onSave={() => fetch('https://a.example/x')} /><Name onSave={() => {}} /></>; }",
+                ),
+            ],
+            links: &["/ calls a.example @ app/page.tsx:4 exact"],
+            said: &[],
+        },
+    ]);
+}
+
+#[test]
+fn what_runs_before_an_address_or_a_page_belongs_to_it() {
+    check(&[
+        App {
+            name: "a function in front of a folder of addresses",
+            files: &[
+                EXPRESS,
+                (
+                    "server.ts",
+                    "import express from 'express';\nimport { orders } from './orders';\nconst app = express();\n\
+                     async function auth(req, res, next) { await fetch('https://auth.example/a'); next(); }\n\
+                     async function log(req, res, next) { await fetch('https://log.example/a'); next(); }\n\
+                     app.get('/early', (req, res) => res.json(1));\n\
+                     app.use('/admin', auth);\napp.use(log);\n\
+                     app.get('/admin/x', (req, res) => res.json(1));\n\
+                     app.get('/open', (req, res) => res.json(1));\n\
+                     app.post('/login', auth, (req, res) => res.json(1));\n\
+                     app.use('/admin/orders', orders);\napp.listen(1);",
+                ),
+                (
+                    "orders.ts",
+                    "import { Router } from 'express';\nexport const orders = Router();\n\
+                     orders.get('/', (req, res) => res.json(1));",
+                ),
+            ],
+            links: &[
+                "GET /admin/orders calls auth.example @ server.ts:4 derived",
+                "GET /admin/orders calls log.example @ server.ts:5 derived",
+                "GET /admin/x calls auth.example @ server.ts:4 derived",
+                "GET /admin/x calls log.example @ server.ts:5 derived",
+                "GET /open calls log.example @ server.ts:5 derived",
+                "POST /login calls auth.example @ server.ts:4 derived",
+                "POST /login calls log.example @ server.ts:5 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a chain of Hono with a function in front",
+            files: &[
+                HONO,
+                (
+                    "server.ts",
+                    "import { Hono } from 'hono';\n\
+                     export const app = new Hono().use('/api/*', async (c, next) => { await fetch('https://auth.example/a'); await next(); }).get('/api/a', (c) => c.json(1)).get('/b', (c) => c.json(1));\n\
+                     export default app;",
+                ),
+            ],
+            links: &["GET /api/a calls auth.example @ server.ts:2 derived"],
+            said: &[],
+        },
+        App {
+            name: "the middleware of Next.js",
+            files: &[
+                NEXT,
+                (
+                    "lib/auth.ts",
+                    "export async function check() { await fetch('https://auth.example/a'); }",
+                ),
+                (
+                    "middleware.ts",
+                    "import { NextResponse } from 'next/server';\nimport { check } from './lib/auth';\n\
+                     export async function middleware(req) { await check(); return NextResponse.next(); }\n\
+                     export const config = { matcher: ['/account/:path*', '/api/orders'] };",
+                ),
+                ("app/page.tsx", "export default function P() { return null; }"),
+                ("app/account/[id]/page.tsx", "export default function P() { return null; }"),
+                (
+                    "app/api/orders/route.ts",
+                    "export async function GET() { return Response.json(1); }",
+                ),
+                (
+                    "app/api/login/route.ts",
+                    "import { check } from '../../../lib/auth';\nexport async function POST() { await check(); }",
+                ),
+            ],
+            links: &[
+                "/account/[id] calls auth.example @ lib/auth.ts:1 derived",
+                "GET /api/orders calls auth.example @ lib/auth.ts:1 derived",
+                "POST /api/login calls auth.example @ lib/auth.ts:1 derived",
+            ],
+            said: &[],
+        },
+    ]);
+}
+
+#[test]
+fn a_populated_field_reads_its_model_or_is_said() {
+    check(&[App {
+        name: "a field with a model in the schema and one without",
+        files: &[
+            MONGOOSE,
+            (
+                "models/order.ts",
+                "import mongoose, { Schema } from 'mongoose';\n\
+                 const schema = new Schema({ customer: { type: Schema.Types.ObjectId, ref: 'Customer' }, items: [{ type: Schema.Types.ObjectId, ref: 'Item' }] });\n\
+                 export const Order = mongoose.model('Order', schema);",
+            ),
+            (
+                "app/api/x/route.ts",
+                "import { Order } from '../../../models/order';\n\
+                 export async function GET() {\n  await Order.find().populate('customer').populate({ path: 'items' });\n  \
+                 await Order.findOne().populate('seller');\n}",
+            ),
+        ],
+        links: &[
+            "GET /api/x reads Customer @ app/api/x/route.ts:3 exact",
+            "GET /api/x reads Item @ app/api/x/route.ts:3 exact",
+            "GET /api/x reads Order @ app/api/x/route.ts:3 exact",
+        ],
+        said: &["action_not_shown reads store seller @ app/api/x/route.ts:4 x1"],
+    }]);
+}
+
+#[test]
+fn more_functions_in_front_than_one_map_reads_are_said() {
+    let mut text = "import express from 'express';\nconst app = express();\n".to_string();
+    for i in 0..120 {
+        text.push_str(&format!(
+            "app.use((q, r, next) => {{ fetch('https://f{i}.example/a'); next(); }});\n"
+        ));
+    }
+    text.push_str("app.get('/a', (q, r) => r.json(1));\napp.listen(1);");
+    let map = map_of(&[EXPRESS, ("server.ts", &text)]);
+    assert_eq!(linked(&map).len(), 100);
+    let said = super::gaps(&map);
+    let is_said = |g: &String| g.starts_with("framework_not_read endpoint Express @ server.ts:103");
+    assert!(said.iter().any(is_said), "{said:#?}");
 }

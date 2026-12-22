@@ -80,8 +80,12 @@ pub(super) fn handler(
     let stem = path.rsplit('/').next().and_then(|f| f.split('.').next());
     let by_folder = stem == Some("route") || path.contains("/pages/api/");
     if !by_folder || !frameworks.contains(&Framework::NextJs) {
-        let call = registered(program, route);
-        return call.map(|at| Root { at, own: true }).into_iter().collect();
+        let call = registered(program, route).map(|at| Root { at, own: true });
+        let before = route.in_front.iter().map(|at| Root {
+            at: *at,
+            own: false,
+        });
+        return call.into_iter().chain(before).collect();
     }
     // A route file exports one function for each method, an address of the pages router one for all.
     let names = METHODS

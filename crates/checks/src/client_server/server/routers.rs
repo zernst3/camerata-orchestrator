@@ -121,6 +121,9 @@ pub(crate) struct Routers<'p, 's> {
     chains: RefCell<HashMap<At, Option<View<'s>>>>,
 }
 
+/// Functions that stand in front of one address.
+const MAX_IN_FRONT: usize = 100;
+
 const VERBS: [&str; 9] = [
     "get", "post", "put", "patch", "delete", "del", "head", "options", "all",
 ];
@@ -639,6 +642,16 @@ impl<'p, 's> Routers<'p, 's> {
         found
     }
 
+    /// Whether `front` is registered before `call`. The last call of a chain stands around the ones
+    /// before it, so the end tells. In two files the code does not show it: then it may be.
+    fn precedes(&self, front: &Registration<'s>, call: &Registration<'s>) -> bool {
+        let end = |at: At| {
+            let module = self.program.module(at.file);
+            module.map_or(0, |m| m.tree.span(at.node).1)
+        };
+        front.call.file != call.call.file || end(front.call) < end(call.call)
+    }
+
     /// Join everything below `root` into `server`.
     fn walk(
         &self,
@@ -647,9 +660,10 @@ impl<'p, 's> Routers<'p, 's> {
         server: &mut Server,
         reached: &mut HashSet<Key<'s>>,
     ) {
-        let mut open = vec![(root.clone(), kind, Pattern::default(), 0usize)];
+        let start = (root.clone(), kind, Pattern::default(), 0usize, Vec::new());
+        let mut open: Vec<(_, _, _, _, Vec<(Pattern, At)>)> = vec![start];
         let mut visits = 0;
-        while let Some((key, kind, prefix, depth)) = open.pop() {
+        while let Some((key, kind, prefix, depth, fronts)) = open.pop() {
             reached.insert(key.clone());
             visits += 1;
             if visits > MAX_VISITS || depth > MAX_MOUNTS {
@@ -658,8 +672,29 @@ impl<'p, 's> Routers<'p, 's> {
                     .push(Opening::new(prefix, OpenReason::NotRead, None));
                 continue;
             }
-            for call in self.calls.get(&key).into_iter().flatten() {
+            let calls = self.calls.get(&key).map_or(&[][..], Vec::as_slice);
+            let mut own: Vec<(&Registration<'s>, Pattern, At)> = Vec::new();
+            for call in calls {
                 let prefix = prefix.join(&call.view.prefix);
+                let more = self.in_front(call, kind).into_iter();
+                own.extend(more.map(|(below, at)| (call, prefix.join(&below), at)));
+                if own.len() + fronts.len() > MAX_IN_FRONT {
+                    own.truncate(MAX_IN_FRONT);
+                    let place = Some(Place::of(self.program, call.call));
+                    server
+                        .opens
+                        .push(Opening::new(prefix, OpenReason::NotRead, place));
+                    break;
+                }
+            }
+            for call in calls {
+                let prefix = prefix.join(&call.view.prefix);
+                let earlier = own
+                    .iter()
+                    .filter(|(front, _, _)| self.precedes(front, call));
+                let mut fronts = fronts.clone();
+                fronts.extend(earlier.map(|(_, below, at)| (below.clone(), *at)));
+                fronts.truncate(MAX_IN_FRONT);
                 for effect in self.effects(call, kind) {
                     match effect {
                         Effect::Route(mut route) => {
@@ -668,11 +703,17 @@ impl<'p, 's> Routers<'p, 's> {
                                 continue;
                             }
                             route.pattern = prefix.join(&route.pattern);
+                            let before = fronts.iter().filter(|(b, _)| route.pattern.is_below(b));
+                            route.in_front = before
+                                .map(|(_, at)| *at)
+                                .filter(|at| !holds(self.program, route.call, *at))
+                                .collect();
                             server.routes.push(route);
                         }
                         Effect::Mount { below, child } => {
                             let kind = self.made.get(&child).map_or(kind, |m| m.kind);
-                            open.push((child, kind, prefix.join(&below), depth + 1));
+                            let below = prefix.join(&below);
+                            open.push((child, kind, below, depth + 1, fronts.clone()));
                         }
                         Effect::Open { below, why } => server.opens.push(Opening::new(
                             prefix.join(&below),
@@ -684,6 +725,19 @@ impl<'p, 's> Routers<'p, 's> {
             }
         }
     }
+}
+
+/// Whether the call that registers an address is the one that `at` is an argument of: a handler of
+/// `app.use` that answers does not stand in front of itself.
+fn holds(program: &Program<'_>, call: Option<At>, at: At) -> bool {
+    call.filter(|call| call.file == at.file)
+        .is_some_and(|call| {
+            // The calls before it in a chain stand inside the call as well, and not in its arguments.
+            program.module(call.file).is_some_and(|m| {
+                let arguments = m.tree.child(call.node, "arguments");
+                arguments.is_some_and(|a| m.tree.holds(a, at.node))
+            })
+        })
 }
 
 impl View<'_> {

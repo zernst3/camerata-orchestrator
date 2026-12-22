@@ -14,6 +14,7 @@
 mod address;
 mod code;
 mod entries;
+mod fronts;
 mod requests;
 mod resolve;
 mod routes;
@@ -96,11 +97,16 @@ pub(super) fn read(sources: &Sources<'_>, map: &mut Builder) {
     let app = app_side(&program, sources.files);
     let server = server::read(&program, sources.files, &unread, skipped);
     let mut entries = Entries::default();
-    let servers = endpoints(&program, &server, sources, &mut entries, map);
+    let fronts = fronts::read(&program, sources);
+    let servers = endpoints(&program, &server, sources, &fronts, &mut entries, map);
     for screen in &sources.screens {
         entries.add(&screen.part, whole_file(&program, &screen.path, true));
         for frame in &screen.frames {
             entries.add(&screen.part, whole_file(&program, frame, false));
+        }
+        let address = fronts::pattern_of(&map.name_of(&screen.part).unwrap_or_default());
+        for front in fronts.before(&screen.path, &address) {
+            entries.add(&screen.part, whole_file(&program, front, false));
         }
     }
     let files = scanned(&program, &app, sources, map);
@@ -153,6 +159,7 @@ fn endpoints(
     program: &Program<'_>,
     side: &ServerSide,
     sources: &Sources<'_>,
+    fronts: &fronts::Fronts,
     entries: &mut Entries,
     map: &mut Builder,
 ) -> Servers {
@@ -195,6 +202,9 @@ fn endpoints(
                 let Some(part) = part else { continue };
                 routes.add(&route.pattern, part.clone(), answers);
                 entries.add(&part, entries::handler(program, route, &frameworks, method));
+                for front in fronts.before(path, &route.pattern) {
+                    entries.add(&part, whole_file(program, front, false));
+                }
             }
             if route.methods == Methods::NotShown {
                 let line = route.place.line.max(1);
@@ -284,10 +294,12 @@ fn scanned(
         has_mongoose: has("mongoose"),
         models: sources.models.clone(),
         methods: HashSet::new(),
+        given_out: HashSet::new(),
         uses_a_service: HashSet::new(),
     };
     for (id, signs) in ids.iter().zip(signs) {
         known.methods.extend(signs.methods);
+        known.given_out.extend(signs.given_out);
         if signs.uses_a_service {
             known.uses_a_service.insert(*id);
         }

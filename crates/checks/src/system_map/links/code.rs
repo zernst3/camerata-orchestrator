@@ -275,7 +275,7 @@ impl<'p, 's> Code<'p, 's> {
     }
 
     /// The package behind a name whose one value is not shown: one that is filled on first use, a
-    /// part of an object, or a field.
+    /// part of an object or a field.
     fn unshown(self, bare: At, written: bool, left: Left<'_>) -> Option<Origin<'s>> {
         let given = self.program.given(bare).into_iter();
         let of_a_value = given
@@ -360,17 +360,29 @@ impl<'p, 's> Code<'p, 's> {
                 let right = self.child(at, "right")?;
                 self.origin_in(right, false, left)
             }
-            "class_declaration" | "class" => {
-                let heritage = self
-                    .children(at)
+            "class_declaration" | "class" => self.origin_in(self.base_of(at)?, false, left),
+            // `stripe[name]`: one of the parts of the client.
+            "subscript_expression" => self.origin_in(self.child(at, "object")?, written, left),
+            // `get client() { return new Stripe(key); }`
+            "method_definition" if self.text(at).starts_with("get ") => {
+                let returns = self.program.returns(at).into_iter().take(MAX_ORIGIN);
+                returns
                     .into_iter()
-                    .find(|c| self.kind(*c) == "class_heritage")?;
-                let first = self.children(heritage).into_iter().next()?;
-                let base = self.child(first, "value").unwrap_or(first);
-                self.origin_in(base, false, left)
+                    .find_map(|r| self.origin_in(r, false, left))
+                    .map(client)
             }
             _ => None,
         }
+    }
+
+    /// What the class at `class` extends.
+    pub(super) fn base_of(self, class: At) -> Option<At> {
+        let heritage = self
+            .children(class)
+            .into_iter()
+            .find(|c| self.kind(*c) == "class_heritage")?;
+        let first = self.children(heritage).into_iter().next()?;
+        Some(self.child(first, "value").unwrap_or(first))
     }
 
     /// The package behind a parameter: the type it is declared with, or the call that hands it to
@@ -568,7 +580,12 @@ impl<'p, 's> Code<'p, 's> {
                     out.extend(declared.and_then(|(file, node)| self.class_of_type(file, node)));
                     return;
                 }
-                self.values_in(object, left, &mut from);
+                if self.kind(self.bare(object)) == "super" {
+                    let base = self.program.class_of(bare).and_then(|c| self.base_of(c));
+                    from.extend(base.map(|b| self.program.value(b)));
+                } else {
+                    self.values_in(object, left, &mut from);
+                }
                 vec![name]
             }
             "identifier" => {

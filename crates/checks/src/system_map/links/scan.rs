@@ -110,8 +110,10 @@ pub(super) struct Known<'p, 's> {
     pub has_mongoose: bool,
     /// The models of its Prisma schemas, as the client names them, with the model of each relation.
     pub models: BTreeMap<String, BTreeMap<String, String>>,
-    /// The names of the methods that the classes and objects of the app have.
+    /// The names of the methods that the classes of the app have.
     pub methods: HashSet<&'s str>,
+    /// The names of the functions that its objects hold.
+    pub given_out: HashSet<&'s str>,
     /// Files that import a package which reaches a store or a service.
     pub uses_a_service: HashSet<FileId>,
 }
@@ -498,5 +500,35 @@ fn company(scan: &mut Scan<'_, '_, '_>, at: At) {
     } else {
         LinkKind::Calls
     };
+    let one_of = companies(code, function);
+    if one_of.len() > 1 {
+        // `const mail = isTest ? new Resend() : new Postmark()`: the code shows no more than that
+        // it is one of them.
+        for company in one_of {
+            scan.out.companies.insert(company);
+            scan.uses_if(at, LinkKind::Calls, What::Company(company), false);
+        }
+        return;
+    }
     scan.uses(at, link, What::Company(company));
+}
+
+/// The companies behind every value that the object of `client.emails.send` may have.
+fn companies(code: Code<'_, '_>, function: At) -> BTreeSet<&'static str> {
+    let mut object = code.bare(function);
+    for _ in 0..24 {
+        match code.member(object) {
+            Some((next, _)) => object = code.bare(next),
+            None => break,
+        }
+    }
+    let values = code.values(object).into_iter();
+    let of_value = |value| match value {
+        Value::Code(made) => code.origin(made),
+        _ => None,
+    };
+    values
+        .filter_map(of_value)
+        .filter_map(|o| outside::by_js_package(o.specifier))
+        .collect()
 }

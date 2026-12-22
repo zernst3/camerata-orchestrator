@@ -117,6 +117,7 @@ impl<'s> Routers<'_, 's> {
                     methods: methods.clone(),
                     place: Place::of(self.program, call.call),
                     call: Some(call.call),
+                    in_front: Vec::new(),
                     needs: needs.clone(),
                     gives: gives.clone(),
                 }),
@@ -161,9 +162,9 @@ impl<'s> Routers<'_, 's> {
         vec![Shown::Whole(Pattern(vec![Part::ManyOrNone]))]
     }
 
-    /// `app.use("/api", a, router)`.
-    fn used(&self, arguments: &[At], kind: Kind, call: At) -> Vec<Effect<'s>> {
-        let (paths, rest) = match arguments.split_first() {
+    /// The addresses a `use` stands before and what it puts there.
+    fn placed<'a>(&self, arguments: &'a [At], kind: Kind) -> (Vec<Shown>, &'a [At]) {
+        match arguments.split_first() {
             Some((first, rest)) if self.is_path(*first) => {
                 (self.paths(*first, kind.dialect()), rest)
             }
@@ -179,7 +180,51 @@ impl<'s> Routers<'_, 's> {
                 (vec![Shown::Start(Pattern::default())], rest)
             }
             _ => (vec![Shown::Whole(Pattern::default())], arguments),
+        }
+    }
+
+    /// What `app.use("/admin", auth)` or `addHook("onRequest", auth)` puts in front of the
+    /// addresses that are registered after it, with the start of these.
+    pub(super) fn in_front(&self, call: &Registration<'s>, kind: Kind) -> Vec<(Pattern, At)> {
+        let Some(module) = self.program.module(call.call.file) else {
+            return Vec::new();
         };
+        let here = |node| At {
+            file: call.call.file,
+            node,
+        };
+        let arguments: Vec<At> = module
+            .arguments(call.call.node)
+            .into_iter()
+            .map(here)
+            .collect();
+        let (paths, rest) = match call.what {
+            What::Member("use") => self.placed(&arguments, kind),
+            What::Member("addHook") => (
+                vec![Shown::Whole(Pattern::default())],
+                arguments.get(1..).unwrap_or_default(),
+            ),
+            _ => return Vec::new(),
+        };
+        let runs: Vec<At> = rest
+            .iter()
+            .copied()
+            .filter(|a| self.view_of_router(*a).is_none())
+            .collect();
+        let mut out = Vec::new();
+        for path in paths {
+            let (Shown::Whole(mut below) | Shown::Start(mut below)) = path;
+            while matches!(below.0.last(), Some(Part::ManyOrNone | Part::Many)) {
+                below.0.pop();
+            }
+            out.extend(runs.iter().map(|at| (below.clone(), *at)));
+        }
+        out
+    }
+
+    /// `app.use("/api", a, router)`.
+    fn used(&self, arguments: &[At], kind: Kind, call: At) -> Vec<Effect<'s>> {
+        let (paths, rest) = self.placed(arguments, kind);
         let mut out = Vec::new();
         for path in paths {
             let below = match path {
@@ -261,6 +306,7 @@ impl<'s> Routers<'_, 's> {
                     methods: Methods::Any,
                     place: Place::of(self.program, call),
                     call: Some(call),
+                    in_front: Vec::new(),
                     needs,
                     gives,
                 }));
@@ -318,6 +364,7 @@ impl<'s> Routers<'_, 's> {
                     methods: methods.clone(),
                     place: Place::of(self.program, call),
                     call: Some(call),
+                    in_front: Vec::new(),
                     needs: needs.clone(),
                     gives: gives.clone(),
                 }),

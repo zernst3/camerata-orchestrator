@@ -2668,6 +2668,20 @@ screen, address and job and links it to every use it reaches. The place of a con
 of the use, also when that stands in a helper. It is `exact` when the use stands in the part's own
 code and the code names the target there, and `derived` when a helper or a rule stands between.
 
+`steps.rs` decides about every call that no reader takes, and its default is to say it. A call is
+followed (`bind`, `actions[kind]()`, a function in a `let` or a map, an object that a function gives
+back, a class that a type names), is known to reach nothing (the language, a package that is in no
+table) or is an `action_not_shown` entry with its name, its place and the part it was reached from.
+One place that many parts reach names the first 25 and counts the rest in one entry. An object that
+is handed on is followed as a whole when it holds functions, so such a connection is `derived` and
+may be more than what runs. When a name can be one of two clients or tables, both are `derived`. A
+job belongs to itself: code that only hands it on, such as the address that serves Inngest, gets
+none of its connections. What runs before a handler belongs to its address: `app.use` and `addHook` as
+far as they are registered before it (`Route::in_front`, 100 for one router and the rest is said) and
+`middleware.ts` or `proxy.ts` of Next.js for each page and address its `matcher` lets through
+(`fronts.rs`). `tests/apps.rs` holds one small app for each of these with everything the
+map must give and say. Add an app there first when a new way to hide a call turns up.
+
 - **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
   together while the app runs and everything past a limit is one `not_determined` entry with its
   reason, first place and count. A framework is found by its package, so an app built with one that

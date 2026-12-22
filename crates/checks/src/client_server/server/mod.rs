@@ -7,7 +7,7 @@
 
 pub(crate) mod guard;
 pub(crate) mod handler;
-mod in_front;
+pub(crate) mod in_front;
 pub(crate) mod middleware;
 pub(crate) mod next;
 pub mod others;
@@ -74,6 +74,8 @@ pub struct Route {
     pub place: Place,
     /// The call that registers it, when one does: two can stand on one line.
     pub(crate) call: Option<At>,
+    /// What runs before its handler: `auth` in `app.use("/admin", auth)`.
+    pub(crate) in_front: Vec<At>,
     /// The fields the handler refuses a request without.
     pub needs: Fields,
     /// The fields in the answer.
@@ -88,6 +90,7 @@ impl Route {
             methods,
             place,
             call: None,
+            in_front: Vec::new(),
             needs: Fields::not_shown(),
             gives: Fields::not_shown(),
         }

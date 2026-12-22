@@ -52,6 +52,21 @@ impl Pattern {
         Pattern(self.0.iter().chain(&below.0).cloned().collect())
     }
 
+    /// Whether an address of this pattern can lie at or below `start`.
+    pub(crate) fn is_below(&self, start: &Pattern) -> bool {
+        for (i, wanted) in start.0.iter().enumerate() {
+            match (self.0.get(i), wanted) {
+                (None, _) => return false,
+                (Some(Part::Many | Part::ManyOrNone), _) | (_, Part::Many | Part::ManyOrNone) => {
+                    return true;
+                }
+                (Some(Part::Text(own)), Part::Text(wanted)) if own != wanted => return false,
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// Whether it answers everything below some point: `/files/*`.
     pub fn is_catch_all(&self) -> bool {
         matches!(self.0.last(), Some(Part::Many | Part::ManyOrNone))

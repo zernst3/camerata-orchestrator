@@ -20,8 +20,20 @@ pub(super) fn prisma(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     let Some(does) = action(&[method], READS, WRITES) else {
         return false;
     };
+    let of_prisma = |client: At| {
+        let origin = code.origin(client);
+        origin.is_some_and(|o| o.direct.is_none() && o.specifier.to_lowercase().contains("prisma"))
+    };
     let Some((client, model)) = code.member(model) else {
-        return false;
+        // `prisma[name].findMany()`
+        let client = code.child(code.bare(model), "object");
+        let by_key = code.kind(code.bare(model)) == "subscript_expression";
+        if !by_key || !client.is_some_and(of_prisma) {
+            return false;
+        }
+        let reason = NotDeterminedReason::NameBuiltAtRunTime;
+        scan.not_shown(at, does, reason, PartKind::Store, None);
+        return true;
     };
     let is_model = scan.known.models.contains_key(model);
     let origin = code.origin(client);
@@ -206,6 +218,7 @@ fn pairs<'s>(code: Code<'_, 's>, object: At) -> Option<Vec<(Option<&'s str>, At)
 // ─── Drizzle and Mongoose: tables that the code defines ─────────────────────────────────
 
 /// What a call that defines a table shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Table {
     Named(String, Option<&'static str>),
     /// It defines one whose name is put together while the app runs.
@@ -331,9 +344,28 @@ pub(super) fn defined(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     true
 }
 
-/// The table an expression stands for.
+/// The one table an expression stands for, the first of several.
 fn table_of(code: Code<'_, '_>, at: At) -> Option<Table> {
-    code.values(at).into_iter().find_map(|value| match value {
+    tables_of(code, at).into_iter().next()
+}
+
+/// Every table an expression may stand for.
+fn tables_of(code: Code<'_, '_>, at: At) -> Vec<Table> {
+    let mut out: Vec<Table> = Vec::new();
+    for table in code
+        .values(at)
+        .into_iter()
+        .filter_map(|v| table_in(code, v))
+    {
+        if !out.contains(&table) {
+            out.push(table);
+        }
+    }
+    out
+}
+
+fn table_in(code: Code<'_, '_>, value: Value<'_>) -> Option<Table> {
+    match value {
         Value::Code(call) => definition(code, call),
         // `mongoose.models.Order`
         Value::Outside(outside) if outside.specifier == "mongoose" => {
@@ -343,7 +375,7 @@ fn table_of(code: Code<'_, '_>, at: At) -> Option<Table> {
             }
         }
         _ => None,
-    })
+    }
 }
 
 /// `Order.find()`, `new Order(body).save()` and `save()` on what a query gave.
@@ -364,6 +396,9 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         let does = action(&[method], READS, WRITES);
         scan.uses(at, does, store(name));
         return true;
+    }
+    if method == "populate" {
+        return populated(scan, at, object);
     }
     if !matches!(
         method,
@@ -400,6 +435,78 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         scan.not_shown(at, LinkKind::Writes, reason, PartKind::Store, subject);
     }
     is_document
+}
+
+/// `Order.find().populate("customer")` reads the model that the schema names for the field.
+fn populated(scan: &mut Scan<'_, '_, '_>, at: At, object: At) -> bool {
+    let code = scan.code;
+    // `Order.find()` stands in front of it, also where a name was given to what it gave.
+    let model = code
+        .values(object)
+        .into_iter()
+        .find_map(|value| match value {
+            Value::Code(made) if code.kind(made) == "call_expression" => {
+                model_call(code, first_object(code, made)?)
+            }
+            Value::Code(made) if code.kind(made) == "new_expression" => {
+                model_call(code, code.child(made, "constructor")?)
+            }
+            _ => None,
+        });
+    if model.is_none() && !scan.known.has_mongoose {
+        return false;
+    }
+    let mut fields: Vec<At> = code.arguments(at).into_iter().take(1).collect();
+    if let Some(Value::Code(list)) = fields.first().map(|f| code.program.value(*f)) {
+        if code.kind(list) == "array" {
+            fields = code.children(list);
+        }
+    }
+    for field in fields.into_iter().take(MAX_RELATIONS) {
+        let path = code.field(field, "path").unwrap_or(field);
+        for shown in code.texts(path) {
+            let Some(names) = shown.whole() else {
+                not_followed(scan, at, Some(LinkKind::Reads), "populate".to_string());
+                continue;
+            };
+            for name in names.split_whitespace() {
+                match model.and_then(|call| reference(code, call, name)) {
+                    Some(name) => {
+                        let system = Some("MongoDB");
+                        scan.uses(at, LinkKind::Reads, What::Store { system, name });
+                    }
+                    None => not_followed(scan, at, Some(LinkKind::Reads), name.to_string()),
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The call that makes the model an expression stands for.
+fn model_call(code: Code<'_, '_>, at: At) -> Option<At> {
+    code.values(at).into_iter().find_map(|value| match value {
+        Value::Code(call) => match definition(code, call)? {
+            Table::Named(_, Some("MongoDB")) => Some(call),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The model of `{ customer: { type: ObjectId, ref: "Customer" } }`, also in a list.
+fn reference(code: Code<'_, '_>, call: At, name: &str) -> Option<String> {
+    let schema = code.arguments(call).get(1).copied()?;
+    let Value::Code(made) = code.program.value(schema) else {
+        return None;
+    };
+    let fields = code.arguments(made).first().copied()?;
+    let of_field = pairs(code, fields)?.into_iter();
+    let (_, value) = of_field.into_iter().find(|(key, _)| *key == Some(name))?;
+    // The pairs of the object, or of the objects of a list.
+    let settings = pairs(code, value)?.into_iter();
+    let (_, model) = settings.into_iter().find(|(key, _)| *key == Some("ref"))?;
+    code.texts(model).into_iter().next()?.whole()
 }
 
 /// `Order` in `Order.findOne({}).sort("n").exec()`.
@@ -451,13 +558,26 @@ pub(super) fn drizzle(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     let Some(first) = code.arguments(at).first().copied() else {
         return false;
     };
-    match table_of(code, first) {
-        Some(Table::Named(_, Some("MongoDB"))) => return false,
-        Some(Table::Named(name, system)) => {
-            scan.uses(at, link, What::Store { system, name });
-            return true;
+    let tables = tables_of(code, first);
+    if tables.contains(&Table::NotNamed) {
+        let reason = NotDeterminedReason::NameBuiltAtRunTime;
+        let name = crate::system_map::links::steps::name_of(code, first, 0);
+        scan.not_shown(at, link.clone(), reason, PartKind::Store, Some(name));
+    }
+    // One of several is shown, and not which one.
+    let sure = tables.len() == 1;
+    for table in &tables {
+        match table {
+            Table::Named(_, Some("MongoDB")) => return false,
+            Table::Named(name, system) => {
+                let (system, name) = (*system, name.clone());
+                scan.uses_if(at, link.clone(), What::Store { system, name }, sure);
+            }
+            Table::NotNamed => {}
         }
-        Some(Table::NotNamed) => {}
+    }
+    match tables.first() {
+        Some(_) => return true,
         None if !is_drizzle(object) => return false,
         // `from(late)` with `const late = db.select().from(users).as("late")`: what it reads
         // stands there.

@@ -65,7 +65,7 @@ pub(super) fn read(program: &Program<'_>, file: FileId, app: &mut NextApp) {
 
 /// The addresses `export const config = { matcher }` lets through to the function, each with the
 /// first segments it leaves out.
-fn matched(program: &Program<'_>, file: FileId) -> Vec<(Pattern, Vec<String>)> {
+pub(crate) fn matched(program: &Program<'_>, file: FileId) -> Vec<(Pattern, Vec<String>)> {
     let everything = vec![(Pattern::default(), Vec::new())];
     let Value::Code(config) = program.exported(file, "config") else {
         return everything;

@@ -1,5 +1,5 @@
 //! What the walk does with a call that no reader knows. It is followed, it is known to reach
-//! nothing, or it is said: a step is never left out without a word.
+//! nothing or it is said: a step is never left out without a word.
 //!
 //! 1. Followed: `pay.bind(null, 1)`, `actions[kind]()`, a method of an object that a function
 //!    gives back, a function that is kept in a `let`, a list or a map.
@@ -185,6 +185,31 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
     let Some(function) = code.child(at, "function").map(|f| code.bare(f)) else {
         return;
     };
+    // `super()` runs the constructor of the class it extends.
+    if code.kind(function) == "super" {
+        let base = code.program.class_of(at).and_then(|c| code.base_of(c));
+        if let Some(Value::Code(class)) = base.map(|b| code.program.value(b)) {
+            scan.goes_to(at, Value::Instance(class));
+        }
+        return;
+    }
+    // `import(name)`: a file that is only known while the app runs.
+    if code.kind(function) == "import" {
+        let name = code.arguments(at).first().map(|a| code.kind(code.bare(*a)));
+        if name.is_some_and(|kind| kind != "string") {
+            scan.uses(at, LinkKind::Calls, What::Step("import()".to_string()));
+        }
+        return;
+    }
+    // Who answers an event is told where the answer is registered, and not here.
+    if let Some((object, "emit")) = code.member(function) {
+        const EVENTS: &[&str] = &["events", "node:events", "eventemitter3", "mitt"];
+        let from = code.origin(object).map(|o| o.specifier);
+        if from.is_some_and(|package| EVENTS.contains(&package)) {
+            scan.uses(at, LinkKind::Calls, What::Step(name_of(code, function, 0)));
+            return;
+        }
+    }
     if let Some((object, "bind" | "call" | "apply")) = code.member(function) {
         if follow(scan, at, object) {
             return;
@@ -192,6 +217,10 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
     }
     // The reader of #1640 lists it as a request, and says where it goes or that this is not shown.
     if scan.known.calls.contains_key(&at) {
+        return;
+    }
+    if by_a_sign(scan, function) {
+        scan.uses(at, LinkKind::Calls, What::Step(name_of(code, function, 0)));
         return;
     }
     let is_shown = !matches!(
@@ -214,6 +243,68 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
     if is_said(scan, at, function) {
         scan.uses(at, LinkKind::Calls, What::Step(name_of(code, function, 0)));
     }
+}
+
+/// Calls on something that a package or the language gives and that still reach the app or the
+/// outside: the package only hands on what the app put in it.
+fn by_a_sign(scan: &Scan<'_, '_, '_>, function: At) -> bool {
+    /// Clients of HTTP. The reader of #1640 lists the calls whose client it can follow.
+    const HTTP: &[&str] = &[
+        "axios",
+        "cross-fetch",
+        "got",
+        "ky",
+        "needle",
+        "node-fetch",
+        "ofetch",
+        "superagent",
+        "undici",
+    ];
+    const SENDS: &[&str] = &["delete", "get", "head", "patch", "post", "put", "request"];
+    const GLOBALS: &[&str] = &[
+        "Array",
+        "Buffer",
+        "Date",
+        "Deno",
+        "Intl",
+        "JSON",
+        "Math",
+        "Number",
+        "Object",
+        "Promise",
+        "Reflect",
+        "caches",
+        "console",
+        "crypto",
+        "document",
+        "history",
+        "localStorage",
+        "location",
+        "navigator",
+        "performance",
+        "process",
+        "sessionStorage",
+    ];
+    let code = scan.code;
+    let method = code.member(function).map(|(_, name)| name);
+    // `globalThis.mail.send()`: something that other code of the app put there.
+    if let Value::Global(path) = code.program.value(function) {
+        return match path.as_slice() {
+            ["global" | "globalThis", name, .., last] if path.len() > 2 => {
+                !GLOBALS.contains(name) && !OF_THE_LANGUAGE.contains(last)
+            }
+            _ => false,
+        };
+    }
+    let Some(from) = code.origin(function) else {
+        return false;
+    };
+    if from.direct.is_none() && HTTP.contains(&from.specifier) {
+        return method.is_some_and(|name| SENDS.contains(&name));
+    }
+    // `const api = useContext(Api); api.save()`: the object stands where the context is filled.
+    let name = method.unwrap_or_else(|| code.text(function));
+    from.direct.is_none() && from.specifier == "react" && scan.known.given_out.contains(name)
 }
 
 /// Go on to every function that `function` may be.
@@ -261,8 +352,9 @@ fn is_said(scan: &Scan<'_, '_, '_>, at: At, function: At) -> bool {
             !of_the_language || (of_a_store && scan.known.uses_a_service.contains(&file))
         }
         Start::Field => !of_the_language || of_a_store,
-        // Requests, answers and events come as parameters: only a name that the app gives one of
-        // its own methods is a sign.
+        // Requests, answers and events come as parameters: only a name that a class of the app
+        // gives one of its methods is a sign. A function in an object was followed where the
+        // object was handed on.
         Start::Parameter => {
             let is_own = member.is_some() && scan.known.methods.contains(method);
             is_own && (!of_the_language || (of_a_store && !OF_A_REQUEST.contains(&method)))
@@ -300,6 +392,11 @@ fn start_in(code: Code<'_, '_>, at: At, left: &mut usize) -> Start {
                     Some(Binding::Value(node) | Binding::Taken { from: node, .. }) => {
                         Some(here(*node))
                     }
+                    // `import { db } from "./db"`: a client of a package that a file of the app
+                    // makes. What it gives is an answer like that of any package.
+                    Some(Binding::Import { .. }) if code.origin(at).is_some() => {
+                        return Start::Known;
+                    }
                     Some(Binding::Import { .. }) => {
                         let file = code.program.declared_in(at);
                         return file.map_or(Start::Known, Start::App);
@@ -316,7 +413,15 @@ fn start_in(code: Code<'_, '_>, at: At, left: &mut usize) -> Start {
                 }
             }
             "member_expression" => match code.child(at, "object") {
-                Some(object) if code.kind(code.bare(object)) == "this" => return Start::Field,
+                Some(object) if code.kind(code.bare(object)) == "this" => {
+                    let field = code.member(at).map(|(_, name)| name);
+                    // What a component gets is handed in like a parameter.
+                    return match field {
+                        Some("props") => Start::Parameter,
+                        Some("state") => Start::Known,
+                        _ => Start::Field,
+                    };
+                }
                 object => object,
             },
             "subscript_expression" => code.child(at, "object"),
@@ -327,9 +432,9 @@ fn start_in(code: Code<'_, '_>, at: At, left: &mut usize) -> Start {
             "new_expression" => match code.program.value(at) {
                 Value::Instance(class) => return Start::App(class.file),
                 // What was put in it stands nowhere near the place that takes it out.
-                _ if code
-                    .child(at, "constructor")
-                    .is_some_and(|c| matches!(code.text(c), "Map" | "WeakMap" | "Set")) =>
+                _ if code.child(at, "constructor").is_some_and(|c| {
+                    matches!(code.text(c), "Map" | "Proxy" | "Set" | "WeakMap")
+                }) =>
                 {
                     return Start::App(at.file);
                 }
@@ -444,8 +549,10 @@ fn object_with_methods(code: Code<'_, '_>, value: &Value<'_>) -> Option<String> 
 /// What one file shows beside its calls.
 #[derive(Debug, Default)]
 pub(super) struct Signs<'s> {
-    /// The methods its classes and objects have.
+    /// The methods its classes have.
     pub methods: Vec<&'s str>,
+    /// The names of the functions that its objects hold: `{ save, drop: async () => {} }`.
+    pub given_out: Vec<&'s str>,
     /// Whether it imports a package that reaches a store or a service.
     pub uses_a_service: bool,
 }
@@ -459,7 +566,11 @@ pub(super) fn signs<'s>(code: Code<'_, 's>, file: FileId) -> Signs<'s> {
         let at = At { file, node };
         let name = match module.tree.kind(node) {
             "method_definition" => code.child(at, "name"),
-            "pair" | "public_field_definition" | "field_definition" => code
+            "shorthand_property_identifier" => {
+                out.given_out.push(module.tree.text(node));
+                None
+            }
+            "public_field_definition" | "field_definition" | "pair" => code
                 .child(at, "value")
                 .filter(|v| code.is_function(code.bare(*v)))
                 .and_then(|_| {
@@ -477,7 +588,14 @@ pub(super) fn signs<'s>(code: Code<'_, 's>, file: FileId) -> Signs<'s> {
             }
             _ => None,
         };
-        out.methods.extend(name.map(|n| code.text(n)));
+        let in_object = matches!(module.tree.kind(node), "pair" | "method_definition");
+        let name = name.map(|n| code.text(n));
+        if in_object {
+            out.given_out.extend(name);
+        }
+        if module.tree.kind(node) != "pair" {
+            out.methods.extend(name);
+        }
     }
     out.methods.retain(|name| *name != "constructor");
     out
