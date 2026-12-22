@@ -11,13 +11,7 @@ use serde_json::json;
 
 use super::support::{post_json, Screen, Seed, Stack};
 
-/// The Inspection tab: the setup screen of an inspection, where a project with nothing onboarded
-/// lands.
-pub const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+pub use super::support::INSPECTION;
 
 pub const GOVERNED_DEVELOPMENT: Screen = Screen {
     tab: "Governed Development",
@@ -103,25 +97,14 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
     // Start an inspection on the seeded repository, as a person does: browse to its folder (the
     // folder picker answers with the seed's clone), propose rules, inspect, read the pre-flight
     // and press Start.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
     let before_start = stack.mark();
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
 
     // The run ends on the results, and Review opens the review shell on what it found.
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
-    stack.settle(before_start, &["/review/tree"]);
+    stack.open_review();
 
     let started: Vec<_> = stack
         .requests_since(before_start)

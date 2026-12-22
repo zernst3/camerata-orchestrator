@@ -39,14 +39,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
 
-use support::{get_json, Screen, Seed, Stack};
-
-/// The Inspection tab, where the seeded project lands (`full_app.rs` holds the same screen).
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{get_json, Seed, Stack, INSPECTION};
 
 /// The watcher: on every change to the page, it notes each deterministic row (name, state words,
 /// reason, `data-status`), the panel's count line and whether the stall warning shows.
@@ -80,25 +73,16 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
 
     // Start an inspection as a person does: browse to the seeded repository, propose rules,
     // inspect, read the pre-flight and press Start, with the watcher in place.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
     assert_eq!(stack.js(WATCH), json!(true), "the watcher is in place");
     // The recorded run can end inside one of the live view's polls (every second and a half), so
     // the finder's pieces are held until the page has shown the deterministic panel of the
     // running job: the test then looks at the live view, not at a race with it.
     // The hold opens the gate when dropped, so a failed wait below never leaves the run stuck.
     let held = stack.app_server().finder_gate.hold();
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
     stack.wait_for(
         "the deterministic panel of the running inspection",
         "!!document.querySelector('.det-tool') && !!document.querySelector('.det-progress-count')",

@@ -35,14 +35,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use support::{get_json, Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands.
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{get_json, Seed, SeededProject, Stack, INSPECTION};
 
 /// The client the inspection is for, typed into the Client name field.
 const CLIENT: &str = "Sample Client";
@@ -266,10 +259,7 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     stack.open_project("Acme Portal", &INSPECTION);
 
     // Start an inspection as a person does.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
+    stack.propose_rules();
     stack.type_into("#inspection-client-name", "", CLIENT);
     stack.key("Tab");
     choose(&stack, "#inspection-checks", "deterministic");
@@ -278,62 +268,50 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         "T.has('.audit-cost', 'Estimated cost')",
     );
     stack.type_into("#inspection-spend-limit", "", "1");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
+    stack.press_inspect();
+    stack.wait_for_start_on();
     let before_start = stack.mark();
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
 
     // The run ends on its results and Review opens on what it found. If it never does, the
     // failure says what the server did, not only the settings screen the page was left on.
-    stack.wait_for_reporting(
-        "the run to end and Review to show",
-        "T.has('#review-open', 'Review')",
-        |s| {
-            let null = serde_json::Value::Null;
-            let mut report = run_report(
-                &s.try_store("inspections").unwrap_or(null.clone()),
-                &support::try_get_json(&format!("{}/api/inspections", s.server))
-                    .unwrap_or(null.clone()),
-            );
-            // The same listing for the run's own project, in case the open project differs.
-            report.push_str(&listing_line(
-                &format!("GET /api/inspections?project_id={}", s.project),
-                &support::try_get_json(&format!(
-                    "{}/api/inspections?project_id={}",
-                    s.server, s.project
-                ))
+    stack.wait_for_review_reporting(|s| {
+        let null = serde_json::Value::Null;
+        let mut report = run_report(
+            &s.try_store("inspections").unwrap_or(null.clone()),
+            &support::try_get_json(&format!("{}/api/inspections", s.server))
                 .unwrap_or(null.clone()),
-            ));
-            // What the page asked of the server since Start, and what the server says of the jobs
-            // it polled: a run that never started differs from one that started and failed.
-            let requests: Vec<String> = s
-                .requests_since(before_start)
-                .iter()
-                .map(|r| format!("{} {}", r.method, r.path()))
-                .collect();
-            report.push_str(&request_report(&requests));
-            let jobs: Vec<(String, serde_json::Value)> = job_ids(&requests)
-                .into_iter()
-                .map(|id| {
-                    let body =
-                        support::try_get_json(&format!("{}/api/onboard/audit/job/{id}", s.server))
-                            .unwrap_or(null.clone());
-                    (id, body)
-                })
-                .collect();
-            report.push_str(&job_report(&jobs));
-            report
-        },
-    );
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
-    stack.settle(before_start, &["/review/tree"]);
+        );
+        // The same listing for the run's own project, in case the open project differs.
+        report.push_str(&listing_line(
+            &format!("GET /api/inspections?project_id={}", s.project),
+            &support::try_get_json(&format!(
+                "{}/api/inspections?project_id={}",
+                s.server, s.project
+            ))
+            .unwrap_or(null.clone()),
+        ));
+        // What the page asked of the server since Start, and what the server says of the jobs
+        // it polled: a run that never started differs from one that started and failed.
+        let requests: Vec<String> = s
+            .requests_since(before_start)
+            .iter()
+            .map(|r| format!("{} {}", r.method, r.path()))
+            .collect();
+        report.push_str(&request_report(&requests));
+        let jobs: Vec<(String, serde_json::Value)> = job_ids(&requests)
+            .into_iter()
+            .map(|id| {
+                let body =
+                    support::try_get_json(&format!("{}/api/onboard/audit/job/{id}", s.server))
+                        .unwrap_or(null.clone());
+                (id, body)
+            })
+            .collect();
+        report.push_str(&job_report(&jobs));
+        report
+    });
+    stack.open_review_even_empty();
 
     // It was a deterministic only run, so nothing asked a model anything.
     stack.assert_no_model_calls();
