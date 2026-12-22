@@ -12,7 +12,7 @@
 //! [`camerata_api_types::project::model_display_name`] of the SAME constant the engine resolves,
 //! so the screen cannot drift from the engine.
 
-use camerata_api_types::model_lock::{InspectionModelLock, InspectionRole};
+use camerata_api_types::model_lock::{InspectionModelLock, InspectionRole, RowOrigin};
 use camerata_api_types::project::{
     is_anthropic_model_id, model_display_name, ProjectBackend, ProjectFinder, ReviewSettings,
     StepModels, CLONE_JUDGE_DEFAULT_MODEL, DEFAULT_MODEL, DUP_CHECK_DEFAULT_MODEL,
@@ -337,9 +337,12 @@ fn model_name(id: &str) -> String {
 }
 
 /// The line beside a locked row (#1612): the latest change by hand that was not taken back, else
-/// that the first inspection set it. `None` for a project that has no lock.
+/// where the row's model came from. It says the first inspection set it only where that is so.
+/// `None` for a project that has no lock.
 pub fn lock_line(lock: Option<&InspectionModelLock>, role: InspectionRole) -> Option<String> {
     let lock = lock?;
+    let origin = lock.origins.get(&role);
+    let none = "The latest inspection recorded no model here.";
     Some(match lock.standing_change(role) {
         Some(change) => {
             let used = if change.inspections_used.is_empty() {
@@ -347,13 +350,22 @@ pub fn lock_line(lock: Option<&InspectionModelLock>, role: InspectionRole) -> Op
             } else {
                 &change.inspections_used
             };
-            format!(
-                "Changed on {}. Earlier inspections used {}.",
-                change.changed_on,
-                model_name(used)
-            )
+            let used = model_name(used);
+            let on = &change.changed_on;
+            match origin {
+                Some(RowOrigin::Inspection { .. }) | None => {
+                    format!("Changed on {on}. Earlier inspections used {used}.")
+                }
+                Some(_) => format!("Changed on {on}. It was {used} before."),
+            }
         }
-        None => format!("Set by the first inspection on {}.", lock.set_on),
+        None => match origin {
+            None => format!("Set by the first inspection on {}.", lock.set_on),
+            Some(RowOrigin::Inspection { on }) => format!("Taken from the inspection of {on}."),
+            Some(RowOrigin::Settings) => format!("{none} The project's own pick was kept."),
+            Some(RowOrigin::Calibration) => format!("{none} It is the calibration model."),
+            Some(RowOrigin::BuiltInDefault) => format!("{none} It is the built-in default."),
+        },
     })
 }
 

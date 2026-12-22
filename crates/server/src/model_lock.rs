@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::model_lock::{
-    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange,
+    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange, RowOrigin,
 };
 use camerata_api_types::project as defaults;
 
@@ -284,6 +284,52 @@ pub fn recorded_models(
         .collect()
 }
 
+/// The project's own saved pick for `role`, if a person made one.
+fn own_pick(
+    project: &Project,
+    built_in: &InspectionDefaults,
+    role: InspectionRole,
+) -> Option<String> {
+    // These three rows are filled with the built-in default when nothing was picked, so one that
+    // holds it names no choice of the operator's. A blank row is the unset state of the others.
+    let seeded = matches!(
+        role,
+        InspectionRole::Audit | InspectionRole::Calibration | InspectionRole::GroupReview
+    );
+    non_blank(Some(role_model(project, role)))
+        .filter(|m| !(seeded && *m == built_in.model(role)))
+        .map(str::to_string)
+}
+
+/// Where each row of an older project's lock came from, for the rows the first inspection did not
+/// set: the lock takes its models from the latest inspection, and a row may only say the first
+/// one set it where `at_first` and `at_latest` recorded the same model. `project` is as saved,
+/// before the lock is written into it.
+fn row_origins(
+    project: &Project,
+    at_first: &BTreeMap<InspectionRole, String>,
+    at_latest: &BTreeMap<InspectionRole, String>,
+    latest_day: &str,
+    built_in: &InspectionDefaults,
+    fix_on_haiku: bool,
+) -> BTreeMap<InspectionRole, RowOrigin> {
+    InspectionRole::ALL
+        .into_iter()
+        .filter_map(|role| {
+            let origin = match at_latest.get(&role) {
+                Some(model) if at_first.get(&role) == Some(model) => return None,
+                Some(_) => RowOrigin::Inspection {
+                    on: latest_day.to_string(),
+                },
+                None if own_pick(project, built_in, role).is_some() => RowOrigin::Settings,
+                None if role == InspectionRole::Fix && !fix_on_haiku => RowOrigin::Calibration,
+                None => RowOrigin::BuiltInDefault,
+            };
+            Some((role, origin))
+        })
+        .collect()
+}
+
 /// The models a project is locked to from an inspection's record. Each role: what `recorded`
 /// names; else the project's own setting when it is a pick of its own (set, and not just the
 /// built-in default the project was seeded with); else `unrecorded`'s: for a project inspected
@@ -296,18 +342,7 @@ pub fn models_from_record(
     unrecorded: &InspectionDefaults,
     fix_on_haiku: bool,
 ) -> BTreeMap<InspectionRole, String> {
-    let own_pick = |role: InspectionRole| {
-        // These three rows are filled with the built-in default when nothing was picked, so one
-        // that holds it names no choice of the operator's. A blank row is the unset state of the
-        // others.
-        let seeded = matches!(
-            role,
-            InspectionRole::Audit | InspectionRole::Calibration | InspectionRole::GroupReview
-        );
-        non_blank(Some(role_model(project, role)))
-            .filter(|m| !(seeded && *m == built_in.model(role)))
-            .map(str::to_string)
-    };
+    let own_pick = |role: InspectionRole| own_pick(project, built_in, role);
     let mut models: BTreeMap<InspectionRole, String> = InspectionRole::ALL
         .into_iter()
         .filter(|r| *r != InspectionRole::Fix)
@@ -352,6 +387,7 @@ pub fn apply_lock(
         set_by,
         set_on: set_on.to_string(),
         inspected_with: models.clone(),
+        origins: BTreeMap::new(),
         changes: Vec::new(),
     });
 }
@@ -387,32 +423,62 @@ pub fn effective_project(
             .run_id
             .clone()
             .unwrap_or_else(|| first.id.clone());
-        Some((latest.report.run_id.clone(), set_by, day(&first.started_at)))
+        Some((
+            (first.report.run_id.clone(), day(&first.started_at)),
+            (latest.report.run_id.clone(), day(&latest.started_at)),
+            set_by,
+        ))
     });
-    let Some((latest_run, set_by, set_on)) = found else {
+    let Some(((first_run, set_on), (latest_run, latest_day), set_by)) = found else {
         return project;
     };
-    let run = latest_run
-        .as_deref()
-        .and_then(|id| crate::run_store::read_record(id).ok())
-        .map(|r| r.models);
-    let recorded = inspections.read_entries(&project.id, |entries| {
-        entries
-            .iter()
-            .rev()
-            .find(|e| called_a_model(e))
-            .map(|latest| recorded_models(latest, run.as_ref()))
-            .unwrap_or_default()
+    let record = |run_id: &Option<String>| {
+        run_id
+            .as_deref()
+            .and_then(|id| crate::run_store::read_record(id).ok())
+            .map(|r| r.models)
+    };
+    let at_latest_run = record(&latest_run);
+    let at_first_run = if first_run == latest_run {
+        None
+    } else {
+        record(&first_run)
+    };
+    let at_first_run = at_first_run
+        .as_ref()
+        .or(at_latest_run.as_ref().filter(|_| first_run == latest_run));
+    let (at_first, at_latest) = inspections.read_entries(&project.id, |entries| {
+        let first = entries.iter().find(|e| called_a_model(e));
+        let latest = entries.iter().rev().find(|e| called_a_model(e));
+        (
+            first
+                .map(|e| recorded_models(e, at_first_run))
+                .unwrap_or_default(),
+            latest
+                .map(|e| recorded_models(e, at_latest_run.as_ref()))
+                .unwrap_or_default(),
+        )
     });
     let fix_on_haiku = crate::efficiency::EfficiencyConfig::from_env_or_default().fix_on_haiku;
     let models = models_from_record(
         &project,
-        &recorded,
+        &at_latest,
         built_in,
         &InspectionDefaults::before_the_lock(),
         fix_on_haiku,
     );
+    let origins = row_origins(
+        &project,
+        &at_first,
+        &at_latest,
+        &latest_day,
+        built_in,
+        fix_on_haiku,
+    );
     apply_lock(&mut project, &models, LockingInspectionId(set_by), &set_on);
+    if let Some(lock) = project.inspection_models.as_mut() {
+        lock.origins = origins;
+    }
     project
 }
 

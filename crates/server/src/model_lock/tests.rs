@@ -510,6 +510,73 @@ async fn a_model_profile_leaves_the_locked_models_and_asks_nothing() {
     }
 }
 
+/// A row says where its model really came from: the latest inspection with that date, the
+/// project's own pick or the built-in default. Only what the first inspection recorded has no
+/// origin of its own.
+#[test]
+fn an_older_project_says_where_each_row_came_from() {
+    use camerata_api_types::model_lock::RowOrigin;
+    let before = Before::new();
+    // The first inspection audited on another model than the latest one did.
+    let store = crate::inspections::InspectionStore::at(before.dir.path().join("two"));
+    let mut first = old_report("run-first", "2026-11-02T09:00:00Z");
+    first.provenance.audit_model = Some("claude-opus-4-8".to_string());
+    for report in [first, old_report("run-latest", "2026-12-01T09:00:00Z")] {
+        store
+            .append(InspectionEntry::from_report(
+                "proj-1",
+                report,
+                InspectionKind::Full,
+            ))
+            .unwrap();
+    }
+    let state = before.state();
+    let project = state.projects.get("proj-1").unwrap();
+    let view = super::effective_project(&store, &state.projects.inspection_defaults(), project);
+    let lock = view.inspection_models.expect("locked");
+    assert_eq!(lock.set_on, "2026-11-02");
+    let latest = RowOrigin::Inspection {
+        on: "2026-12-01".to_string(),
+    };
+    for (role, origin) in [
+        (InspectionRole::Audit, Some(&latest)),
+        // Both inspections agree, so the first one did set these.
+        (InspectionRole::Calibration, None),
+        (InspectionRole::GroupReview, None),
+        (InspectionRole::RuleFit, Some(&RowOrigin::Settings)),
+        (InspectionRole::Finder, Some(&RowOrigin::BuiltInDefault)),
+        (InspectionRole::Fix, Some(&RowOrigin::BuiltInDefault)),
+        (
+            InspectionRole::DuplicateCheck,
+            Some(&RowOrigin::BuiltInDefault),
+        ),
+        (InspectionRole::CloneJudge, Some(&RowOrigin::BuiltInDefault)),
+    ] {
+        assert_eq!(lock.origins.get(&role), origin, "{role:?}");
+    }
+}
+
+/// With no fix on Haiku, a fix row no inspection recorded follows the calibration model, and says
+/// so.
+#[test]
+fn a_fix_row_that_follows_calibration_says_so() {
+    use camerata_api_types::model_lock::RowOrigin;
+    let before = Before::new();
+    let state = before.state();
+    let origins = super::row_origins(
+        &state.projects.get("proj-1").unwrap(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "2026-12-01",
+        &state.projects.inspection_defaults(),
+        false,
+    );
+    assert_eq!(
+        origins.get(&InspectionRole::Fix),
+        Some(&RowOrigin::Calibration)
+    );
+}
+
 // ── Going back, a pick made while a run prepares, and an import (PR review) ─────────────────
 
 /// Picking the model the inspections used again is no change of what the next one uses.

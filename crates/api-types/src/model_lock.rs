@@ -92,6 +92,22 @@ pub struct ModelChange {
     pub changed_on: String,
 }
 
+/// Where a row's model came from, when the first inspection did not set it: only a project
+/// inspected before the lock has such rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum RowOrigin {
+    /// Recorded by a later inspection than the first, made on `on` (`YYYY-MM-DD`).
+    Inspection { on: String },
+    /// The latest inspection recorded none: the project's own saved pick.
+    Settings,
+    /// The latest inspection recorded none for the fix stage and nothing was picked: the row
+    /// follows the calibration model.
+    Calibration,
+    /// The latest inspection recorded none and nothing was picked: the built-in default.
+    BuiltInDefault,
+}
+
 /// The mark "inspection models set by" on a project, with every change made by hand since.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InspectionModelLock {
@@ -103,6 +119,9 @@ pub struct InspectionModelLock {
     /// model that no inspection ran on.
     #[serde(default)]
     pub inspected_with: BTreeMap<InspectionRole, String>,
+    /// The rows the first inspection did not set. A row not named here was set by it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub origins: BTreeMap<InspectionRole, RowOrigin>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<ModelChange>,
 }

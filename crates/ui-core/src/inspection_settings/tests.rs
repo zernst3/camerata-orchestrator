@@ -1,6 +1,6 @@
 use super::*;
 use camerata_api_types::model_lock::{
-    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange,
+    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange, RowOrigin,
 };
 use camerata_api_types::project::{ReviewSettings, StepModels};
 
@@ -471,6 +471,61 @@ fn a_locked_row_says_who_set_it_and_then_when_it_changed() {
     assert_eq!(
         lock_line(Some(&lock), InspectionRole::Finder).as_deref(),
         Some("Set by the first inspection on 2026-12-20.")
+    );
+}
+
+#[test]
+fn a_row_the_first_inspection_did_not_set_never_says_it_did() {
+    let mut lock = lock();
+    for (origin, said) in [
+        (
+            RowOrigin::Inspection {
+                on: "2026-12-21".to_string(),
+            },
+            "Taken from the inspection of 2026-12-21.",
+        ),
+        (
+            RowOrigin::Settings,
+            "The latest inspection recorded no model here. The project's own pick was kept.",
+        ),
+        (
+            RowOrigin::Calibration,
+            "The latest inspection recorded no model here. It is the calibration model.",
+        ),
+        (
+            RowOrigin::BuiltInDefault,
+            "The latest inspection recorded no model here. It is the built-in default.",
+        ),
+    ] {
+        lock.origins.insert(InspectionRole::Fix, origin);
+        assert_eq!(
+            lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+            Some(said)
+        );
+    }
+    // The clean twin: a row with no origin of its own, and a change by hand wins over one.
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Finder).as_deref(),
+        Some("Set by the first inspection on 2026-12-20.")
+    );
+    lock.origins.remove(&InspectionRole::Fix);
+    lock.changes.push(ModelChange {
+        role: InspectionRole::Fix,
+        old_model: "claude-haiku-5-5".to_string(),
+        new_model: "claude-opus-5-5".to_string(),
+        inspections_used: "claude-haiku-5-5".to_string(),
+        changed_on: "2026-12-22".to_string(),
+    });
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+        Some("Changed on 2026-12-22. Earlier inspections used Claude Haiku 5.5.")
+    );
+    // No inspection is known to have used a model on a row none recorded.
+    lock.origins
+        .insert(InspectionRole::Fix, RowOrigin::BuiltInDefault);
+    assert_eq!(
+        lock_line(Some(&lock), InspectionRole::Fix).as_deref(),
+        Some("Changed on 2026-12-22. It was Claude Haiku 5.5 before.")
     );
 }
 
