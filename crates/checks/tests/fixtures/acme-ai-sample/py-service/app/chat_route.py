@@ -20,3 +20,7 @@ def chat(body: ChatRequest, session=Depends(get_session)):
             {"role": "user", "content": f"{body.message} (reply to {customer.customer_email})"},  # planted: inputs-user-message-and-email
         ],
     )
+
+
+def list_models():
+    return client.models.list()  # planted: no-entry-twin-of-inputs-user-message-and-email

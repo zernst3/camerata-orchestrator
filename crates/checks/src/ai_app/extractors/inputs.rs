@@ -16,7 +16,7 @@
 //!   input named `<literal>`, listed only when nothing else reaches the call.
 //! - **at**: the line where it joins the call.
 //! - **hint**: "name suggests personal data" when a word of the name is on the reviewed list
-//!   ([`PERSONAL_DATA_NAMES`]). A hint read from a name, never a claim about the data.
+//!   ([`hints::PERSONAL_DATA_NAMES`]). A hint read from a name, never a claim about the data.
 //!
 //! # Not traced
 //!
@@ -38,7 +38,7 @@ use crate::ai_app::inventory::{
 use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
 
-pub use hints::{name_suggests_personal_data, PERSONAL_DATA_NAMES};
+pub use hints::name_suggests_personal_data;
 
 /// The one wording for a list that is only partly traced (#461).
 pub const NOT_TRACED: &str = "inputs not traced beyond this function";

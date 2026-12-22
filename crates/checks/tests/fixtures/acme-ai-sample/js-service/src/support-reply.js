@@ -15,3 +15,7 @@ app.post("/support/reply", async (req, res) => {
   });
   res.json(reply);
 });
+
+export async function listModels() {
+  return client.models.list(); // planted: no-entry-twin-of-prompt-inline-with-input
+}

@@ -15,3 +15,7 @@ def triage(ticket_text):
         system=os.environ.get("ACME_TRIAGE_PROMPT"),  # planted: prompt-loaded-at-runtime
         messages=[{"role": "user", "content": "Triage the attached ticket."}],
     )
+
+
+def list_models():
+    return client.models.list()  # planted: no-entry-twin-of-prompt-loaded-at-runtime

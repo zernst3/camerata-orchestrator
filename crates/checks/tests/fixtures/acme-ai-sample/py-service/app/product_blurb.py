@@ -14,3 +14,7 @@ def blurb(product_id):
         model="acme-chat-small-3",
         messages=[{"role": "user", "content": f"Write a blurb for {product.title}"}],  # planted: inputs-title-only-twin
     )
+
+
+def list_models():
+    return client.models.list()  # planted: no-entry-twin-of-inputs-title-only-twin

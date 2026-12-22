@@ -13,3 +13,7 @@ export async function summarizeThread() {
     messages: [{ role: "system", content: template }], // planted: prompt-template-file
   });
 }
+
+export async function listModels() {
+  return client.models.list(); // planted: no-entry-twin-of-prompt-template-file
+}

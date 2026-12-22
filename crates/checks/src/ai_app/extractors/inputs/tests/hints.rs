@@ -1,7 +1,7 @@
 //! The name hint: one reviewed list, matched on whole words of a name, and one wording.
 
 use super::*;
-use crate::ai_app::extractors::inputs::{name_suggests_personal_data, PERSONAL_DATA_NAMES};
+use crate::ai_app::extractors::inputs::hints::{name_suggests_personal_data, PERSONAL_DATA_NAMES};
 
 #[test]
 fn the_reviewed_name_list_is_pinned() {

@@ -1,7 +1,7 @@
 //! The size classes: one table of thresholds, pinned at each boundary.
 
 use super::*;
-use crate::ai_app::extractors::prompts::{size_class, SIZE_CLASSES};
+use crate::ai_app::extractors::prompts::keys::{size_class, SIZE_CLASSES};
 
 #[test]
 fn the_size_table_is_pinned() {

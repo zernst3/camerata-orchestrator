@@ -16,7 +16,7 @@
 //!   from variables`. A prompt the code does not settle (a file whose path the code builds at
 //!   runtime, a file of another type, a variable given text of two kinds) is listed with its
 //!   kind not determined and the reason, never left out.
-//! - **size**: a size class by character count of the fixed text ([`SIZE_CLASSES`], one
+//! - **size**: a size class by character count of the fixed text ([`keys::SIZE_CLASSES`], one
 //!   table), or of the template file. Not determined for text known only at runtime.
 //! - **includes_input**: whether a request field, a user message, an uploaded file or a
 //!   database read is placed into the text. Not determined when part of the text comes from
@@ -61,7 +61,6 @@ use crate::ai_app::inventory::{AiInventory, Traced};
 use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
 
-pub use keys::{size_class, SIZE_CLASSES};
 pub(crate) use reading::{because, InputReading, SiteReading};
 
 /// This file's registration slot.
