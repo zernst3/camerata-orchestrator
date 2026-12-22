@@ -10,11 +10,10 @@
 //!    [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] where the snippets share a captured object or
 //!    one contains the other.
 //!
-//! One set of rules counts as one family here and nowhere else: the five of [`LAYER_RULES`], which
-//! all judge the same database call from another side. A place gets at most one row of them, the
-//! earliest of the list, and between two of them a row's whole line range counts as its place
-//! (owner's ruling, 2026-12-22, #1221). Reading order, triage and titles still go by
-//! [`super::mapping::family_of`].
+//! The rules of one [`crate::one_speaker`] group count as one family here and nowhere else: they
+//! judge the same code from another side. A place gets at most one row of a group, the earliest of
+//! its order, and between two of its rules a row's whole line range counts as its place. Reading
+//! order, triage and titles still go by [`super::mapping::family_of`].
 //!
 //! The surviving row takes the highest tier's text (deterministic floor, then the model, then an
 //! external tool) and the maximum severity. Every collapsed source stays on the survivor in
@@ -42,30 +41,14 @@ use crate::onboard::evidence_check::{
     EVIDENCE_UNVERIFIED_CAPTURE, EVIDENCE_UNVERIFIED_SITES_CAPTURE,
 };
 use crate::onboard::Finding;
-
-/// The rules about a layer for the database, in the order in which one of them speaks for a place.
-const LAYER_RULES: [&str; 5] = [
-    "ARCH-STRICT-LAYERING-1",
-    "ARCH-HANDLER-NO-DB-1",
-    "ARCH-REPO-PER-AGGREGATE-1",
-    "ARCH-REPO-RETURNS-DOMAIN-1",
-    "ARCH-SERVICE-DI-1",
-];
-
-/// Where `rule_id` stands in [`LAYER_RULES`].
-fn layer_position(rule_id: &str) -> Option<usize> {
-    LAYER_RULES
-        .iter()
-        .position(|r| r.eq_ignore_ascii_case(rule_id))
-}
+use crate::one_speaker::speaker;
 
 /// The family a row is collapsed in.
 fn collapse_family(f: &Finding, tools: &ToolMap) -> String {
     let family = family_of(f, tools);
-    if layer_position(&family).is_some() {
-        "database-layer".to_string()
-    } else {
-        family
+    match speaker(&family) {
+        Some(s) => s.group.to_string(),
+        None => family,
     }
 }
 
@@ -193,19 +176,23 @@ fn identical(a: &Finding, b: &Finding) -> bool {
     true
 }
 
-/// Whether two rows are about one place because they come from two different rules of
-/// [`LAYER_RULES`] and `b` starts inside the lines `a` covers. `a` is the earlier of the two.
-fn layer_rules_overlap(a: &Finding, b: &Finding) -> bool {
-    let (Some(rule_a), Some(rule_b)) = (layer_position(&a.rule_id), layer_position(&b.rule_id))
-    else {
+/// Whether two rows are about one place because they come from two different rules of one
+/// [`crate::one_speaker`] group and `b` starts inside the lines `a` covers. `a` is the earlier of
+/// the two.
+fn group_rules_overlap(a: &Finding, b: &Finding) -> bool {
+    let (Some(rule_a), Some(rule_b)) = (speaker(&a.rule_id), speaker(&b.rule_id)) else {
         return false;
     };
-    rule_a != rule_b && b.line <= row_range(a).1 && kinds_merge_compatible(a, b)
+    rule_a.group == rule_b.group
+        && rule_a.position != rule_b.position
+        && b.line <= row_range(a).1
+        && kinds_merge_compatible(a, b)
 }
 
-/// The rules of [`LAYER_RULES`] a row stands for, one bit each.
-fn layer_bits(f: &Finding) -> u8 {
-    layer_position(&f.rule_id).map_or(0, |p| 1 << p)
+/// The rule of its [`crate::one_speaker`] group a row stands for, as one bit. Rows of two groups
+/// are never compared, so the bits of one group are enough.
+fn group_bit(f: &Finding) -> u8 {
+    speaker(&f.rule_id).map_or(0, |s| 1 << s.position)
 }
 
 /// Which tier produced a row, for choosing whose text survives: the deterministic floor (3), the
@@ -220,16 +207,16 @@ fn tier_rank(f: &Finding) -> u8 {
     }
 }
 
-type SurvivorRank = (u8, u8, usize, u8, u8, u8, u8, u8, usize);
+type SurvivorRank = (u8, u8, u8, u8, u8, u8, u8, u8, usize);
 
 /// The ranking that picks the survivor of a collapse; higher wins. The same keys as the primary of
 /// a sub-group, with the design's tier order (floor, model, tool) in the place of origin.
-/// Between the rules of [`LAYER_RULES`] their order decides before any tier does.
+/// Between the rules of one [`crate::one_speaker`] group their order decides before any tier does.
 fn survivor_rank(f: &Finding, index: usize, total: usize) -> SurvivorRank {
     (
         kind_actionability_rank(f),
         asserted_rank(f),
-        layer_position(&f.rule_id).map_or(0, |p| LAYER_RULES.len() - p),
+        speaker(&f.rule_id).map_or(0, |s| u8::MAX - s.position as u8),
         u8::from(!is_placeholder_secret_row(f)),
         class_rank(finding_class(f)),
         tier_rank(f),
@@ -315,8 +302,8 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
         }
     }
     let mut uf = UnionFind::new(n);
-    // Which layer rules each component holds, kept at its root.
-    let mut held: Vec<u8> = findings.iter().map(layer_bits).collect();
+    // Which rules of a group each component holds, kept at its root.
+    let mut held: Vec<u8> = findings.iter().map(group_bit).collect();
     for members in buckets.values_mut() {
         if members.len() < 2 {
             continue;
@@ -338,7 +325,7 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
                 // A row about a whole function may cover two places of one other rule. It joins
                 // the first of them and never makes one row of both.
                 let overlap = held[root_a] & held[root_b] == 0
-                    && layer_rules_overlap(&findings[a], &findings[b]);
+                    && group_rules_overlap(&findings[a], &findings[b]);
                 if (near && identical(&findings[a], &findings[b])) || overlap {
                     let both = held[root_a] | held[root_b];
                     uf.union(a, b);

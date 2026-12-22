@@ -1,5 +1,5 @@
-//! The five rules about a layer for the database: at most one of them reports a place (owner's
-//! ruling, 2026-12-22, #1221). Synthetic rows.
+//! Rules of one `one_speaker` group: at most one of them reports a place (#1221, 2026-12-22).
+//! The five about a layer for the database, and the two about refresh tokens. Synthetic rows.
 
 use super::collapse::collapse_identical;
 use super::mapping::ToolMap;
@@ -111,4 +111,26 @@ fn a_held_layer_row_is_never_folded_into_an_asserted_one() {
     held.needs_review = true;
     let rows = collapsed(vec![held, row("ARCH-STRICT-LAYERING-1", 12, "medium")]);
     assert_eq!(rows.len(), 2);
+}
+
+/// The line of `supabase/config.toml` that switches rotation off, under `rule`.
+fn rotation_off(rule: &str) -> Finding {
+    let mut f = row(rule, 8, "high");
+    f.path = "supabase/config.toml".to_string();
+    f.snippet = "enable_refresh_token_rotation = false".to_string();
+    f
+}
+
+#[test]
+fn rotation_off_is_the_supabase_rules_finding_in_either_order() {
+    const GENERAL: &str = "ARCH-TOKEN-REFRESH-ROTATION-1";
+    const SUPABASE: &str = "SUPABASE-AUTH-SESSION-LIFETIME-1";
+    for order in [[GENERAL, SUPABASE], [SUPABASE, GENERAL]] {
+        let rows = collapsed(order.iter().map(|r| rotation_off(r)).collect());
+        assert_eq!(at(&rows), vec![(SUPABASE, 8)], "{order:?}");
+        assert_eq!(rows[0].flagged_by[0].rule_id, GENERAL);
+    }
+    // The Supabase rule is not selected: the general one speaks.
+    let rows = collapsed(vec![rotation_off(GENERAL)]);
+    assert_eq!(at(&rows), vec![(GENERAL, 8)]);
 }
