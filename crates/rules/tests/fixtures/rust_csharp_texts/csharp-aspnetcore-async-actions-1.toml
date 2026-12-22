@@ -1,0 +1,17 @@
+rule = "CSHARP-ASPNETCORE-ASYNC-ACTIONS-1"
+gone = [
+    "wrapped synchronously before crossing the service boundary",
+    "in ASP.NET's synchronization context",
+]
+
+[[silent]]
+code = "public ActionResult<decimal> Vat(decimal net) => net * 0.19m;"
+because = "CPU-bound work that does not involve I/O may use synchronous implementations"
+
+[[reported]]
+code = "public Order Get(int id) => _repo.GetAsync(id).Result;"
+because = ".Result, .Wait() and GetAwaiter().GetResult() on Tasks are forbidden"
+
+[[reported]]
+code = "repository: return _db.Orders.ToListAsync().GetAwaiter().GetResult();"
+because = "in the action itself or in the data-access layer below it"

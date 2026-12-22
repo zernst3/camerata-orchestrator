@@ -1,5 +1,5 @@
 id = "CSHARP-ASPNETCORE-ASYNC-ACTIONS-1"
-version = 4
+version = 5
 title = "All I/O-bound controller actions and endpoint handlers are async; no sync-over-async blocking"
 domain = "csharp:aspnetcore"
 layer = "framework"
@@ -7,7 +7,7 @@ enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Enforced by Roslyn analyzers (AsyncFixer, Microsoft.VisualStudio.Threading.Analyzers) that flag synchronous action methods whose bodies call async code via .Result or .Wait(). Conformance holds when all actions that perform I/O are declared async Task<IActionResult> (or async Task<T> for Minimal API handlers) and no .Result or .Wait() appears on a Task inside the request pipeline."
+qualifies = "Enforced by Roslyn analyzers (AsyncFixer, Microsoft.VisualStudio.Threading.Analyzers) that flag blocking calls inside async methods (AsyncFixer02), async void methods (AsyncFixer03) and synchronous waits on tasks (VSTHRD002). Conformance holds when all actions that perform I/O are declared async Task<IActionResult> (or async Task<T> for Minimal API handlers) and no .Result or .Wait() appears on a Task inside the request pipeline."
 
 verification = "grounded"
 [decision]
@@ -23,20 +23,20 @@ remediation = """
 Change the action or endpoint handler to an async action returning IActionResult (or an async Task-returning handler for Minimal API) and await every I/O call inside it instead of blocking on .Result or .Wait(). Move any fire-and-forget work off async void and onto a tracked background mechanism such as a hosted service queue. Verify by confirming the handler's signature is async and a load test no longer shows thread-pool starvation under concurrent requests.
 """
 effort = "medium"
-why = "Async actions release the thread-pool thread during I/O wait, allowing the server to handle many concurrent requests with a bounded thread count, and avoid the deadlock risk of sync-over-async in ASP.NET's synchronization context."
+why = "Async actions release the thread-pool thread during I/O wait, allowing the server to handle many concurrent requests with a bounded thread count, and avoid thread-pool starvation."
 
 [[option]]
 id = "sync-actions-blocking"
 violates = true
-label = "Synchronous actions that call async code via .Result or .Wait()"
-directive = "Actions are declared void or T (not Task) and call async service methods synchronously via .Result or .GetAwaiter().GetResult(). The calling thread blocks until the I/O completes."
+label = "Synchronous actions that block on I/O or on async code via .Result or .Wait()"
+directive = "Actions are declared void or T (not Task) and perform I/O synchronously or call async service methods via .Result, .Wait() or .GetAwaiter().GetResult(), in the action itself or in the data-access layer below it. The calling thread blocks until the I/O completes."
 why = "Exhausts thread-pool threads under load, degrading throughput. In ASP.NET Core specifically there is no captured synchronization context to deadlock on (that was the classic ASP.NET Framework failure mode); the Core-specific cost is purely starving the thread pool of threads needed to serve other concurrent requests."
 
 [[option]]
 id = "sync-actions-no-async-dependencies"
-label = "Synchronous actions that call only synchronous service methods"
-directive = "Actions are declared synchronously and service methods they call are also synchronous; async is introduced only at the data-access layer and wrapped synchronously before crossing the service boundary."
-why = "Avoids async complexity at the cost of blocking threads for every I/O call; scales poorly beyond low concurrency. Acceptable for truly CPU-only endpoints with no I/O dependency."
+label = "Synchronous actions that only compute and perform no I/O"
+directive = "Actions are declared synchronously, and neither the action nor anything it calls performs I/O or waits on a Task."
+why = "Right for endpoints that only compute. An action that performs I/O synchronously blocks a thread on every call and does not belong to this option."
 
 [[option]]
 id = "async-void-handlers"
