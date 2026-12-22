@@ -3494,6 +3494,51 @@ this engagement, never the repository's default branch and never forced. You wil
 repository, branch and commit before it is sent, and each push will be written to the governance
 log. The refusal above is then replaced by that check.
 
+## Key values in what the app sends
+
+When an inspection's secret search finds wallet key material (a private key, a recovery phrase, a
+Solana keypair or a keystore's ciphertext), Camerata refuses to send that value anywhere, not only
+in an export. The value-aware seal sweep that checks an export (#924) also checks every text the
+app sends to GitHub or a work tracker (#1006):
+
+- an issue or ticket it creates: a Tech debt ticket from Inspection triage, a CI story, a unit or a
+  design published as issues (and a design's labels);
+- a comment it posts: a comment on an issue, a pull request comment and the evidence comment a
+  sign-off posts;
+- the title and body of a pull request it opens (Push & open PR, Ship, Open PR, Ship all repos);
+- a clarifying question or status written back to the tracker (a refused question stays in
+  Camerata, and the unit's history says why it was not posted);
+- a reason and ticket you type when you ignore a finding in Inspection triage, and the governance
+  files Camerata writes or pushes to a repository (custom rule text included);
+- the name and description of a new app's repository (Create App).
+
+The text is checked against the key values found by every saved inspection on this machine, not
+only the open project's, because a client's text can be pasted into a note on one of your own
+repositories.
+
+**What you see.** When the text holds one of those values, nothing is sent: a pull request is
+checked before its branch is pushed. The control shows the seal sweep's sentence, for example "The
+comment was not written: (line 2) holds the wallet private key the secret search found at
+<repo>: <path>, line N; no file may ship a key value the search found (value-aware seal sweep)".
+It names the line of your text and the place the value was found, never the value. The sentence
+shows under the control you clicked (Push & open PR, Ship, a comment, **Add rules to repo(s)**,
+**Open governance PR**, **Emit rules locally**), with the link button **Why it was not sent**, which
+opens this section. Remove the value
+from the text and send it again.
+
+**It fails closed.** While any saved inspection has no readable record of the key values it found
+(an inspection saved by an older build, or a record that cannot be read), every such send is
+refused with that inspection named, because the text cannot be checked. The key-value check reads
+the saved inspection again with no model call; it is coming in an update of Camerata. The same
+holds while an inspection file cannot be read at all: Camerata sets it aside as `<name>.json.corrupt`
+and every send is refused with that file named. Removing the file (if those inspections are not
+needed) clears the refusal at once. Camerata reads inspection files only when it starts, so a file
+you repair and put back under its `.json` name, or copy into the inspections folder, while it runs
+is not read yet: sends stay refused with that file named and the words "restart Camerata", and
+Camerata does not write over the file. Restart Camerata and send again.
+
+Code and commit messages a unit pushes to its branch are not part of this check.
+
 ## 6a. L3 AI code review (opt-in per project)
 
 The **L3 agentic code reviewer** is an optional AI reviewer that runs **in parallel with Layer-2**
@@ -5880,6 +5925,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The project's exclusion list now leaves out <file>, and the inspection named only N of the M files it left out, so the check cannot tell whether the inspection read it. If the exclusion list changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection left out more files than it could name, so its record does not say whether it read the named file. The inspection saved the names of the files it left out, not the exclusion list itself, so the check cannot tell a changed list from an unchanged one. Nothing was written. | If the exclusion list changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
 | "The project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS now leaves out N files of build output, vendored code or lockfiles, and the inspection saved no count of such files, so the check cannot tell whether the inspection read them. If the exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection was run without the deterministic pass (AI review only) or by an older build, so it saved no count of these files, and its model could still open them. The exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` now leaves some out, so the check cannot show it reads everything the inspection could. Nothing was written. | If the exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
 | "This inspection cannot be checked for key values: it saved no commit for <repo>, so Camerata cannot prove the code here is the code it read. A new inspection of <repo> is the only way to make the record, and it costs model calls." The same sentence with "it read <repo> with uncommitted changes" in place of "it saved no commit for <repo>". | The inspection read a folder with no commit, or read changes that were never committed. What it read cannot be read again, so nothing can show the code here is the code it read. This is the one case the free check cannot cover. | Run a new inspection of the repository. It makes the record, and it costs model calls. |
+| "The comment was not written: ..." / "The issue was not written: ..." / "The pull request was not written: ..." (on a comment, an issue, a ticket, a pull request, a tracker write or Create App) ending "(value-aware seal sweep)" | The text holds a key value the secret search of a saved inspection found, so nothing was sent (#1006). When the sentence instead names an inspection and says it needs the key-value check first, that inspection has no readable record and every send is refused. | Remove the value from the text and send again. See [Key values in what the app sends](#key-values-in-what-the-app-sends). |
+| "... was not written: (the inspection file <name>.json.corrupt) could not be read, so the text cannot be checked against the key values its inspections found..." (on any send of the list above) | An inspection file did not read when Camerata opened and was set aside, so the key values its inspections found are unknown and every send is refused (#1006). | Remove the file if those inspections are not needed, and send again. Or repair it, put it back under its `.json` name and restart Camerata, then send again. |
+| "... was not written: (the inspection file <name>.json) has not been read since Camerata started..." (on any send of the list above) | An inspection file was put back, repaired or copied into the inspections folder while Camerata runs. Its inspections are read only when Camerata starts, so every send is refused, and Camerata does not write over the file (#1006). | Restart Camerata, then send again. Or remove the file if those inspections are not needed. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

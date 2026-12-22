@@ -402,12 +402,15 @@ pub async fn get_issue_detail(repo: &str, number: u64, token: &str) -> anyhow::R
 /// this so it does not get a status-rollup or clarify-marker wrapper.
 pub async fn comment_on_issue(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repo: &str,
     number: u64,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
     crate::client_delivery::refuse_client_repo(projects, repo)?;
+    // #1006: no comment leaves with a key value an inspection found in it.
+    keys.refuse_send("The comment", body)?;
     #[cfg(test)]
     if let Some(e) = crate::workspace::outbound::intercept("comment_on_issue", repo) {
         return Err(e);
@@ -744,6 +747,7 @@ struct RawCreatedIssue {
 /// `crate::onboard::create_issue` except the response carries both fields.
 pub async fn create_issue_returning_id(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     token: &str,
@@ -751,6 +755,8 @@ pub async fn create_issue_returning_id(
     body: &str,
 ) -> anyhow::Result<(String, u64)> {
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    // #1006: no issue leaves with a key value an inspection found in it.
+    keys.refuse_send("The issue", &crate::key_values::titled(title, body))?;
     #[cfg(test)]
     if let Some(e) = crate::workspace::outbound::intercept(
         "create_issue_returning_id",
@@ -852,6 +858,7 @@ pub async fn link_sub_issue(
 /// Fail-soft caller: errors are surfaced as warnings rather than publish failures.
 pub async fn add_labels_to_issue(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     number: u64,
@@ -859,6 +866,8 @@ pub async fn add_labels_to_issue(
     token: &str,
 ) -> anyhow::Result<()> {
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    // #1006: a label is text the code host shows too.
+    keys.refuse_send("The labels", &labels.join("\n"))?;
     #[cfg(test)]
     if let Some(e) =
         crate::workspace::outbound::intercept("add_labels_to_issue", &format!("{owner}/{repo}"))
