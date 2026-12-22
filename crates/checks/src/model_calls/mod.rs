@@ -335,8 +335,7 @@ fn read_file(path: &str, content: &str) -> Result<(Vec<CallSite>, Vec<Reason>), 
             http_ecma::calls(path, content)?,
         ),
     };
-    let not_checked =
-        unknown_service::not_checked(language, path, content, !recognized.is_empty())?;
+    let not_checked = unknown_service::not_checked(language, path, content, &recognized)?;
     if recognized.is_empty() {
         return Ok((Vec::new(), not_checked));
     }

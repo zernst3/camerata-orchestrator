@@ -657,6 +657,11 @@ impl<'r, 't> Reader<'r, 't> {
     }
 }
 
+/// Whether a node is a `+` and no part of a longer one.
+pub(super) fn is_whole_plus(node: Node<'_>, source: &str) -> bool {
+    is_plus(node, source) && plus_parent(node, source).is_none()
+}
+
 /// A URL expression's text, each part the code fills in a [`RUNTIME_PART`]: a string, a template
 /// or a `+` of them, read as a whole at its outermost `+`. `None` for any other node, for a part
 /// of a longer expression, for a string that is a whole statement (a directive) and for the

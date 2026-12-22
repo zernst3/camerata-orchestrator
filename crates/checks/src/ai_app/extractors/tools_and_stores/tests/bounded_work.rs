@@ -112,7 +112,8 @@ fn constants_that_hold_each_other_six_times_count_once() {
     for (constants, given) in [(options, "...S11"), (list, "tools: T11")] {
         let source = format!("{HEAD}{constants}export const ask = () => openai.chat.completions.create({{ model: \"gpt-4o\", messages: [], {given} }});\n");
         let (steps, _) = read("src/ask.ts", &source);
-        assert!(steps > 0 && steps < 5_000, "{given}: {steps} steps");
+        // 218 and 98 steps when each constant is read once.
+        assert!(steps > 0 && steps < 500, "{given}: {steps} steps");
     }
 }
 

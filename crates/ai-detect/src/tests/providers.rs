@@ -300,7 +300,7 @@ fn a_message_or_form_service_does_not_switch_the_ai_rules_on() {
     for (path, code) in [
         ("src/a.ts", "fetch(\"https://llm.acme.dev/v1/messages\", { body: JSON.stringify({ model: \"m\", messages }) });\n"),
         ("src/b.ts", "const body = {\n  \"model\": MODEL,\n  \"input\": question,\n};\nfetch(\"https://llm.acme.dev/v1/responses\", { body: JSON.stringify(body) });\n"),
-        ("app/c.py", "payload = dict(model=\"m\", max_tokens=9)\nrequests.post(\"https://llm.acme.dev/v1/messages\", json=payload)\n"),
+        ("app/c.py", "payload = dict(model=\"m\", max_tokens=9)\nsend(\"https://llm.acme.dev/v1/messages\", payload)\n"),
     ] {
         assert_eq!(signals(&[(path, code)]).len(), 1, "{code}");
     }

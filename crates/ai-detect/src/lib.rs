@@ -150,6 +150,7 @@ pub fn is_dependency_file(file: &str) -> bool {
 pub(crate) const NPM_EXACT: &[&str] = &[
     // Model SDKs.
     "openai",
+    "@tanstack/ai", // its adapters are in `NPM_PREFIXES`
     "@anthropic-ai/sdk",
     "ai", // the Vercel AI SDK
     "@google/generative-ai",
@@ -173,6 +174,10 @@ pub(crate) const NPM_EXACT: &[&str] = &[
 
 /// npm scopes whose every package counts.
 pub(crate) const NPM_SCOPES: &[&str] = &["@langchain/", "@huggingface/"];
+
+/// The starts of npm package names in a scope that also holds other packages: TanStack AI's
+/// adapters and hooks (https://tanstack.com/ai/latest/docs/adapters/lovable, opened 2026-12-22).
+pub(crate) const NPM_PREFIXES: &[&str] = &["@tanstack/ai-"];
 
 /// JSR package names (exact) that differ from the npm name of the same SDK. A `jsr:` specifier
 /// arms when its name is here or is a scoped name from the npm lists (JSR names are always
@@ -309,7 +314,11 @@ pub(crate) const GEMS: &[&str] = &[
 // ── Dependency files ────────────────────────────────────────────────────────────────────────
 
 fn npm_name_is_ai(name: &str) -> bool {
-    NPM_EXACT.contains(&name) || NPM_SCOPES.iter().any(|scope| name.starts_with(scope))
+    NPM_EXACT.contains(&name)
+        || NPM_SCOPES
+            .iter()
+            .chain(NPM_PREFIXES)
+            .any(|start| name.starts_with(start))
 }
 
 /// `package.json`: a key of `dependencies`, `devDependencies`, `peerDependencies` or
@@ -1399,6 +1408,79 @@ fn key_member(content: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether the code, outside comment lines, holds what a request to a model API sends: `model` as
+/// a key or a keyword argument, with `messages`, `max_tokens` or `input` beside it in the same
+/// object or call.
+fn names_a_model_request(content: &str) -> bool {
+    /// The most text read around one `model` key.
+    const REACH: usize = 4_000;
+    let code: String = content
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !["//", "/*", "*", "#"].iter().any(|c| line.starts_with(c))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let bytes = code.as_bytes();
+    let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || b"_.$-".contains(b));
+    // Where `key` stands as a key: `key:`, `"key":` or `key=`. The conversation may also stand
+    // alone (`{ model, messages }`).
+    let key_in = |part: &str, key: &str, alone: bool| -> Option<usize> {
+        let p = part.as_bytes();
+        part.match_indices(key).map(|(at, _)| at).find(|&at| {
+            if at > 0 && word(p.get(at - 1)) {
+                return false;
+            }
+            let mut after = at + key.len();
+            if matches!(p.get(after), Some(b'"' | b'\'')) {
+                after += 1;
+            }
+            match p.get(after) {
+                Some(b':') => true,
+                Some(b'=') => !matches!(p.get(after + 1), Some(b'=' | b'>' | b'{')),
+                Some(b',' | b' ' | b'}' | b'\n') | None => alone,
+                _ => false,
+            }
+        })
+    };
+    let mut from = 0;
+    while let Some(at) = key_in(&code[from..], "model", false).map(|at| from + at) {
+        // The object or the call the key is in: back to the bracket that opens it, then to the one
+        // that closes it.
+        let mut depth = 0i32;
+        let open = (at.saturating_sub(REACH)..at).rev().find(|&i| {
+            match bytes[i] {
+                b'}' | b')' | b']' => depth += 1,
+                b'{' | b'(' | b'[' => depth -= 1,
+                _ => {}
+            }
+            depth < 0
+        });
+        if let Some(open) = open {
+            let mut depth = 0i32;
+            let close = (open..bytes.len().min(open + 2 * REACH)).find(|&i| {
+                match bytes[i] {
+                    b'{' | b'(' | b'[' => depth += 1,
+                    b'}' | b')' | b']' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            // Both ends are brackets, so the part starts and ends at whole characters.
+            let part = close.map_or("", |close| &code[open + 1..close]);
+            if key_in(part, "messages", true).is_some()
+                || key_in(part, "max_tokens", false).is_some()
+                || key_in(part, "input", false).is_some()
+            {
+                return true;
+            }
+        }
+        from = at + "model".len();
+    }
+    false
+}
+
 /// The host of a full address, as written, without its port's meaning: `llm.acme.dev`.
 fn host_shown(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -1444,9 +1526,8 @@ fn source_file(content: &str, lc: &str, syntax: Syntax) -> Vec<Found> {
             out.push((host, AiSignalKind::ProviderHost));
         } else if looks_like_model_call(&literal) {
             // `/v1/messages` and `/v1/responses` are also how other services spell an address, so
-            // the file must name a model beside them.
-            let clear = literal.contains("/chat/completions")
-                || (lc.contains("model") && (lc.contains("max_tokens") || lc.contains("input")));
+            // the file must also hold what such a request sends.
+            let clear = literal.contains("/chat/completions") || names_a_model_request(content);
             // Only a plain host is shown: an address can hold a user name or a key.
             let host = host_shown(&literal).to_ascii_lowercase();
             let plain = host
