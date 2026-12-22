@@ -1,0 +1,524 @@
+# Corpus review Q1 2027: sql. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
+#
+# COUNTS: 13 rules. CURRENT 6, SHIFTED 2, UNCERTAIN 5
+# (of the UNCERTAIN: 4 need a decision and 1 only wait for a source not reachable from here).
+# CURRENT rules with a side remark: 6.
+#
+# ===== SHIFTED (2) =====
+#
+# SQL-DB-INDEX-2 (v4)
+#   The rule says the leading column must appear in the WHERE clause "for the index to be used
+#   at all". PostgreSQL says a multicolumn B-tree index can be used with conditions on "any
+#   subset of the index's columns", only with less effect. The rest of the rule matches the
+#   source.
+#   Replaced by: The leading column decides how much of the index is scanned, not whether the
+#   index can be used.
+#   Since: unknown, already so in version 16
+#   Proposed change, decision.why:
+#     - The leading column must appear in the query's WHERE clause for the index to be used at
+#     - all
+#     + The index is most efficient when the leading column appears in the query's WHERE clause
+#   Proposed change, option default, directive:
+#     - the leading column must appear in the query's WHERE clause for the index to be used at
+#     - all
+#     + the index is most efficient when the leading column appears in the query's WHERE clause
+#   Also: The option id "every-where-clause-column-has-a-supporting-index" says the opposite of
+#   its label. Django's guide says to add indexes after profiling, so the second option is not
+#   wrong in every case.
+#
+# SQL-FK-CASCADE-FINANCIAL-1 (v5)
+#   The rule has the direction the wrong way round. PostgreSQL: with CASCADE, "when a referenced
+#   row is deleted, row(s) referencing it should be automatically deleted as well". SQL Server
+#   says the same. A session that references a payment can be deleted without any effect on the
+#   payment. The danger is a payment that references a user with ON DELETE CASCADE, which the
+#   rule does not look for.
+#   Replaced by: The same intention with the roles swapped: the foreign key sits IN the
+#   financial or audit table and points to the user, account, cart or session.
+#   Since: never correct, the rule's own source title already states the right direction
+#   Proposed change, title:
+#     - A foreign key from a mutable user table into a financial, audit or historical record
+#     - never cascades deletes onto that record
+#     + A foreign key held by a financial, audit or historical table never uses ON DELETE
+#     + CASCADE toward a user, session, cart or other routinely deleted row
+#   Proposed change, qualifies:
+#     - where the REFERENCING table (the one holding the FK, deletion of whose row triggers the
+#     - cascade) is a routine, user-mutable table (a session, a cart, a profile edit, anything a
+#     - user or an automated job deletes in the ordinary course of the product) and the
+#     - REFERENCED table's name or column shape suggests financial, audit, or historical
+#     - semantics
+#     + where the REFERENCING table (the one holding the FK, whose rows the cascade deletes) has
+#     + a name or column shape that suggests financial, audit or historical semantics and the
+#     + REFERENCED table (whose deleted row triggers the cascade) is a routine, user-mutable
+#     + table (a user, a session, a cart, a profile)
+#   Proposed change, decision.question:
+#     - Does a foreign key from a routine, user-mutable table into a financial, audit, or
+#     - historical record use ON DELETE CASCADE
+#     + Does a foreign key held by a financial, audit or historical table and pointing to a
+#     + routine, user-mutable table use ON DELETE CASCADE
+#   Proposed change, option default, label:
+#     - Flag ON DELETE CASCADE from a routine table into a financial/audit/historical-named
+#     - table; prefer RESTRICT or SET NULL
+#     + Flag ON DELETE CASCADE on a foreign key held by a financial/audit/historical-named
+#     + table; prefer RESTRICT or SET NULL
+#   Proposed change, option default, directive:
+#     - A foreign key from a routine, user-mutable table (a session, cart, profile edit or
+#     - anything deleted in the ordinary course of the product) into a financial, audit or
+#     - historical record (an invoice, payment, transaction, order, ledger entry, audit log,
+#     - charge, receipt or statement) never uses `ON DELETE CASCADE`
+#     + A foreign key held by a financial, audit or historical table (an invoice, payment,
+#     + transaction, order, ledger entry, audit log, charge, receipt or statement) that points
+#     + to a routine, user-mutable table (a user, session, cart or profile) never uses `ON
+#     + DELETE CASCADE`
+#   Proposed change, option default, remediation:
+#     - Verify by deleting a referencing row and confirming the financial/audit row survives
+#     + Verify by deleting the referenced row (for example the user) and confirming the
+#     + financial/audit row survives
+#   Also: Until this is fixed, every finding of this rule at severity high is false and every
+#   real case is missed. Its test fixtures and its locator need the same look.
+#
+# ===== UNCERTAIN: a decision for the owner (4) =====
+#
+# SQL-AUDIT-COLUMNS-1 (v2)
+#   No outside standard: the rule is marked as policy and its three patterns have no source. It
+#   still marks other choices as faults, among them audit columns filled by ORM hooks, which
+#   many teams use on purpose.
+#   Question: Report the three VIOLATES options to a client at all? The report could not name an
+#   authority for them. SQL Server's own answer to the question is a system-versioned table,
+#   which the rule does not mention.
+#
+# SQL-DB-INDEX-1 (v4)
+#   That the database creates no index for a foreign key is confirmed for PostgreSQL and SQL
+#   Server. "Every" is not: PostgreSQL calls the index "often a good idea" and adds that it "is
+#   not always needed". SQL Server says "often useful" and not required.
+#   Question: Soften the title and the finding? As written, a small lookup table without an
+#   index is a fault although both vendors say it can be right.
+#   Proposed change, title:
+#     - Every foreign-key column gets an index in the same migration
+#     + A foreign-key column gets an index in the same migration unless the migration states why
+#     + it does not need one
+#   Proposed addition, qualifies:
+#     + Not a fault: a small referenced table that is never deleted from or updated by key and
+#     + never joined at scale, or a key already covered by the leading columns of another index.
+#
+# SQL-PRIVILEGED-WRITE-AUDIT-1 (v4)
+#   The duty to log privileged actions is confirmed (NIST SP 800-53 AC-6(9), CWE-778). The form
+#   is not: neither asks for an append-only table in the same database transaction. An
+#   application log or the audit log of the platform can meet both.
+#   Question: Accept any durable log with actor, action, object and time? CWE rates the
+#   likelihood of exploit as medium, so the fixed minimum of high needs a reason of its own.
+#   Proposed change, option default, label:
+#     - Require an append-only audit-log insert, in the same transaction, for every identified
+#     - privileged write
+#     + Require a durable audit record for every identified privileged write, preferably an
+#     + append-only insert in the same transaction
+#   Also: The directive is written as an instruction to the scanner ("Report at high severity
+#   when ...") and not as a practice a client can follow.
+#
+# SQL-SOFT-DELETE-PARTIAL-INDEX-1 (v4)
+#   PostgreSQL still documents the partial unique index as the way to enforce uniqueness "among
+#   the rows that satisfy the index predicate". It says nothing about soft deletion or default
+#   filters and nothing supports a minimum severity of high for a sign-up that fails with an
+#   error.
+#   Question: Lower the minimum to medium, or keep high only for the read side, where deleted
+#   rows are shown to users? And should reuse of the value always be allowed? Some products
+#   block a deleted email or invoice number on purpose.
+#   Proposed change, min_severity:
+#     - high
+#     + low
+#   Also: The index form exists in PostgreSQL and SQL Server but not in every engine. The rule
+#   does not say so.
+#
+# ===== UNCERTAIN: source not reachable from here (1) =====
+#
+# ARCH-EXPAND-CONTRACT-1 (v3)
+#   Source not reachable from here: both sources are on martinfowler.com and no opened page
+#   describes the pattern in full. The last sentence, "never seed user data in a migration", is
+#   a separate rule that no listed source title covers.
+#   Proposed change, option default, directive:
+#     - Migrations are schema-only; never seed user data in a migration.
+#     + (delete)
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (6) =====
+#
+# PROC-CI-MIGRATION-HYGIENE-1 (v4)
+#   Version 16.16 was read, not the newest release. CREATE INDEX CONCURRENTLY cannot run inside
+#   a transaction, so many migration tools need a setting for it. The rule should say so.
+#   SQLFluff's page could not be opened.
+#
+# SQL-DB-NPLUSONE-1 (v2)
+#   "10-100x slowdowns" has no source. Microsoft names a case where separate loading is right,
+#   namely when the code cannot know in advance which rows it needs. A short, bounded loop is
+#   not worth a finding.
+#   Proposed change, decision.why:
+#     - N+1 access patterns cause 10-100x slowdowns at scale and are invisible at small data
+#     - sizes.
+#     + N+1 access patterns add one round trip per row and are invisible at small data sizes.
+#
+# SQL-ENUM-TEXT-CONSTRAINT-1 (v5)
+#   The sources describe the mechanisms. That a bare text column is a fault of at least medium
+#   severity is our own judgement and the report should say so.
+#
+# SQL-INVARIANTS-CONSTRAINTS-1 (v4)
+#   The quotation is taken out of its place. "Even if the value came from the default value
+#   definition" speaks of default values and not of other programs that write to the table. The
+#   claim about triggers is not in this section.
+#   Proposed change, decision.why:
+#     - PostgreSQL's own documentation is explicit that the point of a constraint is enforcement
+#     - that holds 'even if the value came from the default value definition': i.e. a constraint
+#     - is the one place an invariant holds regardless of which code path produced the write.
+#     + PostgreSQL raises an error for every write that breaks a constraint. A constraint is
+#     + therefore the one place where an invariant holds regardless of which code path produced
+#     + the write.
+#
+# SQL-MONEY-FLOAT-1 (v5)
+#   "Typically 2" decimal places is fine for a final amount only. Microsoft advises at least
+#   four places where amounts are used in calculations and some currencies have no or three
+#   decimals.
+#   Proposed change, option default, directive:
+#     - (with a scale matching the currency's minor unit, typically 2)
+#     + (with a scale that fits the currency's minor unit, more for unit prices, rates and
+#     + intermediate results)
+#
+# SQL-TIMESTAMPTZ-1 (v5)
+#   The quotation in the source title is from a passage that warns against the type "time with
+#   time zone". It is no advice about timestamps. The rule holds for PostgreSQL. In MySQL and
+#   SQL Server the types have other names and meanings, so limit it or name them.
+#   Proposed change, sources, title:
+#     - 'we recommend using date/time types that contain both date and time when using time
+#     - zones' and, for timestamps specifically,
+#     + (delete)
+#
+
+[[entry]]
+rule = "ARCH-EXPAND-CONTRACT-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+reason = "Source not reachable from here: both sources are on martinfowler.com and no opened page describes the pattern in full. The last sentence, \"never seed user data in a migration\", is a separate rule that no listed source title covers."
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/bliki/ParallelChange.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/articles/evodb.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "PROC-CI-MIGRATION-HYGIENE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "PostgreSQL still documents every part: IF NOT EXISTS gives \"no guarantee\" about the existing table, which is the rule's own warning. CREATE INDEX CONCURRENTLY and NOT VALID with VALIDATE CONSTRAINT avoid long scans and locks."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: CREATE TABLE, IF NOT EXISTS (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: CREATE INDEX, Building Indexes Concurrently (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: ALTER TABLE, NOT VALID and VALIDATE CONSTRAINT (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Applying Migrations"
+address = "https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying"
+version = "2026-08-11"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/sql-createtable.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.sqlfluff.com/en/stable/reference/rules.html#sqlfluff.rules.sphinx.Rule_PG01"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-AUDIT-COLUMNS-1"
+rule_version = 2
+verdict = "UNCERTAIN"
+reason = "No outside standard: the rule is marked as policy and its three patterns have no source. It still marks other choices as faults, among them audit columns filled by ORM hooks, which many teams use on purpose."
+
+[[entry.sources]]
+title = "Microsoft Learn: Temporal Tables"
+address = "https://learn.microsoft.com/en-us/sql/relational-databases/tables/temporal/overview?view=sql-server-ver17"
+version = "2026-10-19"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-DB-INDEX-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "That the database creates no index for a foreign key is confirmed for PostgreSQL and SQL Server. \"Every\" is not: PostgreSQL calls the index \"often a good idea\" and adds that it \"is not always needed\". SQL Server says \"often useful\" and not required."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 5.4.5 Foreign Keys (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Primary and foreign key constraints"
+address = "https://learn.microsoft.com/en-us/sql/relational-databases/tables/primary-and-foreign-key-constraints?view=sql-server-ver17"
+version = "2026-10-19"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/indexes-intro.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-DB-INDEX-2"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule says the leading column must appear in the WHERE clause \"for the index to be used at all\". PostgreSQL says a multicolumn B-tree index can be used with conditions on \"any subset of the index's columns\", only with less effect. The rest of the rule matches the source."
+replaced_by = "The leading column decides how much of the index is scanned, not whether the index can be used."
+since = "unknown, already so in version 16"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 11.3 Multicolumn Indexes (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 11.1 Introduction to Indexes (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Index Architecture and Design Guide"
+address = "https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-index-design-guide?view=sql-server-ver17"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Django 6.1.4 source release: docs/topics/db/optimization.txt"
+address = "https://files.pythonhosted.org/packages/24/ee/343918ea09635e6971a2ade48e3d5faf44a2fc26d5b2afc83aa818b66ecd/django-6.1.4.tar.gz"
+version = "6.1.4, 2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/indexes-intro.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/pgstatstatements.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/using-explain.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-DB-NPLUSONE-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "Django's guide and Microsoft's guide for EF Core still describe the same fault and the same fix: load related rows in one query or a few."
+
+[[entry.sources]]
+title = "Django 6.1.4 source release: docs/topics/db/optimization.txt"
+address = "https://files.pythonhosted.org/packages/24/ee/343918ea09635e6971a2ade48e3d5faf44a2fc26d5b2afc83aa818b66ecd/django-6.1.4.tar.gz"
+version = "6.1.4, 2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Efficient Querying"
+address = "https://learn.microsoft.com/en-us/ef/core/performance/efficient-querying"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.djangoproject.com/en/5.2/topics/db/optimization/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-ENUM-TEXT-CONSTRAINT-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "PostgreSQL still documents the three mechanisms that the rule names: CHECK, enum types and foreign keys."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 5.4.1 Check Constraints (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 8.7 Enumerated Types (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 5.4.5 Foreign Keys (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/datatype-enum.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The rule has the direction the wrong way round. PostgreSQL: with CASCADE, \"when a referenced row is deleted, row(s) referencing it should be automatically deleted as well\". SQL Server says the same. A session that references a payment can be deleted without any effect on the payment. The danger is a payment that references a user with ON DELETE CASCADE, which the rule does not look for."
+replaced_by = "The same intention with the roles swapped: the foreign key sits IN the financial or audit table and points to the user, account, cart or session."
+since = "never correct, the rule's own source title already states the right direction"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 5.4.5 Foreign Keys (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Primary and foreign key constraints"
+address = "https://learn.microsoft.com/en-us/sql/relational-databases/tables/primary-and-foreign-key-constraints?view=sql-server-ver17"
+version = "2026-10-19"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-INVARIANTS-CONSTRAINTS-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "PostgreSQL still advises constraints for such rules and says most columns should be marked not null."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 5.4 Constraints, 5.4.1 to 5.4.3 (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-MONEY-FLOAT-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "PostgreSQL still recommends numeric for monetary amounts and calls real and double precision inexact. SQL Server gives the same warning for float and real. CWE-1339 names financial calculations."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 8.1 Numeric Types (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: float and real (Transact-SQL)"
+address = "https://learn.microsoft.com/en-us/sql/t-sql/data-types/float-and-real-transact-sql?view=sql-server-ver17"
+version = "2026-10-19"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: money and smallmoney (Transact-SQL)"
+address = "https://learn.microsoft.com/en-us/sql/t-sql/data-types/money-and-smallmoney-transact-sql?view=sql-server-ver17"
+version = "2026-10-19"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-1339: Insufficient Precision or Accuracy of a Real Number"
+address = "https://cwe.mitre.org/data/definitions/1339.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/datatype-numeric.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The duty to log privileged actions is confirmed (NIST SP 800-53 AC-6(9), CWE-778). The form is not: neither asks for an append-only table in the same database transaction. An application log or the audit log of the platform can meet both."
+
+[[entry.sources]]
+title = "NIST SP 800-53 Rev. 5: Security and Privacy Controls: AC-6(9), AU-3 and AU-9"
+address = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf"
+version = "Rev. 5, 2020-12-10"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-778: Insufficient Logging"
+address = "https://cwe.mitre.org/data/definitions/778.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "PostgreSQL still documents the partial unique index as the way to enforce uniqueness \"among the rows that satisfy the index predicate\". It says nothing about soft deletion or default filters and nothing supports a minimum severity of high for a sign-up that fails with an error."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 11.8 Partial Indexes (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Create Filtered Indexes"
+address = "https://learn.microsoft.com/en-us/sql/relational-databases/indexes/create-filtered-indexes?view=sql-server-ver17"
+version = "2026-11-02"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/indexes-partial.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "SQL-TIMESTAMPTZ-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "PostgreSQL still stores timestamp with time zone as UTC and converts it for display, as the rule says."
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 8.5 Date/Time Types (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.postgresql.org/docs/current/datatype-datetime.html"
+why = "host not allowed by the session's network settings"

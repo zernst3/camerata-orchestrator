@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 122 addresses on 65 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 135 addresses on 67 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -20,10 +20,12 @@ developer.mozilla.org
 developer.paypal.com
 developers.google.com
 diataxis.fr
+docs.djangoproject.com
 docs.github.com
 docs.python.org
 docs.rs
 docs.ruby-lang.org
+docs.sqlfluff.com
 docs.stripe.com
 dora.dev
 endoflife.date
@@ -100,7 +102,7 @@ www.wiley.com
 - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html: SEC-NO-UNSAFE-DESERIALIZATION-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html: ARCH-NO-LEAKY-ERROR-DETAILS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html: ARCH-BOUNDARY-VALIDATION-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html: ARCH-OBSERVABILITY-CORRELATION-ID-1 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 ARCH-OBSERVABILITY-SILENT-FAILURE-1 ARCH-PAYMENT-RECONCILIATION-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html: ARCH-OBSERVABILITY-CORRELATION-ID-1 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 ARCH-OBSERVABILITY-SILENT-FAILURE-1 ARCH-PAYMENT-RECONCILIATION-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1 SQL-AUDIT-COLUMNS-1 SQL-FK-CASCADE-FINANCIAL-1 SQL-PRIVILEGED-WRITE-AUDIT-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html: ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html: SEC-NO-COMMAND-INJECTION-1
 - https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
@@ -151,6 +153,10 @@ www.wiley.com
 
 - https://diataxis.fr/: PROC-STORY-DOCS-1
 
+### docs.djangoproject.com
+
+- https://docs.djangoproject.com/en/5.2/topics/db/optimization/: SQL-DB-NPLUSONE-1
+
 ### docs.github.com
 
 - https://docs.github.com/en/actions/learn-github-actions/contexts#github-context: PROCESS-BRANCH-NAMING-1
@@ -171,6 +177,10 @@ www.wiley.com
 ### docs.ruby-lang.org
 
 - https://docs.ruby-lang.org/en/master/ERB.html: SEC-NO-UNSAFE-HTML-SINK-1
+
+### docs.sqlfluff.com
+
+- https://docs.sqlfluff.com/en/stable/reference/rules.html#sqlfluff.rules.sphinx.Rule_PG01: PROC-CI-MIGRATION-HYGIENE-1
 
 ### docs.stripe.com
 
@@ -231,6 +241,7 @@ www.wiley.com
 
 ### guides.rubyonrails.org
 
+- https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations: SQL-DB-NPLUSONE-1
 - https://guides.rubyonrails.org/active_support_core_extensions.html: SEC-NO-UNSAFE-HTML-SINK-1
 
 ### handlebarsjs.com
@@ -252,9 +263,11 @@ www.wiley.com
 
 ### martinfowler.com
 
+- https://martinfowler.com/articles/evodb.html: ARCH-EXPAND-CONTRACT-1
 - https://martinfowler.com/articles/feature-toggles.html: PROC-FEATURE-FLAGS-1
 - https://martinfowler.com/articles/injection.html: ARCH-SERVICE-DI-1
 - https://martinfowler.com/bliki/LocalDTO.html: ARCH-API-DTOS-1
+- https://martinfowler.com/bliki/ParallelChange.html: ARCH-EXPAND-CONTRACT-1
 - https://martinfowler.com/eaaCatalog/: ARCH-STRICT-LAYERING-1
 - https://martinfowler.com/eaaCatalog/dataTransferObject.html: ARCH-API-DTOS-1
 - https://martinfowler.com/eaaCatalog/money.html: ARCH-EXACT-DECIMALS-1
@@ -371,7 +384,15 @@ www.wiley.com
 
 ### www.postgresql.org
 
-- https://www.postgresql.org/docs/current/datatype-datetime.html: ARCH-UTC-TIMESTAMPS-1
+- https://www.postgresql.org/docs/current/datatype-datetime.html: ARCH-UTC-TIMESTAMPS-1 SQL-TIMESTAMPTZ-1
+- https://www.postgresql.org/docs/current/datatype-enum.html: SQL-ENUM-TEXT-CONSTRAINT-1
+- https://www.postgresql.org/docs/current/datatype-numeric.html: SQL-MONEY-FLOAT-1
+- https://www.postgresql.org/docs/current/ddl-constraints.html: SQL-DB-INDEX-1 SQL-ENUM-TEXT-CONSTRAINT-1 SQL-FK-CASCADE-FINANCIAL-1 SQL-INVARIANTS-CONSTRAINTS-1
+- https://www.postgresql.org/docs/current/indexes-intro.html: SQL-DB-INDEX-1 SQL-DB-INDEX-2
+- https://www.postgresql.org/docs/current/indexes-partial.html: SQL-SOFT-DELETE-PARTIAL-INDEX-1
+- https://www.postgresql.org/docs/current/pgstatstatements.html: SQL-DB-INDEX-2
+- https://www.postgresql.org/docs/current/sql-createtable.html: PROC-CI-MIGRATION-HYGIENE-1
+- https://www.postgresql.org/docs/current/using-explain.html: SQL-DB-INDEX-2
 
 ### www.prisma.io
 
