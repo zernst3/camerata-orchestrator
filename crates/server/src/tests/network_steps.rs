@@ -189,9 +189,11 @@ impl Fixture {
     async fn step(&self, step: &str) -> anyhow::Result<()> {
         let (clone, token) = (self.clone(), self.token.as_str());
         let projects = own_project();
+        let keys = crate::key_values::FoundKeyValues::none();
         match step {
             "apply" => workspace::apply_local(
                 &projects,
+                &keys,
                 &clone,
                 REPO,
                 None,
@@ -205,9 +207,18 @@ impl Fixture {
             .await
             .map(drop),
             "push" => workspace::push_branch(&projects, &clone, REPO, BRANCH, token).await,
-            "ship" => workspace::ship(&projects, REPO, BRANCH, "t", "b", &self.root(), token)
-                .await
-                .map(drop),
+            "ship" => workspace::ship(
+                &projects,
+                &keys,
+                REPO,
+                BRANCH,
+                "t",
+                "b",
+                &self.root(),
+                token,
+            )
+            .await
+            .map(drop),
             "pull" => workspace::pull_branch(&clone, REPO, "main", token)
                 .await
                 .map(drop),

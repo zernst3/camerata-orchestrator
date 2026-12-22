@@ -9,6 +9,7 @@ async fn write_agents_file(repo: &Path) -> anyhow::Result<String> {
 async fn emit(repo: &Path, on_its_branch: bool) -> anyhow::Result<String> {
     crate::workspace::apply_local(
         &crate::project::ProjectStore::new(),
+        &crate::key_values::FoundKeyValues::none(),
         repo,
         "acme/app",
         None,
