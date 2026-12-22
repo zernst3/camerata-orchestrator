@@ -6417,7 +6417,11 @@ the default option's.
 server stack. Both are judged by the finder; there is no checker. The first is routed away from Ruby
 files unless they name a web framework other than Rails or a Lambda handler, so on a Rails code base
 only `RUBY-RAILS-BACKGROUND-JOBS-1` is asked. In a Rails repository that holds other server code too
-both are asked, and the general rule's directive hands the Rails work over. The planted cases and
+both are asked, and the general rule's directive hands the Rails work over. A loop with one database
+query for each row belongs to `SQL-DB-NPLUSONE-1` and is silent under the parallel rule (#1707, B1).
+What the code does not show is "not determined" and no finding. A problem the finder cites to one of
+these rules and to `SQL-DB-NPLUSONE-1`, `RUBY-RAILS-BACKGROUND-JOBS-1` or
+`GO-WEB-HANDLER-TIMEOUTS-1` is one row, filed under that neighbor. The planted cases and
 their twins are `crates/server/tests/fixtures/waiting_rules/`, read by
 `agent_finder/run/tests/waiting_rules.rs` with a scripted agent.
 
