@@ -72,6 +72,11 @@ pub(crate) fn split<'s>(program: &Program<'s>, at: At) -> Option<(At, &'s str)> 
     ))
 }
 
+/// The object and the member of a call `object.member(...)`.
+pub(crate) fn member_call<'s>(program: &Program<'s>, call: At) -> Option<(At, &'s str)> {
+    split(program, callee(program, call)?)
+}
+
 /// The library and the call that made the instance behind `value`, when it is a client.
 pub(super) fn client_behind(
     program: &Program<'_>,

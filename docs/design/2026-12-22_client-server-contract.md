@@ -85,7 +85,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 | Address | The folder path. `(group)` and `@slot` are left out. `_folder` holds no route. `[id]` is one segment, `[...slug]` is one or more, `[[...slug]]` is zero or more |
 | Methods | The exported names `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS`: a function, a `const`, a list (`export { GET, POST }`) or a destructured `const` (`export const { GET, POST } = handlers`) |
 | Added by Next.js | `HEAD` when `GET` exists and `OPTIONS` always. Any other method answers 405 |
-| Fields required | `await request.json()` destructured or passed to a schema, `formData.get("x")`, `searchParams.get("x")` |
+| Fields required | A key of `await request.json()` the handler refuses the request without (`if (!name) return ... 400`) or the schema needs that the body is passed to. Reading a key does not make it required |
 | Fields sent | The object in `Response.json(...)` and `NextResponse.json(...)` |
 | Not determined | `export * from` (methods), a route file that hands over to another router (Hono, tRPC, an auth library): the address exists, its inside is not compared |
 
@@ -106,7 +106,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 | Mounts | `app.use("/api", router)`, nested, with the router from the same file, an import or `require("./orders")` |
 | Path syntax | `:id`, `*`, `/*splat`, `{.:ext}` and `:id?` |
 | Added | `HEAD` where `GET` exists |
-| Not determined | A path that is a regular expression or uses the version 4 signs `(`, `[` or `+`, a mount path from a variable, a router from an npm package, routes made in a loop or by reading a folder |
+| Not determined | A path that is a regular expression or uses the version 4 signs `(`, `[` or `+`, a mount path from a variable, a router from an npm package, routes made in a loop or by reading a folder. A router that is made and never mounted opens its server everywhere |
 
 **Fastify**
 
@@ -117,7 +117,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 | Path syntax | `:id`, `*`, `:lat-:lng` and a final `:id?` |
 | Added | `HEAD` for each `GET` (`exposeHeadRoutes` is on by default) |
 | Fields | `schema.body` with its `required` list, `schema.querystring`, `schema.response`, else the handler's code |
-| Not determined | `@fastify/autoload`, a schema from a variable we cannot follow (fields) |
+| Not determined | `@fastify/autoload`, routes made in a loop, a schema from a variable we cannot follow (fields). `@fastify/swagger-ui` and `@fastify/oauth2` open only the one address each of them adds |
 
 **Hono**
 
@@ -247,6 +247,10 @@ The points this document first listed as not confirmed, read on the publisher's 
 | ofetch: `ofetch.create({ baseURL })`, `query` and its other name `params` | https://github.com/unjs/ofetch |
 | ky: `prefix` is put in front, `baseUrl` is resolved as a browser resolves a link | https://github.com/sindresorhus/ky |
 | Hono: `*` is one segment inside `route(...)`, `:type?` matches with and without | https://hono.dev/docs/api/routing |
+| Fastify: `@fastify/swagger-ui` serves below `routePrefix`, `/documentation` when none is given. `@fastify/oauth2` adds `startRedirectPath` only when it is given | https://github.com/fastify/fastify-swagger-ui and https://github.com/fastify/fastify-oauth2 |
+| Node.js: `"imports"` in `package.json` gives a package's own files names that start with `#`, with conditions and one `*` | https://nodejs.org/api/packages.html#subpath-imports |
+| `module-alias`: `"_moduleAliases"` in `package.json` | https://github.com/ilearnio/module-alias |
+| Create React App: `"proxy"` in `package.json` and `src/setupProxy.js`, for development only | https://create-react-app.dev/docs/proxying-api-requests-in-development/ |
 | Supabase: `entrypoint` in `config.toml` or `config.jsonc`, written from the settings file's folder | https://supabase.com/docs/guides/functions/function-configuration |
 
 ## 3. The matching rules
@@ -297,7 +301,7 @@ Errs towards: missed. Without a proof there is no missing-address finding. A cal
 | Next.js rewrites | `source` and `destination` as plain text are applied: a target in the app is matched, a target outside means "outside the app" | Missed | A rewrite with `has` or `missing`, a computed list or a settings file that is a function of something else: every call its `source` can match is counted |
 | Rewrites of the host | `vercel.json` and `netlify.toml` and `_redirects` the same way | Missed | as above |
 | `basePath` | `fetch` gets no prefix by itself, but reporting it would rest on a page that does not mention `fetch` | Missed | Both forms match. A call without the prefix is counted as "the app runs below a base path" |
-| Middleware and `proxy.ts` | One that only passes on, redirects or refuses (401 or 403) changes nothing. One that calls `NextResponse.rewrite`, answers in another way or comes from a package not on a short known list makes its `matcher` open, or everything when it has none | Missed | Counted as "the app rewrites addresses while it runs" |
+| Middleware and `proxy.ts` | One that only passes on, redirects or refuses (401 or 403) changes nothing. One that calls `NextResponse.rewrite`, answers in another way or comes from a package not on a short known list makes its `matcher` open, or everything when it has none. When the answer stands in a branch for one address (`pathname.startsWith("/ping")`), only that address is open. A matcher that leaves folders out (`/((?!api|_next).*)`) opens everything but those | Missed | Counted as "the app rewrites addresses while it runs" |
 | Middleware in Express, Hono and Fastify | Known helpers (`cors`, `helmet`, `express.json` and the like) and a function that calls `next` or refuses change nothing. Anything else that is mounted and not a router we read makes the server open below its path, or everywhere when it has none | Missed | Counted as "part of the server's addresses could not be read" |
 | Not found handlers | A final `*` or `notFound` handler is not a route | Reported | none. It is recognized only when it answers 404 or passes an error on, else it is a catch-all |
 | Several apps, one server | Each app is compared by its own proof | Missed | none |

@@ -16,6 +16,7 @@ use std::collections::HashSet;
 
 use super::cargo_crates::Crates;
 use super::npm_packages::Workspaces;
+use super::package_names::PackageNames;
 use super::ts_extends::ExtendedTsConfigs;
 use super::{
     directory_of, normalize_join, resolve_ecma, try_ecma_extensions, ResolvedImport, TsConfigFile,
@@ -133,7 +134,8 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
 ///
 /// Two forms the graph drops are read here, both by TypeScript's own rules and so never a guess:
 /// a specifier that names the built file (`./orders.js` for `orders.ts`) and an alias in a config
-/// with comments or under another name (`tsconfig.app.json`, `jsconfig.json`).
+/// with comments or under another name (`tsconfig.app.json`, `jsconfig.json`). The names a
+/// `package.json` gives its own files ([`PackageNames`]) are read as well.
 pub(crate) struct NameResolver<'f> {
     path_set: HashSet<&'f str>,
     tsconfigs: TsConfigs,
@@ -141,6 +143,7 @@ pub(crate) struct NameResolver<'f> {
     lenient: TsConfigs,
     extended: ExtendedTsConfigs<'f>,
     workspaces: Workspaces,
+    own_names: PackageNames,
 }
 
 impl<'f> NameResolver<'f> {
@@ -166,6 +169,7 @@ impl<'f> NameResolver<'f> {
             lenient: TsConfigs { entries },
             extended: ExtendedTsConfigs::new(files),
             workspaces: Workspaces::load(files),
+            own_names: PackageNames::load(files),
         }
     }
 
@@ -187,6 +191,7 @@ impl<'f> NameResolver<'f> {
                     .resolve(importer, specifier, &self.tsconfigs, &self.path_set)
             })
             .or_else(|| self.workspaces.resolve(importer, specifier, &self.path_set))
+            .or_else(|| self.own_names.resolve(importer, specifier, &self.path_set))
             .or_else(|| self.below_base_url(importer, specifier))
     }
 

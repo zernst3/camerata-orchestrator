@@ -20,6 +20,12 @@ pub(crate) const MAX_VALUE_STEPS: usize = 2_000;
 pub(crate) const MAX_SCOPES: usize = 400;
 /// Uses of one name followed when the fields of an answer are read.
 pub(crate) const MAX_USES: usize = 2_000;
+/// Routers mounted in one another, counted from the served app.
+pub(crate) const MAX_MOUNTS: usize = 8;
+/// Routers visited for one served app: a router mounted twice is visited twice.
+pub(crate) const MAX_VISITS: usize = 5_000;
+/// Routes kept for one server.
+pub const MAX_ROUTES: usize = 5_000;
 /// Field names kept in one list. The list then says it may hold more.
 pub const MAX_FIELDS: usize = 40;
 

@@ -268,6 +268,50 @@ impl<'s> Program<'s> {
         }
     }
 
+    /// What `file` exports as `name`.
+    pub(crate) fn exported(&self, file: FileId, name: &'s str) -> Value<'s> {
+        fresh(|left| self.export(file, name, left))
+    }
+
+    /// What an expression stands for, with `import("./x")` read as the default export of `./x`.
+    pub(crate) fn loaded(&self, at: At) -> Value<'s> {
+        let value = self.value(at);
+        let Value::Code(call) = &value else {
+            return value;
+        };
+        let specifier = self.module(call.file).and_then(|m| {
+            m.tree
+                .child(call.node, "function")
+                .filter(|f| m.tree.is(*f, "import"))?;
+            let first = m.arguments(call.node).first().copied()?;
+            m.tree
+                .is(first, "string")
+                .then(|| plain_key(m.tree.text(first)))
+        });
+        match specifier.and_then(|s| self.import(call.file, s)) {
+            Some(file) => self.exported(file, "default"),
+            None => value,
+        }
+    }
+
+    /// What `this.name` gets when its class assigns it exactly once and declares no value.
+    pub(crate) fn field_value(&self, at: At) -> Option<At> {
+        let module = self.module(at.file)?;
+        let node = module.bare(at.node);
+        if !module.tree.is(node, "member_expression") {
+            return None;
+        }
+        let object = module.bare(module.tree.child(node, "object")?);
+        let name = module.tree.text(module.tree.child(node, "property")?);
+        let value = module.field_written(name)?;
+        let here = |node| At {
+            file: at.file,
+            node,
+        };
+        let same_class = self.class_of(here(value)) == self.class_of(at);
+        (module.tree.is(object, "this") && same_class).then(|| here(value))
+    }
+
     fn export(&self, file: FileId, name: &'s str, left: Left<'_>) -> Value<'s> {
         let Some(left) = left.next() else {
             return Value::Unknown;

@@ -20,12 +20,14 @@ pub mod address;
 pub mod app;
 pub mod fields;
 pub mod limits;
+pub mod server;
 pub(crate) mod syntax;
 pub(crate) mod text;
 
 use std::collections::BTreeMap;
 
 use self::app::AppSide;
+use self::server::ServerSide;
 use self::syntax::{At, Program};
 use crate::arch_checker::RepoView;
 use crate::dead_code_checker::exclusions::{has_generated_marker, is_generated_path};
@@ -41,6 +43,15 @@ pub struct Place {
 }
 
 impl Place {
+    /// The first line of a file: for what its name or the whole of it says.
+    pub(crate) fn top(path: &str) -> Self {
+        Place {
+            file: path.to_string(),
+            line: 1,
+            end_line: 1,
+        }
+    }
+
     pub(crate) fn of(program: &Program<'_>, at: At) -> Self {
         let (line, end_line) = program
             .module(at.file)
@@ -87,4 +98,10 @@ pub fn app_calls(repo: &RepoView<'_>) -> AppMap {
         }
     }
     AppMap { side, unread }
+}
+
+/// Read the servers of a repository and the addresses each of them answers.
+pub fn server_routes(repo: &RepoView<'_>) -> ServerSide {
+    let (program, unread) = Program::read(repo.files, |path| !skipped(path));
+    server::read(&program, repo.files, &unread, skipped)
 }

@@ -13,7 +13,7 @@ use std::path::Path;
 
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::address::Base;
-use camerata_checks::client_server::app_calls;
+use camerata_checks::client_server::{app_calls, server_routes};
 
 /// Files past this size are data or built code, as in the inspection.
 const MAX_BYTES: u64 = 1_000_000;
@@ -28,16 +28,44 @@ fn main() {
     let mut files = Vec::new();
     read_folder(Path::new(folder), "", &mut files);
     files.sort();
-    let map = app_calls(&RepoView {
+    let repo = RepoView {
         spec: "local/folder",
         files: &files,
-    });
+    };
+    let map = app_calls(&repo);
+    let servers = server_routes(&repo);
     if list {
         for call in &map.side.calls {
             println!("{call:?}");
         }
         for written in &map.side.written {
             println!("{written:?}");
+        }
+        for service in &servers.services {
+            println!("service {:?} {:?}", service.folder, service.frameworks);
+            for route in &service.routes {
+                println!(
+                    "  {:?} {} {}:{} needs {:?} gives {:?}",
+                    route.methods,
+                    route.pattern.shown(),
+                    route.place.file,
+                    route.place.line,
+                    route.needs,
+                    route.gives
+                );
+            }
+            for open in &service.opens {
+                println!(
+                    "  open {} {:?} {:?}",
+                    open.below.shown(),
+                    open.why,
+                    open.place
+                );
+            }
+            println!(
+                "  ports {:?}, rewrites {:?}",
+                service.ports, service.rewrites
+            );
         }
     }
     let mut bases: BTreeMap<&str, usize> = BTreeMap::new();
@@ -58,6 +86,19 @@ fn main() {
     println!("checked by the compiler: {:?}", map.side.typed);
     println!("written and not read as a call: {}", map.side.written.len());
     println!("files not read or only in part: {}", map.unread.len());
+    for (number, service) in servers.services.iter().enumerate() {
+        let names: Vec<&str> = service.frameworks.iter().map(|f| f.name()).collect();
+        println!(
+            "server {}: {}, addresses {}, parts not read {}, over the limit {}",
+            number + 1,
+            names.join(" and "),
+            service.routes.len(),
+            service.opens.len(),
+            service.over_limit
+        );
+    }
+    let others: Vec<&str> = servers.others.iter().map(|o| o.name).collect();
+    println!("servers known and not read: {others:?}");
 }
 
 fn read_folder(folder: &Path, prefix: &str, files: &mut Vec<(String, String)>) {

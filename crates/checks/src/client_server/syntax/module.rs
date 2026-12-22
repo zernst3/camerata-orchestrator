@@ -78,7 +78,7 @@ pub(crate) struct Module<'s> {
     /// key is computed or the whole object is handed to `Object.assign`).
     changed: HashMap<Scoped<'s>, Vec<Option<&'s str>>>,
     /// Fields written through `this`: their value is not the one the class declares.
-    fields_written: HashSet<&'s str>,
+    fields_written: HashMap<&'s str, Vec<Option<NodeId>>>,
     pub(crate) exports: HashMap<&'s str, Export<'s>>,
     pub(crate) star_exports: Vec<&'s str>,
     /// Every place a name is written as an expression.
@@ -133,7 +133,7 @@ impl<'s> Module<'s> {
             bindings: HashMap::new(),
             written: HashSet::new(),
             changed: HashMap::new(),
-            fields_written: HashSet::new(),
+            fields_written: HashMap::new(),
             exports: HashMap::new(),
             star_exports: Vec::new(),
             uses: HashMap::new(),
@@ -587,19 +587,19 @@ impl<'s> Module<'s> {
                 "assignment_expression" => {
                     if let Some(left) = self.tree.child(id, "left") {
                         self.read_common_js(id, left);
-                        self.write(left);
+                        self.write(left, self.tree.child(id, "right"));
                     }
                 }
                 "augmented_assignment_expression" => {
                     if let Some(left) = self.tree.child(id, "left") {
-                        self.write(left);
+                        self.write(left, None);
                     }
                 }
                 "update_expression" | "unary_expression" => {
                     let is_write = self.tree.is(id, "update_expression")
                         || self.tree.text(id).starts_with("delete");
                     if let (true, Some(target)) = (is_write, self.tree.child(id, "argument")) {
-                        self.write(target);
+                        self.write(target, None);
                     }
                 }
                 "call_expression" => {
@@ -608,7 +608,7 @@ impl<'s> Module<'s> {
                         .child(id, "function")
                         .is_some_and(|f| self.tree.text(f) == "Object.assign");
                     if let (true, Some(first)) = (assigns, self.arguments(id).first()) {
-                        self.change(*first, None);
+                        self.change(*first, None, None);
                     }
                 }
                 _ => {}
@@ -616,7 +616,7 @@ impl<'s> Module<'s> {
         }
     }
 
-    fn write(&mut self, target: NodeId) {
+    fn write(&mut self, target: NodeId, value: Option<NodeId>) {
         let target = self.bare(target);
         match self.tree.kind(target) {
             "identifier" => {
@@ -630,7 +630,7 @@ impl<'s> Module<'s> {
                     .child(target, "property")
                     .map(|p| self.tree.text(p));
                 if let Some(object) = self.tree.child(target, "object") {
-                    self.change(object, key);
+                    self.change(object, key, value);
                 }
             }
             "subscript_expression" => {
@@ -640,7 +640,7 @@ impl<'s> Module<'s> {
                     .filter(|i| self.tree.is(*i, "string"))
                     .map(|i| unquote(self.tree.text(i)));
                 if let Some(object) = self.tree.child(target, "object") {
-                    self.change(object, key);
+                    self.change(object, key, value);
                 }
             }
             "object_pattern" | "array_pattern" => {
@@ -664,10 +664,12 @@ impl<'s> Module<'s> {
         }
     }
 
-    fn change(&mut self, object: NodeId, key: Option<&'s str>) {
+    fn change(&mut self, object: NodeId, key: Option<&'s str>, value: Option<NodeId>) {
         let object = self.bare(object);
         if self.tree.is(object, "this") {
-            self.fields_written.extend(key);
+            if let Some(key) = key {
+                self.fields_written.entry(key).or_default().push(value);
+            }
         } else if self.tree.is(object, "identifier") {
             if let Some(name) = self.key_of(self.tree.text(object), object) {
                 self.changed.entry(name).or_default().push(key);
@@ -769,7 +771,15 @@ impl<'s> Module<'s> {
 
     /// Whether the file writes `this.<name>` anywhere.
     pub(crate) fn is_field_written(&self, name: &str) -> bool {
-        self.fields_written.contains(name)
+        self.fields_written.contains_key(name)
+    }
+
+    /// What `this.<name>` gets when the file assigns it exactly once.
+    pub(crate) fn field_written(&self, name: &str) -> Option<NodeId> {
+        match self.fields_written.get(name)?.as_slice() {
+            [only] => *only,
+            _ => None,
+        }
     }
 
     /// Whether `name`, as seen from `at`, is declared at the top of the file.

@@ -196,6 +196,7 @@ pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
 
 mod cargo_crates;
 mod npm_packages;
+mod package_names;
 mod ts_extends;
 mod workspace;
 
