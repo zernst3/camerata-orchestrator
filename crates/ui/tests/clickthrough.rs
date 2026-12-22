@@ -112,6 +112,14 @@ mod anthropic_key;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// #1192: the golden path, from a fresh app to an exported client package.
+#[path = "clickthrough/golden_path.rs"]
+mod golden_path;
+
+/// #1193: the Inspection ready click-throughs, steps A2 to A9 (epic #1190).
+#[path = "clickthrough/inspection_ready.rs"]
+mod inspection_ready;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

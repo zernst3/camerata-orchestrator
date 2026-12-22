@@ -13681,7 +13681,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   seams fails `assert_no_model_calls` instead of being refused unseen. A story adds its
   own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. The Agent Pack's
   lane (#773) has its own test binary (`crates/ui/tests/clickthrough_pack.rs`) on the same harness
-  and the same whole-app mount (no second mount: the pack's route is its nav tab). Its seed,
+  and the same whole-app mount (no second mount: the pack's route is its nav tab). The golden
+  path (#1192, `crates/ui/tests/clickthrough/golden_path.rs`) is one test on the same whole-app
+  mount that walks the operator's path from an app with no project (`Seed::FreshApp`: the base
+  seed, its clone kept as the local remote, its project removed through the app's own delete
+  route) through Settings (the Anthropic key entered there), create project, add repository, Propose rules, estimate and pre-flight,
+  run, review (the duplicate at src/config/storage.rs:6 merged into its carrier, then every held row
+  Confirmed; only the carrier's place question asks a reason) and export, and checks the exported
+  package's members. Later stories add their step at the `STEP MARKER` comments (A0 packaged app,
+  A3 clone by URL, A4 propose failure, A7 resume, A8 every major problem decided, A9a
+  client text, A9b no-key export, A10 reopen), and `A11_LOG`
+  lists each point where the path asked something with no default. The pack's seed,
   `Seed::Pack`, is `camerata seed-review --variant pack` (`crates/server/src/seed/pack.rs`): the
   made-up client project Acme on a client engagement, its one repository `acme/agent-pack-sample`
   as a real git clone holding the files a coding tool reads beside the inspected code and one

@@ -185,6 +185,33 @@ Two mounts:
   in the seed makes the app read that provider's model list, which is listed but allowed).
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
   start an inspection and land on Review.
+  `golden_path.rs` (#1192) is the one test that walks the operator's whole client path in order,
+  from an app with no project to an exported client package: see **The golden path** below.
+
+**The golden path (#1192).** `crates/ui/tests/clickthrough/golden_path.rs`, one test
+(`golden_path::the_golden_path`), run with
+`cargo test -p camerata-ui --features liveview-review --test clickthrough golden_path` or by
+`scripts/clickthrough.sh golden_path`. It starts on `Seed::FreshApp` (the base project removed
+through the app's own delete route after its clone is copied aside as the local test remote, so
+the app lists no project) and runs one named function per step of the client path: open a fresh
+app, Settings (the Anthropic key is typed and saved there) and create the project (a client
+engagement by default), add a repository, propose rules and set the inspection, estimate and
+pre-flight and run, review (merge the "Possible duplicate" row into its carrier, then Confirm every
+row the release gate holds) and export the client package, then check its members. The one
+Confirmed that asks a reason is the carrier's at src/config/storage.rs:6: its place question names
+the carrier's rule and commits with a typed reason, and the path fails if any other row asks.
+Saving the key makes the server read the provider's model list once; the path allows that one read
+(`assert_no_model_calls_except`) and no other.
+Each step asserts what the operator sees (the text, the counts and the enabled state), and every
+move between screens goes through `Screen`, `open_screen`, `wait_for_screen`, `create_project` and
+`open_review` in `support.rs`. A step that does not work today is not faked: a `STEP MARKER` comment
+sits where the story that builds it adds its own step function and its call (A0 the packaged app,
+A3 clone by URL, A4 a failed Propose rules, A7 crash and resume, A8
+every major problem decided, A9a the client text says "inspection", A9b a no-key deterministic
+inspection exports, A10 open an earlier inspection after a restart). `A11_LOG` in the
+file lists every point where the path asked the operator something with no default, needed the
+docs or waited without saying why; each becomes a story under #1190. The client engagement refuses
+a build with uncommitted changes, so commit before running it.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,
@@ -372,6 +399,32 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
 
   On Linux, point `CAMERATA_CHROME` at the Chrome binary first (`/usr/bin/google-chrome`); on a Mac
   the script finds Chrome in `/Applications`.
+
+- **Inspection ready: the steps that work today (#1193, epic #1190).** One file per step in
+  `crates/ui/tests/clickthrough/inspection_ready/`, each walked as the operator does in the whole
+  app, with the recorded judgments (no model is called), asserting the text, the counts and the
+  buttons the operator sees. Navigation they share lives in `support.rs` (`Stack::create_project`,
+  `propose_rules`, `press_inspect`, `open_preflight`, `inspect_with_limit`, `set_spend_limit`,
+  `start_and_finish`, `watch_toasts`, `wait_for_toast`), not copied into the tests. The export
+  check needs Typst on the path, as the other export tests do (`scripts/ci-install-typst.sh`).
+
+  | Step | Test | What it proves |
+  |---|---|---|
+  | A2 | `create_project` | A new project is made from the Projects home, opens on the brownfield inspection, with client engagement on and its blank client name said to be required before export. |
+  | A5 | `settings` | Every inspection setting (models, where it runs, client engagement, exclusions, client name, checks, run mode, spend limit) saves, says so (the "Client name saved." toast), and is still there after a reload. No field promises a later story. |
+  | A6 | `preflight` | The estimate shows before Start; the pre-flight shows its figures and the Spend limit line, and every refusal (a limit under the projection, no limit on a client inspection, an exclusion that matches no file) shows before Start with Start switched off. |
+  | A7 (part) | `stop_resume` | A run stopped by its spend limit shows what was left; Run what remains pressed at once shows the plan, with its limit field and Confirm, and never says the run is being worked on. A crash is #1188. |
+  | A8 (part) | `triage` | After a real inspection: keep, ignore, tech debt, false positive and merge a duplicate each show on the site's detail, move the strip's counts by exactly one, and are on file with their reason; the palette filter narrows its lines and writes nothing. |
+  | A9 (part) | `export` | The nav meter, Actual cost and Spent are the same dollars once the meter has heard of every call; the gate says how many rows it holds; the export package is saved at the path the operator chose, as a zip with the workbook and the data, listing the findings. |
+  | A9 (part) | `export_after_run` | Every row the gate holds after a run can be decided in the tree so the export clears. A held row at a shared place opens the place question, which names the held rule and commits with a typed reason, and Held falls by one each time. |
+  | A8 and A9 (support) | `detail_settle` | The press on a decision waits for the page to have followed the cursor to its row: the tree scrolls the focused row into view after the pane is drawn, which on a slow machine moved the pane under the pointer. The test runs that scroll 1.5 seconds late and checks `Stack::open_site_detail` does not return before it. |
+
+  ```bash
+  scripts/clickthrough.sh inspection_ready::
+  ```
+
+  The click-through for the spend limit the pre-flight suggests (A6) is not in this group yet: the
+  app refuses its own suggestion today, so that test lands with the fix, in the same change.
 
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
