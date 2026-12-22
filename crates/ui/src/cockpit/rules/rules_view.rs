@@ -143,6 +143,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
     let focused_file = rule_file_focus.and_then(|RuleFileFocus(f)| f());
 
+    let emit_rules = crate::features::on(crate::features::Feature::EmitRulesToRepos);
     rsx! {
         div { class: "page page-wide",
             p { class: "eyebrow", "Project" }
@@ -157,7 +158,10 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                     },
                 }
             }
-            p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here. Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
+            p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here." }
+            if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+                p { class: "lede", "Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
+            }
 
             div { class: "proj-bar",
                 span { class: "proj-label", "Project:" }
@@ -486,7 +490,13 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 }
                             }
                         }
-                        p { class: "section-label", "Import ruleset (updates the project only — re-emit to apply)" }
+                        p { class: "section-label",
+                            if emit_rules {
+                                "Import ruleset (updates the project only — re-emit to apply)"
+                            } else {
+                                "Import ruleset (updates the project only)"
+                            }
+                        }
                         textarea {
                             class: "routine-prompt-input",
                             rows: "6",
@@ -540,7 +550,12 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 let json = if repos.is_empty() { raw } else { apply_repos_to_ruleset(&raw, &repos) };
                                 spawn(async move {
                                     if import_ruleset(&id, json).await {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them.");
+                                        let message = if emit_rules {
+                                            "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them."
+                                        } else {
+                                            "Ruleset imported into the project (custom rules preserved)."
+                                        };
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, message);
                                         refresh += 1;
                                     } else {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed — check the JSON shape.");

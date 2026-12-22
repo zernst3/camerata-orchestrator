@@ -240,7 +240,13 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/inspections/:id/diagnostic-bundle", Part::V1),
     ("/api/runs/:id/diagnostic-bundle", Part::V1),
     ("/api/tools/:tool/reinstall", Part::V1),
-    ("/api/projects/:id/triage-log.csv", Part::V1),
+    (
+        concat!(
+            "/api/projects/:id/",
+            camerata_api_types::pkg_triage_log_file!()
+        ),
+        Part::V1,
+    ),
     ("/api/stories", Part::Off(Feature::GovernedDevelopment)),
     (
         "/api/stories/:id/run",
