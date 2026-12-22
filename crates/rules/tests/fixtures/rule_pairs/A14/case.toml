@@ -1,0 +1,78 @@
+entry = "A14"
+
+[[says]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+in = "finder"
+silent = [
+    "A wrapper or a helper that every such handler calls is fine too, and so is the same step written in each of them",
+    "Repetition alone is no finding",
+    "When the missing step is an access check, the authorization rule reports it and this rule says nothing",
+]
+reported = [
+    "at least one handler that needs the concern leaves it out or does it differently",
+    "the finding names those handlers",
+    "rate limiting",
+]
+gone = ["it must be", "Inlining the same logic across handlers is forbidden"]
+
+[[says]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+in = "option:cross-cutting-concerns-are-inlined-in-each-handl"
+reported = ["at least one copy is missing or does it differently"]
+
+[[says]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+in = "option:cross-cutting-concerns-are-extracted-into-helper"
+reported = ["at least one handler that needs it does not call the helper"]
+
+[[says]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+in = "option:middleware-is-used-only-for-universally-recogniz"
+reported = ["at least one handler that needs them leaves them out"]
+
+[[says]]
+rule = "ARCH-STRUCTURED-ERRORS-1"
+in = "finder"
+silent = ["One shape everywhere is what counts, not where it is made"]
+reported = ["Every 4xx and 5xx response uses the same shape"]
+gone = ["single error-rendering middleware that all handlers route through"]
+
+[[says]]
+rule = "ARCH-STRUCTURED-ERRORS-1"
+in = "qualifies"
+silent = ["wherever that shape is made"]
+reported = ["it fails when error shapes vary per endpoint"]
+gone = ["with no shared renderer"]
+
+[[app]]
+folder = "same_in_each_handler"
+silent_for = ["ARCH-MIDDLEWARE-FIRST-1", "ARCH-STRUCTURED-ERRORS-1"]
+
+[[app]]
+folder = "wrapper_in_each_route"
+silent_for = ["ARCH-MIDDLEWARE-FIRST-1", "ARCH-STRUCTURED-ERRORS-1"]
+
+[[app]]
+folder = "one_handler_without_limit"
+
+[[app.report]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+file = "app/api/sign-in/code/route.ts"
+at = "export async function POST(request: Request) {"
+
+[[app]]
+folder = "one_handler_with_another_shape"
+
+[[app.report]]
+rule = "ARCH-STRUCTURED-ERRORS-1"
+file = "src/routes/orders.ts"
+at = "res.status(500).send(\"Something went wrong\");"
+
+[[app]]
+folder = "one_handler_without_access_check"
+silent_for = ["ARCH-MIDDLEWARE-FIRST-1"]
+
+[[app.report]]
+rule = "ARCH-SERVER-AUTHZ-1"
+file = "app/api/invoices/route.ts"
+at = "export async function GET() {"

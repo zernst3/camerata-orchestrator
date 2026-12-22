@@ -1,5 +1,5 @@
 id = "ARCH-STRUCTURED-ERRORS-1"
-version = 6
+version = 7
 title = "Error responses use a structured envelope with stable machine-readable codes"
 domain = "api-layer"
 layer = "universal"
@@ -11,7 +11,7 @@ inspectable = true
 # inconsistency is paid again by each new feature on both sides of the contract.
 deviation_ceiling = "high"
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: it requires a custom CI gate. A contract test that hits representative failure paths and validates each error body against the project's envelope schema (a top-level error object with a stable code, a human message and optional details), optionally paired with a project-configured static check that handlers throw typed errors and route through the single error-rendering middleware rather than writing ad hoc bodies. No generic linter knows the project's envelope shape. Conformance holds when such a gate runs in CI and a handler that returns a bare string or an empty body fails it; it fails when error shapes vary per endpoint with no shared renderer."
+qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: it requires a custom CI gate. A contract test that hits representative failure paths and validates each error body against the project's envelope schema (a top-level error object with a stable code, a human message and optional details), optionally paired with a project-configured static check that error bodies have that shape, wherever that shape is made. No generic linter knows the project's envelope shape. Conformance holds when such a gate runs in CI and a handler that returns a bare string or an empty body fails it; it fails when error shapes vary per endpoint."
 verification = "grounded"
 
 [[sources]]
@@ -26,7 +26,7 @@ why = "Stringly-typed error messages are a leading source of brittle client code
 [[option]]
 id = "error-responses-use-a-structured-envelope-with-stable-machine-readable-codes"
 label = "Error responses use a structured envelope with stable machine-readable codes"
-directive = "Every 4xx and 5xx response uses the same shape: a top-level error object containing a code (a stable identifier like INVALID_EMAIL or RATE_LIMITED), a message (a human-readable description) and an optional details object for field-level errors or context. Codes are documented and remain stable across releases; messages may evolve freely. Clients pattern-match on code, never on message. A body in the RFC 9457 Problem Details shape (application/problem+json) with a stable type or code conforms too, as long as the whole API uses it. Enforced at the controller layer with a single error-rendering middleware that all handlers route through."
+directive = "Every 4xx and 5xx response uses the same shape: a top-level error object containing a code (a stable identifier like INVALID_EMAIL or RATE_LIMITED), a message (a human-readable description) and an optional details object for field-level errors or context. Codes are documented and remain stable across releases; messages may evolve freely. Clients pattern-match on code, never on message. A body in the RFC 9457 Problem Details shape (application/problem+json) with a stable type or code conforms too, as long as the whole API uses it. One shape everywhere is what counts, not where it is made: in one error-rendering middleware, in a wrapper or in each handler. One middleware is the easiest way to keep it."
 remediation = """
 Change the error response shape for this endpoint to a structured envelope with a stable code (like INVALID_EMAIL), a human-readable message and an optional details object for field-level context. Keep the code stable across releases even if the message wording changes. Verify by triggering a 4xx/5xx from the endpoint and confirming the response body contains the code/message/details envelope instead of a plain string or empty body.
 """
