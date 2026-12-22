@@ -102,6 +102,9 @@ what a model reports with the new text has not been measured.
 
 ### JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 does not report today
 
+**Since then:** the owner decided on 2026-12-22 that it reports (#1698). See `next-proxy.md`. What
+follows, and the text of the rule further down, is version 5.
+
 The corrected text closes no hole by itself. The rule is offered by hand only (`opt_in_only`) and has
 the kind `decision`, so an app that checks access only in the proxy gets no finding. Both stay as they
 are here. Changing them is a choice, see the next table.

@@ -6,8 +6,10 @@
 //! the third segment of its `group_path` (`review_tree::build`), so a cause is shared by giving
 //! rows the same `group_path`:
 //!
-//! * every row of one (repo, tool, tool rule), the camerata-arch rows included, takes one
-//!   `group_path`, so they are one sub-group and one Fix;
+//! * every row of one (repo, tool, tool rule) of a linter takes one `group_path`, so they are one
+//!   sub-group and one Fix;
+//! * the camerata-arch rows that carry the same [`ONE_FIX_CAPTURE`] do the same: their checker
+//!   says that one change answers all of them. The other camerata-arch rows stay as placed;
 //! * when the rule family (`review_tree::family_of`) matches an agent row in the same repository,
 //!   the tool rows take that agent row's `group_path` instead and join its cause. The agent row's
 //!   rating is untouched, and the tool is named in `also_seen_by` on each tool row.
@@ -69,6 +71,23 @@ fn is_cause_tool(tool: &str) -> bool {
     CAUSE_TOOLS.iter().any(|t| t.eq_ignore_ascii_case(tool))
 }
 
+/// The capture of a camerata-arch row that names the one thing its fix is about (the app whose
+/// access is checked in the proxy only). Rows of one rule with the same value are one Fix. It is
+/// bookkeeping, never an object of the finding: two places near each other must stay two rows.
+pub(crate) const ONE_FIX_CAPTURE: &str = "one-fix";
+
+/// What makes a row share its cause with others of its rule, or `None` when nothing does.
+fn shared_by(f: &Finding) -> Option<&str> {
+    match f.captures.get(ONE_FIX_CAPTURE) {
+        Some(value) => Some(value),
+        None => f
+            .preview_tool
+            .as_deref()
+            .is_some_and(is_cause_tool)
+            .then_some(""),
+    }
+}
+
 /// The step that decides the tool causes. It runs AFTER the group reviewer, which re-sorts the
 /// rows of a rule into its own sub-groups, so it is the one place that decides them. Rebuilds
 /// the review tree when it moved any row, so the tree and the Fixes agree with the rows.
@@ -109,17 +128,17 @@ pub(crate) fn share_tool_causes(
     selectors: Option<&HashMap<String, Vec<String>>>,
 ) -> bool {
     let tools = crate::review_tree::ToolMap::from_selectors(selectors);
-    let mut groups: BTreeMap<(String, String, String), Vec<usize>> = BTreeMap::new();
+    let mut groups: BTreeMap<[String; 4], Vec<usize>> = BTreeMap::new();
     for (i, f) in findings.iter().enumerate() {
-        if let Some(tool) = f.preview_tool.as_deref().filter(|t| is_cause_tool(t)) {
-            groups
-                .entry((f.repo.clone(), tool.to_string(), f.rule_id.clone()))
-                .or_default()
-                .push(i);
+        if let (Some(tool), Some(shared)) = (f.preview_tool.as_deref(), shared_by(f)) {
+            let key = [&f.repo, tool, &f.rule_id, shared].map(str::to_string);
+            groups.entry(key).or_default().push(i);
         }
     }
     let mut moved = false;
-    for ((repo, tool, _rule), mut idxs) in groups {
+    // The sub-groups the rows of a [`ONE_FIX_CAPTURE`] took: another value needs its own.
+    let mut taken: std::collections::HashSet<(String, String)> = Default::default();
+    for ([repo, tool, _rule, shared], mut idxs) in groups {
         idxs.sort_by(|&a, &b| {
             (&findings[a].path, findings[a].line).cmp(&(&findings[b].path, findings[b].line))
         });
@@ -154,6 +173,13 @@ pub(crate) fn share_tool_causes(
                 let sub = fresh_sub(findings, &own[1]);
                 (vec![own[0].clone(), own[1].clone(), sub], false)
             }
+        };
+        let (path, folded) = if shared.is_empty() || taken.insert((repo.clone(), path[2].clone())) {
+            (path, folded)
+        } else {
+            let sub = fresh_sub(findings, &path[1]);
+            taken.insert((repo.clone(), sub.clone()));
+            (vec![path[0].clone(), path[1].clone(), sub], false)
         };
         for &i in &idxs {
             if findings[i].group_path != path {

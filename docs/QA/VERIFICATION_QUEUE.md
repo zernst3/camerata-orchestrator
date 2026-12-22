@@ -151,7 +151,7 @@ citations quickly. Ordered: Rust first (maintainer's primary), then TypeScript, 
 | `RUST-DIOXUS-11` | rust:dioxus | structured | https://dioxuslabs.com/learn/0.6/guides/fullstack/ |
 | `JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1` | javascript:react | structured | https://react.dev/reference/react/Component |
 | `JAVASCRIPT-REACT-KEYED-LISTS-1` | javascript:react | structured | https://react.dev/learn/rendering-lists#keeping-list-items-in-order-with-key |
-| `JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1` | javascript:next | structured | https://nextjs.org/docs/app/api-reference/file-conventions/route-groups |
+| `JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1` | javascript:next | architectural | https://nextjs.org/docs/app/guides/authentication |
 | `JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1` | javascript:typescript | prose | https://www.typescriptlang.org/tsconfig#strict |
 | `CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1` | csharp:aspnetcore | structured | https://learn.microsoft.com/en-us/aspnet/core/security/authorization/simple?view=aspnetcore-10.0 |
 | `CSHARP-ASPNETCORE-CORS-EXPLICIT-1` | csharp:aspnetcore | structured | https://learn.microsoft.com/en-us/aspnet/core/security/cors?view=aspnetcore-10.0 |

@@ -224,6 +224,13 @@ pub mod effect_cleanup_checker;
 /// `crates/rules/principles/javascript/style-needless-complexity-1.toml`.
 pub mod needless_complexity_checker;
 
+/// `JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1` (#1698): a Next.js app whose only check of who is asking is
+/// in the proxy (`middleware` before version 16), a layout or a folder name, with every page, route
+/// handler and server action that reads or changes data without a check of its own. What the code
+/// does not show is said as not determined. See
+/// `docs/corpus-reviews/2027-Q1/fixes/next-proxy.md`.
+pub mod next_access_checker;
+
 /// `TESTING-MEANINGFUL-ASSERTION-1` (master sequence 22e, with W29 Wave D,
 /// `docs/design/2026-10-21_w29-detector-implementation.md`): a test whose body holds no
 /// assertion at all, in JavaScript and TypeScript, Python and Rust test code. "Asserts only a

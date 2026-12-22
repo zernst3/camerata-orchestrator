@@ -1479,6 +1479,9 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
         "ARCH-NO-SECRETS-IN-URL-1",
         "ARCH-FETCH-THEN-AUTHORIZE-1",
         "ARCH-SERVER-AUTHZ-1",
+        // About folders until version 5. The owner decided on 2026-12-22 (#1698) that it reports
+        // an app whose access is checked on the way in only.
+        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         "CSHARP-ASPNETCORE-CORS-EXPLICIT-1",
         "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
         "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
@@ -1502,7 +1505,6 @@ fn p1_finding_class_generic_hygiene_rules_stay_hygiene() {
         "ARCH-MIDDLEWARE-FIRST-1",
         "ARCH-CURSOR-PAGINATION-1",
         "ARCH-MONOLITH-FIRST-1",
-        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         "RUST-TESTING-1",
         "TESTING-PYRAMID-1",
         "GO-TESTING-TABLE-DRIVEN-T-RUN-1",

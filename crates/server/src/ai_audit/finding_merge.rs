@@ -92,6 +92,8 @@ pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
     "RLS", "ROW-LEVEL", "POLICY", "SEARCH-PATH",
     // Authn / authz
     "AUTH", "RBAC", "PERMISSION", "ACCESS-CONTROL", "SERVICE-ROLE", "LOGIN", "JWT", "CSRF",
+    // JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1: an old id for "where is access checked" (#1698).
+    "ROUTE-PLACEMENT",
     // Injection. Deliberately NOT bare "SQL": that matched every SQL-adjacent rule regardless
     // of topic (indexing, N+1, connection pooling, migrations-checked-in, `SQLX` itself via
     // prefix matching), none of which are injection concerns. The specific SQL-injection
@@ -775,6 +777,9 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
         || has("RBAC")
         || has("PERMISSION")
         || has("ACCESS-CONTROL")
+        // JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 keeps its old id and asks where access is checked
+        // (#1698), so it stands next to the other authorization rules at one place.
+        || has("ROUTE-PLACEMENT")
     {
         "authorization"
     } else if has("VALIDAT") || has("SANITIZE") || has("INPUT") {
@@ -805,7 +810,6 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
         || has("MONOLITH")
         || has("MIDDLEWARE")
         || has("REPO-PER")
-        || has("ROUTE-PLACEMENT")
         || has("QUERY-LIBRARY")
         || has("VERSIONING")
     {
@@ -984,6 +988,9 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::report_export::DETAIL_SOURCE_CAPTURE,
     crate::report_export::DETAIL_REJECTION_CAPTURE,
     crate::ALSO_SEEN_BY_CAPTURE,
+    // Which rows of one rule one change answers (#1698). It names an app, not an object of the
+    // finding, and two places of one app a few lines apart are two places.
+    crate::tool_row_groups::ONE_FIX_CAPTURE,
     // M5: the sentence that says a row's quoted snippet was not found near its line.
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE,
     crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_SITES_CAPTURE,

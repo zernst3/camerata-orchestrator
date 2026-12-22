@@ -674,6 +674,8 @@ mod tests {
                         | "UI-REACT-HOOKS-LINT-1"
                         | "FIREBASE-FUNCTIONS-AUTH-1"
                         | "FIREBASE-RULES-TESTS-1"
+                        // While an app is written the proxy often comes first (#1698).
+                        | "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
                 )
             });
             assert_eq!(

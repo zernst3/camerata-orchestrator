@@ -52,7 +52,7 @@ None. The one mechanical rule (`JAVASCRIPT-NEXT-DUAL-API-1`) has a real linter I
 | JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1 | grounded | https://docs.nestjs.com/providers | — | grounded |
 | JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1 | grounded | https://docs.nestjs.com/controllers | — | grounded |
 | JAVASCRIPT-NEXT-DUAL-API-1 | grounded | https://nextjs.org/docs/app/getting-started/server-and-client-components#preventing-environment-poisoning | `eslint: no-restricted-imports` | grounded |
-| JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 | grounded | https://nextjs.org/docs/app/api-reference/file-conventions/route-groups | — | grounded |
+| JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 | grounded | https://nextjs.org/docs/app/guides/authentication | — | grounded |
 
 ---
 

@@ -2951,6 +2951,24 @@ appears as a whole word in a live file, run to a fixed point. Rust is decided se
 rule only: `ArchChecker::runs_at_write_time` is `false` for it, so `NativeArchCheckRunner` (Layer 2)
 never runs it and an agent is never bounced for a file it has not wired in yet.
 
+**`JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1`** (`crates/checks/src/next_access_checker/`, corpus rule
+`javascript/next/javascript-next-route-placement-1.toml`) reports a Next.js app that checks who is
+asking only on the way in (#1698, decided by the owner on 2026-12-22; the id is older than the
+question). `app.rs` finds the apps and what can be asked for in each (pages, layouts, route handlers,
+server actions, the Pages Router), `gate.rs` reads the proxy with its `matcher` and the addresses its
+code names, `facts.rs`, `function.rs`, `names.rs` and `flow.rs` follow the calls of each place from
+file to file until a check or a use of data, `data.rs` says what a call reaches and with whose rights
+and `rls.rs` reads from the migrations who the database lets in. A place is a finding only when the
+app itself says that it is protected (the proxy, a layout, a folder name, the page of a server action)
+and nothing it calls checks. Supabase data read with the visitor's own session is protected when the
+migrations show row level security on with policies that name the person. Whatever the code does not
+show (no migration, code that was not inspected, a proxy that cannot be read) is one `NotAssessed` row
+for the app with each place and its reason, never a finding and never silence. Each place is its own
+row; the rows of one app carry `tool_row_groups::ONE_FIX_CAPTURE`, so they are one Fix. It is withheld
+on an incomplete read, runs in the inspection and in CI only and declares `config_unsatisfied_for` for
+a repository with no Next.js app. Cases, limits and what was tried:
+`docs/corpus-reviews/2027-Q1/fixes/next-proxy.md`.
+
 **`UI-REACT-HOOKS-LINT-1`** (`crates/checks/src/react_hooks_lint_checker/`, corpus rule
 `javascript/react/ui-react-hooks-lint-1.toml`, domain `javascript:react`) is the CONFIGURATION half
 of React Hooks lint correctness; the VIOLATION half already existed and is not moved. The two eslint

@@ -319,6 +319,7 @@ pub fn all_checkers() -> Vec<Box<dyn ArchChecker>> {
         Box::new(crate::react_hooks_lint_checker::ReactHooksLintChecker),
         Box::new(crate::state_shape_checker::StateShapeChecker),
         Box::new(crate::effect_cleanup_checker::EffectCleanupChecker),
+        Box::new(crate::next_access_checker::NextAccessChecker),
         Box::new(crate::needless_complexity_checker::NeedlessComplexityChecker),
         Box::new(crate::test_assertion_checker::TestAssertionChecker),
         Box::new(crate::firebase::FirebaseRulesChecker::default()),
@@ -546,9 +547,10 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and one
-    /// allowance: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
-    /// #371), and nothing else. Counts the sites so a refactor that makes the scan see nothing
+    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and two
+    /// allowances: the AI browser rule (a call it cannot place, #371) and the Next.js access rule
+    /// (a place the code does not show the protection of, #1698) may each construct `NotAssessed`
+    /// once, and nothing else. Counts the sites so a refactor that makes the scan see nothing
     /// fails instead of passing vacuously.
     #[test]
     fn no_pre_existing_checker_constructs_a_non_defect_grade() {
@@ -574,7 +576,8 @@ mod tests {
             if file.ends_with("arch_checker.rs") || file.ends_with("arch_check_runner.rs") {
                 continue;
             }
-            let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs");
+            let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs")
+                || file.ends_with("next_access_checker/mod.rs");
             let text = std::fs::read_to_string(&file).unwrap_or_default();
             for (i, line) in text.lines().enumerate() {
                 if let Some(rest) = line.trim().strip_prefix("grade: ViolationGrade::") {
@@ -590,8 +593,8 @@ mod tests {
         }
         assert!(defect_sites >= 25, "scan saw only {defect_sites} sites");
         assert_eq!(
-            not_assessed_sites, 1,
-            "the browser rule's one NotAssessed site, seen by the scan"
+            not_assessed_sites, 2,
+            "the one NotAssessed site of each of the two rules, seen by the scan"
         );
         assert!(
             other.is_empty(),
@@ -620,6 +623,7 @@ mod tests {
             "ARCH-DEAD-CODE-1",
             "UI-REACT-HOOKS-LINT-1",
             "STYLE-NEEDLESS-COMPLEXITY-1",
+            "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         ] {
             assert!(
                 ids.contains(expected),
@@ -839,7 +843,8 @@ allowed_in = ["repositories"]
             ("src/App.jsx".to_string(), String::new()),
             (
                 "package.json".to_string(),
-                r#"{"dependencies":{"react":"18"}}"#.to_string(),
+                // `next` for the Next.js access checker, which answers only for a Next.js app.
+                r#"{"dependencies":{"react":"18","next":"16"}}"#.to_string(),
             ),
             // The Firebase checkers answer only for a repo that has what they read: an
             // Admin SDK import, and a deployed rules file (the conventional name, with no

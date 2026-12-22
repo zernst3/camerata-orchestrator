@@ -42,6 +42,8 @@ tracing = { workspace = true }
 tempfile = "3"
 # Manifest (.camerata/checks.toml) parsing (Decision: 2026-06-22_check_manifest_single_source_of_truth).
 toml = "0.8"
+# Reading a Next.js `matcher` (`next_access_checker::gate`); already in the lockfile.
+regex = "1"
 # `NaiveDate` for the test-mode expiry recogniser (Firebase rules); already in the lockfile.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 

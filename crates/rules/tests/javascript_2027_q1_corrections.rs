@@ -171,16 +171,17 @@ const CORRECTIONS: &[Correction] = &[
         unsafe_case: "components inject HttpClient and make HTTP requests directly",
         gone: "expose Observables of typed domain objects",
     },
-    // Offered by hand only and of the kind `decision`: it reports nothing today. The text is held all
-    // the same, because it said that a check in the middleware alone is enough.
+    // Answered by code since #1698 (`crates/checks/src/next_access_checker/`). The text is held all
+    // the same: it said once that a check in the middleware alone is enough.
     Correction {
         rule: "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         good: "app-router-pages-live-under-the-gated-route-grou",
-        correct_case: "by a session and permission check in the data access layer or in the page's \
-                       server component. A proxy.ts (middleware.ts before Next.js 16) that matches \
-                       the route patterns may redirect early and never replaces that check.",
+        correct_case: "A proxy.ts (middleware.ts before Next.js 16) may send signed out visitors to \
+                       the sign in page early and never replaces that check. With Supabase, \
+                       reading with the signed in user's own session while row level security is \
+                       on, with policies that name the user, is that check.",
         fault: "pages-live-anywhere-under-app-that-is-convenient",
-        unsafe_case: "treated as the mechanism that keeps a page from rendering unauthenticated",
+        unsafe_case: "the proxy, a layout or the name of a folder is taken as the protection",
         gone: "via middleware.ts matching the relevant route patterns, and/or",
     },
 ];

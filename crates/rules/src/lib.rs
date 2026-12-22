@@ -4903,24 +4903,41 @@ mod tests {
             assert!(rule.options.iter().any(|o| o.id == "codeql-ghas-paid"));
         }
 
-        // P7: JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 is opt-in only (its option set doesn't yet
-        // separate "how routes are organized" from "how auth is enforced" — see the corpus
-        // audit) — it must never be pre-checked, even though it's grounded and stack-relevant.
-        let route_placement = set
+        // JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 was opt-in only while its options mixed how pages are
+        // grouped with where access is checked. The owner decided on 2026-12-22 (#1698) that an
+        // app that checks access only in the proxy is reported, so it is on by default and asks
+        // the second question alone.
+        let next_access = set
             .get_by_id("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1")
             .expect("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 must exist in the bundled corpus");
-        assert!(
-            route_placement.is_opt_in_only(),
-            "the route-placement rule must be opt_in_only until its option set is redesigned"
-        );
-        assert!(
-            route_placement.is_grounded(),
-            "it stays grounded — opt-in only changes recommendation, not provenance"
-        );
-        assert!(
-            !route_placement.is_auto_recommended() || route_placement.is_opt_in_only(),
-            "the route-placement rule must never be auto-recommended despite being grounded"
-        );
+        assert!(!next_access.is_opt_in_only(), "on by default since #1698");
+        assert!(next_access.is_auto_recommended());
+        assert!(next_access.is_grounded());
+        assert_eq!(next_access.enforcement, EnforcementKind::Architectural);
+        assert_eq!(next_access.kind(), Some(RuleKind::DefaultWithExceptions));
+        assert_eq!(next_access.min_severity.as_deref(), Some("medium"));
+        assert_eq!(next_access.max_severity.as_deref(), Some("high"));
+        let faults: Vec<&str> = next_access
+            .options
+            .iter()
+            .filter(|o| o.violates)
+            .map(|o| o.id.as_str())
+            .collect();
+        assert_eq!(faults, ["pages-live-anywhere-under-app-that-is-convenient"]);
+        // How pages are grouped in folders is a habit and never a problem: the title and the
+        // options must not ask for a grouping.
+        let mut texts = vec![next_access.title.clone()];
+        for o in &next_access.options {
+            texts.push(o.label.clone());
+            texts.push(o.directive.clone());
+        }
+        for t in &texts {
+            assert!(
+                !t.contains("route group") && !t.contains("access tier"),
+                "{t}"
+            );
+        }
+        assert!(texts[2].contains("How pages are grouped in folders is free."));
     }
 
     /// P7: ARCH-IDEMPOTENCY-KEYS-1's default-option directive — the text the AI audit prompt

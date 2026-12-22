@@ -47,6 +47,8 @@ mod compiled_types_tests;
 #[cfg(test)]
 mod git_reads_tests;
 #[cfg(test)]
+mod next_access_tests;
+#[cfg(test)]
 mod well_known_docs_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
@@ -6622,14 +6624,13 @@ mod tests {
         );
     }
 
-    /// P7: the real onboarding path (detect_stack -> domains_for_stack -> propose_corpus_rules
-    /// against the real corpus) must NOT recommend JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 for a
-    /// Next.js repo — it is opt-in only (its option set conflates route organization with auth
-    /// enforcement; see the corpus audit) — even though it's grounded and this repo's stack
-    /// matches its domain exactly. It must still be LISTED (present in the payload) so the
-    /// architect can deliberately opt in.
+    /// The real onboarding path (detect_stack -> domains_for_stack -> propose_corpus_rules against
+    /// the real corpus) recommends JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 for a Next.js repo and only
+    /// there. Until version 5 this test held the opposite, because the rule was opt-in only: the
+    /// owner decided on 2026-12-22 (#1698) that an app that checks access only in the proxy is
+    /// reported, so the rule is on by default.
     #[tokio::test]
-    async fn propose_corpus_rules_never_recommends_the_opt_in_next_route_placement_rule() {
+    async fn propose_corpus_rules_recommends_the_next_access_rule_for_a_next_repo_only() {
         let files = vec![
             (
                 "app/page.tsx".to_string(),
@@ -6656,18 +6657,23 @@ mod tests {
         let rule = proposed
             .iter()
             .find(|r| r.id == "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1")
-            .expect("the rule must still be LISTED for the architect to opt into manually");
+            .expect("the rule is proposed");
+        assert_eq!(rule.repos, ["acme/web"], "{rule:?}");
+        assert!(rule.recommended, "{rule:?}");
+        assert!(rule.is_auto_recommended, "pre-checked: {rule:?}");
+
+        let plain = vec![(
+            "package.json".to_string(),
+            r#"{ "dependencies": { "react": "18" } }"#.to_string(),
+        )];
+        let stack = detect_stack("acme/spa", &plain);
+        let proposed =
+            propose_corpus_rules(&[("acme/spa".to_string(), domains_for_stack(&stack))]).await;
         assert!(
-            rule.repos.contains(&"acme/web".to_string()),
-            "it must still be domain-matched to this Next.js repo: {rule:?}"
-        );
-        assert!(
-            !rule.recommended,
-            "an opt-in-only rule must never be pre-recommended, even when stack-matched: {rule:?}"
-        );
-        assert!(
-            !rule.is_auto_recommended,
-            "an opt-in-only rule must never be pre-checked, even when grounded: {rule:?}"
+            !proposed
+                .iter()
+                .any(|r| r.id == "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1" && r.recommended),
+            "a React app without Next.js has no proxy to rely on"
         );
     }
 

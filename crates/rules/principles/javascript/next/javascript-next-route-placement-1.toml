@@ -1,55 +1,53 @@
-# OPT-IN ONLY: this rule's option set is incomplete doctrine, not a general invariant. It offers
-# only two positions — "route groups by access tier, enforced in the data layer" (the
-# default) or "no grouping convention AND folder placement is (wrongly) treated as the auth
-# mechanism" — but conflates those as if they always go together. A repo that correctly enforces
-# auth in the data layer while organizing routes by FEATURE rather than ACCESS TIER (a
-# common, legitimate pattern) has no matching option here and would be flagged as a violation of a
-# convention it never needed. Kept opt-in (never pre-checked/auto-recommended) until the option
-# set is redesigned to separate "how routes are organized" from "how auth is actually enforced".
+# ON FOR EVERY NEXT.JS PROJECT, by the owner's decision of 2026-12-22 (#1698): an app that checks
+# who is asking only on the way in is reported. Until version 5 this rule was offered by hand only,
+# because its two options mixed two questions, how pages are grouped in folders and where access is
+# checked. It now asks the second question only. How pages are grouped is a habit and never a
+# finding.
+#
+# The id keeps its old name, because an id is forever.
+#
+# Answered by `crates/checks/src/next_access_checker/`, never by a model.
 id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
-version = 5
-title = "App Router pages are organized into route groups by access tier, but auth is enforced in the data layer, not by folder placement"
+version = 6
+title = "A Next.js app checks who is asking where the data is read or changed, not only in the proxy, a layout or a folder name"
 domain = "javascript:next"
 layer = "framework"
-enforcement = "structured"
-kind = "decision"
+enforcement = "architectural"
+kind = "default_with_exceptions"
 inspectable = true
+cwe = ["CWE-862"]
+max_severity = "high"
+min_severity = "medium"
 default = true
-opt_in_only = true
 verification = "grounded"
-
-[[sources]]
-url = "https://nextjs.org/docs/app/api-reference/file-conventions/route-groups"
-title = "Next.js: Route Groups: (folderName) convention for layout opt-in"
-
-[[sources]]
-url = "https://nextjs.org/docs/app/getting-started/project-structure#route-groups"
-title = "Next.js: Project Structure: route groups for layout sharing"
+qualifies = "Structural, over the JavaScript and TypeScript of a Next.js app (App Router and Pages Router) and the SQL of its migrations. A page, a route handler or a server action is reported when it reads or changes data, nothing in it or in the functions it calls checks who is asking and the app itself says that the place is protected: the proxy (proxy.ts, or middleware.ts before Next.js 16) covers its address, a layout above it turns the signed out away, its folder is named for a protected area or the page that shows a server action checks and the action does not. An address the proxy leaves out is reported when it hands out or changes personal data under an API address or data about money (taking something in, as a contact form does, is not). Each place is a row and the rows of one app share one fix. Not reported: a check in the page, the handler, the action or anything they call, a query limited to the signed in person, a signature or a shared secret, the steps of signing in, a table the app also shows on an open page and data read through Supabase with the visitor's own session when the migrations show row level security on with policies that name the person. A client with the secret key does not count as that, because it skips those policies. When the code does not show how the data is protected (no migration for the table, a call into code that was not inspected, a proxy that cannot be read), the place is listed once for the app as not determined, with the reason. Not judged: whether a check asks for the right role, whether it runs before the data is read and how pages are grouped in folders."
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/authentication"
-title = "Next.js: Authentication (the proxy is not the only line of defense, most checks belong close to the data source)"
+title = "Next.js: Authentication (the proxy is not the only line of defense, most checks belong close to the data source, layouts don't run again on navigation, server actions and route handlers are treated like public addresses)"
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/upgrading/version-16"
 title = "Next.js: Upgrading to version 16 (middleware is renamed to proxy)"
 
 [decision]
-question = "How are App Router pages grouped by access tier, and where is authentication actually enforced?"
+question = "Where does a Next.js app check who is asking for protected data?"
 default = "app-router-pages-live-under-the-gated-route-grou"
-why = "Route groups in App Router are how layout composition is opt-in: pages nested under a group like (authenticated) share that group's layout.tsx (auth-aware chrome, headers, sidebars), while pages under a sibling group like (public) do not. Organizing routes this way keeps access-tier intent visible in the file tree and avoids repeating the same layout wiring on every page. But route-group placement is an organizational convenience, not a security boundary: a layout can be skipped for a request in edge cases (parallel/intercepted routes, direct navigation to a nested segment, a future refactor that moves a page across groups), and file placement alone gives no compile-time or runtime guarantee that a request was actually authorized. Treating 'this page lives under the authenticated group' as equivalent to 'this page is protected' is the trap: the moment a page is misfiled, or a layout is bypassed, the page renders unauthenticated with no error, because the build only checks that the file exists somewhere under app/, not which layout wrapped it or whether that layout's auth check actually ran. The guarantee has to come from a session and permission check close to the data, in the data access layer or in the page's server component, which runs wherever the file sits. A proxy.ts (middleware.ts before Next.js 16) can redirect early, but Next.js says that it should not be the only line of defense. Route groups organize; checks in the data layer enforce."
+why = "The proxy looks at a request before a page is shown, and it only knows the address. A matcher that leaves out one address, a new route handler or a server action used on another page is enough to get past it, and nothing fails when that happens. A layout does not run again on every navigation, and a folder name checks nothing. Next.js says that the proxy should not be the only line of defense, that most checks belong as close as possible to the data source and that server actions and route handlers need the same care as public addresses. A check next to the data holds on every way to it. How pages are grouped in folders is a separate question and a matter of habit."
 
 [[option]]
 id = "app-router-pages-live-under-the-gated-route-grou"
-label = "App Router pages are grouped by access tier, with auth enforced in the data layer"
-directive = "Pages are organized into route groups by access tier, for example app/(authenticated)/dashboard/page.tsx for pages that share authenticated chrome, versus app/(public)/... for pages that don't. This is illustrative, not a mandated path: the specific group names and nesting are a per-project convention. Whatever the grouping, actual authorization is enforced independently of file placement: by a session and permission check in the data access layer or in the page's server component. A proxy.ts (middleware.ts before Next.js 16) that matches the route patterns may redirect early and never replaces that check. A page placed in the wrong group is a layout/UX bug (missing chrome), not a security hole, because the auth check does not depend on which group the file sits in."
+label = "a check of who is asking next to the data, whatever stands in front of it"
+directive = "Every page, route handler and server action that reads or changes protected data checks who is asking, itself or in the function that reaches the data. The usual place is one function in the data access layer that looks up the session, turns the signed out away and is called by everything that reads the data. A proxy.ts (middleware.ts before Next.js 16) may send signed out visitors to the sign in page early and never replaces that check. With Supabase, reading with the signed in user's own session while row level security is on, with policies that name the user, is that check. A client with the secret key skips those policies and needs a check in the code. How pages are grouped in folders is free."
 remediation = """
-Move this page under the route group matching its access tier (for example app/(authenticated)/... for pages that require a logged-in user), and add or confirm an explicit auth check in the data layer rather than relying on folder placement alone to keep it protected. Verify by requesting the page's URL directly as an unauthenticated user and confirming that the check in the data layer rejects it, not only a redirect in the proxy or the route group's naming convention.
+Write one function next to the data that looks up the session and turns the signed out away, and call it first in every function that reads or changes protected data. Limit what is read to rows the person may see, for example by their user id. The proxy may stay for the early redirect to the sign in page. Verify by asking for each listed address with no session and with the proxy switched off, and confirm that no data comes back.
 """
-why = "Route groups in App Router are how layout composition is opt-in, but only an explicit check close to the data gives an actual authorization guarantee: a proxy may redirect early and is not enough alone, and folder placement alone is bypassable and gives no compile-time or runtime signal that a page is protected."
+effort = "medium"
+why = "A check next to the data runs on every way to it: a page, a route handler, a server action or an address that the proxy's matcher leaves out."
 
 [[option]]
 id = "pages-live-anywhere-under-app-that-is-convenient"
-label = "pages live anywhere under app/ with no access-tier grouping, and auth is asserted only by folder placement"
-directive = "pages live anywhere under app/ that is convenient at the time, with no route-group convention signaling access tier and with folder placement (rather than an explicit check in the data layer) treated as the mechanism that keeps a page from rendering unauthenticated"
-why = "Two failure modes compound here. First, with no access-tier grouping convention, a page's intended auth/chrome requirements aren't visible from the file tree, so a new page is easy to place inconsistently. Second, and more importantly, treating file placement itself as the auth enforcement mechanism is unsound regardless of grouping: a layout can be bypassed for a given request, and even a well-organized route group gives no compile-time or runtime guarantee that its layout's auth check ran. Without an explicit session check in the data-fetching layer, a misplaced or bypassed page renders unauthenticated with no error, and the bug surfaces in production on whichever page slipped through rather than at compile time or in code review."
+violates = true
+label = "a check on the way in only, in the proxy, in a layout or in the name of a folder"
+directive = "Protected data is read or changed with no check of who is asking, because the proxy, a layout or the name of a folder is taken as the protection."
+why = "One address that the matcher leaves out, one route handler added later or one server action called without its page hands out the data, and nothing in the app says so."

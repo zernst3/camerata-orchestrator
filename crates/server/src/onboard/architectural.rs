@@ -152,6 +152,9 @@ const RULES_NEEDING_COMPLETE_SCAN: &[&str] = &[
     // not among the dropped files.
     camerata_checks::firebase::RULE_APP_CHECK,
     camerata_checks::firebase::RULE_RULES_TESTS,
+    // "Nothing checks who is asking" is true only if the helper, the layout and the migration
+    // that say otherwise were not among the dropped files.
+    camerata_checks::next_access_checker::RULE_NEXT_ACCESS,
 ];
 
 /// Whether `rule_id` is one of the rules an incomplete scan withholds.
@@ -253,6 +256,14 @@ pub fn arch_violation_to_finding(repo: &str, violation: &ArchViolation) -> Findi
             bare_object_name(object)
         };
         captures.insert(token.to_string(), value);
+    }
+    if violation.rule_id == camerata_checks::next_access_checker::RULE_NEXT_ACCESS {
+        if let Some(app) = camerata_checks::next_access_checker::app_named_in(&violation.message) {
+            captures.insert(
+                crate::tool_row_groups::ONE_FIX_CAPTURE.to_string(),
+                app.to_string(),
+            );
+        }
     }
     let mut finding = Finding {
         repo: repo.to_string(),
