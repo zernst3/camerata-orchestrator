@@ -1124,12 +1124,13 @@ fn failed(file: &Path, e: &std::io::Error) -> PurgeOutcome {
     }
 }
 
-/// Forget the in-memory copies of the decision, edit and Engine Check stores, the scan
-/// transcripts, finished jobs and last scans of the project. (Inspections wait for the end.)
+/// Forget the in-memory copies of the decision, edit and Engine Check stores, the kept review, the
+/// scan transcripts, finished jobs and last scans of the project. (Inspections wait for the end.)
 fn forget_console_memory(state: &AppState, project: &Project, repos: &[String]) {
     state.decisions.forget_project(&project.id);
     state.edits.forget_project(&project.id);
     state.engine_check.forget_project(&project.id);
+    state.kept_reviews.forget_project(&project.id);
     state.transcripts.clear(crate::SCAN_AUDIT_KEY);
     state.jobs.remove_finished_for_project(&project.id);
     state.forget_project_scans(&project.id, repos);
@@ -1415,6 +1416,7 @@ pub async fn delete_all(
             Action::Inspection(path) => {
                 if !inspections_forgotten {
                     state.inspections.forget_project(&project.id);
+                    state.kept_reviews.forget_project(&project.id);
                     inspections_forgotten = true;
                 }
                 item.outcome = run_blocking(move || remove_path(&path)).await;
@@ -1428,6 +1430,7 @@ pub async fn delete_all(
     }
     if !inspections_forgotten && items.iter().all(|i| i.outcome.is_clear()) {
         state.inspections.forget_project(&project.id);
+        state.kept_reviews.forget_project(&project.id);
     }
     // The project record itself goes last, only when everything else is clear.
     let mut project_removed = false;

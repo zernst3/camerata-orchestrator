@@ -30,13 +30,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 pub use camerata_api_types::edits::*;
 
 use crate::onboard::Finding;
+use crate::stamped::{Stamp, Stamped, StampedGuard};
 
 /// On-disk schema version of one project's edit file.
 const FILE_VERSION: u32 = 1;
@@ -140,7 +141,7 @@ struct ProjectEdits {
 pub struct EditStore {
     /// `None` = in-memory only (tests, no resolvable data dir).
     dir: Option<Arc<PathBuf>>,
-    mem: Arc<Mutex<BTreeMap<String, ProjectEdits>>>,
+    mem: Arc<Stamped<BTreeMap<String, ProjectEdits>>>,
     /// File stems of project files that did not parse when the store opened (see the module
     /// doc). Never auto-created over.
     corrupt: Arc<BTreeSet<String>>,
@@ -193,7 +194,7 @@ impl EditStore {
         }
         Self {
             dir: Some(Arc::new(dir)),
-            mem: Arc::new(Mutex::new(mem)),
+            mem: Arc::new(Stamped::new(mem)),
             corrupt: Arc::new(corrupt),
         }
     }
@@ -208,10 +209,13 @@ impl EditStore {
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ProjectEdits>> {
-        self.mem
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock(&self) -> StampedGuard<'_, BTreeMap<String, ProjectEdits>> {
+        self.mem.lock()
+    }
+
+    /// The stamp of the store's last change, for the kept review ([`crate::kept_review`]).
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.mem.stamp()
     }
 
     /// Whether this project's edit file was damaged when the store opened.

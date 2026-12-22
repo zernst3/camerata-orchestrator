@@ -90,6 +90,7 @@ pub mod grounding;
 pub mod inspections;
 pub mod investigation_run;
 pub mod jobs;
+pub(crate) mod kept_review;
 pub mod key_values;
 // `lifecycle` (UowStage state machine + transitions) is now the framework-agnostic
 // `camerata_app_core::lifecycle` (RUST-HEADLESS-CORE-1); re-exported so `crate::lifecycle::*` call
@@ -173,6 +174,7 @@ pub mod severity_bounds;
 pub mod stage_models;
 pub mod stage_telemetry;
 pub mod stall_sweep;
+pub(crate) mod stamped;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_defects;
 /// Fixtures other crates' tests share: the re-inspection sample repository (#426).
@@ -324,6 +326,9 @@ pub struct AppState {
     /// The Engine Check's verdicts, one file per project beside the edits. Internal quality
     /// control: never part of a client output; see [`crate::engine_check`].
     engine_check: crate::engine_check::EngineCheckStore,
+    /// The review of the inspections the screens read, kept between requests and worked out again
+    /// after any change to the stores above; see [`crate::kept_review`].
+    kept_reviews: Arc<crate::kept_review::KeptReviews>,
     /// Machine-local deletion records (the proof handed to a client) and re-fetch records.
     /// Not part of the project export. See [`crate::client_source`].
     source_records: crate::client_source::records::SourceRecordStore,
@@ -465,6 +470,7 @@ impl AppState {
             edits: crate::edits::EditStore::new(),
             engine_check: crate::engine_check::EngineCheckStore::new()
                 .with_inspections(inspections),
+            kept_reviews: Arc::default(),
             source_records: crate::client_source::records::SourceRecordStore::new(),
             source_ops: crate::client_source::ops::SourceOps::new(),
             git_remotes: crate::client_source::remote::GitRemotes::default(),

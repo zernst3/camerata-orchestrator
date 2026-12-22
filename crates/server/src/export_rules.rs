@@ -19,6 +19,8 @@
 //! ([`rules_for_review`]): it never shows the live library's, and the export it leads to refuses
 //! with the reason.
 
+use std::sync::Arc;
+
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
@@ -39,6 +41,17 @@ pub(crate) fn rules_for_run(
     project_id: &str,
     run_id: Option<&str>,
 ) -> Result<camerata_rules::RuleSet, SnapshotRefusal> {
+    shared_rules_for_run(state, project_id, run_id).map(Arc::unwrap_or_clone)
+}
+
+/// [`rules_for_run`] without a copy of the rules: what the kept review holds and asks on every
+/// read ([`crate::kept_review`]). The snapshot's bytes are read and compared each time, so a
+/// snapshot damaged since is refused here too.
+pub(crate) fn shared_rules_for_run(
+    state: &crate::AppState,
+    project_id: &str,
+    run_id: Option<&str>,
+) -> Result<Arc<camerata_rules::RuleSet>, SnapshotRefusal> {
     let refuse = |kind| SnapshotRefusal::new(run_id, kind);
     // First, so the refusal names the file that did not load rather than a symptom of it (a
     // missing corpus keeps no snapshot at all).
@@ -47,7 +60,9 @@ pub(crate) fn rules_for_run(
         .refuse_unloaded_rules_for_run(project_id, run_id)?;
     if let Some(digest) = state.inspections.rule_digest_for_run(project_id, run_id) {
         match state.inspections.rule_snapshot_bytes(&digest) {
-            Ok(Some(bytes)) => return rule_snapshot::decode(&bytes, &digest).map_err(refuse),
+            Ok(Some(bytes)) => {
+                return rule_snapshot::decode_shared(&bytes, &digest).map_err(refuse)
+            }
             // The kept copy is gone: the run's own folder may still hold it.
             Ok(None) => {}
             Err(e) => return Err(refuse(RefusalKind::Unreadable(e.to_string()))),
@@ -76,7 +91,7 @@ pub(crate) fn rules_for_run(
             tracing::warn!(project = project_id, run = run_id, error = %e, "could not keep the rules beside the inspection");
         }
     }
-    Ok(snapshot.rules)
+    Ok(Arc::new(snapshot.rules))
 }
 
 /// The rules a review screen shows for the project's latest inspection: its snapshot, or `None`
