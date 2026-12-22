@@ -1446,7 +1446,11 @@ pub fn build_report_json_with_counts(
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
     // What the ledger says of each selected rule: selection alone is never "checked".
     use rule_results::RuleResult;
-    let rule_results = rule_results::rule_results(report, dispositions);
+    let outcomes = reviewed.rule_outcomes();
+    // The area of a rule the engine always runs is listed too when that rule was not checked.
+    for rid in outcomes.unselected_gaps() {
+        by_category.entry(category_for(rid, corpus)).or_default();
+    }
     let mut scorecard_rows: Vec<CategoryRowJson> = Vec::new();
     for (category, entries) in &by_category {
         let [critical, high, medium, low] = problem_counts.get(category).copied().unwrap_or([0; 4]);
@@ -1495,12 +1499,19 @@ pub fn build_report_json_with_counts(
         // here. A report with no ledger has only its findings to go by.
         let tally = rule_results::ResultTally::of(audited_in_category.iter().map(|rid| {
             let has_row = rule_ids_with_findings.contains(*rid);
-            match rule_results.get(*rid).copied() {
-                Some(RuleResult::Clean) | None if has_row => RuleResult::NotShownClean,
-                Some(result) => result,
-                None => RuleResult::Clean,
+            match outcomes.get(rid).map(|o| (o.result, o.gap)) {
+                Some((RuleResult::Clean, gap)) if has_row => (RuleResult::NotShownClean, gap),
+                None if has_row => (RuleResult::NotShownClean, false),
+                Some(outcome) => outcome,
+                None => (RuleResult::Clean, false),
             }
-        }));
+        }))
+        .with_unselected_gaps(
+            outcomes
+                .unselected_gaps()
+                .filter(|rid| category_for(rid, corpus) == *category)
+                .count(),
+        );
         let nothing_found = critical + high + medium + low == 0;
         // C4-P2: "rules checked" for this category is the selected rules the ledger shows as
         // checked, plus every DISTINCT other rule id that fired a finding here. An AI-tier
@@ -1516,8 +1527,10 @@ pub fn build_report_json_with_counts(
                 .count();
         let clean_rules = tally.clean;
         let status = if nothing_found && audited_rules == 0 {
-            // Not one rule of the area was checked, so nothing is known to be clean.
-            if tally.with_gap > 0 {
+            // Not one rule of the area was checked in full, so nothing is known to be clean.
+            if tally.partly > 0 {
+                "Partly checked"
+            } else if tally.with_gap > 0 {
                 "Not checked"
             } else {
                 "Nothing to check"
@@ -1627,17 +1640,24 @@ pub fn build_report_json_with_counts(
         // (nothing in its scope here, a row that carries it) is not healthy either. With several
         // services the per-service cells below decide.
         .filter(|rid| {
-            report.repos.len() > 1
-                || rule_results
-                    .get(rid.as_str())
-                    .is_none_or(|r| *r == RuleResult::Clean)
+            outcomes
+                .get(rid)
+                .is_none_or(|o| !o.gap && (several_services || o.result == RuleResult::Clean))
         })
         .filter_map(|rid| {
-            let (clean_in, not_applicable_in) = if several_services {
-                healthy_repos_for(report, rid, dispositions)
-            } else {
-                (Vec::new(), Vec::new())
+            let services = |holds: fn(&crate::scan_ledger::CellState) -> bool| -> Vec<String> {
+                outcomes
+                    .get(rid)
+                    .filter(|_| several_services)
+                    .into_iter()
+                    .flat_map(|o| &o.by_repo)
+                    .filter(|r| holds(&r.state))
+                    .map(|r| r.repo.clone())
+                    .collect()
             };
+            let clean_in = services(|s| *s == crate::scan_ledger::CellState::Clean);
+            let not_applicable_in =
+                services(|s| matches!(s, crate::scan_ledger::CellState::NotApplicable { .. }));
             // With several services, a rule that is clean in none of them is not healthy: the
             // list would name it without saying where it was checked and found clean.
             if several_services && clean_in.is_empty() {
@@ -1673,23 +1693,19 @@ pub fn build_report_json_with_counts(
     // `xlsx_export::write_coverage_sheet`'s "Excluded from this code-only audit" block — can
     // only ever render empty. Left in place rather than removed: it is persisted on
     // `ScanReport`, and a pre-W4 report loaded from disk could still carry real content.
-    let mut rules_not_run: Vec<ExcludedRuleJson> = if has_rule_ledger_data {
-        report_ledger
-            .excluded_rules()
-            .into_iter()
-            .map(|(rid, reason)| ExcludedRuleJson {
-                rule_id: rid.to_string(),
-                title: corpus
-                    .and_then(|c| c.get_by_id(rid))
-                    .map(|r| r.title.clone())
-                    .unwrap_or_else(|| rid.to_string()),
-                reason: reason.to_string(),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    rules_not_run.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+    // The same list, in the same order, as the rule rows of the workbook's Not checked sheet.
+    let rules_not_run: Vec<ExcludedRuleJson> = outcomes
+        .listed()
+        .iter()
+        .map(|gap| ExcludedRuleJson {
+            rule_id: gap.rule_id.clone(),
+            title: corpus
+                .and_then(|c| c.get_by_id(&gap.rule_id))
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| gap.rule_id.clone()),
+            reason: gap.reason.clone(),
+        })
+        .collect();
 
     // ── §7 Dependency snapshot ─────────────────────────────────────────────────
     let dep_rows: Vec<DependencyFindingJson> = dep_findings
@@ -2172,6 +2188,7 @@ pub fn build_report_json_with_counts(
         finder: finder_of(report),
         review: counts.review.clone(),
         deterministic_deselected: deterministic_deselected(report),
+        deselected_rules_listed: deselected_rules_listed(report),
     };
     let methodology = MethodologyJson {
         reconciliation: counts_prose::methodology_line(counts, review_state),

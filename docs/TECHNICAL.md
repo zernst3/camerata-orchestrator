@@ -10042,26 +10042,46 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 producers answer that for every surface of the package, so the PDF, the workbook and the machine files
 cannot differ:
 
-- `report_export::rule_results` gives each selected rule one `RuleResult` from the ledger: `Found`,
-  `Clean`, `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The scorecard, the Rules
-  checked sheet, the first line of Start here, `counts.other.rules_checked`, the healthy list and the
-  `result` column of `coverage.csv` and `coverage.json` all read it. A report whose ledger has no rule
-  entry (one saved before the ledger) falls back to its findings.
+- `report_export::rule_results::RuleOutcomes` decides what the package may say of each rule from facts
+  that nothing later overwrites: did the rule run in each repo, on how much of it, what was found there
+  and what was ruled out. It keeps two answers apart. The `RuleResult` is `Found`, `Clean`,
+  `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The gap says that the rule did not
+  run on everything it applies to. A gap can stand beside `Found` and never beside `Clean`: ruling a
+  finding out takes away the finding, not the gap.
 - `report_export::dependency_claim` says whether the dependency audit ran and checked everything. It
   reads the `osv` feed of the vulnerability data stamp beside the pinned scanner version, because the
   version is stamped also when the audit failed in every repo.
-- `MethodFacts::deterministic_deselected` stops the method text from describing deterministic checks
-  that the run turned off.
+- `ScanLedger::deterministic_deselected` says that the run turned the deterministic checks off, so the
+  method text does not describe them. It is a flag of its own because the model review records the same
+  rules afterwards and clears the reason on their entries. A run saved before the flag is read from that
+  reason, so one saved after such a model review is still described as before.
 
-The status of a scorecard area reads the same results. An area with an open problem is `Action-needed`
+`ReviewedReport::rule_outcomes` works the outcomes out on first use and keeps them, so one export passes
+over the rules once. The scorecard, the Rules checked and Not checked sheets, the first line of Start
+here, `counts.other.rules_checked`, `counts.other.rules_with_gap`, the healthy list, `rules_not_run` and
+the `result` and `not_fully_checked` columns of `coverage.csv` and `coverage.json` read only that. A
+report whose ledger has no rule entry (one saved before the ledger) falls back to its findings. In a run
+saved before the entries were kept by repo one entry names no repo: it is the base of the cell of every
+repo the rule applies to and the rulings apply to it like to any other (`patterns_matrix::RuleRows`).
+
+"Not fully checked" is one number everywhere: the rules the Not checked sheet names as "Rule not run" or
+"Rule checked part of the files". Rules the engine always runs are in it when they did not run, also when
+they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
+the number. A rule that read every file it is written for is listed as "Rule checked the files in its
+scope" and is not in it either.
+
+The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
 (critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
-problem in it is open; else it is `Partly checked`, `Not checked` or `Nothing to check`. When no problem
-was found, the first sentence of the summary is followed by the number of rules that were not fully
-checked.
+problem in it is open; else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
+check`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
+problem was found, the first sentence of the summary is followed by the number of rules that were not
+fully checked.
 
-`release_gate::rule_claim` checks the first one again from the ledger's own `ran` flags, without the
-producer: a package that calls a rule checked, clean or healthy when no entry shows it ran is refused
-under the content check.
+`release_gate::rule_claim` checks this again from the ledger's own entries, without the producer. A
+package is refused under the content check when it calls a rule checked, clean or healthy that no entry
+shows as run, when it calls a rule clean or healthy that ran on part of the code or when the counts, the
+scorecard, the coverage file and the rows of the Not checked sheet do not agree on the rules that were not
+fully checked.
 
 A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
 (`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts

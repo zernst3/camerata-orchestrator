@@ -235,3 +235,32 @@ fn no_problems_found_says_at_once_which_rules_were_not_checked() {
          there may be problems this report does not show. The Not checked sheet names it."
     );
 }
+
+/// "Clean" is the one status that says an area was checked and nothing was found, so the chip of
+/// an area that was not checked in full never looks like it.
+#[test]
+fn a_status_that_says_a_check_is_missing_never_has_the_clean_chip() {
+    let template = include_str!("../../templates/audit_report.typ");
+    let kinds = template
+        .split("#let status_kind(status) = {")
+        .nth(1)
+        .and_then(|t| t.split("\n}").next())
+        .expect("the status styles");
+    let clean = kinds
+        .split("{ \"clean\" }")
+        .next()
+        .expect("the clean style");
+    for status in ["Not checked", "Partly checked", "Nothing to check"] {
+        assert!(kinds.contains(status), "{status} has no style: {kinds}");
+        assert!(
+            !clean.contains(status),
+            "{status} is styled as clean: {kinds}"
+        );
+    }
+    let chip = template
+        .split("#let chip(label, kind) = {")
+        .nth(1)
+        .and_then(|t| t.split("\n}").next())
+        .expect("the chip");
+    assert!(chip.contains("\"unchecked\""), "{chip}");
+}

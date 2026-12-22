@@ -1,8 +1,10 @@
-//! No surface calls a rule checked, clean or healthy that the ledger never shows as run.
+//! No surface calls a rule checked, clean or healthy that the ledger never shows as run, or calls
+//! one clean that ran on only part of the code. Every "not fully checked" number of the package
+//! is the number of rules its Not checked sheet names.
 //!
 //! A package names every SELECTED rule. Selecting a rule is not checking it: its tool may have
 //! been missing, its pass may have failed or the spend limit may have stopped it. This check
-//! reads the ledger's own `ran` flags, not the producer's result for the rule
+//! reads the ledger's own entries, not the producer's result for the rule
 //! (`report_export::rule_results`), so a mistake there is caught here.
 
 use std::collections::BTreeSet;
@@ -44,7 +46,37 @@ fn never_ran(report: &ScanReport) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The claims of a package about rules that never ran, one problem each: none when it makes none.
+/// The rules with an entry that says its repo was not checked in full. No ruling on a finding
+/// changes this, so none of them may read clean.
+fn not_in_full(report: &ScanReport) -> BTreeSet<&str> {
+    report
+        .ledger
+        .rules()
+        .filter(|e| e.not_checked_in_full())
+        .map(|e| e.rule_id.as_str())
+        .collect()
+}
+
+/// The rules the workbook's Not checked sheet names as not run or run on part of the files.
+fn rules_on_not_checked(xlsx: &[u8]) -> Result<BTreeSet<String>, String> {
+    let grid = xlsx_sheet_grid(xlsx, v::NOT_CHECKED)?;
+    let (Some(id_at), Some(gap_at)) = (column_of(&grid, v::H_RULE_ID), column_of(&grid, v::H_GAP))
+    else {
+        return Err("the sheet has no Kind of gap or no Rule id column to check".to_string());
+    };
+    Ok(grid
+        .iter()
+        .skip(1)
+        .filter(|row| {
+            row.get(gap_at)
+                .is_some_and(|g| g == v::GAP_RULE_NOT_RUN || g == v::GAP_RULE_PART_OF_FILES)
+        })
+        .filter_map(|row| row.get(id_at).cloned())
+        .collect())
+}
+
+/// The claims of a package about rules that were not checked, one problem each: none when it
+/// makes none.
 pub fn problems(
     report: &ScanReport,
     report_json: &AuditReportJson,
@@ -62,26 +94,93 @@ pub fn problems(
         .find(|(name, _)| *name == coverage)
         .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
         .unwrap_or_default();
-    // The summary says "found no problems" beside this number, so it is never lower than the rules
-    // the coverage file itself says have a gap.
-    let gaps = rows
-        .iter()
-        .filter(|r| matches!(r["result"].as_str(), Some("not_checked" | "partly_checked")))
-        .filter_map(|r| r["rule_id"].as_str())
-        .collect::<BTreeSet<_>>()
-        .len();
-    let stated = report_json.counts.other.rules_with_gap;
-    if stated < gaps {
-        say(
-            INSPECTION_JSON,
-            "counts.other.rules_with_gap".to_string(),
-            format!(
-                "the counts say {stated} rules were not fully checked and {coverage} has {gaps}"
-            ),
-        );
+    // One number: the rules the Not checked sheet names. The summary says "found no problems"
+    // beside it, the scorecard splits it over the areas and the coverage file marks its rules.
+    match rules_on_not_checked(xlsx) {
+        Ok(named) => {
+            let stated = report_json.counts.other.rules_with_gap;
+            let by_area: usize = report_json
+                .scorecard
+                .rows
+                .iter()
+                .map(|r| r.rules_with_gap)
+                .sum();
+            for (file, place, said) in [
+                (INSPECTION_JSON, "counts.other.rules_with_gap", stated),
+                ("PDF data", "scorecard", by_area),
+            ] {
+                if said != named.len() {
+                    say(
+                        file,
+                        place.to_string(),
+                        format!(
+                            "{said} rules are said not to be fully checked and the {} sheet names \
+                             {}",
+                            v::NOT_CHECKED,
+                            named.len()
+                        ),
+                    );
+                }
+            }
+            for row in &rows {
+                let id = row["rule_id"].as_str().unwrap_or_default();
+                let marked = row["not_fully_checked"] == true;
+                if marked != named.contains(id) {
+                    say(
+                        &coverage,
+                        id.to_string(),
+                        format!(
+                            "not_fully_checked is {marked} and the {} sheet {} the rule",
+                            v::NOT_CHECKED,
+                            if marked { "does not name" } else { "names" }
+                        ),
+                    );
+                }
+            }
+            for id in not_in_full(report) {
+                if !named.contains(id) {
+                    say(
+                        xlsx_name,
+                        format!("{} › {id}", v::NOT_CHECKED),
+                        "the rule was not checked in full and the sheet does not name it"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        Err(e) => say(xlsx_name, v::NOT_CHECKED.to_string(), e),
     }
     let never_ran = never_ran(report);
-    if never_ran.is_empty() {
+    // The rest of the rules with a gap: the ones that never ran have messages of their own below.
+    let ran_with_gap: BTreeSet<&str> = not_in_full(report)
+        .difference(&never_ran)
+        .copied()
+        .collect();
+    for rule in &report_json.whats_healthy.rules {
+        if ran_with_gap.contains(rule.rule_id.as_str()) {
+            say(
+                INSPECTION_JSON,
+                "what is healthy".to_string(),
+                format!(
+                    "{} is listed as healthy and was not checked in full",
+                    rule.rule_id
+                ),
+            );
+        }
+    }
+    for row in &rows {
+        let id = row["rule_id"].as_str().unwrap_or_default();
+        if ran_with_gap.contains(id)
+            && matches!(row["result"].as_str(), Some("clean" | "not_shown_clean"))
+        {
+            say(
+                &coverage,
+                id.to_string(),
+                "the rule was not checked in full and its result reads as if it was".to_string(),
+            );
+        }
+    }
+    if never_ran.is_empty() && ran_with_gap.is_empty() {
         return out;
     }
     for rule in &report_json.whats_healthy.rules {
@@ -150,11 +249,13 @@ pub fn problems(
             for row in grid.iter().skip(1) {
                 let id = row.get(id_at).map(String::as_str).unwrap_or_default();
                 let result = row.get(result_at).map(String::as_str).unwrap_or_default();
-                if never_ran.contains(id) && (result.is_empty() || result.starts_with("Clean")) {
+                if (never_ran.contains(id) || ran_with_gap.contains(id))
+                    && (result.is_empty() || result.starts_with("Clean"))
+                {
                     say(
                         xlsx_name,
                         format!("{} › {id}", v::RULES_CHECKED),
-                        format!("the rule never ran and its Result is {result:?}"),
+                        format!("the rule was not checked in full and its Result is {result:?}"),
                     );
                 }
             }

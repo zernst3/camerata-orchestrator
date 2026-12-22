@@ -172,7 +172,7 @@ fn the_coverage_file_says_what_happened_to_each_rule() {
             (RAN, "found"),
             (NEVER, "not_checked"),
             (EMPTY, "nothing_to_check"),
-            (PART, "not_checked"),
+            (PART, "partly_checked"),
             (CLEAN, "clean"),
         ]
     );
@@ -236,10 +236,18 @@ fn the_gate_refuses_each_surface_that_calls_a_rule_checked_that_never_ran() {
     }
     let clean_book = package_of(ran).xlsx;
     let problems = rule_claim::problems(&report, honest, &package.datasets, &clean_book, "w.xlsx");
-    assert_eq!(
-        problems.len(),
-        2,
-        "NEVER and EMPTY read Clean: {problems:?}"
+    for rule in [NEVER, EMPTY, PART] {
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.location.contains(rule) && p.message.contains("\"Clean\"")),
+            "{rule} reads Clean: {problems:?}"
+        );
+    }
+    // Its Not checked sheet names neither NEVER nor PART.
+    assert!(
+        problems.iter().any(|p| p.message.contains("names 0")),
+        "{problems:?}"
     );
 }
 

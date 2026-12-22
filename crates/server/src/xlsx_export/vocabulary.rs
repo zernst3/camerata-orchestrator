@@ -543,6 +543,10 @@ pub const TERM_ALSO_MATCHES: &str = "Also matches";
 pub const GAP_RULE_COULD_NOT_COMPLETE: &str = "Rule could not be completed";
 pub const GAP_RULE_NOT_RUN: &str = "Rule not run";
 pub const GAP_RULE_PART_OF_FILES: &str = "Rule checked part of the files";
+/// A rule with nothing to look at in this code. Listed, and never counted as not fully checked.
+pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
+/// A rule that read every file it is written for, which is not every file.
+pub const GAP_RULE_SCOPE: &str = "Rule checked the files in its scope";
 pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";

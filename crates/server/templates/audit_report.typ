@@ -262,14 +262,16 @@
 
 #let chip(label, kind) = {
   // Status chips stay neutral apart from "Action-needed", which takes the accent on the
-  // highlight-panel blue (vivid is reserved for Critical severity).
-  let bg = if kind == "action" { bg_blue } else { chip_fill }
-  let fg = if kind == "action" { accent_deep } else if kind == "attention" { ink_soft } else { ink_faint }
-  box(fill: bg, inset: (x: 7pt, y: 3pt), radius: 99pt, [#text(fill: fg, size: 8pt, weight: 600, tracking: 0.04em)[#label]])
+  // highlight-panel blue (vivid is reserved for Critical severity). A status that says a check is
+  // missing is an outline with no fill, so it never looks like "Clean".
+  let bg = if kind == "action" { bg_blue } else if kind == "unchecked" { none } else { chip_fill }
+  let fg = if kind == "action" { accent_deep } else if kind == "clean" { ink_faint } else { ink_soft }
+  let line = if kind == "unchecked" { 0.75pt + line_strong } else { none }
+  box(fill: bg, stroke: line, inset: (x: 7pt, y: 3pt), radius: 99pt, [#text(fill: fg, size: 8pt, weight: 600, tracking: 0.04em)[#label]])
 }
 
 #let status_kind(status) = {
-  if status in ("Clean", "Not checked", "Partly checked", "Nothing to check") { "clean" } else if status == "Attention" { "attention" } else { "action" }
+  if status == "Clean" { "clean" } else if status in ("Not checked", "Partly checked", "Nothing to check") { "unchecked" } else if status == "Attention" { "attention" } else { "action" }
 }
 
 // S2: severity as a chip, not the lightest gray ink on the page — a "critical" finding's

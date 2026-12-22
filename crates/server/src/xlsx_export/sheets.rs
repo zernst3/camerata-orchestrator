@@ -22,7 +22,7 @@
 //! Every name comes from [`super::vocabulary`]; nothing here spells a sheet or a shared column
 //! for itself.
 
-use crate::report_export::rule_results::RuleResult;
+use crate::report_export::rule_results::{GapKind, RuleResult};
 use std::collections::{BTreeMap, HashMap};
 
 use rust_xlsxwriter::{Color, Workbook, XlsxError};
@@ -1435,6 +1435,9 @@ pub(super) fn rules_checked_table(
                 }
             )
         };
+        if row.not_fully_checked && row.findings_count > 0 {
+            result.push_str("\nNot fully checked, see the Not checked sheet");
+        }
         if !row.by_repo.is_empty() {
             let everywhere = row.by_repo.iter().all(|c| c.result == "Clean");
             if row.findings_count == 0 && row.result == RuleResult::Clean && !everywhere {
@@ -1711,10 +1714,10 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     }
     for gap in n.rules_not_run {
         push(
-            if gap.ran_in_part {
-                v::GAP_RULE_PART_OF_FILES
-            } else {
-                v::GAP_RULE_NOT_RUN
+            match gap.kind {
+                GapKind::PartOfFiles => v::GAP_RULE_PART_OF_FILES,
+                GapKind::NotRun => v::GAP_RULE_NOT_RUN,
+                GapKind::NothingToCheck => v::GAP_NOTHING_TO_CHECK,
             },
             &rule_title(&gap.rule_id, corpus),
             &gap.reason,
@@ -1766,10 +1769,10 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_REVIEW_PASS, line, "", "", "", "", "");
     }
     if let Some(note) = &g.scope_limited_note {
-        push(v::GAP_RULE_PART_OF_FILES, note, "", "", "", "", "");
+        push(v::GAP_RULE_SCOPE, note, "", "", "", "", "");
         for rule in &g.scope_limited_rules {
             push(
-                v::GAP_RULE_PART_OF_FILES,
+                v::GAP_RULE_SCOPE,
                 &rule_title(&rule.rule_id, corpus),
                 &format!("Scope: {}", rule.scope),
                 "",

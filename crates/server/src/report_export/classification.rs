@@ -1069,10 +1069,14 @@ pub(crate) struct MethodFacts {
     pub review: ReviewCounts,
     /// The deterministic checks were turned off for this run, so the text cannot say they ran.
     pub deterministic_deselected: bool,
+    /// Rules nothing else checked because of that are on the Not checked sheet. False when the
+    /// model review read the code for every one of them.
+    pub deselected_rules_listed: bool,
 }
 
-/// Whether the ledger says the deterministic checks were turned off in every repo. A report with
-/// no such entry (an older one) is described as before.
+/// Whether the run turned the deterministic checks off: the ledger's own flag, which the model
+/// review of the same rules leaves alone. A run saved before the flag was kept is read from the
+/// reason on its entries, and one with no such entry is described as before.
 pub(crate) fn deterministic_deselected(report: &crate::onboard::ScanReport) -> bool {
     use crate::scan_ledger::{RuleTier, DETERMINISTIC_DESELECTED_REASON};
     let floor = || {
@@ -1081,8 +1085,16 @@ pub(crate) fn deterministic_deselected(report: &crate::onboard::ScanReport) -> b
             .rules()
             .filter(|e| e.tier == RuleTier::Deterministic)
     };
-    floor().any(|e| e.skip_reason.as_deref() == Some(DETERMINISTIC_DESELECTED_REASON))
-        && !floor().any(|e| e.ran)
+    report.ledger.deterministic_deselected()
+        || (floor().any(|e| e.skip_reason.as_deref() == Some(DETERMINISTIC_DESELECTED_REASON))
+            && !floor().any(|e| e.ran))
+}
+
+/// Whether a rule is still on the Not checked sheet because the deterministic checks were off.
+pub(crate) fn deselected_rules_listed(report: &crate::onboard::ScanReport) -> bool {
+    report.ledger.rules().any(|e| {
+        e.skip_reason.as_deref() == Some(crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON)
+    })
 }
 
 /// The line every method text ends its list of what was not done with: what an inspection of the
@@ -1093,10 +1105,15 @@ pub(crate) const NOT_ASSESSED_LINE: &str =
 /// The first method paragraph, for the finder that ran.
 pub(crate) fn deterministic_note_for(facts: &MethodFacts, pruned_searched: Option<bool>) -> String {
     let checks = if facts.deterministic_deselected {
-        format!(
-            "The deterministic checks did not run in this inspection; the {} sheet names them.",
-            crate::xlsx_export::vocabulary::NOT_CHECKED
-        )
+        let listed = if facts.deselected_rules_listed {
+            format!(
+                "; the {} sheet names the rules nothing else checked",
+                crate::xlsx_export::vocabulary::NOT_CHECKED
+            )
+        } else {
+            String::new()
+        };
+        format!("The deterministic checks did not run in this inspection{listed}.")
     } else {
         deterministic_checks_note(facts.finder)
     };
@@ -1548,28 +1565,4 @@ pub(crate) fn apply_zero_finding_evidence_check(report: &mut crate::onboard::Sca
     report
         .ledger
         .record_stage("evidence-gate-synthesis", rows_in, rows_out, acc);
-}
-
-/// For a rule listed under "What's healthy" in a project of several repos: the repos where it
-/// was checked and is clean, and the repos it does not apply to. The list says where the rule
-/// is healthy; a repo it never applied to is not one of them. Read the way the patterns section
-/// reads a cell: a problem the reviewer ruled out is not open.
-pub(crate) fn healthy_repos_for(
-    report: &crate::onboard::ScanReport,
-    rule_id: &str,
-    dispositions: &std::collections::HashMap<String, super::DispositionWire>,
-) -> (Vec<String>, Vec<String>) {
-    use crate::scan_ledger::CellState;
-    let mut clean = Vec::new();
-    let mut not_applicable = Vec::new();
-    for repo in &report.repos {
-        match crate::onboard::patterns_matrix::cell_with(report, rule_id, repo, &|f| {
-            super::is_ruled_out(dispositions, f)
-        }) {
-            CellState::Clean => clean.push(repo.clone()),
-            CellState::NotApplicable { .. } => not_applicable.push(repo.clone()),
-            CellState::Violated { .. } | CellState::NotReviewed { .. } => {}
-        }
-    }
-    (clean, not_applicable)
 }
