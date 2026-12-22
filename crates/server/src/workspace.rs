@@ -162,13 +162,37 @@ pub const GIT_NO_REPO_COMMANDS: [&str; 6] = [
     "merge.verifySignatures=false",
 ];
 
+/// Argument that makes git run its automatic maintenance (after a commit, a fetch, a merge) in
+/// the foreground. Since git 2.47 that run is detached by default: a process that takes
+/// `.git/objects/maintenance.lock` a moment AFTER the command returned and removes it later, so a
+/// folder removed or copied right after a commit can meet the lock (#1226). Per command, so
+/// nothing is written to a user's configuration, and the user's repository still gets its
+/// maintenance: it runs before git returns. Passed before the subcommand on every git Camerata
+/// starts that can commit or fetch. A git older than 2.47 never reads the key (git ignores
+/// configuration keys it does not know), so there the setting changes nothing.
+pub const GIT_FOREGROUND_MAINTENANCE: [&str; 2] = ["-c", "maintenance.autoDetach=false"];
+
+/// The one place this crate names the `git` program, with [`GIT_FOREGROUND_MAINTENANCE`] before
+/// the subcommand so a commit or a fetch leaves no detached maintenance run behind (#1226).
+/// [`git_command`] and [`git_blocking_command`] both start from it, so a new call site that uses
+/// either cannot forget the setting (a scan test fails on any other spawn of `git`).
+///
+/// Defined before [`git_command`] so it sits above the first `#[cfg(test)]` item in this file
+/// (`test_seams::on_command` below): the quiet-git scan reads everything from that item onward as
+/// test code, and this spawn is product code.
+fn git_program() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(GIT_FOREGROUND_MAINTENANCE);
+    cmd
+}
+
 /// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
 /// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
 /// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]), without the filter commands the
 /// repository's own configuration defines ([`crate::client_source::own_filters`]) and with
 /// `GIT_OPTIONAL_LOCKS=0` so a read never takes the index lock.
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::from(git_program());
     cmd.args(GIT_NO_REPO_COMMANDS);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
@@ -186,6 +210,15 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     cmd.kill_on_drop(true);
     #[cfg(test)]
     test_seams::on_command(&mut cmd, mode);
+    cmd
+}
+
+/// The blocking twin of [`git_command`] for the product code that starts git synchronously (the
+/// greenfield scaffold and the demo repository): `git` in `cwd` with the foreground maintenance
+/// setting before the subcommand. The caller adds the subcommand and any environment of its own.
+pub fn git_blocking_command(cwd: &Path) -> std::process::Command {
+    let mut cmd = git_program();
+    cmd.current_dir(cwd);
     cmd
 }
 

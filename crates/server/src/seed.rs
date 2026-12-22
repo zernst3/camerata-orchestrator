@@ -753,9 +753,8 @@ impl Seeding {
             .map_err(|e| SeedError::Store(format!("cannot create {}: {e}", dir.display())))?;
         let origin = format!("https://github.com/{repo}.git");
         let git = |args: &[&str]| -> Result<String, SeedError> {
-            let out = std::process::Command::new("git")
+            let out = crate::workspace::git_blocking_command(&dir)
                 .args(args)
-                .current_dir(&dir)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")
                 .env("GIT_AUTHOR_NAME", "Camerata seed")
