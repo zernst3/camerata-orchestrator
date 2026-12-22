@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1"
-version = 5
+version = 6
 title = "OAuth and magic-link redirect URLs are an exact-origin allowlist, never a bare or broad wildcard"
 domain = "supabase:auth"
 layer = "platform"
@@ -7,9 +7,9 @@ enforcement = "structured"
 kind = "defect"
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
-# Config rule: the subject is a value in supabase/config.toml (or the Terraform that sets it); a
+# Config rule: the subject is a value in supabase/config.jsonc or supabase/config.toml (or the Terraform that sets it); a
 # finding needs the value to be present and wrong.
-applies_to = { paths = ["**/supabase/config.toml", "**/*.tf", "**/*.hcl"] }
+applies_to = { paths = ["**/supabase/config.toml", "**/supabase/config.jsonc", "**/supabase/config.json", "**/*.tf", "**/*.hcl"] }
 # Severity floor. Rationale: the redirect URL is where the session is handed off once
 # authentication completes, so a wildcard covering hosts the project does not control is not a
 # cosmetic open redirect — it is a session-token exfiltration path reachable by anyone who can
@@ -17,7 +17,7 @@ applies_to = { paths = ["**/supabase/config.toml", "**/*.tf", "**/*.hcl"] }
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over supabase/config.toml's `[auth] additional_redirect_urls` (and the dashboard-equivalent URL Configuration list) for an entry that is a bare wildcard (`*`), a wildcard occupying an entire host/domain segment (`https://*.example.com`), or a wildcard combined with a third-party or user-controllable hosting domain (a wildcard subdomain on a shared PaaS like `*.vercel.app`, `*.netlify.app`, `*.github.io`, where an attacker can register their own subdomain). Conformance holds when every redirect entry is an exact URL (or a narrowly-scoped path wildcard on a domain the project itself controls); it fails when any entry's wildcard scope includes hosts the project does not control."
+qualifies = "Enforced by a scan over the supabase/config.jsonc or supabase/config.toml file's `[auth] additional_redirect_urls` (and the dashboard-equivalent URL Configuration list) for an entry that is a bare wildcard (`*`), a wildcard occupying an entire host/domain segment (`https://*.example.com`), or a wildcard combined with a third-party or user-controllable hosting domain (a wildcard subdomain on a shared PaaS like `*.vercel.app`, `*.netlify.app`, `*.github.io`, where an attacker can register their own subdomain). Conformance holds when every redirect entry is an exact URL (or a narrowly-scoped path wildcard on a domain the project itself controls); it fails when any entry's wildcard scope includes hosts the project does not control."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/redirect-urls"

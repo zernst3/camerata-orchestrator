@@ -1,5 +1,5 @@
 id = "SUPABASE-EXPOSURE-MATVIEW-1"
-version = 5
+version = 6
 title = "A materialized view in an API-exposed schema cannot be row-secured; its exposure is all-or-nothing"
 domain = "supabase:exposure"
 layer = "platform"
@@ -56,13 +56,13 @@ Row Level Security attaches to tables and, through `security_invoker`, to ordina
 offers no equivalent for MATERIALIZED views: they are stored snapshots with no per-row policy hook,
 so one reachable through PostgREST is either entirely readable by whatever role can query it or not
 exposed at all. There is no middle setting to configure. Materialized views therefore live in a
-schema that is not listed in `supabase/config.toml`'s `[api] schemas`, and anything the API needs
+schema that is not listed in the `supabase/config.jsonc` or `supabase/config.toml` file's `[api] schemas`, and anything the API needs
 from them is read through a thin `security_invoker` view or a SECURITY DEFINER function that applies
 its own row-scoping first. The exception is deliberate: a rollup or aggregate whose every row is
 genuinely meant to be public can stay exposed, as a choice someone made rather than a default.
 """
 remediation = """
-Move `<matview>` to a schema that is NOT listed in `supabase/config.toml`'s `[api] schemas`, then
+Move `<matview>` to a schema that is NOT listed in the `supabase/config.jsonc` or `supabase/config.toml` file's `[api] schemas`, then
 create a thin `security_invoker` view (or a SECURITY DEFINER function with its own row-scoping
 check) in an exposed schema that reads from it, so RLS applies at that layer. If every row in
 `<matview>` is genuinely meant to be public, no change is needed beyond confirming that

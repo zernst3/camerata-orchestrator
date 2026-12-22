@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-SESSION-LIFETIME-1"
-version = 5
+version = 6
 title = "JWT expiry and refresh-token rotation are tuned deliberately for the project's risk profile, not left at whichever default was never revisited"
 domain = "supabase:auth"
 layer = "platform"
@@ -7,9 +7,9 @@ enforcement = "structured"
 kind = "defect"
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
-# Config rule: the subject is a value in supabase/config.toml (or the Terraform that sets it); a
+# Config rule: the subject is a value in supabase/config.jsonc or supabase/config.toml (or the Terraform that sets it); a
 # finding needs the value to be present and wrong.
-applies_to = { paths = ["**/supabase/config.toml", "**/*.tf", "**/*.hcl"] }
+applies_to = { paths = ["**/supabase/config.toml", "**/supabase/config.jsonc", "**/supabase/config.json", "**/*.tf", "**/*.hcl"] }
 # Severity floor. Rationale: with rotation off, nothing in the system ever invalidates a leaked
 # refresh token — it mints new access tokens indefinitely, CWE-613 with no bound at all. That is
 # the branch the floor is set for. The jwt_expiry side is a risk-profile judgement with no single
@@ -17,7 +17,7 @@ applies_to = { paths = ["**/supabase/config.toml", "**/*.tf", "**/*.hcl"] }
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over supabase/config.toml's `[auth]` section for `jwt_expiry`, `enable_refresh_token_rotation` and `refresh_token_reuse_interval`. `enable_refresh_token_rotation = false` is an unconditional finding (rotation off has no legitimate counter-example once the default is deliberately disabled). `jwt_expiry` set far beyond Supabase's own default (3600s / 1 hour) with no accompanying comment or justification is `needs_review`, since the right value genuinely depends on the application's sensitivity. Conformance holds when refresh-token rotation is enabled and the access-token lifetime is a deliberate, reviewable choice rather than an unexplained outlier."
+qualifies = "Enforced by a scan over the supabase/config.jsonc or supabase/config.toml file's `[auth]` section for `jwt_expiry`, `enable_refresh_token_rotation` and `refresh_token_reuse_interval`. `enable_refresh_token_rotation = false` is an unconditional finding (rotation off has no legitimate counter-example once the default is deliberately disabled). `jwt_expiry` set far beyond Supabase's own default (3600s / 1 hour) with no accompanying comment or justification is `needs_review`, since the right value genuinely depends on the application's sensitivity. Conformance holds when refresh-token rotation is enabled and the access-token lifetime is a deliberate, reviewable choice rather than an unexplained outlier."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/local-development/cli/config"
@@ -46,14 +46,14 @@ financial or health data have different legitimate risk tolerances, which is why
 numeric ceiling on `jwt_expiry`. What it asserts is that rotation stays on (there is no legitimate reason to turn it
 off; it exists purely as a security improvement with no functional downside) and that an unusually long
 `jwt_expiry` reads as a deliberate decision the project can point to a reason for, not a default nobody looked at
-again after the project scaffolded its config.toml.
+again after the project scaffolded its settings file.
 """
 
 [[option]]
 id = "rotate-refresh-tokens-and-bound-jwt-expiry"
 label = "Refresh-token rotation stays on, and the access-token lifetime is a deliberate, documented choice"
 directive = """
-`enable_refresh_token_rotation` stays `true` in `supabase/config.toml`'s `[auth]` section. Rotation
+`enable_refresh_token_rotation` stays `true` in the `supabase/config.jsonc` or `supabase/config.toml` file's `[auth]` section. Rotation
 exchanges the old refresh token on every refresh, so a leaked one stops working as soon as the
 legitimate holder refreshes; with it off, nothing in the system ever expires that token and it mints
 new access tokens indefinitely. It is a security control with no functional downside, so there is no
@@ -64,7 +64,7 @@ setting, why a longer-lived access token is right here. A longer expiry widens t
 stolen access token keeps working, so the number is chosen rather than inherited.
 """
 remediation = """
-In supabase/config.toml, set `enable_refresh_token_rotation = true` (the Supabase default) unless there is a
+In supabase/config.jsonc or supabase/config.toml, set `enable_refresh_token_rotation = true` (the Supabase default) unless there is a
 specific, documented reason your project needs it off: there is no general-purpose justification for disabling
 it. Review `jwt_expiry`: either return it to a value close to the 3600-second default, or leave a comment in the
 config recording why your project's risk profile calls for a longer-lived access token. Verify by confirming a
