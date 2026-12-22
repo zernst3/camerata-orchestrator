@@ -31,7 +31,9 @@ name: Script tests
 # version is the trailing comment: a tag can be moved, a SHA cannot) and the checkouts keep no
 # credentials.
 #
-# macOS runner for the Mac tooling: most of the scripts under test are the owner's Mac tooling
+# `merge-gate` and `agent-review` run on ubuntu-latest: they test the Linux CI scripts (in real use
+# those run on Linux runners) and a job waiting for a macOS runner was dropped after 17 minutes
+# (macOS allows 5 jobs at once on this account). macOS runner for the Mac tooling: most of the scripts under test are the owner's Mac tooling
 # (launchd jobs, the disk guard reads free space with the BSD `df -g`), and each test runs them as
 # they run there. A test of a Linux-only CI script stubs that script's Linux tools on PATH, so it
 # runs here too.
@@ -89,7 +91,7 @@ jobs:
 
   merge-gate:
     name: Script test (merge gate)
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     concurrency:
       group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-merge-gate', github.run_id) || 'lane-small' }}
       queue: max
@@ -106,7 +108,7 @@ jobs:
 
   agent-review:
     name: Script test (agent review)
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     concurrency:
       group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-agent-review', github.run_id) || 'lane-small' }}
       queue: max

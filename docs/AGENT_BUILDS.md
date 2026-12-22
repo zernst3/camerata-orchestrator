@@ -1272,7 +1272,8 @@ fails, and fails when any fails or the glob finds none. The workflow has four jo
 rule because all tests in one job took about 16 minutes on the owner's Mac (965 s over 20 tests, a
 hosted macOS runner is slower): `merge-gate` runs `test-agent-merge-gate.sh` alone (296 s on the Mac),
 `agent-review` runs `test-agent-review.sh` alone (279 s), `isolation` runs
-`test-agent-build-isolation.sh` alone on `ubuntu-latest` (425 s on the Mac with the pinned Claude
+`test-agent-build-isolation.sh` alone; these three run on `ubuntu-latest` (a macOS runner is scarce: 5 jobs at
+once on the account), `script-tests` on `macos-latest` for the owner's Mac tools (isolation: 425 s on the Mac with the pinned Claude
 Code), and `script-tests` runs every other test (the
 jobs use `CI_SCRIPT_TEST_ONLY` and `CI_SCRIPT_TEST_SKIP` of the runner). A new test lands in
 `script-tests`. `scripts/test-script-tests-workflow.sh` runs the real runner once per job over a
