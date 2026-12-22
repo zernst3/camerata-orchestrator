@@ -258,7 +258,7 @@ fn a_fastapi_app_is_known_only_where_every_use_is() {
 #[test]
 fn a_setting_of_fastapi_that_is_not_known_counts() {
     let with = |settings: &str| {
-        let text = format!("{FAST}class Item(BaseModel):\n    a: str\n\napp = FastAPI(docs_url=None, redoc_url=None, openapi_url=None{settings})\n@app.post('/x')\ndef add(item: Item):\n    return {{'b': 1}}\n");
+        let text = format!("{FAST}class Item(BaseModel):\n    a: str\n\ndef f(): ...\napp = FastAPI(docs_url=None, redoc_url=None, openapi_url=None{settings})\n@app.post('/x')\ndef add(item: Item):\n    return {{'b': 1}}\n");
         seen(&[("main.py".to_string(), text)])
     };
     for harmless in [

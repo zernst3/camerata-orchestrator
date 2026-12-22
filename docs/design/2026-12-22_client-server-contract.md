@@ -136,7 +136,9 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 |---|---|
 | Routes | `@Controller("cats")` with `@Get("breed")` and the other methods, `@All`, arrays of paths and the object form `{ path, version }` |
 | Prefixes | `setGlobalPrefix("v1", { exclude })` and `enableVersioning({ type: VersioningType.URI })`, which adds `v1` after the global prefix |
-| Fields | The class behind `@Body()` when a `ValidationPipe` checks it: a property is required when a rule on it refuses a missing value and it has no `@IsOptional()`, `@ValidateIf(...)` or default. The return type (never whole) or the returned object |
+| Fields | The class behind `@Body()` when a `ValidationPipe` checks it: a property is required when a rule on it or on the same property of a base class refuses a missing value and it has no `@IsOptional()` or default. `note?:` is for the compiler alone. With `@ValidateIf(...)` the list may hold more. The return type (never whole) or the returned object |
+| Which controllers | Those the module given to `NestFactory.create(...)` reaches over `imports`. One that is not reached is open at its address and answers nothing for certain. When a module on the way is not shown, every controller counts |
+| Methods of a base class | Registered below the controller, unless a nearer class writes a method of the same name, with or without a decorator |
 | Not determined | A prefix or a version from a variable, `RouterModule.register(...)` with a computed path, a base controller class from a package |
 
 **FastAPI**
@@ -146,8 +148,8 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 | Routes | `@app.get("/x")` and the other methods, `@router.get(...)`, `@app.api_route("/x", methods=[...])`, `add_api_route(...)` |
 | Prefixes | `APIRouter(prefix="/items")`, `include_router(router, prefix="/admin")`, nested and more than once, `app.mount("/subapi", subapi)` |
 | Path syntax | `{item_id}` is one segment, `{file_path:path}` is one or more |
-| Fields required | A Pydantic model's attributes without a default, plain parameters without a default (query) |
-| Fields sent | `response_model`, else the return type: FastAPI sends only what the model declares. Else the returned `dict` |
+| Fields required | Of one parameter for the body: its model's attributes without a default. Of two or more, or with `Body(embed=True)`: the names of the parameters without a default. Which it is counts dependencies with a body of their own; when one is not shown, no name is given. Plain parameters without a default (query) |
+| Fields sent | `response_model`, else the return type: FastAPI sends only what the model declares. The list may hold more when the function gives back a `...Response` of its own that is no 4xx or 5xx. Else the returned `dict` |
 | Not determined | A prefix from settings, routers added in a loop, any other mounted app (open below its path), a model with an alias rule (fields) |
 
 **Supabase edge functions**
@@ -292,6 +294,8 @@ Read on 2026-12-22 for the list in 2.5:
 | Modules for Nest that have no controller and register no address, read in what each package publishes | https://registry.npmjs.org, the list is `of_package` in `server/nest/modules.rs` |
 | class-validator: which rules refuse a missing value (`IsString`, `Min` and the others in `nest/shape.rs`) and which let it through (`IsEmpty`, `NotEquals`, `IsNotIn`) | https://github.com/typestack/class-validator/tree/develop/src/decorator |
 | FastAPI: `app.frontend(path, directory=...)` serves files after all routes, the options of an app and a route | https://github.com/fastapi/fastapi/blob/master/fastapi/applications.py |
+| Asked of the real Nest 12.7.4 with class-validator 0.15.1: a missing value of `note?: string`, rules of a base class, methods written again, controllers in no module | `server/tests/complete_nest.rs` holds the answers |
+| Asked of the real FastAPI 0.168.4 with Pydantic 2.14.4: what goes to the body by its type, when a model is embedded, which return types filter | `server/tests/complete_python.rs` holds the answers |
 | FastAPI: `root_path`, and several body parameters | https://fastapi.tiangolo.com/advanced/behind-a-proxy/ and https://fastapi.tiangolo.com/tutorial/body-multiple-params/ |
 | Starlette: `BaseHTTPMiddleware` and the middleware that comes with it | https://github.com/encode/starlette/blob/master/docs/middleware.md |
 | Pydantic: a validator with `mode="before"` gets the value before the check | https://github.com/pydantic/pydantic/blob/main/docs/concepts/validators.md |
@@ -361,7 +365,7 @@ One rule for both sides: when anything can change the address, the method or the
 | An answer given by a helper that is not read, with a status that is not one number, or through a name that only looks like `Response` | The list may hold more |
 | A registration under `process.env.NODE_ENV === "development"` and `src/setupProxy.js` | It answers for developers only, so it opens nothing. Under `!== "production"` it counts, since a server may run without the setting |
 
-**Nest, FastAPI and Supabase functions.** Here the framework chooses the address before most of this code runs, so what stands around a handler changes fields more often than addresses. Each line has tests in `server/tests/on_the_way_b.rs` and `sign_in.rs`.
+**Nest, FastAPI and Supabase functions.** Here the framework chooses the address before most of this code runs, so what stands around a handler changes fields more often than addresses. Each line has tests in `server/tests/on_the_way_b.rs`, `sign_in.rs`, `complete_nest.rs` and `complete_python.rs`.
 
 | What happens on the way | What the map says |
 |---|---|
@@ -379,6 +383,10 @@ One rule for both sides: when anything can change the address, the method or the
 | An app or a router handed to a function that is not read, `router.routes.append(...)`, `app.router = ...`, a router in a list | The same |
 | `middleware=`, `routes=`, `route_class=`, `**settings` or a setting that is not known | The same |
 | `dependencies=` on an app, a router, `include_router` or a route | A field that is not listed may be needed |
+| `Request` in the handler of FastAPI, used for more than headers, address, method, cookies, sender and state | A field that is not listed may be needed |
+| A return type of FastAPI that is not read (`Union[A, B]`, `TypedDict`) beside a returned `dict` | The answer's fields may be others: the type filters them |
+| Nest and FastAPI: a condition in the handler that names a field of the body or the query that is not in the list, and decides over a `throw`, a `raise` or an answer with 4xx or 5xx | A field that is not listed may be needed |
+| Nest: `@Query` with a pipe or a checked class, `@UploadedFile` with a pipe | The same |
 | `response_class`, `default_response_class`, `response_model_by_alias` | The answer's fields may be others |
 | Another decorator on the handler | Both lists of fields may hold more |
 | A model of Pydantic with an alias, a validator that runs before the check, a serializer or a statement that is not known | Both lists of fields may hold more |
@@ -597,6 +605,7 @@ Against the finder's own estimate for a repository of 20,000 lines in 4 parts (`
 | Nesting of a file | 400 levels (exists) | File named as not read |
 | Constants, wrappers, mounts followed | 8, 3 and 8 steps, each with a visited list, so a cycle ends | "not determined" |
 | Variants of one address (a ternary, a mount twice) | 8 | "not determined" |
+| Refusals and modules | 200,000 nodes for the conditions of one handler, 100,000 for the modules of one app, 64 dependencies a handler | The list may hold more, every controller counts, no name of the model is given |
 | Calls and routes in one repository | 20,000 and 5,000 | The rest is counted as "over the limit" |
 | Matching | Routes sit in a tree by segment, so a call never walks the whole list. At most 1,000 steps a call | "not determined" |
 | Work for the map | 20,000,000 syntax nodes a repository and 2,000 steps a value, read in parallel. Steps and not seconds, so the same code gives the same result on every machine | Files not reached are named, no missing address is reported |

@@ -344,7 +344,7 @@ fn the_fields_come_from_the_class_behind_the_body_when_it_is_checked() {
         };
         (shown(&found.needs), shown(&found.gives))
     };
-    let dto = "class Base { @IsInt() size: number; }\nclass Dto extends Base { @IsString() name: string; @IsOptional() @IsString() note: string; @IsString() kind?: string; @IsString() from = 'a'; @ValidateIf((o) => o.x) @IsString() x: string; loose: string; }\nclass Cat { id: string; name: string; }\n";
+    let dto = "class Base { @IsInt() size: number; }\nclass Dto extends Base { @IsString() name: string; @IsOptional() @IsString() note: string; @IsString() kind?: string; @IsString() from = 'a'; loose: string; }\nclass Cat { id: string; name: string; }\n";
     let handler = |result: &str, body: &str| {
         format!("{dto}@Controller('cats') class A {{ @Post() a(@Body() dto: Dto){result} {{ {body} }} }}")
     };
@@ -352,7 +352,12 @@ fn the_fields_come_from_the_class_behind_the_body_when_it_is_checked() {
     assert_eq!(
         fields(pipe, &handler(": Promise<Cat>", "return this.s.add(dto);")),
         // The type of the answer names fields and does not show that these are all.
-        ("name size".into(), "id name +".into())
+        ("kind name size".into(), "id name +".into())
+    );
+    // Some requests are refused without it and others are not.
+    assert_eq!(
+        fields(pipe, "class Dto { @IsString() name: string; @ValidateIf((o) => o.x) @IsString() x: string; }\n@Controller('cats') class A { @Post() a(@Body() dto: Dto) {} }").0,
+        "name +"
     );
     assert_eq!(
         fields("", &handler("", "return { a: 1, b };")),

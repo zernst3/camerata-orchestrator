@@ -9,8 +9,10 @@
 mod audit;
 mod join;
 mod middleware;
+mod parameters;
 mod python;
 mod shape;
+mod types;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

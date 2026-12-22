@@ -14,8 +14,8 @@ use crate::client_server::server::pattern::{Dialect, Pattern};
 use crate::client_server::server::routers::{paths, Shown};
 use crate::client_server::server::Methods;
 use crate::client_server::syntax::module::{is_class, is_function};
-use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
 /// One controller.
@@ -392,7 +392,8 @@ fn controller(program: &Program<'_>, class: At) -> Option<Controller> {
             Mark::Route(..) | Mark::Version(_) => {}
         }
     }
-    let own_routes = members(program, class, &mut found);
+    let mut nearer = Nearer::default();
+    let own_routes = members(program, class, &mut found, &mut nearer);
     if !is_controller {
         // A decorator that is not read may make it a controller. Without one the class is a
         // base of others or is not used.
@@ -403,7 +404,7 @@ fn controller(program: &Program<'_>, class: At) -> Option<Controller> {
         found.handlers.clear();
         return Some(found);
     }
-    inherit(program, class, &mut found);
+    inherit(program, class, &mut found, &mut nearer);
     Some(found)
 }
 
@@ -426,8 +427,24 @@ fn options(program: &Program<'_>, given: At) -> (Vec<Shown>, Option<Version>) {
     (read, version)
 }
 
+/// What the classes nearer to the controller write. It takes the place of what a base class has
+/// under the same name, together with its decorators.
+#[derive(Default)]
+struct Nearer<'s> {
+    methods: HashSet<&'s str>,
+    /// `list = () => ...`: the address of the base stays and this answers.
+    properties: HashSet<&'s str>,
+    /// One is written as `[name]`, so it may be any of the base.
+    may_be_any: bool,
+}
+
 /// Read the methods of `class` into `found`. Whether one of them answers an address.
-fn members(program: &Program<'_>, class: At, found: &mut Controller) -> bool {
+fn members<'s>(
+    program: &Program<'s>,
+    class: At,
+    found: &mut Controller,
+    nearer: &mut Nearer<'s>,
+) -> bool {
     let Some(module) = program.module(class.file) else {
         found.is_open = true;
         return false;
@@ -438,6 +455,7 @@ fn members(program: &Program<'_>, class: At, found: &mut Controller) -> bool {
     };
     let mut before: Vec<NodeId> = Vec::new();
     let mut any = false;
+    let mut own = Nearer::default();
     for member in tree.children(body) {
         if tree.is(member, "decorator") {
             before.push(member);
@@ -468,6 +486,33 @@ fn members(program: &Program<'_>, class: At, found: &mut Controller) -> bool {
             }
         }
         any |= !routes.is_empty();
+        let name = tree
+            .child(member, "name")
+            .or_else(|| tree.child(member, "property"));
+        let name = name.filter(|_| !is_static(tree, member));
+        if let Some(name) = name {
+            let written = plain_key(tree.text(name));
+            match tree.kind(member) {
+                _ if tree.is(name, "computed_property_name") => own.may_be_any = true,
+                "method_definition" => {
+                    own.methods.insert(written);
+                }
+                "public_field_definition" | "field_definition" => {
+                    own.properties.insert(written);
+                }
+                _ => {}
+            }
+            if nearer.methods.contains(written) {
+                continue;
+            }
+            if nearer.properties.contains(written) {
+                changes = changes.and(FIELDS);
+            }
+        }
+        if nearer.may_be_any && !routes.is_empty() {
+            found.is_open = true;
+            continue;
+        }
         for (methods, path) in routes {
             found.handlers.push(Handler {
                 method: here(member),
@@ -481,7 +526,25 @@ fn members(program: &Program<'_>, class: At, found: &mut Controller) -> bool {
             });
         }
     }
+    nearer.methods.extend(own.methods);
+    nearer.properties.extend(own.properties);
+    nearer.may_be_any |= own.may_be_any;
     any
+}
+
+/// Whether a member belongs to the class itself: `static list() {}`.
+fn is_static(tree: &Syntax<'_>, member: NodeId) -> bool {
+    let (mut start, _) = tree.span(member);
+    for child in tree.children(member) {
+        if tree.is(child, "decorator") {
+            (_, start) = tree.span(child);
+        } else if matches!(tree.field(child), "name" | "property") {
+            let (end, _) = tree.span(child);
+            let before = tree.between(start, end);
+            return before.split_whitespace().any(|word| word == "static");
+        }
+    }
+    false
 }
 
 /// The class `class` extends: `Ok(None)` without one, an error when it is not shown.
@@ -514,13 +577,13 @@ pub(super) fn base_of(program: &Program<'_>, class: At) -> Result<Option<At>, At
 }
 
 /// The methods of the classes a controller extends are registered below its own path.
-fn inherit(program: &Program<'_>, class: At, found: &mut Controller) {
+fn inherit<'s>(program: &Program<'s>, class: At, found: &mut Controller, nearer: &mut Nearer<'s>) {
     let mut at = class;
     for _ in 0..MAX_FOLLOW {
         match base_of(program, at) {
             Ok(None) => return,
             Ok(Some(base)) => {
-                members(program, base, found);
+                members(program, base, found, nearer);
                 at = base;
             }
             Err(_) => break,

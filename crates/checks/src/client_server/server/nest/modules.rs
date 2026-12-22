@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::controllers::{classes, decorators_of};
+use super::reach::{self, Registered};
 use super::{arguments, callee_of, of_nest};
 use crate::client_server::app::request::member_call;
 use crate::client_server::app::slot::{setting, Slot};
@@ -19,17 +20,27 @@ pub(super) struct Modules {
     below: HashMap<At, Vec<Shown>>,
     /// The modules each controller is registered in.
     modules_of: HashMap<At, Vec<At>>,
+    /// Those the start of the app reaches. `None` when not all of them are shown.
+    registered: Option<Registered>,
     /// What a module of a package may answer, and where it is imported.
     pub(super) opens: Vec<(Pattern, At)>,
     visits: usize,
 }
 
 impl Modules {
+    /// Whether it is shown that no module of the app has the controller.
+    pub(super) fn leaves_out(&self, controller: At) -> bool {
+        self.registered
+            .as_ref()
+            .is_some_and(|all| !all.contains_key(&controller))
+    }
+
     /// The paths of the modules a controller is registered in.
     pub(super) fn paths_of(&self, controller: At) -> Vec<Shown> {
         let mut found: Vec<Shown> = Vec::new();
         let plain = Shown::Whole(Pattern::default());
-        let modules = self.modules_of.get(&controller);
+        let all = self.registered.as_ref().unwrap_or(&self.modules_of);
+        let modules = all.get(&controller);
         for module in modules.into_iter().flatten() {
             let paths = self.below.get(module);
             let paths = paths.map_or(std::slice::from_ref(&plain), Vec::as_slice);
@@ -50,8 +61,11 @@ impl Modules {
     }
 }
 
-pub(super) fn read(program: &Program<'_>, files: &[FileId]) -> Modules {
-    let mut found = Modules::default();
+pub(super) fn read(program: &Program<'_>, starts: &[At], files: &[FileId]) -> Modules {
+    let mut found = Modules {
+        registered: reach::read(program, starts),
+        ..Modules::default()
+    };
     // Modules with a list of controllers that is not shown.
     let mut hidden: Vec<(At, At)> = Vec::new();
     for class in classes(program, files) {
@@ -122,7 +136,7 @@ fn list_of_classes(program: &Program<'_>, at: At) -> Option<Vec<At>> {
 }
 
 /// What a module of a package does to the addresses.
-enum Adds {
+pub(super) enum Adds {
     Nothing,
     /// Below this path, or the one its options name.
     Below(&'static str),
@@ -131,7 +145,7 @@ enum Adds {
 
 /// Read 2026-12-22 in what each package publishes on https://registry.npmjs.org: whether it has
 /// a controller or registers an address on the server.
-fn of_package(specifier: &str) -> Adds {
+pub(super) fn of_package(specifier: &str) -> Adds {
     match specifier {
         "@nestjs/graphql" => Adds::Below("graphql"),
         "@willsoto/nestjs-prometheus" => Adds::Below("metrics"),

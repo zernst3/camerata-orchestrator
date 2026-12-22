@@ -1,15 +1,22 @@
-//! The fields a FastAPI function needs and gives, from its parameters and its models.
+//! The fields of the models of a FastAPI function, and what the function gives.
 //!
 //! Read 2026-12-22 on https://fastapi.tiangolo.com/tutorial/body/,
-//! https://fastapi.tiangolo.com/tutorial/body-multiple-params/ and
-//! https://fastapi.tiangolo.com/tutorial/response-model/: one model takes the body whole, two
-//! stand under their own names, and the answer holds what the declared model lets through.
+//! https://fastapi.tiangolo.com/tutorial/response-model/ and
+//! https://fastapi.tiangolo.com/advanced/response-directly/: the answer holds what the declared
+//! model lets through, unless the function gives back a response of its own.
 
+use std::collections::HashSet;
+
+use super::middleware::is_refusal;
+use super::parameters;
 use super::python::{Found, PyAt, PyModule, Python};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::syntax::tree::NodeId;
+
+/// The expressions looked at for a response of the function's own.
+const MAX_ANSWERS: usize = 200;
 
 /// The fields a request is refused without, in its body or its query, and those of the answer.
 pub(super) fn fields(
@@ -26,224 +33,12 @@ pub(super) fn fields(
     };
     // `prefix="/shops/{shop}"`: a parameter may be filled from there.
     let filled_above = above.0.iter().any(|part| !matches!(part, Part::Text(_)));
-    let needs = needs(python, call, function, filled_above);
+    let needs = parameters::needs(python, call, function, filled_above);
     (needs, gives(python, call, function))
 }
 
-/// How a parameter is filled.
-enum Filled {
-    /// From the body, by a model of the repository.
-    Model(PyAt),
-    /// A field of its own in the body, the form or the query.
-    Field { needed: bool },
-    /// A plain parameter without a default: the query, or a value of the address.
-    Plain,
-    /// A part of the address, a header, the request itself.
-    Elsewhere,
-    /// Not shown, or by a dependency.
-    NotShown,
-}
-
-/// The names in the signs of the addresses a function is registered with.
-fn names_in_path(python: &Python<'_>, call: PyAt) -> Vec<String> {
-    let Some(module) = python.module(call.file) else {
-        return Vec::new();
-    };
-    let node = module
-        .keyword(call.node, "path")
-        .or_else(|| module.arguments(call.node).first().copied());
-    let written = node.map(|node| {
-        python.string(PyAt {
-            file: call.file,
-            node,
-        })
-    });
-    written
-        .into_iter()
-        .flat_map(|t| {
-            t.start
-                .split('{')
-                .skip(1)
-                .filter_map(|p| p.split(['}', ':']).next().map(str::to_string))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-fn needs(python: &Python<'_>, call: PyAt, function: PyAt, filled_above: bool) -> Fields {
-    let Some(module) = python.module(function.file) else {
-        return Fields::not_shown();
-    };
-    let tree = &module.tree;
-    let in_path = names_in_path(python, call);
-    let mut fields = Fields::none();
-    let mut models: Vec<(&str, PyAt)> = Vec::new();
-    let mut own_body = false;
-    let list = tree.child(function.node, "parameters");
-    for parameter in list.into_iter().flat_map(|l| tree.children(l)) {
-        let Some(name) = module.name_of_parameter(parameter) else {
-            continue;
-        };
-        let name = tree.text(name);
-        if in_path.iter().any(|p| p == name) {
-            continue;
-        }
-        let at = PyAt {
-            file: function.file,
-            node: parameter,
-        };
-        match filled(python, module, at, &mut own_body) {
-            Filled::Model(class) => models.push((name, class)),
-            Filled::Field { needed: true } => fields.add(name),
-            Filled::Plain if !filled_above => fields.add(name),
-            Filled::Field { needed: false } | Filled::Elsewhere => {}
-            Filled::Plain | Filled::NotShown => fields.complete = false,
-        }
-    }
-    match models.as_slice() {
-        [(_, only)] if !own_body => fields.extend(&required(python, *only)),
-        all => {
-            for (name, _) in all {
-                fields.add(name);
-            }
-        }
-    }
-    fields
-}
-
-fn filled(
-    python: &Python<'_>,
-    module: &PyModule<'_>,
-    parameter: PyAt,
-    own_body: &mut bool,
-) -> Filled {
-    let tree = &module.tree;
-    let here = |node| PyAt {
-        file: parameter.file,
-        node,
-    };
-    let mut kind = tree.child(parameter.node, "type");
-    let value = tree.child(parameter.node, "value");
-    // `Annotated[str, Query()]`: the second part says where it comes from.
-    let mut source = value.filter(|v| tree.is(*v, "call")).map(here);
-    if let Some(inner) = kind.and_then(|k| annotated(module, here(k))) {
-        kind = Some(inner.0);
-        source = inner.1.map(here).or(source);
-    }
-    let by_value = value.is_some_and(|v| source == Some(here(v)));
-    let has_default = value.is_some() && !by_value;
-    let from = source.and_then(|call| {
-        let function = python
-            .module(call.file)?
-            .tree
-            .child(call.node, "function")?;
-        match python.value(PyAt {
-            file: call.file,
-            node: function,
-        }) {
-            Found::Package(package, path) if package.starts_with("fastapi") => {
-                path.last().copied().map(|name| (name, call))
-            }
-            _ => Some(("", call)),
-        }
-    });
-    let class = kind.and_then(|k| model(python, here(k)));
-    match from {
-        Some(("Query" | "Form" | "File", call)) => {
-            if alias(module, call) {
-                return Filled::NotShown;
-            }
-            // `Annotated[Filter, Query()]` spreads the model out: its names are the fields.
-            match class {
-                Some(_) => Filled::NotShown,
-                None => Filled::Field {
-                    needed: !has_default && no_default(module, call),
-                },
-            }
-        }
-        Some(("Body", call)) => {
-            let embeds = module.keyword(call.node, "embed").is_some();
-            if alias(module, call) {
-                return Filled::NotShown;
-            }
-            let needed = !has_default && no_default(module, call);
-            match class {
-                Some(class) if needed && !embeds => Filled::Model(class),
-                Some(_) | None if needed => {
-                    *own_body = true;
-                    Filled::Field { needed: true }
-                }
-                _ => Filled::Field { needed: false },
-            }
-        }
-        Some(("Header" | "Cookie" | "Path", _)) => Filled::Elsewhere,
-        Some(_) => Filled::NotShown,
-        None => match (class, kind) {
-            (Some(class), _) if !has_default => Filled::Model(class),
-            _ if has_default => Filled::Field { needed: false },
-            (_, Some(kind)) => by_type(python, here(kind), tree.text(kind)),
-            _ => Filled::NotShown,
-        },
-    }
-}
-
-/// A parameter with a plain type and no default comes from the query.
-fn by_type(python: &Python<'_>, kind: PyAt, written: &str) -> Filled {
-    match written {
-        "int" | "str" | "float" | "bool" | "UUID" | "uuid.UUID" | "date" | "datetime"
-        | "datetime.date" | "datetime.datetime" | "Decimal" => Filled::Plain,
-        "Request" | "Response" | "BackgroundTasks" | "WebSocket" | "HTTPConnection"
-        | "SecurityScopes" | "fastapi.Request" | "fastapi.Response" => Filled::Elsewhere,
-        _ => match python.value(kind) {
-            // An `Enum` of the repository is a plain value too.
-            Found::Code(class)
-                if python
-                    .bases(class)
-                    .iter()
-                    .any(|b| python.text(*b).ends_with("Enum")) =>
-            {
-                Filled::Plain
-            }
-            _ => Filled::NotShown,
-        },
-    }
-}
-
-/// The type and the call of `Annotated[type, call]`.
-fn annotated(module: &PyModule<'_>, kind: PyAt) -> Option<(NodeId, Option<NodeId>)> {
-    let tree = &module.tree;
-    let mut node = kind.node;
-    // `CurrentUser = Annotated[User, Depends(...)]` in one place: not followed, so not shown.
-    while tree.is(node, "type") {
-        node = tree.children(node).next()?;
-    }
-    let (name, inner) = match tree.kind(node) {
-        "generic_type" => (
-            tree.children(node).next()?,
-            tree.child_of_kind(node, "type_parameter")?,
-        ),
-        "subscript" => (tree.child(node, "value")?, node),
-        _ => return None,
-    };
-    if !tree.text(name).ends_with("Annotated") {
-        return None;
-    }
-    let mut parts = tree.children(inner).filter(|n| *n != name).map(|mut n| {
-        while tree.is(n, "type") {
-            match tree.children(n).next() {
-                Some(inner) => n = inner,
-                None => break,
-            }
-        }
-        n
-    });
-    let first = parts.next()?;
-    let call = parts.find(|n| tree.is(*n, "call"));
-    Some((first, call))
-}
-
 /// Whether `Query(...)` and its likes give no default: nothing or `...` stands first.
-fn no_default(module: &PyModule<'_>, call: PyAt) -> bool {
+pub(super) fn no_default(module: &PyModule<'_>, call: PyAt) -> bool {
     if module.takes_more(call.node) || module.keyword(call.node, "default_factory").is_some() {
         return false;
     }
@@ -253,14 +48,8 @@ fn no_default(module: &PyModule<'_>, call: PyAt) -> bool {
     first.is_none_or(|f| module.tree.is(f, "ellipsis"))
 }
 
-fn alias(module: &PyModule<'_>, call: PyAt) -> bool {
-    ["alias", "validation_alias", "serialization_alias"]
-        .iter()
-        .any(|name| module.keyword(call.node, name).is_some())
-}
-
 /// The model of the repository a type names.
-fn model(python: &Python<'_>, kind: PyAt) -> Option<PyAt> {
+pub(super) fn model(python: &Python<'_>, kind: PyAt) -> Option<PyAt> {
     match python.value(kind) {
         Found::Code(class) if python.kind(class) == "class_definition" => {
             chain(python, class).map(|_| class)
@@ -471,7 +260,7 @@ fn attributes<'s>(python: &Python<'s>, class: PyAt) -> Option<Vec<(&'s str, PyAt
 }
 
 /// The attributes a request is refused without.
-fn required(python: &Python<'_>, class: PyAt) -> Fields {
+pub(super) fn required(python: &Python<'_>, class: PyAt) -> Fields {
     let Some(attributes) = attributes(python, class) else {
         return Fields::not_shown();
     };
@@ -553,7 +342,8 @@ fn of_type(python: &Python<'_>, kind: PyAt) -> Fields {
 }
 
 fn gives(python: &Python<'_>, call: PyAt, function: PyAt) -> Fields {
-    if let Some(fields) = declared(python, call) {
+    if let Some(mut fields) = declared(python, call) {
+        fields.complete = fields.complete && !answers_itself(python, function);
         return fields;
     }
     let Some(module) = python.module(function.file) else {
@@ -567,10 +357,12 @@ fn gives(python: &Python<'_>, call: PyAt, function: PyAt) -> Fields {
     let off = python
         .module(call.file)
         .is_some_and(|m| m.keyword(call.node, "response_model").is_some());
-    if let Some(kind) = module.tree.child(function.node, "return_type") {
-        if !off && model(python, here(kind)).is_some() {
-            return of_type(python, here(kind));
-        }
+    let kind = module.tree.child(function.node, "return_type");
+    let kind = kind.filter(|_| !off).map(here);
+    if let Some(kind) = kind.filter(|k| model(python, *k).is_some()) {
+        let mut fields = of_type(python, kind);
+        fields.complete = fields.complete && !answers_itself(python, function);
+        return fields;
     }
     let returns = python.returns(function);
     if returns.is_empty() {
@@ -580,7 +372,114 @@ fn gives(python: &Python<'_>, call: PyAt, function: PyAt) -> Fields {
     for returned in returns {
         fields.extend(&keys(python, returned));
     }
+    // Any other type may leave out what it does not name.
+    fields.complete &= kind.is_none_or(|k| lets_all_through(python.text(k)));
     fields
+}
+
+/// Whether a return type keeps every key of a `dict`.
+fn lets_all_through(written: &str) -> bool {
+    let name = written.split('[').next().unwrap_or(written);
+    let name = name.rsplit('.').next().unwrap_or(name);
+    matches!(name.trim(), "dict" | "Dict" | "Mapping" | "Any")
+}
+
+/// Whether a function may give back a response of its own, which FastAPI sends as it is. One that
+/// refuses the request is no answer to read fields of.
+fn answers_itself(python: &Python<'_>, function: PyAt) -> bool {
+    let mut open = python.returns(function);
+    let mut seen: HashSet<PyAt> = HashSet::from([function]);
+    while let Some(at) = open.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(module) = python.module(at.file).filter(|_| seen.len() <= MAX_ANSWERS) else {
+            return true;
+        };
+        let tree = &module.tree;
+        let here = |node| PyAt {
+            file: at.file,
+            node,
+        };
+        match tree.kind(at.node) {
+            "parenthesized_expression"
+            | "await"
+            | "boolean_operator"
+            | "conditional_expression" => {
+                open.extend(tree.children(at.node).map(here));
+            }
+            "call" if !is_refusal(module, at.node) => {
+                let Some(called) = tree.child(at.node, "function").map(here) else {
+                    continue;
+                };
+                if makes_response(python, called) {
+                    return true;
+                }
+                // What a function of the repository gives back.
+                match python.value(called) {
+                    Found::Code(f) if python.kind(f) == "function_definition" && seen.insert(f) => {
+                        open.extend(python.returns(f));
+                    }
+                    _ => {}
+                }
+            }
+            "identifier" => match python.value(at) {
+                Found::Code(value) => open.push(value),
+                Found::Param(owner, index) => {
+                    let list = python
+                        .module(owner.file)
+                        .and_then(|m| m.tree.child(owner.node, "parameters").map(|l| (m, l)));
+                    let written = list
+                        .and_then(|(m, l)| m.tree.children(l).nth(index).map(|p| m.tree.text(p)));
+                    if written.is_none_or(|w| w.contains("Response")) {
+                        return true;
+                    }
+                }
+                // Given a value in more than one place.
+                Found::Unknown => {
+                    let name = tree.text(at.node);
+                    let given = tree.subtree(tree.scope(at.node)).filter(|n| {
+                        tree.is(*n, "assignment")
+                            && tree.child(*n, "left").is_some_and(|l| tree.text(l) == name)
+                    });
+                    open.extend(given.filter_map(|n| tree.child(n, "right")).map(here));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether a call of `called` makes a response: `JSONResponse(...)`.
+fn makes_response(python: &Python<'_>, called: PyAt) -> bool {
+    match python.value(called) {
+        Found::Code(at) => match python.kind(at) {
+            "class_definition" => is_response(python, at),
+            _ => false,
+        },
+        Found::Package(_, path) => path.last().is_some_and(|name| name.ends_with("Response")),
+        _ => python.text(called).ends_with("Response"),
+    }
+}
+
+/// Whether a class of the repository is a response of FastAPI, or may be one.
+fn is_response(python: &Python<'_>, class: PyAt) -> bool {
+    let mut open = vec![class];
+    for _ in 0..MAX_FOLLOW {
+        let Some(class) = open.pop() else {
+            return false;
+        };
+        for base in python.bases(class) {
+            match python.value(base) {
+                Found::Code(b) if python.kind(b) == "class_definition" => open.push(b),
+                _ if python.text(base).ends_with("Response") => return true,
+                _ => {}
+            }
+        }
+    }
+    true
 }
 
 /// The keys of a `dict` written on the spot or named before.

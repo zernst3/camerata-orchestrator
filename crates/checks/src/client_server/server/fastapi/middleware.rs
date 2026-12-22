@@ -73,6 +73,81 @@ fn method(python: &Python<'_>, class: PyAt, name: &str) -> Option<PyAt> {
     })
 }
 
+/// `JSONResponse({...}, status_code=401)`.
+pub(super) fn is_refusal(module: &PyModule<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    if !tree.is(node, "call") {
+        return false;
+    }
+    let is_answer = tree.child(node, "function").is_some_and(|f| {
+        let name = tree.text(f).rsplit('.').next().unwrap_or_default();
+        matches!(
+            name,
+            "JSONResponse" | "Response" | "PlainTextResponse" | "HTMLResponse" | "ORJSONResponse"
+        )
+    });
+    let status = module
+        .keyword(node, "status_code")
+        .or_else(|| module.arguments(node).get(1).copied());
+    is_answer
+        && status.is_some_and(|s| {
+            let text = tree.text(s);
+            // `401` and `status.HTTP_401_UNAUTHORIZED`.
+            let number = text.strip_prefix("status.HTTP_").unwrap_or(text);
+            let number = number.split('_').next().unwrap_or(number);
+            number.len() == 3 && matches!(number.as_bytes().first(), Some(b'4' | b'5'))
+        })
+}
+
+/// The keys read from the value at `node`, and the outermost expression they make.
+fn keys<'s>(module: &PyModule<'s>, node: NodeId) -> (Vec<&'s str>, NodeId) {
+    let tree = &module.tree;
+    let mut keys = Vec::new();
+    let mut at = node;
+    loop {
+        let up = tree.parent(at);
+        if up == at || !tree.is(up, "attribute") || tree.field(at) != "object" {
+            return (keys, at);
+        }
+        keys.extend(tree.child(up, "attribute").map(|a| tree.text(a)));
+        at = up;
+    }
+}
+
+/// Whether a handler only looks at what stands beside the fields of its request: the headers, the
+/// address, who sends it. The body and the query are fields.
+pub(super) fn reads_no_field(module: &PyModule<'_>, function: NodeId, request: &str) -> bool {
+    let tree = &module.tree;
+    let Some(body) = tree.child(function, "body") else {
+        return false;
+    };
+    tree.subtree(body)
+        .filter(|n| tree.is(*n, "identifier") && tree.text(*n) == request)
+        .filter(|n| tree.field(*n) != "attribute")
+        .all(|n| {
+            let (keys, _) = keys(module, n);
+            let is_beside = matches!(
+                keys.first(),
+                Some(
+                    &("headers"
+                        | "url"
+                        | "method"
+                        | "client"
+                        | "cookies"
+                        | "path_params"
+                        | "base_url"
+                        | "user"
+                        | "auth"
+                        | "state"
+                        | "url_for"
+                        | "is_disconnected")
+                )
+            ) || keys.starts_with(&["app", "state"]);
+            // `request.url.query` is the query as text.
+            is_beside && !keys.iter().any(|k| k.contains("query"))
+        })
+}
+
 struct Reading<'m, 's> {
     module: &'m PyModule<'s>,
     /// The names of the request and of `call_next`.
@@ -152,38 +227,7 @@ impl<'s> Reading<'_, 's> {
         let tree = &self.module.tree;
         self.is_handed_on(node)
             || tree.is(node, "identifier") && self.answers.contains(tree.text(node))
-            || self.is_refusal(node)
-    }
-
-    /// `JSONResponse({...}, status_code=401)`.
-    fn is_refusal(&self, node: NodeId) -> bool {
-        let tree = &self.module.tree;
-        if !tree.is(node, "call") {
-            return false;
-        }
-        let is_answer = tree.child(node, "function").is_some_and(|f| {
-            let name = tree.text(f).rsplit('.').next().unwrap_or_default();
-            matches!(
-                name,
-                "JSONResponse"
-                    | "Response"
-                    | "PlainTextResponse"
-                    | "HTMLResponse"
-                    | "ORJSONResponse"
-            )
-        });
-        let status = self
-            .module
-            .keyword(node, "status_code")
-            .or_else(|| self.module.arguments(node).get(1).copied());
-        is_answer
-            && status.is_some_and(|s| {
-                let text = tree.text(s);
-                // `401` and `status.HTTP_401_UNAUTHORIZED`.
-                let number = text.strip_prefix("status.HTTP_").unwrap_or(text);
-                let number = number.split('_').next().unwrap_or(number);
-                number.len() == 3 && matches!(number.as_bytes().first(), Some(b'4' | b'5'))
-            })
+            || is_refusal(self.module, node)
     }
 
     fn next_used(&mut self, node: NodeId) -> Option<()> {
@@ -203,21 +247,6 @@ impl<'s> Reading<'_, 's> {
                 })
             }
             _ => None,
-        }
-    }
-
-    /// The keys read from the value at `node`, and the outermost expression they make.
-    fn keys(&self, node: NodeId) -> (Vec<&'s str>, NodeId) {
-        let tree = &self.module.tree;
-        let mut keys = Vec::new();
-        let mut at = node;
-        loop {
-            let up = tree.parent(at);
-            if up == at || !tree.is(up, "attribute") || tree.field(at) != "object" {
-                return (keys, at);
-            }
-            keys.extend(tree.child(up, "attribute").map(|a| tree.text(a)));
-            at = up;
         }
     }
 
@@ -259,7 +288,7 @@ impl<'s> Reading<'_, 's> {
 
     fn request_used(&mut self, node: NodeId) -> Option<()> {
         let tree = &self.module.tree;
-        let (keys, outer) = self.keys(node);
+        let (keys, outer) = keys(self.module, node);
         let Some(first) = keys.first() else {
             let is_next = tree.is(tree.parent(node), "argument_list")
                 && self.is_handed_on(tree.parent(tree.parent(tree.parent(node))));
@@ -287,7 +316,7 @@ impl<'s> Reading<'_, 's> {
 
     fn answer_used(&mut self, node: NodeId) -> Option<()> {
         let tree = &self.module.tree;
-        let (keys, _) = self.keys(node);
+        let (keys, _) = keys(self.module, node);
         let up = tree.parent(node);
         if let Some(first) = keys.first() {
             let is_beside = matches!(

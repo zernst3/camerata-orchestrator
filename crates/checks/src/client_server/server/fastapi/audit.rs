@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super::parameters;
 use super::python::{Found, PyAt};
 use super::{Key, Reading, Registration, What};
 use crate::client_server::limits::MAX_FOLLOW;
@@ -280,7 +281,10 @@ impl<'s> Reading<'_, 's> {
                 | "response_model_exclude_defaults"
                 | "response_model_exclude_none" => {}
                 // It may ask for a field of its own.
-                "dependencies" => set.asks_more = true,
+                "dependencies" => {
+                    set.asks_more = true;
+                    set.changes.needs |= parameters::may_take_body(self.python, value);
+                }
                 "default_response_class" | "response_class" => {
                     let is_json = matches!(self.python.value(value), Found::Package(p, path)
                         if p.starts_with("fastapi") && matches!(path.last(),

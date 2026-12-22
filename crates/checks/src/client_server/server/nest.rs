@@ -11,6 +11,7 @@ mod app_uses;
 mod controllers;
 mod guards;
 mod modules;
+mod reach;
 mod settings;
 mod shape;
 
@@ -149,7 +150,7 @@ fn one(program: &Program<'_>, folder: &str, starts: &[At], files: &Files) -> Nes
         over_limit: 0,
     };
     let settings = settings::read(program, starts, &files.of_nest);
-    let modules = modules::read(program, &files.all);
+    let modules = modules::read(program, starts, &files.all);
     app.opens.extend(settings.opens.iter().cloned());
     for (below, place) in &modules.opens {
         app.open(below.clone(), *place, program);
@@ -192,6 +193,13 @@ struct Before<'a> {
     versioning: &'a Versioning,
 }
 
+/// The address of a controller.
+struct Below<'a> {
+    path: &'a Pattern,
+    /// No module of the app has the controller.
+    is_left_out: bool,
+}
+
 impl NestApp {
     fn open(&mut self, below: Pattern, at: At, program: &Program<'_>) {
         // One opening for each place and address: a controller comes by once for each reading.
@@ -211,6 +219,7 @@ impl NestApp {
         controller: &Controller,
         before: &Before<'_>,
     ) {
+        let is_left_out = modules.leaves_out(controller.class);
         for module in modules.paths_of(controller.class) {
             let module = match module {
                 Shown::Whole(path) => path,
@@ -238,7 +247,11 @@ impl NestApp {
                     continue;
                 }
                 for handler in &controller.handlers {
-                    self.handle(program, settings, controller, handler, &below, before);
+                    let at = Below {
+                        path: &below,
+                        is_left_out,
+                    };
+                    self.handle(program, settings, controller, handler, &at, before);
                 }
             }
         }
@@ -250,7 +263,7 @@ impl NestApp {
         settings: &Settings,
         controller: &Controller,
         handler: &Handler,
-        below: &Pattern,
+        below: &Below<'_>,
         before: &Before<'_>,
     ) {
         let version = handler.version.as_ref().or(controller.version.as_ref());
@@ -264,7 +277,7 @@ impl NestApp {
                     Shown::Whole(path) => (path, true),
                     Shown::Start(path) => (path, false),
                 };
-                let inner = below.join(path);
+                let inner = below.path.join(path);
                 let with_version = |prefix: &Pattern| {
                     version
                         .as_ref()
@@ -277,7 +290,7 @@ impl NestApp {
                     None => starts.extend([before.prefix.clone(), Pattern::default()]),
                 }
                 for start in starts {
-                    match with_version(&start).filter(|_| whole) {
+                    match with_version(&start).filter(|_| whole && !below.is_left_out) {
                         Some(pattern) => {
                             let (needs, gives) = handler.fields(program, settings, controller);
                             self.routes.push(Route {
@@ -288,7 +301,8 @@ impl NestApp {
                                 gives,
                             });
                         }
-                        // Which version is not shown, or how the path goes on.
+                        // Which version is not shown, or how the path goes on, or no module of
+                        // the app has the controller.
                         None => self.open(
                             with_version(&start).unwrap_or(start),
                             handler.method,

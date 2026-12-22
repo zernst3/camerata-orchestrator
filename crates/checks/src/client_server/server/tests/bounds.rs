@@ -208,3 +208,85 @@ fn the_work_on_a_nest_app_grows_with_the_uses_of_it() {
     let (short, long) = (steps(20), steps(80));
     assert!(long <= short * 5, "{short} steps for 20, {long} for 80");
 }
+
+#[test]
+fn a_handler_that_hands_its_fields_on_without_end_is_not_called_complete() {
+    let with = |count: usize| {
+        let mut source = "from fastapi import FastAPI, HTTPException\napp = FastAPI()\n@app.post('/a')\ndef f(q: str, r: str = ''):\n    a0 = q\n".to_string();
+        for i in 0..count {
+            let _ = writeln!(source, "    a{} = a{i}", i + 1);
+        }
+        source.push_str("    if not a0:\n        raise HTTPException(400)\n");
+        side(&[("main.py", &source)]).services[0].routes[0]
+            .needs
+            .complete
+    };
+    // In the order they are written one round is enough.
+    assert!(with(4));
+    assert!(with(400));
+    // Written the other way round every round moves it by one name.
+    let back = |count: usize| {
+        let mut source = "from fastapi import FastAPI, HTTPException\napp = FastAPI()\n@app.post('/a')\ndef f(q: str, r: str = ''):\n".to_string();
+        for i in (0..count).rev() {
+            let _ = writeln!(source, "    a{} = a{i}", i + 1);
+        }
+        source.push_str("    a0 = q\n    if not a0:\n        raise HTTPException(400)\n");
+        side(&[("main.py", &source)]).services[0].routes[0]
+            .needs
+            .complete
+    };
+    assert!(back(4));
+    assert!(!back(20));
+}
+
+/// One `try` in the other, each with a refusal of its own: what decides over the outermost holds
+/// all the others.
+#[test]
+fn refusals_inside_each_other_stop_at_a_fixed_number_of_steps() {
+    let with = |depth: usize| {
+        let mut source = "from fastapi import FastAPI, HTTPException\napp = FastAPI()\n@app.post('/a')\ndef f(q: str):\n".to_string();
+        for i in 0..depth {
+            let _ = writeln!(source, "{}try:", " ".repeat(4 + i));
+        }
+        let _ = writeln!(source, "{}log(q)", " ".repeat(4 + depth));
+        for i in (0..depth).rev() {
+            let space = " ".repeat(4 + i);
+            let _ = writeln!(
+                source,
+                "{space}except A{i}:\n{space} raise HTTPException(400)"
+            );
+        }
+        side(&[("main.py", &source)]).services[0].routes[0]
+            .needs
+            .complete
+    };
+    assert!(with(10));
+    assert!(!with(300));
+}
+
+#[test]
+fn dependencies_and_modules_past_the_limit_keep_the_safe_reading() {
+    let names = |count: usize| {
+        let mut source = "from fastapi import FastAPI, Depends\nfrom pydantic import BaseModel\napp = FastAPI()\nclass User(BaseModel):\n    name: str\ndef d0(): ...\n".to_string();
+        for i in 0..count {
+            let _ = writeln!(source, "def d{}(a = Depends(d{i})): ...", i + 1);
+        }
+        let _ = writeln!(
+            source,
+            "@app.post('/a')\ndef f(user: User, a = Depends(d{count})): ..."
+        );
+        side(&[("main.py", &source)]).services[0].routes[0]
+            .needs
+            .names
+            .len()
+    };
+    assert_eq!((names(10), names(100)), (1, 0));
+    let found = |count: usize| {
+        let mut source = "import { NestFactory } from '@nestjs/core'; import { Controller, Get, Module } from '@nestjs/common';\nNestFactory.create(M0);\n@Controller('gone') class G { @Get() all() {} }\n".to_string();
+        let list = "null,".repeat(count);
+        let _ = writeln!(source, "@Module({{ imports: [{list}] }}) class M0 {{}}");
+        lines(&side(&[("main.ts", &source)]).services[0])
+    };
+    assert_eq!(found(10), ["open /gone"]);
+    assert_eq!(found(100_001), ["GET /gone", "open /"]);
+}

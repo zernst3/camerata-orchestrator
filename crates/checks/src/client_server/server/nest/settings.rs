@@ -60,7 +60,9 @@ pub(super) struct Settings {
 pub(super) enum Checks {
     /// By Nest's `ValidationPipe`.
     ByClass,
-    /// By nothing, or by something that is not read.
+    /// By nothing.
+    Nothing,
+    /// By something that is not read.
     NotShown,
 }
 
@@ -271,9 +273,12 @@ pub(super) fn read(program: &Program<'_>, starts: &[At], files: &[FileId]) -> Se
         |call| vec![versioning(program, call)],
         || Versioning::NotInAddress,
     );
-    if let [only] = pipes.as_slice() {
-        settings.checks = provided.unwrap_or_else(|| checks(program, *only));
-    }
+    settings.checks = match (pipes.as_slice(), provided) {
+        (_, Some(provided)) => provided,
+        ([], None) => Checks::Nothing,
+        ([only], None) => checks(program, *only),
+        _ => Checks::NotShown,
+    };
     audit(program, starts, &mut settings);
     settings
 }

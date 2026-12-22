@@ -2,6 +2,8 @@
 //! that registers none, and every shape that is not read must open the server there.
 
 mod bounds;
+mod complete_nest;
+mod complete_python;
 mod every_step;
 mod express;
 mod fastapi;
