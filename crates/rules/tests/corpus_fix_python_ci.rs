@@ -391,6 +391,18 @@ const FIXES: &[Fix] = &[
             "included in the client bundle's hydration payload",
         ],
     },
+    Fix {
+        rule: "AI-APP-NO-BROWSER-PROVIDER-CALLS-1",
+        silent: &[],
+        reported: &[
+            "never calls a model provider with the app's key",
+        ],
+        gone: &[
+            "LLM02 and LLM10",
+            "LLM10:2025",
+            "LLM02:2025",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
