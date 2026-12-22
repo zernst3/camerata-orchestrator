@@ -216,7 +216,7 @@ fn the_sample_apps_twins_give_no_entry() {
             "{file}"
         );
     }
-    assert!(inv.unread.is_empty(), "{:?}", inv.unread);
+    crate::ai_app::sample_tests::only_planted_is_unread(&inv.unread);
 }
 
 /// AC6 on a whole app: no AI library, so the domain is not armed and there is no inventory.
@@ -268,13 +268,13 @@ fn the_keys_this_extractor_does_not_map_yet_are_named_known_gaps() {
 }
 
 /// Every #723 case in the key holds (plain HTTP calls and Deno imports): one entry at the planted
-/// line; an `entry` case names its provider and its model id, a `not determined` case leaves the
+/// line, or for a `not checked` case none and a line in what was not checked; an `entry` case names its provider and its model id, a `not determined` case leaves the
 /// kind and the model id not determined with a reason holding the key's words.
 #[test]
 fn every_planted_723_case_holds_in_the_sample_app() {
     let inv = inventory_of("acme-ai-sample").expect("the sample app arms ai-app");
     let cases = planted_of(723);
-    assert_eq!(cases.len(), 5, "{cases:#?}");
+    assert_eq!(cases.len(), 8, "{cases:#?}");
     for case in &cases {
         let line = marker_line(case);
         let at: Vec<&CallSite> = inv
@@ -283,6 +283,21 @@ fn every_planted_723_case_holds_in_the_sample_app() {
             .iter()
             .filter(|s| s.location().file.as_str() == case.file && s.location().line == line)
             .collect();
+        // A service the table does not know is no entry: it is named as not checked, at its line.
+        if case.expect == "not checked" {
+            assert!(at.is_empty(), "{}: {at:#?}", case.id);
+            let named: Vec<&UnreadFile> =
+                inv.unread.iter().filter(|u| u.file == case.file).collect();
+            assert_eq!(named.len(), 1, "{}: {named:?}", case.id);
+            assert_eq!(
+                named[0].reason.as_str(),
+                format!(
+                    "{} (line {line})",
+                    crate::model_calls::unknown_service::UNKNOWN_SERVICE
+                )
+            );
+            continue;
+        }
         assert_eq!(at.len(), 1, "{}: entries at {}:{line}", case.id, case.file);
         let site = at[0];
         match case.expect.as_str() {

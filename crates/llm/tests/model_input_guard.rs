@@ -342,6 +342,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/gateways.rs",
+        "the model call-site extractor's gateway tests (#723): made-up client source that calls \
+         model gateways and unknown services, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/inline_loaders.rs",
         "the model call-site extractor's inline loader tests (#1106): client-source fixtures that \
          name a provider host, read as text (`.post(` appears only inside fixture strings)",

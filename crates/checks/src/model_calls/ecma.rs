@@ -11,7 +11,7 @@ use tree_sitter::Node;
 
 use super::ecma_returns::{local_functions, returned_values};
 use super::ecma_values::{self as values, Names};
-use super::receiver::{self, ClientBinding, Held, UnlistedClass};
+use super::receiver::{self, BaseUrl, ClientBinding, Held, UnlistedClass};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
@@ -256,7 +256,10 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
 /// variable that may be made by more than one factory or another value.
 #[derive(Clone, Copy)]
 pub(super) enum FactoryBinding {
-    Factory { sdk: &'static Sdk, base_url: bool },
+    Factory {
+        sdk: &'static Sdk,
+        base_url: BaseUrl,
+    },
     NotDetermined,
 }
 
@@ -384,7 +387,7 @@ impl<'s, 't> File<'s, 't> {
             return Some(Held::Client(ClientBinding {
                 sdk,
                 client,
-                base_url: values::has_option(construction, &["baseURL"], self.source),
+                base_url: values::base_url(construction, &self.names, self.source),
             }));
         }
         if construction.kind() != "new_expression" {
@@ -501,7 +504,7 @@ impl<'s, 't> File<'s, 't> {
             })
             .map(|sdk| FactoryBinding::Factory {
                 sdk,
-                base_url: values::has_option(call, &["baseURL"], self.source),
+                base_url: values::base_url(call, &self.names, self.source),
             })
     }
 

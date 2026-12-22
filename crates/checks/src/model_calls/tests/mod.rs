@@ -6,6 +6,7 @@ mod deno_imports;
 mod ecma_sdks;
 mod edges;
 mod endpoint_kinds;
+mod gateways;
 mod inline_loaders;
 mod mutation_kills;
 mod mutation_kills_round2;

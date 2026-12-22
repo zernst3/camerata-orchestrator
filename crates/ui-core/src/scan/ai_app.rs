@@ -28,6 +28,8 @@ pub enum AiSignalKind {
     DenoImport,
     /// A string literal naming a model provider's API host.
     ProviderHost,
+    /// The key of an app builder's model gateway, or an address that looks like a model API's.
+    ModelService,
     /// A kind this build does not know (a newer server); shown like a dependency.
     #[serde(other)]
     Other,
@@ -58,6 +60,7 @@ pub fn signal_phrase(signal: &AiSignalView) -> String {
         AiSignalKind::DevDependency => format!("{file} ({library}, dev dependency)"),
         AiSignalKind::DenoImport => format!("{library} in {file}"),
         AiSignalKind::ProviderHost => format!("calls {library} in {file}"),
+        AiSignalKind::ModelService => format!("uses {library} in {file}"),
     }
 }
 
@@ -133,6 +136,14 @@ mod tests {
             "calls api.openai.com in src/ai.ts"
         );
         assert_eq!(
+            signal_phrase(&signal(
+                "supabase/functions/chat/index.ts",
+                "LOVABLE_API_KEY",
+                AiSignalKind::ModelService
+            )),
+            "uses LOVABLE_API_KEY in supabase/functions/chat/index.ts"
+        );
+        assert_eq!(
             signal_phrase(&signal("x.lock", "openai", AiSignalKind::Other)),
             "x.lock (openai)"
         );
@@ -172,6 +183,7 @@ mod tests {
             r#"[{"file":"a","library":"b","kind":"dev_dependency"},
                 {"file":"a","library":"b","kind":"deno_import"},
                 {"file":"a","library":"b","kind":"provider_host"},
+                {"file":"a","library":"b","kind":"model_service"},
                 {"file":"a","library":"b","kind":"dependency"},
                 {"file":"a","library":"b","kind":"something_new"}]"#,
         )
@@ -183,6 +195,7 @@ mod tests {
                 AiSignalKind::DevDependency,
                 AiSignalKind::DenoImport,
                 AiSignalKind::ProviderHost,
+                AiSignalKind::ModelService,
                 AiSignalKind::Dependency,
                 AiSignalKind::Other,
             ]

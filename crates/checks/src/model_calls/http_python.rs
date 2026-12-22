@@ -319,17 +319,7 @@ impl<'r, 't> Reader<'r, 't> {
     /// whole at its outermost `+`. A string that is a whole statement (a docstring) names no
     /// request.
     fn host_of(&self, node: Node<'_>) -> Option<ProviderHost> {
-        let parent = node.parent().map(|p| p.kind());
-        let is_url_part =
-            matches!(node.kind(), "string" | "concatenated_string") || is_plus(node, self.source);
-        if !is_url_part
-            || matches!(parent, Some("expression_statement" | "concatenated_string"))
-            || plus_parent(node, self.source).is_some()
-        {
-            return None;
-        }
-        let (url, has_text) = url_text(node, self.source);
-        has_text.then(|| provider_host_of(&url)).flatten()
+        whole_url(node, self.source).and_then(|url| provider_host_of(&url))
     }
 
     /// A call's callee as written, white space dropped, cut at 80 characters.
@@ -598,6 +588,24 @@ impl<'r, 't> Reader<'r, 't> {
             _ => http::body_not_shown(),
         }
     }
+}
+
+/// A URL expression's text, each part the code fills in a [`RUNTIME_PART`]: a string, a
+/// concatenation of strings or a `+` of them, read as a whole at its outermost `+`. `None` for any
+/// other node, for a part of a longer expression and for a string that is a whole statement (a
+/// docstring).
+pub(super) fn whole_url(node: Node<'_>, source: &str) -> Option<String> {
+    let parent = node.parent().map(|p| p.kind());
+    let is_url_part =
+        matches!(node.kind(), "string" | "concatenated_string") || is_plus(node, source);
+    if !is_url_part
+        || matches!(parent, Some("expression_statement" | "concatenated_string"))
+        || plus_parent(node, source).is_some()
+    {
+        return None;
+    }
+    let (url, has_text) = url_text(node, source);
+    has_text.then_some(url)
 }
 
 /// The request shape of a call to the function at `path` with the URL at `position`.

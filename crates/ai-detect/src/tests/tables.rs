@@ -576,6 +576,10 @@ fn provider_url(needle: &str, kind: HostMatch) -> (String, String) {
             let host = format!("{needle}eu-west-2{tail}");
             (format!("https://{host}/model/x"), host)
         }
+        HostMatch::Path(tail) => (
+            format!("https://{needle}acme-1{tail}/x"),
+            needle.split('/').next().unwrap_or(needle).to_string(),
+        ),
     }
 }
 

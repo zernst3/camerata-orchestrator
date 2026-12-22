@@ -318,23 +318,7 @@ impl<'r, 't> Reader<'r, 't> {
     /// template such a part), read as a whole at its outermost `+`. A string that is a whole
     /// statement (a directive) or the module an import or a re-export names is no request.
     fn host_of(&self, node: Node<'_>) -> Option<ProviderHost> {
-        let names_no_request = node.parent().is_some_and(|parent| match parent.kind() {
-            "expression_statement" => true,
-            "import_statement" | "export_statement" => parent
-                .child_by_field_name("source")
-                .is_some_and(|s| s.id() == node.id()),
-            _ => false,
-        });
-        if names_no_request {
-            return None;
-        }
-        let is_url_part =
-            matches!(node.kind(), "string" | "template_string") || is_plus(node, self.source);
-        if !is_url_part || plus_parent(node, self.source).is_some() {
-            return None;
-        }
-        let (url, has_text) = url_text(node, self.source);
-        has_text.then(|| provider_host_of(&url)).flatten()
+        whole_url(node, self.source).and_then(|url| provider_host_of(&url))
     }
 
     /// A call's callee as written, white space dropped.
@@ -671,6 +655,29 @@ impl<'r, 't> Reader<'r, 't> {
             _ => http::body_not_shown(),
         }
     }
+}
+
+/// A URL expression's text, each part the code fills in a [`RUNTIME_PART`]: a string, a template
+/// or a `+` of them, read as a whole at its outermost `+`. `None` for any other node, for a part
+/// of a longer expression, for a string that is a whole statement (a directive) and for the
+/// module an import or a re-export names.
+pub(super) fn whole_url(node: Node<'_>, source: &str) -> Option<String> {
+    let names_no_request = node.parent().is_some_and(|parent| match parent.kind() {
+        "expression_statement" => true,
+        "import_statement" | "export_statement" => parent
+            .child_by_field_name("source")
+            .is_some_and(|s| s.id() == node.id()),
+        _ => false,
+    });
+    if names_no_request {
+        return None;
+    }
+    let is_url_part = matches!(node.kind(), "string" | "template_string") || is_plus(node, source);
+    if !is_url_part || plus_parent(node, source).is_some() {
+        return None;
+    }
+    let (url, has_text) = url_text(node, source);
+    has_text.then_some(url)
 }
 
 /// The request shape of a call to `library`'s function at `path` (`[]` for the library itself,

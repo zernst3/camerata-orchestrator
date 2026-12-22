@@ -283,7 +283,7 @@ impl<'s, 't> File<'s, 't> {
                 return Some(Held::Client(ClientBinding {
                     sdk,
                     client,
-                    base_url: values::has_keyword(call, "base_url", self.source),
+                    base_url: values::base_url(call, &self.names, self.source),
                 }))
             }
             Some(Named::Call(..)) => return None,

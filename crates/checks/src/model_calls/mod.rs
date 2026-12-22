@@ -62,7 +62,8 @@
 //! Test code ([`crate::extract::paths::is_test_path`]) and vendored or built code are not read.
 //!
 //! Plain HTTP calls to a model API with no SDK (#723) are read beside the SDK calls, from the
-//! host in the reviewed provider table: see [`http`], which says where each host is listed.
+//! host in the reviewed provider table: see [`http`], which says where each host is listed. A
+//! request to a service the table does not know is named as not checked ([`unknown_service`]).
 //!
 //! Not read at all, so a model call there has no entry: the script blocks of `.vue`, `.svelte`
 //! and `.astro` files, Jupyter notebook cells (`.ipynb`).
@@ -118,6 +119,7 @@ mod resolve;
 mod scoped;
 mod specifier;
 pub(crate) mod table;
+mod unknown_service;
 
 #[cfg(test)]
 mod tests;
@@ -304,7 +306,13 @@ fn read_files(files: &[&(String, String)]) -> (Vec<CallSite>, Vec<UnreadFile>) {
     let mut unread = Vec::new();
     for (path, content) in files {
         match read_file(path, content) {
-            Ok(found) => sites.extend(found),
+            Ok((found, not_checked)) => {
+                sites.extend(found);
+                unread.extend(not_checked.into_iter().map(|reason| UnreadFile {
+                    file: path.clone(),
+                    reason,
+                }));
+            }
             Err(reason) => unread.push(UnreadFile {
                 file: path.clone(),
                 reason,
@@ -314,11 +322,11 @@ fn read_files(files: &[&(String, String)]) -> (Vec<CallSite>, Vec<UnreadFile>) {
     (sites, unread)
 }
 
-/// The call sites in one file. `Err` with the reason when the file may hold a call but cannot
-/// be read.
-fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
+/// The call sites in one file, and what looks like a model call and is none the map reads
+/// ([`unknown_service`]). `Err` with the reason when the file may hold a call but cannot be read.
+fn read_file(path: &str, content: &str) -> Result<(Vec<CallSite>, Vec<Reason>), Reason> {
     let Some(language) = source_language(path) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let recognized = match language {
         Language::Python => http::merge(python::calls(content)?, http_python::calls(content)?),
@@ -327,12 +335,14 @@ fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
             http_ecma::calls(path, content)?,
         ),
     };
+    let not_checked =
+        unknown_service::not_checked(language, path, content, !recognized.is_empty())?;
     if recognized.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), not_checked));
     }
     let file = RepoPath::new(path)
         .map_err(|e| resolve::because(format!("the path cannot be used as a repo path ({e})")))?;
-    Ok(recognized
+    let sites = recognized
         .into_iter()
         .map(|r| {
             let location = Location {
@@ -347,7 +357,8 @@ fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
             site.model = r.model;
             site
         })
-        .collect())
+        .collect();
+    Ok((sites, not_checked))
 }
 
 /// The map's language for a path, for the three languages the extractor reads.

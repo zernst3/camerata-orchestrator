@@ -2,7 +2,11 @@
 //! reads from this crate to name the provider of a plain HTTP call and the SDK a `jsr:` import
 //! binds.
 
-use crate::{jsr_npm_name, may_name_provider_host, provider_host_of, PROVIDER_HOSTS, RUNTIME_PART};
+use super::{signal, signals};
+use crate::{
+    jsr_npm_name, looks_like_model_call, may_name_provider_host, provider_host_of, AiSignalKind,
+    PROVIDER_HOSTS, RUNTIME_PART,
+};
 
 /// Every row names the provider that runs the host, except the customer's own cloud deployments
 /// (Azure OpenAI, Google Vertex AI, Amazon Bedrock), which serve models of more than one provider.
@@ -123,4 +127,160 @@ fn a_runtime_part_is_a_label_of_a_cloud_host_only() {
     ] {
         assert_eq!(provider_host_of(&text), None, "{text:?}");
     }
+}
+
+/// The gateways of app builders and the common proxies (PO, 2026-12-22 on #723): the gateway is
+/// the provider of the call.
+#[test]
+fn a_model_gateway_is_the_provider_of_its_calls() {
+    for (url, host, provider) in [
+        (
+            "https://ai.gateway.lovable.dev/v1/chat/completions",
+            "ai.gateway.lovable.dev",
+            "lovable",
+        ),
+        (
+            "https://ai-gateway.vercel.sh/v1/responses",
+            "ai-gateway.vercel.sh",
+            "vercel",
+        ),
+        (
+            "https://gateway.ai.cloudflare.com/v1/acc/gw/openai/chat/completions",
+            "gateway.ai.cloudflare.com",
+            "cloudflare",
+        ),
+        (
+            "https://eu.openrouter.ai/api/v1/chat/completions",
+            "eu.openrouter.ai/api",
+            "openrouter",
+        ),
+        (
+            "https://api.portkey.ai/v1/chat/completions",
+            "api.portkey.ai",
+            "portkey",
+        ),
+        (
+            "https://ai-gateway.helicone.ai/chat/completions",
+            "ai-gateway.helicone.ai",
+            "helicone",
+        ),
+        (
+            "https://oai.helicone.ai/v1/chat/completions",
+            "oai.helicone.ai",
+            "helicone",
+        ),
+    ] {
+        let found = provider_host_of(url).unwrap_or_else(|| panic!("{url}"));
+        assert_eq!(
+            (found.host.as_str(), found.provider),
+            (host, Some(provider)),
+            "{url}"
+        );
+    }
+    // The publishers' other pages and addresses are no model calls.
+    for url in [
+        "https://docs.lovable.dev/features/ai",
+        "https://lovable.dev/projects/x",
+        "https://vercel.com/docs/ai-gateway",
+        "https://docs.helicone.ai/gateway/overview",
+        "https://api.v0.dev/v1/chats",
+    ] {
+        assert_eq!(provider_host_of(url), None, "{url}");
+    }
+}
+
+/// Cloudflare runs models under an account's path, on a host with many other services. The
+/// account id is not copied.
+#[test]
+fn cloudflares_model_path_counts_and_its_other_paths_do_not() {
+    let runtime = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{RUNTIME_PART}/ai/v1/chat/completions"
+    );
+    for url in [
+        "https://api.cloudflare.com/client/v4/accounts/0123abc/ai/run/@cf/acme/m",
+        runtime.as_str(),
+    ] {
+        let found = provider_host_of(url).unwrap_or_else(|| panic!("{url}"));
+        assert_eq!(
+            (found.host.as_str(), found.provider),
+            ("api.cloudflare.com", Some("cloudflare"))
+        );
+    }
+    for url in [
+        "https://api.cloudflare.com/client/v4/accounts/0123abc/ai-gateway/gateways",
+        "https://api.cloudflare.com/client/v4/accounts/0123abc/workers/scripts",
+        "https://api.cloudflare.com/client/v4/zones/0123abc/ai",
+    ] {
+        assert_eq!(provider_host_of(url), None, "{url}");
+    }
+}
+
+/// An address that ends like a model API's, on a host the table does not know.
+#[test]
+fn an_unknown_service_with_a_model_apis_path_is_seen() {
+    let base = format!("{RUNTIME_PART}/chat/completions");
+    for url in [
+        "https://llm.acme.dev/v1/chat/completions",
+        "http://localhost:4000/chat/completions",
+        "https://llm.acme.dev/v1/responses",
+        "https://llm.acme.dev/v1/messages?beta=true",
+        "https://llm.acme.dev/v1/messages/",
+        base.as_str(),
+    ] {
+        assert!(looks_like_model_call(url), "{url:?}");
+    }
+    for url in [
+        // A known host is an entry of its own.
+        "https://api.openai.com/v1/chat/completions",
+        // The app's own address: its server's call is what counts.
+        "/api/chat/completions",
+        "/v1/messages",
+        "https://api.acme.dev/messages",
+        "https://api.acme.dev/v1/messages/42",
+        "https://api.acme.dev/survey/responses",
+        "docs/chat/completions",
+        "",
+    ] {
+        assert!(!looks_like_model_call(url), "{url:?}");
+    }
+}
+
+/// The key Lovable makes for every project is a sign of its own: its page names the key and not
+/// the gateway's address.
+#[test]
+fn reading_lovables_key_is_a_sign_and_naming_it_in_a_comment_is_not() {
+    let want = |path: &str| vec![signal(path, "LOVABLE_API_KEY", AiSignalKind::ModelService)];
+    for code in [
+        "const key = Deno.env.get(\"LOVABLE_API_KEY\");\n",
+        "const key = process.env.LOVABLE_API_KEY!;\n",
+        "const key = process.env[\"LOVABLE_API_KEY\"];\n",
+    ] {
+        assert_eq!(signals(&[("src/ai.ts", code)]), want("src/ai.ts"), "{code}");
+    }
+    for code in [
+        "// set LOVABLE_API_KEY first\n",
+        "/*\n * process.env.LOVABLE_API_KEY\n */\n",
+        "const key = process.env.ACME_LOVABLE_API_KEY_OLD;\n",
+    ] {
+        assert!(signals(&[("src/ai.ts", code)]).is_empty(), "{code}");
+    }
+}
+
+/// An unknown service arms the AI rules only where the address or the request says it is a
+/// model's: `/v1/messages` alone is also how an SMS service spells its address.
+#[test]
+fn an_unknown_service_arms_the_ai_rules_when_it_is_clearly_a_model() {
+    let chat = "await fetch(\"https://llm.acme.dev/v1/chat/completions\", { method: \"POST\" });\n";
+    assert_eq!(
+        signals(&[("src/ai.ts", chat)]),
+        vec![signal(
+            "src/ai.ts",
+            "llm.acme.dev",
+            AiSignalKind::ModelService
+        )]
+    );
+    let claude = "await fetch(\"https://llm.acme.dev/v1/messages\", { body: JSON.stringify({ model: \"m\", max_tokens: 9, messages }) });\n";
+    assert_eq!(signals(&[("src/ai.ts", claude)]).len(), 1);
+    let sms = "await fetch(\"https://sms.acme.dev/v1/messages\", { body: JSON.stringify({ to, text }) });\n";
+    assert!(signals(&[("src/sms.ts", sms)]).is_empty());
 }

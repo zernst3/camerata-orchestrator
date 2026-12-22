@@ -10,6 +10,7 @@ use super::python::Imports;
 use super::python_writes::{
     declared_global, has_parameter, record_member_writes, record_writes, MemberWrite,
 };
+use super::receiver::BaseUrl;
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::LANGCHAIN_PROVIDER_KEYS;
 use super::Recognized;
@@ -199,6 +200,18 @@ fn result_sibling<'t>(parent: Node<'t>, value: Node<'t>) -> Option<Node<'t>> {
         "boolean_operator" if is("left") => parent.child_by_field_name("right"),
         "boolean_operator" if is("right") => parent.child_by_field_name("left"),
         _ => None,
+    }
+}
+
+/// The address a construction's `base_url` keyword gives: a literal or a module-level constant
+/// that names a host, or one the code does not settle.
+pub(super) fn base_url(construction: Node<'_>, names: &Names<'_>, source: &str) -> BaseUrl {
+    let Some(value) = keyword(construction, "base_url", source) else {
+        return BaseUrl::Own;
+    };
+    match (Ctx { names, source }).value(value, 0) {
+        ModelId::Literal { value } | ModelId::FromConstant { value, .. } => BaseUrl::of(&value),
+        _ => BaseUrl::NotShown,
     }
 }
 

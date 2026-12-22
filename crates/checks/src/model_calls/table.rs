@@ -304,6 +304,10 @@ const THIRD_CHECKED_ON: &str = "2026-12-10";
 /// The date the `@ai-sdk/rsc` row (#1069) was checked, against its own source.
 const FOURTH_CHECKED_ON: &str = "2026-12-12";
 
+/// The date the row for the AI SDK's OpenAI-compatible provider was checked, with the gateways
+/// of #723.
+const GATEWAYS_CHECKED_ON: &str = "2026-12-22";
+
 /// Every date a row was checked on. A row's date is one of these.
 #[cfg(test)]
 pub const CHECK_DATES: &[&str] = &[
@@ -311,6 +315,7 @@ pub const CHECK_DATES: &[&str] = &[
     RECHECKED_ON,
     THIRD_CHECKED_ON,
     FOURTH_CHECKED_ON,
+    GATEWAYS_CHECKED_ON,
 ];
 
 const fn checked_again(source: &'static str) -> Checked {
@@ -917,6 +922,19 @@ const SDKS: &[Sdk] = &[
             SdkLang::Ecma,
             &["@ai-sdk/openai"],
             refetched("https://github.com/vercel/ai/blob/main/packages/openai/src/index.ts"),
+        )
+    },
+    // The AI SDK's provider for any service that copies OpenAI's API: the address the factory is
+    // given says who runs it, such as an app builder's model gateway.
+    Sdk {
+        provider_factories: &["createOpenAICompatible"],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@ai-sdk/openai-compatible"],
+            Checked::Fetched {
+                date: GATEWAYS_CHECKED_ON,
+                source: "https://github.com/vercel/ai/blob/main/packages/openai-compatible/src/index.ts",
+            },
         )
     },
     Sdk {

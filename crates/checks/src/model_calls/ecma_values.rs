@@ -8,6 +8,7 @@ use tree_sitter::Node;
 
 use super::ecma::{unwrap, FactoryBinding, Imports};
 use super::ecma_writes::{record_member_writes, MemberWrite};
+use super::receiver::BaseUrl;
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{self, Sdk, SdkLang};
 use super::Recognized;
@@ -343,6 +344,26 @@ fn has_key(object: Node<'_>, key: &str, source: &str) -> bool {
     named_member(&named_children(object), key, source).is_some()
 }
 
+/// The address a construction's options give under `baseURL`: a literal or a same-file constant
+/// that names a host, or one the code does not settle.
+pub(super) fn base_url(construction: Node<'_>, names: &Names<'_>, source: &str) -> BaseUrl {
+    let Some(options) = construction
+        .child_by_field_name("arguments")
+        .and_then(|a| named_children(a).into_iter().next())
+        .map(unwrap)
+    else {
+        return BaseUrl::Own;
+    };
+    match option(options, &["baseURL"], names, source) {
+        Lookup::Found { value, .. } => match (Ctx { names, source }).value(value, 0) {
+            ModelId::Literal { value } | ModelId::FromConstant { value, .. } => BaseUrl::of(&value),
+            _ => BaseUrl::NotShown,
+        },
+        _ if has_option(construction, &["baseURL"], source) => BaseUrl::NotShown,
+        _ => BaseUrl::Own,
+    }
+}
+
 /// Whether the first argument of a construction is an options object with one of `keys`.
 pub(super) fn has_option(construction: Node<'_>, keys: &[&str], source: &str) -> bool {
     construction
@@ -447,10 +468,11 @@ fn provider_function(
         let FactoryBinding::Factory { sdk, base_url } = binding else {
             return Some(resolve::provider_factory_not_determined());
         };
-        return Some(if *base_url {
-            resolve::own_base_url()
-        } else {
-            sdk.provider.map(resolve::provider).unwrap_or_default()
+        return Some(match (*base_url, sdk.provider) {
+            (BaseUrl::Host(provider), _) | (BaseUrl::Own, Some(provider)) => {
+                resolve::provider(provider)
+            }
+            (BaseUrl::NotShown, _) | (BaseUrl::Own, None) => resolve::own_base_url(),
         });
     }
     module_provider(ctx.names.imported.get(name)?)

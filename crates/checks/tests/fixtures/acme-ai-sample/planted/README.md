@@ -8,7 +8,7 @@ issue = 458                          # the story that planted it
 rule_id = "AI-APP-EXAMPLE-1"         # only for a rule case
 file = "js-service/src/literal.js"   # relative to the sample root
 marker = "planted: literal-model-id" # a comment on the planted line, once in the file
-expect = "entry"                     # "finding", "no finding", "entry", "not determined" or "no entry"
+expect = "entry"                     # "finding", "no finding", "entry", "not determined", "no entry" or "not checked"
 twin_of = "literal-model-id"         # only for a "no entry" twin: the case it sits beside
 ```
 
@@ -56,3 +56,5 @@ A case with `issue = 723` is held by the call map (`every_planted_723_case_holds
 - `expect = "not determined"` with `reason = "<words>"`: one entry at the line, its kind and its
   model id not determined, and the kind's reason contains the words (the helper a provider URL is
   handed to, for example).
+- `expect = "not checked"`: no entry, and one line in what the map did not check: a request to a
+  service the provider table does not know, at an address that ends like a model API's.

@@ -78,6 +78,10 @@ pub enum AiSignalKind {
     DenoImport,
     /// A string literal in source naming a host from the reviewed provider table.
     ProviderHost,
+    /// Something else that shows a model is used: the key of an app builder's model gateway
+    /// ([`GATEWAY_KEYS`]), or an address that ends like a model API's on a host the table does not
+    /// know ([`looks_like_model_call`]).
+    ModelService,
 }
 
 /// One library (or specifier or host) found in a file, with its kind.
@@ -957,6 +961,9 @@ pub(crate) enum HostMatch {
     Suffix,
     /// This prefix, a region, then the second needle: `bedrock-runtime.` `.amazonaws.com`.
     Between(&'static str),
+    /// A host and a path, one path segment the code fills in, then this end of a segment:
+    /// `api.cloudflare.com/client/v4/accounts/` + an account + `/ai`. Only the host is shown.
+    Path(&'static str),
 }
 
 /// One row of the reviewed provider host table.
@@ -992,8 +999,8 @@ const fn row(
 
 /// Model provider API hosts: the reviewed table. Each row names the provider's own API
 /// documentation as its source. A host here means a string literal naming it is a call site for
-/// a model API. A provider reached only through a proxy host is not in this table and is not
-/// detected.
+/// a model API. A call to a host that is not in this table is seen by the end of its address
+/// ([`looks_like_model_call`]) and never passed over without a word.
 pub(crate) const PROVIDER_HOSTS: &[HostRow] = &[
     row(
         "api.openai.com",
@@ -1153,6 +1160,71 @@ pub(crate) const PROVIDER_HOSTS: &[HostRow] = &[
         None,
         "https://docs.aws.amazon.com/bedrock/latest/APIReference/welcome.html",
     ),
+    // ── Model gateways (PO, 2026-12-22 on #723) ─────────────────────────────────────────────
+    // The gateway is the provider of the call; the model behind it is in the model's name.
+    // Lovable's own page names the key it makes for each project (`LOVABLE_API_KEY`,
+    // [`GATEWAY_KEYS`]) and not the address. The address is on the page of TanStack AI's Lovable
+    // adapter, https://tanstack.com/ai/latest/docs/adapters/lovable (opened 2026-12-22).
+    row(
+        "ai.gateway.lovable.dev",
+        HostMatch::Exact,
+        Some("lovable"),
+        "https://docs.lovable.dev/features/ai",
+    ),
+    row(
+        "ai-gateway.vercel.sh",
+        HostMatch::Exact,
+        Some("vercel"),
+        "https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions",
+    ),
+    row(
+        "gateway.ai.cloudflare.com",
+        HostMatch::Exact,
+        Some("cloudflare"),
+        "https://developers.cloudflare.com/ai-gateway/usage/providers/openai/",
+    ),
+    row(
+        "api.cloudflare.com/client/v4/accounts/",
+        HostMatch::Path("/ai"),
+        Some("cloudflare"),
+        "https://developers.cloudflare.com/ai-gateway/usage/rest-api/",
+    ),
+    row(
+        "eu.openrouter.ai/api",
+        HostMatch::Exact,
+        Some("openrouter"),
+        "https://openrouter.ai/docs/quickstart",
+    ),
+    row(
+        "api.portkey.ai",
+        HostMatch::Exact,
+        Some("portkey"),
+        "https://portkey.ai/docs/api-reference/inference-api/introduction",
+    ),
+    row(
+        "ai-gateway.helicone.ai",
+        HostMatch::Exact,
+        Some("helicone"),
+        "https://docs.helicone.ai/gateway/overview",
+    ),
+    row(
+        "gateway.helicone.ai",
+        HostMatch::Exact,
+        Some("helicone"),
+        "https://docs.helicone.ai/getting-started/integration-method/gateway",
+    ),
+    row(
+        "oai.helicone.ai",
+        HostMatch::Exact,
+        Some("helicone"),
+        "https://docs.helicone.ai/getting-started/integration-method/openai-proxy",
+    ),
+    row(
+        "anthropic.helicone.ai",
+        HostMatch::Exact,
+        Some("helicone"),
+        "https://docs.helicone.ai/integrations/anthropic/javascript",
+    ),
 ];
 
 fn is_host_char(b: u8) -> bool {
@@ -1200,7 +1272,7 @@ fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
                     (before.is_some_and(is_label_char) && host_ends_at(bytes, after))
                         .then_some((start, after))
                 }
-                HostMatch::Between(tail) => {
+                HostMatch::Between(tail) | HostMatch::Path(tail) => {
                     if before.is_some_and(|b| is_host_char(b) || b == b'.') {
                         None
                     } else {
@@ -1213,7 +1285,13 @@ fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
                     }
                 }
             };
-            span.map(|(start, end)| (shown_host(&s[start..end]), row))
+            span.map(|(start, end)| {
+                let host = match kind {
+                    HostMatch::Path(_) => needle.split('/').next().unwrap_or(needle),
+                    _ => &s[start..end],
+                };
+                (shown_host(host), row)
+            })
         })
     })
 }
@@ -1266,6 +1344,67 @@ pub fn provider_host_of(literal: &str) -> Option<ProviderHost> {
     })
 }
 
+/// The environment variables an app builder makes for its model gateway: reading one is a sign
+/// that the app uses a model, also where the address is not in the code. Lovable's own page says
+/// that it "automatically generates and manages a `LOVABLE_API_KEY` for each project"
+/// (https://docs.lovable.dev/features/ai, opened 2026-12-22).
+pub const GATEWAY_KEYS: &[&str] = &["LOVABLE_API_KEY"];
+
+/// The ends of the addresses of the model APIs that other services copy: OpenAI's chat and
+/// responses and Anthropic's messages.
+const MODEL_PATHS: &[&str] = &["/chat/completions", "/v1/responses", "/v1/messages"];
+
+/// Whether a request to `url` looks like a model call through a service the table does not know:
+/// a full address, or one that starts with a part the code fills in, whose path ends like a model
+/// API's. A path with no host is the app's own server, whose own call counts.
+pub fn looks_like_model_call(url: &str) -> bool {
+    let lc = url.to_ascii_lowercase();
+    let path = lc.split(['?', '#']).next().unwrap_or_default();
+    let has_host = path.starts_with("https://")
+        || path.starts_with("http://")
+        || path.starts_with(RUNTIME_PART);
+    has_host
+        && MODEL_PATHS
+            .iter()
+            .any(|end| path.trim_end_matches('/').ends_with(end))
+        && provider_host(&lc).is_none()
+}
+
+/// Whether the lowercased text `lc` may hold an address [`looks_like_model_call`] sees, or a key
+/// of [`GATEWAY_KEYS`]: a quick filter before a file is lexed or parsed.
+pub fn may_use_unknown_service(lc: &str) -> bool {
+    lc.contains("/chat/completions")
+        || lc.contains("/v1/responses")
+        || lc.contains("/v1/messages")
+        || GATEWAY_KEYS
+            .iter()
+            .any(|key| lc.contains(&key.to_ascii_lowercase()))
+}
+
+/// The gateway key the code reads as a member (`process.env.LOVABLE_API_KEY`), outside comment
+/// lines.
+fn key_member(content: &str) -> Option<&'static str> {
+    GATEWAY_KEYS.iter().copied().find(|key| {
+        content
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| !["//", "/*", "*", "#"].iter().any(|c| line.starts_with(c)))
+            .any(|line| {
+                line.match_indices(key).any(|(at, _)| {
+                    let next = line.as_bytes().get(at + key.len());
+                    line[..at].ends_with('.')
+                        && !next.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                })
+            })
+    })
+}
+
+/// The host of a full address, as written, without its port's meaning: `llm.acme.dev`.
+fn host_shown(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
 /// Whether the lowercased text `lc` holds any row of the reviewed provider table: a quick filter
 /// before a file is lexed or parsed. A `false` means no literal in it can name a provider host.
 pub fn may_name_provider_host(lc: &str) -> bool {
@@ -1285,7 +1424,9 @@ fn worth_lexing(lc: &str) -> bool {
         "jspm.io",
         "deno.land/x",
     ];
-    SPECIFIER_HINTS.iter().any(|h| lc.contains(h)) || may_name_provider_host(lc)
+    SPECIFIER_HINTS.iter().any(|h| lc.contains(h))
+        || may_name_provider_host(lc)
+        || may_use_unknown_service(lc)
 }
 
 /// A source file arms when a string literal (never a comment) is an AI specifier or holds a
@@ -1301,7 +1442,26 @@ fn source_file(content: &str, lc: &str, syntax: Syntax) -> Vec<Found> {
         }
         if let Some(host) = provider_host(&literal.to_ascii_lowercase()) {
             out.push((host, AiSignalKind::ProviderHost));
+        } else if looks_like_model_call(&literal) {
+            // `/v1/messages` and `/v1/responses` are also how other services spell an address, so
+            // the file must name a model beside them.
+            let clear = literal.contains("/chat/completions")
+                || (lc.contains("model") && (lc.contains("max_tokens") || lc.contains("input")));
+            // Only a plain host is shown: an address can hold a user name or a key.
+            let host = host_shown(&literal).to_ascii_lowercase();
+            let plain = host
+                .bytes()
+                .all(|b| is_host_char(b) || matches!(b, b'.' | b':'));
+            if clear && plain {
+                out.push((host, AiSignalKind::ModelService));
+            }
         }
+        if let Some(key) = GATEWAY_KEYS.iter().find(|k| **k == literal) {
+            out.push(((*key).to_string(), AiSignalKind::ModelService));
+        }
+    }
+    if let Some(key) = key_member(content) {
+        out.push((key.to_string(), AiSignalKind::ModelService));
     }
     out
 }

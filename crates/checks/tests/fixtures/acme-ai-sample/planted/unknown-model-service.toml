@@ -1,0 +1,6 @@
+# A service the table does not know, at an address that ends like a model API's.
+id = "unknown-model-service"
+issue = 723
+file = "supabase/functions/house-gateway/index.ts"
+marker = "planted: unknown-model-service"
+expect = "not checked"

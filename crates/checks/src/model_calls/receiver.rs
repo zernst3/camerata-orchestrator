@@ -1,17 +1,40 @@
 //! The client a method is called on, for both languages: which SDK clients a receiver may hold
 //! at the call, and what that settles about the call.
 
+use camerata_ai_detect::provider_host_of;
+
 use super::resolve;
 use super::table::{Client, Sdk, Shape};
 use crate::ai_app::inventory::{Fact, Operation};
+
+/// The address a client or a provider factory is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BaseUrl {
+    /// None: the library's own.
+    Own,
+    /// One that names a host of the provider table, with the provider that runs it: a model
+    /// gateway is the provider of the calls sent through it.
+    Host(&'static str),
+    /// One the code does not settle, or a host the table does not know.
+    NotShown,
+}
+
+impl BaseUrl {
+    /// The address a settled literal names.
+    pub(crate) fn of(url: &str) -> Self {
+        provider_host_of(url)
+            .and_then(|host| host.provider)
+            .map_or(BaseUrl::NotShown, BaseUrl::Host)
+    }
+}
 
 /// An SDK client the file constructs and stores (`client`, `this.client`, `self.client`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClientBinding {
     pub(crate) sdk: &'static Sdk,
     pub(crate) client: &'static Client,
-    /// The construction sets its own base URL.
-    pub(crate) base_url: bool,
+    /// The address the construction gives it.
+    pub(crate) base_url: BaseUrl,
 }
 
 /// A class imported from a module a table row lists, or from a listed vendor's npm scope, that
@@ -198,9 +221,16 @@ fn provider_of(held: &[Held]) -> Option<Fact<String>> {
         Some(resolve::unlisted_class(&u.class, &u.module))
     } else if let Some(hosted) = clients().find(|b| b.client.hosted) {
         Some(resolve::hosted_client(hosted.client.class))
-    } else if clients().any(|b| b.base_url) {
-        Some(resolve::own_base_url())
-    } else {
+    } else if clients().all(|b| b.base_url == BaseUrl::Own) {
         None
+    } else {
+        let mut addresses = clients().map(|b| b.base_url);
+        let first = addresses.next();
+        match first {
+            Some(BaseUrl::Host(provider)) if addresses.all(|a| Some(a) == first) => {
+                Some(resolve::provider(provider))
+            }
+            _ => Some(resolve::own_base_url()),
+        }
     }
 }

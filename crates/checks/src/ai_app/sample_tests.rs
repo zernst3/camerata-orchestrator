@@ -58,6 +58,10 @@ pub(crate) enum Expect {
     /// (#835). Never a rule case.
     #[serde(rename = "no entry")]
     NoEntry,
+    /// What looks like a model call through a service the map does not know (#723): no entry,
+    /// and a line in the map's list of what was not checked. Never a rule case.
+    #[serde(rename = "not checked")]
+    NotChecked,
 }
 
 pub(crate) fn sample_root() -> PathBuf {
@@ -89,6 +93,21 @@ pub(crate) fn sample_files() -> Vec<(String, String)> {
     walk(&root, &root, &mut out);
     out.sort();
     out
+}
+
+/// Every file of the sample app was read, but for the calls planted as "not checked" (#723).
+#[track_caller]
+pub(crate) fn only_planted_is_unread(unread: &[crate::ai_app::inventory::UnreadFile]) {
+    let planted: Vec<String> = planted_cases()
+        .into_iter()
+        .filter(|c| c.expect == Expect::NotChecked)
+        .map(|c| c.file)
+        .collect();
+    let left: Vec<_> = unread
+        .iter()
+        .filter(|u| !planted.contains(&u.file))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// Every planted case, sorted by id.

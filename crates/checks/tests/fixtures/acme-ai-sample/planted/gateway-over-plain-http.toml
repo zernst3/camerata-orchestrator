@@ -1,0 +1,6 @@
+# An app builder's model gateway, called over plain HTTP.
+id = "gateway-over-plain-http"
+issue = 723
+file = "supabase/functions/lovable-chat/index.ts"
+marker = "planted: gateway-over-plain-http"
+expect = "entry"

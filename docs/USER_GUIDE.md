@@ -549,7 +549,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    API host) shows the chip **AI app** in the detected stack list, and a line under it says why:
    "Found in:" with up to three signals and "and N more", for example "package.json (openai)",
    "package.json (openai, dev dependency)", "npm:openai in supabase/functions/chat/index.ts" or
-   "calls api.openai.com in src/ai.ts". The chip says only that the repo was detected as an AI
+   "calls api.openai.com in src/ai.ts". A model gateway counts like a provider ("calls
+   ai.gateway.lovable.dev in ..."), and so do the key that Lovable makes for an app's model calls
+   ("uses LOVABLE_API_KEY in ...") and an address that ends like a model API's at a service that
+   is not known. The chip says only that the repo was detected as an AI
    app; there are no AI rules (the `ai-app` domain) to propose yet. A repo with no such signal
    shows no chip and no line, and a package only named like a library (`openai-notes`) does not
    count. Test files and fixtures count like any other file.

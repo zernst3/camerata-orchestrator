@@ -165,6 +165,9 @@ pub enum Expect {
     Entry,
     /// A map case that expects no entry at the line (#835's twins): not the run's business.
     NoEntry,
+    /// A call through a service the map does not know (#723): named as not checked, so no rule
+    /// has an answer there and none may report it.
+    NotChecked,
 }
 
 /// One planted case of the keyed sample app, with the line its marker is on.
@@ -202,6 +205,7 @@ pub fn planted_cases(root: &Path) -> Vec<Case> {
                 Some("not determined") => Expect::NotDetermined,
                 Some("entry") => Expect::Entry,
                 Some("no entry") => Expect::NoEntry,
+                Some("not checked") => Expect::NotChecked,
                 other => panic!("{id}: unknown expect {other:?}"),
             };
             let source = std::fs::read_to_string(root.join(&file))

@@ -15,7 +15,7 @@ use super::bound::{argument_of, Slot};
 use super::*;
 
 /// What a name holds, which decides where a use is safe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Held {
     /// A tool list.
     List,
@@ -27,11 +27,21 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     /// Why the value `decl` holds may not be what the code shows, or `None` when every use is
     /// safe for `held` and no other file reaches the name.
     pub(super) fn changed(&self, decl: usize, held: Held) -> Option<String> {
+        if let Some(known) = self.changes.borrow().get(&(decl, held)) {
+            return known.clone();
+        }
+        let why = self.why_changed(decl, held);
+        self.changes.borrow_mut().insert((decl, held), why.clone());
+        why
+    }
+
+    fn why_changed(&self, decl: usize, held: Held) -> Option<String> {
         let d = self.names.decl(decl);
         if let Some(why) = self.reached_from_another_file(decl) {
             return Some(why);
         }
         for use_ in self.names.uses(decl) {
+            self.step();
             let safe = match held {
                 Held::List => self.tool_slot_use(*use_, 0),
                 Held::Request => self.request_use(*use_, 0),
@@ -77,6 +87,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
 
     /// Whether a use of a tool list reads it into a tool slot.
     fn tool_slot_use(&self, use_: Node<'t>, hops: usize) -> bool {
+        self.step();
         // Through a list literal, a spread in one, or a `+` (`[...base, extra]`, `base + [x]`).
         let mut node = S::outer(use_);
         for _ in 0..MAX_HOPS {
@@ -99,12 +110,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             if let Some(decl) = self.by_value.get(&S::inner(node).id()).copied() {
                 // A new list made from this one (`more = base + [x]`, `[...base, x]`): this one
                 // is unchanged, and the new one must itself be read only into tool slots.
-                return self.reached_from_another_file(decl).is_none()
-                    && self
-                        .names
-                        .uses(decl)
-                        .iter()
-                        .all(|u| self.tool_slot_use(*u, hops + 1));
+                return self.all_followed(decl, Held::List, hops);
             }
         }
         if let Some((container, key)) = self.keyed_in(node) {
@@ -115,6 +121,24 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             return false;
         };
         self.tool_slot_of(call, &slot)
+    }
+
+    /// Whether every use of `decl` is one the reader follows and no other file reaches it. Each
+    /// name is answered once: names that hold each other twice would otherwise be asked once for
+    /// every way to them.
+    fn all_followed(&self, decl: usize, held: Held, hops: usize) -> bool {
+        if let Some(known) = self.followed.borrow().get(&(decl, held)) {
+            // Asked again inside its own answer: a circle, which no call reads.
+            return known.unwrap_or(false);
+        }
+        self.followed.borrow_mut().insert((decl, held), None);
+        let all = self.reached_from_another_file(decl).is_none()
+            && self.names.uses(decl).iter().all(|u| match held {
+                Held::List => self.tool_slot_use(*u, hops + 1),
+                Held::Request => self.request_use(*u, hops + 1),
+            });
+        self.followed.borrow_mut().insert((decl, held), Some(all));
+        all
     }
 
     /// Whether a call's argument slot is a binder's or an agent factory's tool slot.
@@ -138,18 +162,14 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     /// the inventory reads it: a model call's argument, a binder or factory call, a config key,
     /// a spread into another request, or a name whose own uses are all such.
     pub(super) fn request_use(&self, node: Node<'t>, hops: usize) -> bool {
+        self.step();
         if hops > MAX_HOPS {
             return false;
         }
         let inner = S::inner(node);
         if let Some(decl) = self.by_value.get(&inner.id()).copied() {
             // A request held by a name: every use of the name must be safe.
-            return self.reached_from_another_file(decl).is_none()
-                && self
-                    .names
-                    .uses(decl)
-                    .iter()
-                    .all(|u| self.request_use(*u, hops + 1));
+            return self.all_followed(decl, Held::Request, hops);
         }
         let outer = S::outer(node);
         let Some(parent) = outer.parent() else {
