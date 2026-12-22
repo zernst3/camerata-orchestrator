@@ -2,7 +2,8 @@
 //! project: the first run, every held row released, and the rerun with the moved lines (the
 //! latest). The review lanes are opened on
 //! the first one, the way #419's **Open** opens it: the screen says it is read only, a decision is
-//! refused by the server and nothing is written, and **Open latest** shows the latest.
+//! refused by the server and nothing is written, its export is sent and not refused for being
+//! earlier (#1189), and **Open latest** shows the latest.
 
 use serde_json::Value;
 
@@ -50,22 +51,17 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
     stack.wait_text(".review-read-only-msg", READ_ONLY);
     stack.wait_text(".review-read-only button", "Open latest");
 
-    // The export panel under the lanes exports the inspection on screen, the earlier one, so the
-    // server refuses it as read only: the refusal is on screen and no package is recorded on any
-    // inspection (round 1 ruling, must-fix 1). First on the page, so no other toast is up.
-    let inspections_before = stack.store("inspections");
+    // The export panel under the lanes exports the inspection on screen, the earlier one, from
+    // its own report (#1189): an earlier inspection is exported again, not refused as read only.
+    // First on the page, so no other toast is up. (Whether the package builds is the server
+    // tests' and the saved-inspections story's to prove; here the request names the earlier
+    // inspection and the server does not refuse it for being earlier.)
     let mark = stack.mark();
     stack.click(
         ".audit-export-panel [data-control=export-package]",
         "Export product",
     );
-    stack.wait_for(
-        "the export's refusal on screen",
-        &format!(
-            "T.all('.toast-msg').some((e) => e.textContent.includes({}))",
-            support::js_str(READ_ONLY)
-        ),
-    );
+    stack.wait_for("the export's answer on screen", "T.count('.toast-msg') > 0");
     let exports: Vec<String> = stack
         .requests_since(mark)
         .into_iter()
@@ -78,13 +74,12 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
         "the export named the inspection on screen: {exports:?}"
     );
     assert!(
-        !stack.page_text().contains("Product export saved."),
-        "a package was saved"
-    );
-    assert_eq!(
-        stack.store("inspections"),
-        inspections_before,
-        "the export recorded a package"
+        !stack.js_bool(&format!(
+            "T.all('.toast-msg').some((e) => e.textContent.includes({}))",
+            support::js_str(READ_ONLY)
+        )),
+        "the export of an earlier inspection was refused as read only:\n{}",
+        stack.page_text()
     );
     // Close the toast, so the decision's refusal below is read on its own.
     stack.click(".toast-close", "");

@@ -571,7 +571,8 @@ fn after_a_rate_change_the_queue_and_the_client_export_agree_on_the_line() {
         .get_last_scan(&project.id)
         .expect("the last scan")
         .seal_with_restored(&crate::decisions::restored_keys_of(&[]));
-    let exported = crate::reviewed_for_export(&state, &project.id, &sealed, &Default::default());
+    let exported = crate::reviewed_for_export(&state, &project.id, &sealed, &Default::default())
+        .expect("the latest inspection has no cutoff");
     let shipped: BTreeSet<String> = exported
         .report()
         .findings

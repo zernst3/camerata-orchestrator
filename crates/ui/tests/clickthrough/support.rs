@@ -605,6 +605,8 @@ enum Server {
     InProcess(Box<AppServer>),
     /// The same server as a process of its own, started again from this test binary (#1188).
     Child(app_process::ProcessServer),
+    /// The whole app's server, quit and not yet started again ([`Stack::quit_and_reopen_app`]).
+    Stopped,
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
@@ -719,7 +721,7 @@ impl Stack {
         match _server {
             Server::Child(server) if clean => server.quit(),
             Server::Child(server) => server.sigkill(),
-            Server::InProcess(_) | Server::Process(_) => panic!(
+            Server::InProcess(_) | Server::Process(_) | Server::Stopped => panic!(
                 "only a stack whose server is a process of its own can end \
                  (Stack::open_app_process)"
             ),
@@ -1023,7 +1025,7 @@ impl Stack {
         match &server_guard {
             Server::Process(child) => pids.push(child.0.id()),
             Server::Child(server) => pids.push(server.pid()),
-            Server::InProcess(_) => {}
+            Server::InProcess(_) | Server::Stopped => {}
         }
         let early_watch = watchdog("click-through-watchdog", &pids, &profile);
         let browser = Browser::new(options).expect("Chrome starts");
@@ -1060,7 +1062,7 @@ impl Stack {
         match &stack._server {
             Server::InProcess(server) => server.opened(),
             Server::Child(server) => server.opened(),
-            Server::Process(_) => {}
+            Server::Process(_) | Server::Stopped => {}
         }
         stack
     }
@@ -1173,7 +1175,7 @@ impl Stack {
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
             Server::InProcess(server) => server,
-            Server::Process(_) | Server::Child(_) => {
+            Server::Process(_) | Server::Child(_) | Server::Stopped => {
                 panic!("only a whole-app stack (Stack::open_app) has one")
             }
         }
@@ -1185,10 +1187,30 @@ impl Stack {
     pub fn app_process(&self) -> &app_process::ProcessServer {
         match &self._server {
             Server::Child(server) => server,
-            Server::InProcess(_) | Server::Process(_) => {
+            Server::InProcess(_) | Server::Process(_) | Server::Stopped => {
                 panic!("only a stack opened with Stack::open_app_process has one")
             }
         }
+    }
+
+    /// Quit the app and open it again (#1189): the server is dropped, with everything it held in
+    /// memory, and started again over the same data and state folders on the same port, so the
+    /// page's proxy still reaches it; the page is then loaded afresh and settles on the Projects
+    /// home. What the app shows afterwards comes from what it saved.
+    pub fn quit_and_reopen_app(&mut self) {
+        let Server::InProcess(old) = std::mem::replace(&mut self._server, Server::Stopped) else {
+            panic!("only a whole-app stack (Stack::open_app) can quit and reopen");
+        };
+        let port = old.port;
+        // The old server's tasks and its environment go first: the new one sets its own.
+        drop(old);
+        let data_dir = self.data.path().join("seed");
+        let state_dir = self.data.path().join("state");
+        let server = AppServer::start_on(&data_dir, &state_dir, port);
+        assert_eq!(server.port, port, "the app came back on the same port");
+        server.opened();
+        self._server = Server::InProcess(Box::new(server));
+        self.load_page();
     }
 
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
@@ -1589,7 +1611,7 @@ impl Stack {
                         .len()
             }
             Server::Child(s) => s.recorded_answers(),
-            Server::Process(_) => 0,
+            Server::Process(_) | Server::Stopped => 0,
         };
         let usage = get_json(&format!("{}/api/usage", self.server));
         assert_eq!(
@@ -1608,7 +1630,7 @@ impl Stack {
         let connections = match &self._server {
             Server::InProcess(server) => Some(server.provider_connections()),
             Server::Child(server) => Some(server.model_calls()),
-            Server::Process(_) => None,
+            Server::Process(_) | Server::Stopped => None,
         };
         if let Some((after_open, during_seed)) = connections {
             assert!(

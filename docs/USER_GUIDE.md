@@ -4530,6 +4530,30 @@ is sent again, so the cost is minutes and the findings are the ones an uninterru
 When several saved inspections are unfinished, the newest is offered and the others are listed
 below it. An inspection that is running right now is listed as running and is never offered.
 
+**Opening an earlier inspection.** Under the saved inspections panel, the Inspection page lists every
+inspection of the project, complete ones included, newest first, so any of them can be opened again
+after the app was closed and opened. The list says how many inspections there are ("3 inspections",
+or "1 of 3 inspections match" while a search or filter is on) and has a search box (it matches a
+repository, a state word or a date), a state filter, a repository filter and **Previous** and
+**Next** (20 to a page). Each row shows the date the inspection started, its state, its repositories
+and its count of major problems (a problem rated critical or high; a dash when it saved no
+findings). The states are **Complete**, **Stopped** (the spend limit or an outage ended it, or its
+process went away), **Failed** (a part failed or a repository could not be inspected) and **Running
+now**. An inspection that stopped before it saved any findings is listed too, with a line saying there
+is nothing to open, and its **Open** button is off.
+
+**Open** shows that inspection's findings in the review lanes. The newest one is the latest, the one
+the review shows by default. An earlier one is read only: "This is an earlier inspection. It is read
+only." No decision, edit or export setting changes on it, and **Open latest** goes to the newest.
+The export panel under it builds the package of that inspection again: its own findings, the rules
+it ran with (kept with it, never today's rules) and the decisions, edits and added findings it had
+when the next inspection replaced it. A ruling made after that is not in it. If the project has
+gained a repository since, the export of an earlier inspection says it covers fewer repositories
+than the project holds and writes nothing. **Back to saved inspections** returns to the list.
+
+Proposing rules again never removes an inspection from the list and never replaces the inspection
+the review and the exports use.
+
 A run is resumed in the place that started it. A run started from the app is resumed in the app;
 `camerata inspect --resume` refuses it and says so, and `--resume latest` skips it. A run started
 with `camerata inspect` is resumed with `camerata inspect --resume`; the app lists it with that
@@ -5887,6 +5911,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
+| "This earlier inspection cannot be exported again: a <record> is dated \"<value>\", which is not a date, so what stood at the time is not known." | A stamp on the later inspection, a decision, an edit or an added finding cannot be read as a date, so the export cannot tell what was in force at that inspection. Nothing was written. | Repair the record's date, or start a new inspection; the export never guesses. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

@@ -474,6 +474,12 @@ impl AppServer {
     /// Serve the stores under `data_dir` (`<data dir>/camerata`, where `camerata seed-review`
     /// wrote them), keeping runs under `state_dir`.
     pub fn start(data_dir: &Path, state_dir: &Path) -> Self {
+        Self::start_on(data_dir, state_dir, 0)
+    }
+
+    /// [`Self::start`] on `port` (0 for a free one): the app started again over the same folders,
+    /// where the page and its proxy still look for it (#1189, quit and reopen).
+    pub fn start_on(data_dir: &Path, state_dir: &Path, port: u16) -> Self {
         // The process's environment is the server's: the zero-token one (state folder, no
         // keychain, offline, a closed proxy for every provider), the data folder the app's build
         // guard compares, and loopback kept off the proxy (the liveview build and the test's own
@@ -569,7 +575,7 @@ impl AppServer {
         let app = camerata_server::router(state)
             .layer(middleware::from_fn_with_state(judgments, in_scope));
 
-        let listener = TcpListener::bind("127.0.0.1:0").expect("the server binds");
+        let listener = TcpListener::bind(("127.0.0.1", port)).expect("the server binds");
         let port = listener.local_addr().expect("an address").port();
         listener
             .set_nonblocking(true)

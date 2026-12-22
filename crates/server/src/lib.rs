@@ -68,6 +68,7 @@ pub mod decompose;
 pub mod dep_audit;
 pub mod diagnostic_bundle;
 pub mod draft;
+pub mod earlier_export;
 pub mod edits;
 pub mod enforcement_ledger;
 pub mod engine_check;
@@ -88,6 +89,7 @@ pub mod github_issues;
 mod governed_push;
 mod governed_rules;
 pub mod grounding;
+pub mod inspection_history;
 pub mod inspections;
 pub mod investigation_run;
 pub mod jobs;
@@ -2324,6 +2326,8 @@ pub fn router(state: AppState) -> Router {
         // that creates a phantom unit.
         // The review read model (WO9c): the routes live in `routes/review_routes.rs`.
         .merge(crate::routes::review_routes())
+        // The list of a project's saved inspections (#1189): `inspection_history.rs`.
+        .merge(crate::inspection_history::routes())
         // The operator's rewrite advisory (internal only): `routes/rewrite_advisory_route.rs`.
         .merge(crate::routes::rewrite_advisory_routes())
         // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.
@@ -4074,21 +4078,31 @@ async fn export_triage_log(
         )
             .into_response();
     };
-    let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
-        &state.decisions.active(&id),
-    ));
+    let as_of = match as_of_for(&state, &id, earlier_id.as_deref()) {
+        Ok(as_of) => as_of,
+        Err(r) => return r,
+    };
+    let decisions = match decisions_of(&state, &id, as_of.as_ref()) {
+        Ok((active, _all)) => active,
+        Err(message) => return as_then_refusal(message),
+    };
+    let report = report.seal_with_restored(&crate::decisions::restored_keys_of(&decisions));
     // The rules the inspection ran with, never the live library (#560).
     let rules = match crate::export_rules::rules_for_export(&state, &id, &report) {
         Ok(rules) => rules,
         Err(refusal) => return crate::export_rules::refusal_response(&refusal),
     };
-    let reviewed = reviewed_for_export_of(
+    let reviewed = match reviewed_for_export_of(
         &state,
         &id,
         &report,
         &std::collections::HashMap::new(),
         earlier_id.as_deref(),
-    );
+        as_of.as_ref(),
+    ) {
+        Ok(reviewed) => reviewed,
+        Err(message) => return as_then_refusal(message),
+    };
     let csv = match xlsx_export::triage_log::operator_csv(
         &reviewed,
         Some(&rules),
@@ -4253,15 +4267,17 @@ async fn export_audit_report(
         return crate::edits::routes::corrupt_response();
     }
 
-    // The latest inspection only (#790): an id the project does not have is refused, and so is
-    // an earlier inspection, whose client report would carry today's decisions rather than what
-    // was delivered then (round 1 ruling; what was delivered is recorded from #416).
-    match crate::served_inspection::served(&state, &id, q.id()) {
-        Err(refused) => return refused,
-        Ok(Some(shown)) if shown.earlier => return crate::served_inspection::not_rebuilt(),
-        Ok(_) => {}
-    }
-    let report = state.get_last_scan(&id);
+    // The inspection named (#790): an id the project does not have is refused. An earlier
+    // inspection is exported again from its own report, with its own frozen rules and the
+    // decisions it had when the next inspection replaced it (#1189).
+    let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
+        Ok(found) => found,
+        Err(r) => return r,
+    };
+    let as_of = match as_of_for(&state, &id, earlier_id.as_deref()) {
+        Ok(as_of) => as_of,
+        Err(r) => return r,
+    };
     let Some(report) = report else {
         return (
             StatusCode::NOT_FOUND,
@@ -4278,9 +4294,11 @@ async fn export_audit_report(
     // `apply_evidence_gate` call site. Sealing it here, immediately on retrieval and before any
     // further processing, is therefore the correct "row set is final" point for this handler:
     // every exporter below reads the identical sealed set.
-    let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
-        &state.decisions.active(&id),
-    ));
+    let decisions = match decisions_of(&state, &id, as_of.as_ref()) {
+        Ok((active, _all)) => active,
+        Err(message) => return as_then_refusal(message),
+    };
+    let report = report.seal_with_restored(&crate::decisions::restored_keys_of(&decisions));
 
     // The rules the inspection ran with (rule text, fix text, citations, severities, sources),
     // read from its run's snapshot and verified against the run's pin. Never the live library,
@@ -4297,7 +4315,17 @@ async fn export_audit_report(
 
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
-    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
+    let reviewed = match reviewed_for_export_of(
+        &state,
+        &id,
+        &report,
+        &req.dispositions,
+        earlier_id.as_deref(),
+        as_of.as_ref(),
+    ) {
+        Ok(reviewed) => reviewed,
+        Err(message) => return as_then_refusal(message),
+    };
 
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
@@ -4446,18 +4474,15 @@ async fn gated_release(
     Ok(GatedExport { released, pdf })
 }
 
-/// The reviewer's overlay over a sealed report, for an export: the decisions and edits of the
-/// project's stores applied with [`crate::report_export::apply_overlay`]. The request's own
-/// dispositions (an older client's) are used only while the decision store holds no live record
-/// for the project, and any disagreement with the store is logged
-/// ([`crate::decisions::effective_dispositions`]).
+/// [`reviewed_for_export_of`] of the latest inspection, as it stands. The tests read it.
+#[cfg(test)]
 fn reviewed_for_export(
     state: &AppState,
     project_id: &str,
     sealed: &crate::onboard::SealedReport,
     request_dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
-) -> crate::report_export::ReviewedReport {
-    reviewed_for_export_of(state, project_id, sealed, request_dispositions, None)
+) -> Result<crate::report_export::ReviewedReport, String> {
+    reviewed_for_export_of(state, project_id, sealed, request_dispositions, None, None)
 }
 
 /// The scan an export reads (#790): with no id, or the latest's own, the last scan exactly as
@@ -4475,15 +4500,70 @@ fn exported_scan(
     }
 }
 
-/// [`reviewed_for_export`] of the inspection `run_id` (an earlier one, #790); `None` is the
-/// latest. The Engine Check's verdicts and the standards rulings are that inspection's own.
+/// The 422 refusal for a stamp that is not a date: what stood at the earlier inspection is not
+/// known, so nothing is exported from guesses.
+#[allow(clippy::result_large_err)]
+fn as_then_refusal(message: String) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({ "ok": false, "gate": "as_then", "message": message })),
+    )
+        .into_response()
+}
+
+/// The records of an earlier inspection as they stood when the next one replaced it
+/// ([`crate::earlier_export::AsOf`]); `None` for the latest. A stamp that is not a date refuses
+/// with one sentence.
+#[allow(clippy::result_large_err)]
+fn as_of_for(
+    state: &AppState,
+    project_id: &str,
+    earlier_id: Option<&str>,
+) -> Result<Option<crate::earlier_export::AsOf>, Response> {
+    let Some(earlier_id) = earlier_id else {
+        return Ok(None);
+    };
+    crate::earlier_export::AsOf::of_entry(state, project_id, earlier_id).map_err(as_then_refusal)
+}
+
+/// The decisions an export reads, as they stand or as they stood at `as_of`: the ones in force
+/// (`.0`) and every record (`.1`).
+fn decisions_of(
+    state: &AppState,
+    project_id: &str,
+    as_of: Option<&crate::earlier_export::AsOf>,
+) -> Result<
+    (
+        Vec<camerata_api_types::decisions::Decision>,
+        Vec<camerata_api_types::decisions::Decision>,
+    ),
+    String,
+> {
+    let all = match as_of {
+        Some(as_of) => as_of.decisions(state.decisions.list(project_id))?,
+        None => state.decisions.list(project_id),
+    };
+    let active = all.iter().filter(|d| d.is_active()).cloned().collect();
+    Ok((active, all))
+}
+
+/// The reviewer's overlay over a sealed report, for an export: the decisions and edits of the
+/// project's stores applied with [`crate::report_export::apply_overlay`]. The request's own
+/// dispositions (an older client's) are used only while the decision store holds no live record
+/// for the project, and any disagreement with the store is logged
+/// ([`crate::decisions::effective_dispositions`]). Of the inspection `run_id` (an earlier one,
+/// #790); `None` is the latest. The Engine Check's verdicts and the standards rulings are that inspection's own. With
+/// `as_of` the decisions, edits and added findings are the ones the inspection had then.
 fn reviewed_for_export_of(
     state: &AppState,
     project_id: &str,
     sealed: &crate::onboard::SealedReport,
     request_dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
     run_id: Option<&str>,
-) -> crate::report_export::ReviewedReport {
+    as_of: Option<&crate::earlier_export::AsOf>,
+) -> Result<crate::report_export::ReviewedReport, String> {
     let effective = crate::decisions::effective_dispositions(
         &state.decisions,
         project_id,
@@ -4512,23 +4592,40 @@ fn reviewed_for_export_of(
     // rows are tagged by the same rules as a new one (design section 9).
     let marked = marked.overlaid(crate::conventions::upgrade);
     let sealed = &marked;
+    let (decisions, edits, added) = match as_of {
+        Some(as_of) => (
+            decisions_of(state, project_id, Some(as_of))?.1,
+            as_of.edits(state.edits.list(project_id))?,
+            as_of.added(state.edits.added(project_id))?,
+        ),
+        None => (
+            state.decisions.list(project_id),
+            state.edits.list(project_id),
+            state.edits.added(project_id),
+        ),
+    };
+    let active_edits = edits.iter().filter(|e| e.is_active()).cloned().collect();
     let reviewed = crate::report_export::apply_overlay_with_standards(
         sealed,
-        &state.decisions.list(project_id),
-        &state.edits.list(project_id),
-        &state.edits.added(project_id),
+        &decisions,
+        &edits,
+        &added,
         &crate::conventions::rulings_for_run(&state.decisions.standards(project_id), &run_id),
     )
-    .with_engine_check(state.engine_check.evidence_for(
-        project_id,
-        &run_id,
-        state.edits.active(project_id),
-    ));
-    if state.decisions.has_active_records(project_id) {
-        reviewed
-    } else {
-        reviewed.with_legacy_dispositions(effective.map)
-    }
+    .with_engine_check(
+        state
+            .engine_check
+            .evidence_for(project_id, &run_id, active_edits),
+    );
+    // An earlier inspection is read from its own records only: the legacy dispositions a request
+    // carries are today's.
+    Ok(
+        if as_of.is_some() || decisions.iter().any(|d| d.is_active()) {
+            reviewed
+        } else {
+            reviewed.with_legacy_dispositions(effective.map)
+        },
+    )
 }
 
 /// `camerata-inspection-{repo-slug}-{short-sha}` (no extension) — the shared filename stem for
@@ -4635,12 +4732,6 @@ async fn export_product(
         )
             .into_response();
     };
-    // The package is recorded on the inspection it came from: a write, so an earlier inspection
-    // is refused as read only (#790), and an unknown id with its one sentence.
-    if let Err(r) = crate::served_inspection::writable(&state, &id, q.id()) {
-        return r;
-    }
-
     // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
     // from guesses.
     if state.decisions.is_corrupt(&id) {
@@ -4650,7 +4741,17 @@ async fn export_product(
         return crate::edits::routes::corrupt_response();
     }
 
-    let Some(report) = state.get_last_scan(&id) else {
+    // The inspection named (#790): an unknown id is refused with its one sentence. An earlier
+    // inspection is exported again (#1189), and its package is recorded on it.
+    let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
+        Ok(found) => found,
+        Err(r) => return r,
+    };
+    let as_of = match as_of_for(&state, &id, earlier_id.as_deref()) {
+        Ok(as_of) => as_of,
+        Err(r) => return r,
+    };
+    let Some(report) = report else {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({
@@ -4663,9 +4764,11 @@ async fn export_product(
     // Pass-1 W1 seal fix: see the identical comment in `export_audit_report` — this is the
     // "row set is final" point for every artifact this handler builds (PDF, xlsx,
     // json/inspection.json), all three now reading the SAME sealed set.
-    let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
-        &state.decisions.active(&id),
-    ));
+    let decisions = match decisions_of(&state, &id, as_of.as_ref()) {
+        Ok((active, _all)) => active,
+        Err(message) => return as_then_refusal(message),
+    };
+    let report = report.seal_with_restored(&crate::decisions::restored_keys_of(&decisions));
 
     // The rules the inspection ran with, from its run's snapshot; a missing or damaged one
     // refuses the export (#560).
@@ -4683,7 +4786,17 @@ async fn export_product(
     // --export` and the sample generator: see `gated_release`.
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
-    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
+    let reviewed = match reviewed_for_export_of(
+        &state,
+        &id,
+        &report,
+        &req.dispositions,
+        earlier_id.as_deref(),
+        as_of.as_ref(),
+    ) {
+        Ok(reviewed) => reviewed,
+        Err(message) => return as_then_refusal(message),
+    };
     let released = match gated_release(&reviewed, &rules, &req.options).await {
         Ok(gated) => gated.released,
         Err(response) => return response,
@@ -4692,10 +4805,15 @@ async fn export_product(
     let release_checks = released.report.check_names().join(", ");
     // Remember what was delivered on the inspection it came from (hash and manifest). A failure
     // to save never blocks the export the operator asked for.
-    if let Err(e) = state
-        .inspections
-        .set_package(&id, released.package_record())
-    {
+    let recorded = match earlier_id.as_deref() {
+        Some(entry) => state
+            .inspections
+            .set_package_of(&id, entry, released.package_record()),
+        None => state
+            .inspections
+            .set_package(&id, released.package_record()),
+    };
+    if let Err(e) = recorded {
         tracing::warn!(project = %id, "could not record the delivered package: {e}");
     }
     // A client package released from a saved run is recorded on that run (#646), as the command

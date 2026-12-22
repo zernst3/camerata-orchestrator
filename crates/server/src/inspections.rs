@@ -484,6 +484,28 @@ impl InspectionStore {
         })
     }
 
+    /// Record the client package generated from the entry `entry_id` (an earlier inspection
+    /// exported again, #1189). Same rule as [`Self::set_package`]: a package already recorded is
+    /// kept in [`InspectionEntry::earlier_packages`]. `Ok(false)` when the project has no such entry.
+    pub fn set_package_of(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        package: PackageRecord,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+            return Ok(false);
+        };
+        if let Some(earlier) = entry.package.replace(package) {
+            entry.earlier_packages.push(earlier);
+        }
+        self.persist_locked(project_id, list).map(|()| true)
+    }
+
     fn update_latest(
         &self,
         project_id: &str,
