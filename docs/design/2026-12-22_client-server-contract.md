@@ -184,8 +184,8 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 |---|---|
 | "the address is put together while the app runs" | `fetch(url)` where `url` is a parameter of a function nobody calls with text |
 | "the base address is not shown and could not be proven" | See 3.2 |
-| "a wrapper changes the address" | `path.replace(...)`, an axios request interceptor that writes `url` or `baseURL` |
-| "the method is chosen while the app runs" | `method: isNew ? "POST" : "PUT"` is read as both. `method: m` is not determined |
+| "a wrapper changes the address" | `path.replace(...)`, an axios request interceptor or a ky, got or ofetch hook that writes `url` or `baseURL` or that is not shown |
+| "the method is chosen while the app runs" | `method: isNew ? "POST" : "PUT"` is read as both. `method: m` is not determined, nor is a method that an interceptor or a hook writes |
 | "an address in a form the inspection does not read" | `new EventSource("/api/live")`, `<form action="/api/x">`, `sendBeacon`, `XMLHttpRequest`. Any text in app code that starts with a prefix the server owns and is not part of a call we read is counted here, so an unknown form is never silent |
 | "the file type is not read for calls" | `.vue`, `.svelte` and `.astro` files. The inspection reads them (`crates/server/src/onboard/files.rs:325`), but the tree layer has no grammar for them (`crates/checks/src/extract/mod.rs:70`) |
 

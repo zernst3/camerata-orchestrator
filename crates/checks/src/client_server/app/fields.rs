@@ -1,7 +1,8 @@
 //! The fields a request sends and the fields the app reads from its answer.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
+use super::kept::{is_changed, may_change};
 use super::library::Answer;
 use super::slot::Slot;
 use crate::client_server::fields::Fields;
@@ -9,23 +10,15 @@ use crate::client_server::limits::{MAX_SCOPES, MAX_USES};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::text::Piece;
 
-/// The keys of the object `at` stands for, and whether those are all.
-pub(crate) fn keys(program: &Program<'_>, at: At) -> (BTreeSet<String>, bool) {
-    let found = object_fields(program, at);
-    (found.names, found.complete)
-}
-
+/// The keys of the object `at` stands for.
 fn object_fields(program: &Program<'_>, at: At) -> Fields {
     let mut fields = Fields::none();
     let mut open = vec![at];
     let mut steps = MAX_USES;
     while let Some(at) = open.pop() {
-        let Some(module) = program.module(at.file) else {
-            return Fields::not_shown();
-        };
-        let bare = module.bare(at.node);
-        if module.tree.is(bare, "identifier") && module.is_changed(bare, None) {
+        if is_changed(program, at, None) {
             fields.complete = false;
         }
         let Value::Code(object) = program.value(at) else {
@@ -75,6 +68,12 @@ pub(crate) fn sent(program: &Program<'_>, slot: &Slot<'_>) -> Fields {
         Slot::Code(at) => sent_by(program, *at),
         Slot::Param(..) | Slot::Unknown | Slot::Fixed(_) => Fields::not_shown(),
     }
+}
+
+/// The names in the query that `at`, a `URLSearchParams` or a name for one, holds.
+pub(crate) fn query(program: &Program<'_>, at: At) -> Piece<'static> {
+    let found = sent_by(program, at);
+    Piece::Query(found.names.into_iter().collect(), found.complete)
 }
 
 fn sent_by(program: &Program<'_>, at: At) -> Fields {
@@ -150,13 +149,27 @@ fn appended(program: &Program<'_>, at: At) -> Fields {
         let call = tree.parent(member);
         let is_call = tree.is(member, "member_expression") && tree.is(call, "call_expression");
         if !is_call {
-            // The declaration itself is no use; anything else may add a name.
-            if !tree.is(member, "variable_declarator") {
-                fields.complete = false;
-            }
+            // The declaration itself is no use, and a text of it adds nothing. Anything else may
+            // add a name.
+            let adds = match tree.kind(member) {
+                "variable_declarator" | "template_substitution" | "binary_expression" => false,
+                "arguments" => {
+                    let index = module.arguments(call).iter().position(|a| *a == used);
+                    let call = At {
+                        file: at.file,
+                        node: call,
+                    };
+                    index.is_none_or(|index| may_change(program, call, index))
+                }
+                _ => true,
+            };
+            fields.complete &= !adds;
             continue;
         }
         let method = tree.child(member, "property").map_or("", |p| tree.text(p));
+        if method == "delete" {
+            fields.complete = false;
+        }
         if !matches!(method, "append" | "set") {
             continue;
         }
@@ -176,6 +189,16 @@ pub(crate) struct Read {
     pub(crate) fields: Fields,
     /// The function the answer leaves as its result, and what the caller then holds.
     pub(crate) returned: Option<(At, Answer)>,
+}
+
+impl Read {
+    /// The code does not show what the answer holds by the time the app gets it.
+    pub(crate) fn not_shown() -> Self {
+        Read {
+            fields: Fields::not_shown(),
+            returned: None,
+        }
+    }
 }
 
 struct Reads<'p, 's> {
@@ -344,6 +367,10 @@ impl Reads<'_, '_> {
         let Some(module) = self.program.module(at.file) else {
             return self.lost();
         };
+        if !module.holds_one_value(declared) {
+            // What is read from the name may belong to another answer.
+            return self.lost();
+        }
         let (uses, all) = module.uses_of(name, declared, MAX_USES);
         if !all {
             self.lost();

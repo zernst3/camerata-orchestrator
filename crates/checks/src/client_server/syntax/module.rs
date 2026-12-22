@@ -1,5 +1,6 @@
 //! What one JavaScript or TypeScript file declares, imports and exports, by name and scope.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use super::tree::{NodeId, Syntax};
@@ -65,15 +66,16 @@ pub(crate) enum Export<'s> {
 }
 
 /// The key of a name: the node that opens its scope, and the name.
-type Scoped<'s> = (NodeId, &'s str);
+pub(crate) type Scoped<'s> = (NodeId, &'s str);
 
 /// One parsed file.
 #[derive(Debug)]
 pub(crate) struct Module<'s> {
     pub(crate) tree: Syntax<'s>,
     bindings: HashMap<Scoped<'s>, Binding<'s>>,
-    /// Names assigned again after their declaration: their value is not the declared one.
-    written: HashSet<Scoped<'s>>,
+    /// Names assigned again after their declaration, and how often: their value is not the
+    /// declared one.
+    written: HashMap<Scoped<'s>, usize>,
     /// Names whose object is changed after its declaration, with the keys written (`None` when a
     /// key is computed or the whole object is handed to `Object.assign`).
     changed: HashMap<Scoped<'s>, Vec<Option<&'s str>>>,
@@ -131,7 +133,7 @@ impl<'s> Module<'s> {
         let mut module = Module {
             tree,
             bindings: HashMap::new(),
-            written: HashSet::new(),
+            written: HashMap::new(),
             changed: HashMap::new(),
             fields_written: HashSet::new(),
             exports: HashMap::new(),
@@ -163,10 +165,16 @@ impl<'s> Module<'s> {
     }
 
     fn declare(&mut self, scope: NodeId, name: &'s str, binding: Binding<'s>) {
-        self.bindings
-            .entry((scope, name))
-            .and_modify(|b| *b = Binding::Other)
-            .or_insert(binding);
+        match self.bindings.entry((scope, name)) {
+            Entry::Vacant(free) => {
+                free.insert(binding);
+            }
+            Entry::Occupied(mut taken) => {
+                taken.insert(Binding::Other);
+                // Declared twice: it holds one value and then another.
+                *self.written.entry((scope, name)).or_default() += 2;
+            }
+        }
     }
 
     fn declare_all(&mut self) {
@@ -621,7 +629,7 @@ impl<'s> Module<'s> {
         match self.tree.kind(target) {
             "identifier" => {
                 if let Some(key) = self.key_of(self.tree.text(target), target) {
-                    self.written.insert(key);
+                    *self.written.entry(key).or_default() += 1;
                 }
             }
             "member_expression" => {
@@ -656,7 +664,7 @@ impl<'s> Module<'s> {
                     .collect();
                 for name in names {
                     if let Some(key) = self.key_of(self.tree.text(name), name) {
-                        self.written.insert(key);
+                        *self.written.entry(key).or_default() += 1;
                     }
                 }
             }
@@ -728,7 +736,7 @@ impl<'s> Module<'s> {
     }
 
     /// The scope and name `name` is declared under, as seen from `at`.
-    fn key_of(&self, name: &'s str, at: NodeId) -> Option<Scoped<'s>> {
+    pub(crate) fn key_of(&self, name: &'s str, at: NodeId) -> Option<Scoped<'s>> {
         let mut scope = if opens_scope(self.tree.kind(at)) {
             at
         } else {
@@ -750,10 +758,29 @@ impl<'s> Module<'s> {
     /// [`Binding::Other`] when it is assigned again after its declaration.
     pub(crate) fn binding(&self, name: &'s str, at: NodeId) -> Option<&Binding<'s>> {
         let key = self.key_of(name, at)?;
-        if self.written.contains(&key) {
+        if self.written.contains_key(&key) {
             return Some(&Binding::Other);
         }
         self.bindings.get(&key)
+    }
+
+    /// Whether the name at `at` is given one value only: at its declaration, or once after a
+    /// declaration with none (`let x;`, `let x = null;`).
+    pub(crate) fn holds_one_value(&self, at: NodeId) -> bool {
+        let Some(key) = self.key_of(self.tree.text(at), at) else {
+            return false;
+        };
+        let declared = match self.bindings.get(&key) {
+            None | Some(Binding::Other) => false,
+            Some(Binding::Value(node)) => match self.tree.kind(*node) {
+                "null" | "undefined" | "false" => false,
+                "array" | "object" => self.tree.children(*node).next().is_some(),
+                "string" => self.tree.text(*node).len() > 2,
+                _ => true,
+            },
+            Some(_) => true,
+        };
+        self.written.get(&key).copied().unwrap_or_default() + usize::from(declared) <= 1
     }
 
     /// Whether `key` of the object behind the name `at` may have been changed after its

@@ -1,5 +1,6 @@
 //! One key of an options object, such as the `method` of `fetch(url, { method: "POST" })`.
 
+use super::kept::is_changed;
 use crate::client_server::limits::MAX_VALUE_STEPS;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
@@ -28,7 +29,7 @@ fn slot_in<'s>(program: &Program<'s>, options: At, key: &'s str, steps: &mut usi
         return Slot::Unknown;
     };
     let bare = module.bare(options.node);
-    if module.tree.is(bare, "identifier") && module.is_changed(bare, Some(key)) {
+    if module.tree.is(bare, "identifier") && is_changed(program, options, Some(key)) {
         return Slot::Unknown;
     }
     match program.value(options) {
@@ -167,6 +168,15 @@ fn results_are_objects(program: &Program<'_>, at: At) -> bool {
 }
 
 impl<'s> Slot<'s> {
+    /// The slot, or `other` where it is not given.
+    pub(crate) fn or(self, other: Slot<'s>) -> Slot<'s> {
+        match self {
+            Slot::Absent => other,
+            Slot::Param(param, rest) => Slot::Param(param, Box::new(rest.or(other))),
+            found => found,
+        }
+    }
+
     /// The slot as a caller of `function` fills it.
     pub(crate) fn filled(self, program: &Program<'s>, function: At, arguments: &[At]) -> Slot<'s> {
         match self {

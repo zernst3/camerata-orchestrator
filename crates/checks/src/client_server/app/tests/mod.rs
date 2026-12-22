@@ -2,6 +2,7 @@
 //! not be: the same words in code that makes no request, or a value the code does not show.
 
 mod bounds;
+mod clients;
 mod fields;
 mod shapes;
 mod undetermined;

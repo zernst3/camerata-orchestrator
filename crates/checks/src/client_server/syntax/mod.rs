@@ -6,8 +6,9 @@ pub(crate) mod tree;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Mutex, PoisonError};
 
-use self::module::{is_class, is_function, Binding, Export, Module, Origin, Param};
+use self::module::{is_class, is_function, Binding, Export, Module, Origin, Param, Scoped};
 use self::tree::NodeId;
 use super::limits::{Work, MAX_FOLLOW, MAX_NODES, MAX_VALUE_STEPS};
 use crate::extract::resolver::NameResolver;
@@ -101,12 +102,17 @@ fn fresh<T>(look: impl FnOnce(Left<'_>) -> T) -> T {
     })
 }
 
+/// One key of the object behind a name, or all of it.
+type ObjectKey<'s> = (FileId, Scoped<'s>, Option<&'s str>);
+
 /// The files a program reads, in the order of the repository.
 pub(crate) struct Program<'s> {
     paths: Vec<&'s str>,
     modules: Vec<Option<Module<'s>>>,
     by_path: HashMap<&'s str, FileId>,
     resolver: NameResolver<'s>,
+    /// Whether a name's object is changed, once looked up: many calls share one object.
+    changed: Mutex<HashMap<ObjectKey<'s>, bool>>,
     pub(crate) work: Work,
 }
 
@@ -135,6 +141,7 @@ impl<'s> Program<'s> {
             modules: Vec::with_capacity(chosen.len()),
             by_path: HashMap::with_capacity(chosen.len()),
             resolver: NameResolver::new(files),
+            changed: Mutex::default(),
             work: Work::default(),
         };
         let mut unread = Unread::new();
@@ -161,6 +168,27 @@ impl<'s> Program<'s> {
             program.modules.push(module);
         }
         (program, unread)
+    }
+
+    /// The answer to "is `key` of this name's object changed", worked out once.
+    pub(crate) fn changed_once(&self, name: ObjectKey<'s>, look: impl FnOnce() -> bool) -> bool {
+        // A lock that a panic left behind still holds whole answers.
+        let known = |m: &Self| {
+            m.changed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&name)
+                .copied()
+        };
+        if let Some(found) = known(self) {
+            return found;
+        }
+        let found = look();
+        self.changed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name, found);
+        found
     }
 
     pub(crate) fn path(&self, file: FileId) -> &'s str {

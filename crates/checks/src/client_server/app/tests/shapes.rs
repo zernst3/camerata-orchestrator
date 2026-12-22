@@ -195,7 +195,8 @@ fn an_interceptor_that_writes_the_address_makes_it_unknown() {
         ["a.ts:4 GET changed"]
     );
     // Handed to a function: that one decides, and one that is not shown may do anything.
-    assert_eq!(with("sign(config);"), ["a.ts:4 GET changed"]);
+    // That includes the method.
+    assert_eq!(with("sign(config);"), ["a.ts:4 ? changed"]);
     assert_eq!(
         with("const sign = (c) => { c.headers.a = 1; }; sign(config);"),
         ["a.ts:4 GET /api/orders"]

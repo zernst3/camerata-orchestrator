@@ -79,3 +79,39 @@ fn the_work_grows_with_the_code_and_not_faster() {
     let (small, large) = (steps(100), steps(1_000));
     assert!(large <= small * 11, "{small} steps, then {large}");
 }
+
+#[test]
+fn an_object_handed_through_many_functions_ends() {
+    // Every function hands it to the next two: followed without a limit that is 2^40 calls.
+    let chain: String = (0..40)
+        .map(|i| {
+            format!(
+                "function f{i}(d) {{ f{}(d); f{}(d); }}\n",
+                i + 1,
+                (i + 2).min(40)
+            )
+        })
+        .collect();
+    let call = super::call(&format!(
+        "{chain}function f40(d) {{}}\nconst d = {{ a: 1 }};\nf0(d);\nfetch('/a/b', {{ body: JSON.stringify(d) }});"
+    ));
+    assert!(!call.sent.complete, "past the limit it may have changed");
+}
+
+#[test]
+fn an_object_shared_by_every_call_is_looked_into_once() {
+    let steps = |calls: usize| {
+        let mut source =
+            String::from("const o = { method: 'POST' };\nlook(o);\nfunction look(d) {}\n");
+        for i in 0..calls {
+            source.push_str(&format!("fetch('/a{i}', o);\n"));
+        }
+        let files = vec![("a.ts".to_string(), source)];
+        let (program, _) = Program::read(&files, |_| true);
+        let side = crate::client_server::app::read(&program, |_| true);
+        assert!(side.calls.iter().all(|c| c.methods.is_some()));
+        program.work.total()
+    };
+    let (small, large) = (steps(20), steps(200));
+    assert!(large <= small * 11, "{small} steps, then {large}");
+}

@@ -1,9 +1,12 @@
 //! One request as the code writes it: a call of `fetch` or of a request library, before the
 //! parameters of the function around it are filled in.
 
-use super::clients::ClientSettings;
+use super::clients::{instance_option, ClientSettings};
+use super::hooks::{self, AnswerChange};
+use super::kept::kept;
 use super::library::{Answer, Form, Joins, Library};
 use super::slot::{slot, Slot};
+use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_VARIANTS;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Outside, Program, Value};
@@ -24,7 +27,10 @@ pub(crate) struct Request<'s> {
     pub(crate) method: Method<'s>,
     pub(crate) body: Slot<'s>,
     pub(crate) query: Slot<'s>,
-    pub(crate) answer: Answer,
+    /// The names the client adds to every query.
+    pub(crate) client_query: Fields,
+    /// What the call gives back, or `None` when the client changes it on the way.
+    pub(crate) answer: Option<Answer>,
 }
 
 /// The method of a request.
@@ -167,6 +173,11 @@ fn client<'s>(program: &Program<'s>, call: At) -> Option<Client<'s>> {
     })
 }
 
+/// Whether a call is a request.
+pub(super) fn is_request(program: &Program<'_>, call: At) -> bool {
+    client(program, call).is_some_and(|c| c.library.form(c.member).is_some())
+}
+
 /// The request a call makes, or `None` when the call is no request.
 pub(crate) fn request<'s>(
     program: &Program<'s>,
@@ -229,7 +240,11 @@ pub(crate) fn request<'s>(
     }
     let mut bases = Vec::new();
     let mut client_base = None;
-    if settings.rewrites(client.library, client.made) {
+    let (mut changes, client_query) = settings.of_client(program, client.library, client.made);
+    if let Some(at) = options {
+        changes = changes.and(hooks::in_options(program, client.library, at));
+    }
+    if changes.address {
         address = vec![vec![Piece::Changed]];
     } else {
         for (key, joins) in client.library.bases() {
@@ -242,15 +257,34 @@ pub(crate) fn request<'s>(
     }
     let method = match form.method {
         Some(fixed) => Method::Option(Slot::Fixed(fixed)),
-        None => Method::Option(option("method")).read(program, &reader),
+        None => {
+            let own = option("method");
+            let of_client = instance_option(program, client.made, &["method"]);
+            Method::Option(own.or(of_client)).read(program, &reader)
+        }
+    };
+    let method = if changes.method {
+        Method::Option(Slot::Unknown)
+    } else {
+        method
     };
     let body = match form.body {
+        _ if changes.body => Slot::Unknown,
         Some(index) => arguments
             .get(index)
-            .map_or(Slot::Absent, |at| settled(program, Slot::Code(*at))),
-        None => first_of(client.library.body_keys()),
+            .map_or(Slot::Absent, |at| kept(program, Slot::Code(*at))),
+        None => kept(program, first_of(client.library.body_keys())),
     };
-    let query = first_of(client.library.query_keys());
+    let query = if changes.query {
+        Slot::Unknown
+    } else {
+        kept(program, first_of(client.library.query_keys()))
+    };
+    let answer = match changes.answer {
+        AnswerChange::None => Some(client.library.answer(client.member)),
+        AnswerChange::Unwrapped => Some(Answer::Parsed),
+        AnswerChange::Changed => None,
+    };
     seen.extend(reader.into_seen());
     Some(Request {
         library: client.library,
@@ -261,7 +295,8 @@ pub(crate) fn request<'s>(
         method,
         body,
         query,
-        answer: client.library.answer(client.member),
+        client_query,
+        answer,
     })
 }
 
