@@ -1,5 +1,5 @@
 id = "FIREBASE-FUNCTIONS-AUTH-1"
-version = 4
+version = 5
 title = "HTTP functions verify the caller's token and callable functions check the caller's auth before privileged work"
 domain = "firebase"
 layer = "platform"
@@ -11,7 +11,7 @@ max_severity = "high"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Structural, review graded, over JavaScript and TypeScript Cloud Functions (Python functions are reported as not assessed). An exported HTTP function (onRequest) is reported when nothing in its package verifies a Firebase ID token or App Check token (verifyIdToken, verifySessionCookie, verifyToken) and the handler writes with the Admin SDK, which bypasses security rules. A callable (onCall) is reported when it never reads request.auth (or context.auth), calls no authentication helper and is not wrapped by one, and either writes with the Admin SDK or builds a document path from the caller's input. It is held, never asserted, because public HTTP endpoints and public callables are legitimate. Webhooks (a module that checks a signature: Stripe constructEvent, Svix, an HMAC or Twilio's validateRequest and X-Twilio-Signature header), functions named like health checks or callbacks, functions with a private invoker, read only functions and scheduled or database triggers are not reported. Per route verification inside an Express app is not traced: one verification anywhere in the package silences the rule."
+qualifies = "Structural, review graded, over JavaScript and TypeScript Cloud Functions (Python functions are reported as not assessed). An exported HTTP function (onRequest) is reported when nothing in its package verifies the user behind the request (verifyIdToken, verifySessionCookie, or a verifyToken call that is not App Check's) and the handler writes with the Admin SDK, which bypasses security rules. A callable (onCall) is reported when it never reads request.auth (or context.auth), calls no authentication helper, sets no authPolicy option (deprecated, but Firebase runs it before the handler) and is not wrapped by one, and either writes with the Admin SDK or builds a document path from the caller's input. An App Check token shows that the request comes from the app, not which user sent it, so an HTTP function that checks only App Check is reported with that said. It is held, never asserted, because public HTTP endpoints and public callables are legitimate. Webhooks (a module that checks a signature: Stripe constructEvent, Svix, an HMAC or Twilio's validateRequest and X-Twilio-Signature header), functions named like health checks or callbacks, functions with a private invoker, read only functions and scheduled or database triggers are not reported. Per route verification inside an Express app is not traced: one verification anywhere in the package silences the rule."
 
 [[sources]]
 url = "https://firebase.google.com/docs/auth/admin/verify-id-tokens"
@@ -25,6 +25,14 @@ title = "Official sample: an HTTPS endpoint protected by a Firebase ID token"
 url = "https://firebase.google.com/docs/functions/callable"
 title = "Call functions from your app"
 
+[[sources]]
+url = "https://firebase.google.com/docs/reference/functions/2nd-gen/node/firebase-functions.https.callableoptions"
+title = "https.CallableOptions interface (authPolicy: callback for whether a request is authorized)"
+
+[[sources]]
+url = "https://firebase.google.com/docs/app-check"
+title = "Firebase App Check"
+
 [decision]
 question = "Do HTTP and callable functions verify the caller before acting with elevated privileges?"
 default = "functions-verify-the-caller-before-privileged-work"
@@ -32,8 +40,8 @@ why = "The Admin SDK ignores security rules, so a function that writes with it i
 
 [[option]]
 id = "functions-verify-the-caller-before-privileged-work"
-label = "HTTP functions verify a Firebase ID token or App Check token before acting, and callable functions check `request.auth` before privileged work"
-directive = "An HTTP function that acts with the Admin SDK reads the Authorization bearer ID token and verifies it (verifyIdToken), answering 403 on failure or verifies an App Check token. A callable function rejects a caller whose request.auth is missing, with an HttpsError, before it writes or reads by a caller supplied id. Functions that are public on purpose, such as webhooks, verify a signature instead."
+label = "HTTP functions verify a Firebase ID token before acting, and callable functions check `request.auth` before privileged work"
+directive = "An HTTP function that acts with the Admin SDK reads the Authorization bearer ID token and verifies it (verifyIdToken), answering 403 on failure. An App Check token shows that the request comes from the app and does not identify the user, so it counts only where any user of the app may do the work. A callable function rejects a caller whose request.auth is missing, with an HttpsError or an `authPolicy` option, before it writes or reads by a caller supplied id. A policy such as `isSignedIn()` lets in every signed in user, so a function that takes a user's id from the input also compares it with `request.auth.uid`. Functions that are public on purpose, such as webhooks, verify a signature instead."
 remediation = "In `<function-name>`, verify the caller before writing: for an HTTP function read the Authorization bearer ID token and call `verifyIdToken`, answering 403 if it fails; for a callable function throw an `HttpsError('unauthenticated', ...)` when `request.auth` is missing. If the function is meant to be public, limit what it can write and say so in a comment. Deploy and confirm an unauthenticated call is rejected."
 effort = "medium"
 why = "Verifying the caller turns an open endpoint into one that acts only for known users."

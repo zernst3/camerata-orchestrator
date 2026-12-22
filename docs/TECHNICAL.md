@@ -3441,6 +3441,15 @@ dependency scope of its lockfile unknown, and is named by the importer search as
 could not read ("nested more than 32 levels deep, too deep to read safely",
 `resolver::TOO_DEEP_TO_READ`); a config is a parse error.
 
+The Supabase settings are read in every format the Supabase command line tool reads (#1638,
+`camerata_checks::supabase::config::read_settings`): `supabase/config.jsonc`,
+`supabase/config.json` and `supabase/config.toml`. A JSON file is used in place of `config.toml`
+when both are there, as the tool does. A settings file that cannot be read, or both JSON files
+together (an error for the tool), never falls back to the defaults in silence: the report's
+"Not checked" list names the file and the reason, a table outside `public` with no row level
+security is then reported for confirmation, and a table in `public` is reported as before. The
+file walk admits `config.jsonc` in a folder named `supabase` only; no other `.jsonc` file is read.
+
 The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
 (`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
 `ExtractedRepo::skipped_too_deep` and is listed under Coverage as "nested more than 32 levels

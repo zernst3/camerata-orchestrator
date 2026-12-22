@@ -6428,6 +6428,30 @@ mod tests {
     }
 
     #[test]
+    fn detect_stack_recognizes_supabase_from_a_json_settings_file_alone() {
+        // `supabase init` writes config.jsonc since command line version 3.4.0 (#1638).
+        for path in [
+            "supabase/config.jsonc",
+            "supabase/config.json",
+            "apps/web/supabase/config.jsonc",
+        ] {
+            let files = vec![(
+                path.to_string(),
+                "{ \"project_id\": \"acme\" }\n".to_string(),
+            )];
+            let stack = detect_stack("acme/app", &files);
+            assert!(
+                stack.frameworks.contains(&"Supabase".to_string()),
+                "{path}: {stack:?}"
+            );
+        }
+        let other = vec![("app/config.jsonc".to_string(), "{}".to_string())];
+        assert!(!detect_stack("acme/app", &other)
+            .frameworks
+            .contains(&"Supabase".to_string()));
+    }
+
+    #[test]
     fn detect_stack_recognizes_supabase_from_migration_alone() {
         // A migration file under supabase/migrations/ alone (no config.toml checked in,
         // no JS dependency) is also sufficient.
