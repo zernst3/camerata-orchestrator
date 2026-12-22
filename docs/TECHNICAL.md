@@ -175,8 +175,11 @@ When you run `cargo run -p camerata-ui`:
    app window's own (`APP_ORIGINS`) and `Sec-Fetch-Site` must not say that another site made the
    request. The app's own calls, the command line and the MCP server send neither header. Anything
    else gets a `403` with `"refused": "not_the_app"` and the route does not run. The server has no
-   login: on an address other machines can reach, whoever reaches it is answered, so keep it on
-   the loopback address.
+   login. On an address other machines can reach, whoever reaches it and names it by that address
+   or by a name of this machine is answered (told to listen on `0.0.0.0`, it does not answer to the
+   machine's other addresses), so keep it on the loopback address.
+   A page the app shows and did not write is not the app: the mockup preview is a frame with an
+   empty `sandbox`, so its page runs no script and has no origin of its own.
 3. When a governed run is triggered, the orchestrator inside `camerata-server`
    spawns short-lived `claude -p` subprocesses (one per task/role), each locked
    to the MCP governance gate.
