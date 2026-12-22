@@ -1021,6 +1021,9 @@ fn pump_requests(
 pub struct Seed {
     variant: &'static str,
     setup: Option<fn(&SeededProject)>,
+    /// Writes the rule library the seed loads into the folder it is given, in place of the
+    /// bundled one (`CAMERATA_CORPUS_PATH`). The inspection's rule snapshot is that library.
+    rules: Option<fn(&Path)>,
 }
 
 // The seeds are named like the variants they were before a story could add its own.
@@ -1040,14 +1043,25 @@ impl Seed {
         Self {
             variant: name,
             setup: None,
+            rules: None,
         }
     }
 
     /// The same, with `setup` run once the server is up and before the page opens.
     pub const fn then(self, setup: fn(&SeededProject)) -> Self {
         Self {
-            variant: self.variant,
             setup: Some(setup),
+            ..self
+        }
+    }
+
+    /// The same, seeded from the rule library `rules` writes into the folder it is given (#488):
+    /// the seeded inspection's rule snapshot holds those rules.
+    #[allow(dead_code)]
+    pub const fn with_rules(self, rules: fn(&Path)) -> Self {
+        Self {
+            rules: Some(rules),
+            ..self
         }
     }
 }
@@ -1398,14 +1412,44 @@ impl Stack {
         // Chrome and its watchdog are up before anything else is written to the run's scratch
         // folder, so every exit path removes it.
         let _ = shared_chrome();
-        let (_camerata, server_bin) = binaries();
+        let (camerata, server_bin) = binaries();
         let work = test_folder("work");
         let data = test_folder("data");
         let logs = test_folder("logs");
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let stdout = seeded_copy(seed.variant, &data_dir);
+        // A seed with rules of its own is not one of the kept templates (#1105): it runs here.
+        let stdout = if let Some(write) = seed.rules {
+            // No test downloads (#587): every Camerata binary a test starts runs offline. The
+            // shared helper sets the switch, so the command can be built over several statements.
+            let mut seed_command = camerata_test_env::offline_command(camerata);
+            let rules = work.path().join("rules");
+            write(&rules);
+            seed_command.env("CAMERATA_CORPUS_PATH", &rules);
+            let seeded = seed_command
+                .args(["seed-review"])
+                .arg(fixture_dir())
+                .arg("--data-dir")
+                .arg(&data_dir)
+                .args(["--variant", seed.variant])
+                .current_dir(work.path())
+                .env("CAMERATA_NO_KEYCHAIN", "1")
+                // Every spawned binary gets a temp state folder: it never resolves (or moves) the
+                // real state folders of the machine running the tests (issue 342).
+                .env("CAMERATA_STATE_DIR", &state_dir)
+                .output()
+                .expect("the seed command runs");
+            let said = String::from_utf8_lossy(&seeded.stdout).into_owned();
+            assert!(
+                seeded.status.success(),
+                "seed-review failed: {said}{}",
+                String::from_utf8_lossy(&seeded.stderr)
+            );
+            said
+        } else {
+            seeded_copy(seed.variant, &data_dir)
+        };
         let project = stdout
             .split("Seeded project ")
             .nth(1)

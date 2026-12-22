@@ -16,7 +16,9 @@
 //! where it is. `count_surfaces/before.json` holds, for each input, the `counts` objects of the
 //! PDF data and of `json/inspection.json` as they are, and the number and SHA-256 of those
 //! entries for each surface. It was written on the commit before #285 and the test must match it
-//! after.
+//! after. The rule corpus version in a surface is read as the snapshot's own
+//! ([`SNAPSHOT_CORPUS_VERSION`]): it is a provenance hash of the rule library, not a count, and
+//! moves whenever a rule's wording changes, so a wording change does not rewrite the snapshot.
 //!
 //! Two keys of the PDF data were renamed by #285 and are read under their old names here, with
 //! their values unchanged: a pattern's `fix_order` (once `sequence`, named for a rule that no
@@ -52,6 +54,12 @@ const SAVED_RUNS: &str = concat!(
 /// The PDF data keys #285 renamed, read under the names the commit before wrote: (new, old).
 const RENAMED_PATTERN_KEYS: [(&str, &str); 2] =
     [("fix_order", "sequence"), ("to_do_places", "open_sites")];
+
+/// The rule corpus version `before.json` was written with. A surface carries today's corpus
+/// version (the hash of the rule library, provenance like the build commit, not a count); the
+/// snapshot holds the counts as they were, so the test reads today's version as this one.
+const SNAPSHOT_CORPUS_VERSION: &str =
+    "sha256:44e1cf9b640a001c086931d7b1f1939e9af7b812d6a3ec9ef46dd180660e2502";
 
 /// Every word a Fix order or class prints as.
 fn class_words() -> [&'static str; 6] {
@@ -120,18 +128,26 @@ fn inputs() -> Vec<Input> {
     out
 }
 
-/// Every count `value` carries, as `(where, value)` in document order.
-fn counts_in(value: &Value, at: &str, in_pattern: bool, out: &mut Vec<(String, Value)>) {
+/// Every count `value` carries, as `(where, value)` in document order. The current
+/// `corpus_version` is read as [`SNAPSHOT_CORPUS_VERSION`].
+fn counts_in(
+    value: &Value,
+    at: &str,
+    in_pattern: bool,
+    corpus_version: &str,
+    out: &mut Vec<(String, Value)>,
+) {
     match value {
         Value::Number(_) => out.push((at.to_string(), value.clone())),
         Value::String(s) => {
+            let s = s.replace(corpus_version, SNAPSHOT_CORPUS_VERSION);
             if s.chars().any(|c| c.is_ascii_digit()) || class_words().contains(&s.as_str()) {
-                out.push((at.to_string(), value.clone()));
+                out.push((at.to_string(), Value::String(s)));
             }
         }
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                counts_in(item, &format!("{at}/{i}"), in_pattern, out);
+                counts_in(item, &format!("{at}/{i}"), in_pattern, corpus_version, out);
             }
         }
         Value::Object(map) => {
@@ -145,7 +161,7 @@ fn counts_in(value: &Value, at: &str, in_pattern: bool, out: &mut Vec<(String, V
                     key.as_str()
                 };
                 let pattern = in_pattern || (at == "pdf" && key == "sub_group_patterns");
-                counts_in(item, &format!("{at}/{key}"), pattern, out);
+                counts_in(item, &format!("{at}/{key}"), pattern, corpus_version, out);
             }
         }
         Value::Bool(_) | Value::Null => {}
@@ -164,12 +180,18 @@ fn digest(entries: &[(String, Value)]) -> String {
 type Entries = Vec<(String, Value)>;
 
 /// The snapshot of one input, and every entry of each surface (for the temp files on a mismatch).
-fn snapshot(surfaces: &Value) -> (Value, Vec<(&'static str, Entries)>) {
+fn snapshot(surfaces: &Value, corpus_version: &str) -> (Value, Vec<(&'static str, Entries)>) {
     let mut snap = serde_json::Map::new();
     let mut all = Vec::new();
     for surface in ["pdf", "inspection", "workbook"] {
         let mut entries = Vec::new();
-        counts_in(&surfaces[surface], surface, false, &mut entries);
+        counts_in(
+            &surfaces[surface],
+            surface,
+            false,
+            corpus_version,
+            &mut entries,
+        );
         snap.insert(
             surface.to_string(),
             json!({
@@ -188,11 +210,12 @@ async fn every_count_of_the_pdf_data_the_workbook_and_the_json_is_as_it_was_befo
     let (corpus, errors) =
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "the corpus loads cleanly: {errors:?}");
+    let corpus_version = camerata_rules::corpus_version(&corpus);
     let mut now = serde_json::Map::new();
     let mut entries_of = HashMap::new();
     for input in inputs() {
         let surfaces = export_surfaces_with(&input.report, &input.dispositions, Some(&corpus));
-        let (snap, all) = snapshot(&surfaces);
+        let (snap, all) = snapshot(&surfaces, &corpus_version);
         // Anti-vacuity: every input exports problems, and every surface carries counts.
         for (surface, entries) in &all {
             assert!(
