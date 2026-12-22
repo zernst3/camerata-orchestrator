@@ -8,9 +8,12 @@
 
 use camerata_rules::RuleKind;
 
-use super::data_kept_together::{answer_problem, review, rules_named, shipped, Files};
+use super::data_kept_together::{
+    answer_problem, armed_by_default, block_of, review, rules_named, shipped, Files,
+};
 use super::more_than_one_server::Spec;
 use super::*;
+use crate::ai_audit::agent_finder::checklist;
 
 /// The smoke test of the story: a checkout that calls a payment service with no time limit and
 /// saves the order afterwards. Both faults stand at the same call, and each has its own row.
@@ -43,6 +46,54 @@ async fn a_checkout_with_both_faults_at_one_call_gives_two_rows() {
     let ids: Vec<&str> = rows.iter().map(|r| r.rule_id.as_str()).collect();
     assert_eq!(ids.len(), 2, "{ids:?}");
     assert!(ids.contains(&limit) && ids.contains(&effect), "{ids:?}");
+}
+
+/// The eleven rules of #1664, #1667 and #1668 are sent with every part of every repository. This
+/// holds their length together, and `--nocapture` shows their share of the whole list.
+#[tokio::test]
+async fn the_eleven_rules_together_stay_short_enough_to_send_with_every_part() {
+    const ELEVEN: [&str; 11] = [
+        "ARCH-MULTI-WRITE-ATOMIC-1",
+        "ARCH-ATOMIC-UPDATE-1",
+        "ARCH-STATUS-TRANSITION-1",
+        "ARCH-INSTANCE-STATE-1",
+        "ARCH-DB-CONNECTION-REUSE-1",
+        "ARCH-JOB-SAFE-RERUN-1",
+        "ARCH-MESSAGE-BOTH-ENDS-1",
+        "ARCH-OUTBOUND-TIMEOUT-1",
+        "ARCH-RETRY-BOUNDED-1",
+        "ARCH-EXTERNAL-EFFECT-RECORDED-1",
+        "ARCH-OPTIONAL-SERVICE-FAILURE-1",
+    ];
+    let corpus = shipped().await;
+    let node = r#"{"dependencies": {"next": "16.0.0", "react": "19.0.0", "pg": "8.0.0"}}"#;
+    let apps: [(&str, Files); 2] = [
+        (
+            "Next.js",
+            vec![
+                ("package.json".into(), node.into()),
+                ("app/page.tsx".into(), "export {};\n".into()),
+            ],
+        ),
+        (
+            "FastAPI",
+            vec![
+                ("requirements.txt".into(), "fastapi\nsqlalchemy\n".into()),
+                ("app/main.py".into(), "import fastapi\n".into()),
+            ],
+        ),
+    ];
+    for (name, files) in apps {
+        let armed = armed_by_default(&corpus, &files);
+        let list = checklist::build(&armed, &corpus, &files, true);
+        let ours: usize = ELEVEN.iter().map(|r| block_of(&list, r).len()).sum();
+        let whole = list.render().len();
+        println!(
+            "{name}: the eleven {ours} of {whole} characters, {} rules",
+            armed.len()
+        );
+        assert!(ours <= 26_000, "{name}: {ours} characters");
+    }
 }
 
 mod call_limits;
