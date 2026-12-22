@@ -1,17 +1,54 @@
 # Corpus review Q1 2027: agentic. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
-# COUNTS: 20 rules. CURRENT 1, SHIFTED 4, UNCERTAIN 15
-# (of the UNCERTAIN: 7 need a decision and 8 only wait for a source not reachable from here).
-# CURRENT rules with a side remark: 1.
+# COUNTS: 20 rules. CURRENT 0, SHIFTED 4, UNCERTAIN 16
+# UNCERTAIN only because a page could not be opened, with no sign of a change: 8.
+# SHIFTED by seriousness: high 0 medium 2 low 2. UNCERTAIN by seriousness: high 1 medium 3 low 12.
+# CURRENT rules with a side remark: 0.
 #
 # ===== SHIFTED (4) =====
 #
-# ORCH-AUTOCALLS-LEDGER-1 (v4)
-#   The rule cites LLM06:2025 Excessive Agency. OWASP has published the LLM Top 10 for 2026,
-#   where Excessive Agency is LLM03:2026. The new page still asks for human approval of
-#   high-impact actions and for logging.
-#   Replaced by: LLM03:2026 Excessive Agency.
+# ORCH-MODEL-TIERING-1 (v4), medium
+#   The cited page still names a small model for high-volume work, but it now adds that tuning
+#   the effort setting "often works better than switching models". The rule knows only the
+#   choice between models.
+#   Should say: Choose a model by testing it on your own cases and tune its effort setting
+#   before splitting work across models.
+#   Since: unknown, read in the current page
+#   Recommended: Add the effort setting as a fourth option.
+#   Proposed addition, a fourth option:
+#     + label: One model runs every step and the effort setting follows the difficulty of the
+#     + step
+#   Proposed change, decision.why:
+#     - where a cheaper model produces the same result
+#     + where a cheaper model may produce the same result, which a test on your own cases has to
+#     + show
+#
+# ORCH-TRAINING-CUTOFF-1 (v4), medium
+#   The rule cites the 2025 list, in which Misinformation was LLM09. In the 2026 list it is
+#   LLM07 and its first advice is to ground claims in "authoritative and current sources", while
+#   the rule sends every such question to a human.
+#   Should say: The agent first reads the current official source. It decides alone only when
+#   that source settles the question and the effect is small.
 #   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
+#   Recommended: Change the source and put reading the official source before asking a human.
+#   Proposed change, sources, title:
+#     - LLM09:2025 Misinformation
+#     + LLM07:2026 Misinformation
+#   Proposed change, sources, address:
+#     - https://genai.owasp.org/llm-top-10/
+#     + https://genai.owasp.org/llm2026/llm072026-misinformation/
+#   Proposed change, option, directive:
+#     - the agent does not decide unilaterally.
+#     + the agent first reads the current official source. It decides alone only when that
+#     + source settles the question and the effect is small.
+#   Also: The option "fetch and auto-decide" is close to what the new page advises.
+#
+# ORCH-AUTOCALLS-LEDGER-1 (v4), low
+#   The rule cites LLM06:2025 Excessive Agency, which is LLM03:2026 in the OWASP LLM Top 10 for
+#   2026. The new page still asks for human approval of high-impact actions and for logging.
+#   Should say: The rule stays as it is and cites LLM03:2026 Excessive Agency.
+#   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
+#   Recommended: Change the title and address of the source.
 #   Proposed change, sources, title:
 #     - LLM06:2025 Excessive Agency
 #     + LLM03:2026 Excessive Agency
@@ -21,13 +58,13 @@
 #   Also: A weekly review with a hold on all runs is this project's choice. The source names no
 #   interval and no hold.
 #
-# ORCH-BUDGET-MONITOR-1 (v4)
-#   The rule cites LLM10:2025. The 2026 list moved Unbounded Consumption to LLM06:2026 and made
-#   it stricter in the direction of this rule: hard spending caps that stop inference and a cost
-#   ceiling for each agent run.
-#   Replaced by: LLM06:2026 Unbounded Consumption, with hard spending caps and agent circuit
-#   breakers (step, recursion, time and cost limits).
+# ORCH-BUDGET-MONITOR-1 (v4), low
+#   The rule cites LLM10:2025, which is LLM06:2026 in the new list. The new page is stricter and
+#   asks for hard spending caps and a cost ceiling for each agent run.
+#   Should say: A wrapper enforces hard limits before invoking the model, including limits on
+#   steps, recursion depth and run time. The source is LLM06:2026 Unbounded Consumption.
 #   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
+#   Recommended: Change the source and add the limits on steps and run time.
 #   Proposed change, sources, title:
 #     - LLM10:2025 Unbounded Consumption
 #     + LLM06:2026 Unbounded Consumption
@@ -41,61 +78,15 @@
 #   Also: The page speaks of limits per day and per run. The rolling window is this project's
 #   own form of it.
 #
-# ORCH-MODEL-TIERING-1 (v4)
-#   The cited page has moved on. It still names a small model for high-volume work, but it now
-#   adds that tuning the effort setting "often works better than switching models" and that most
-#   workloads start with one strong model. The rule knows only the choice between models.
-#   Replaced by: Choose a model by testing on your own cases and tune its effort setting before
-#   splitting work across models.
-#   Since: unknown, read in the current page
-#   Proposed addition, a fourth option:
-#     + label: One model runs every step and the effort setting follows the difficulty of the
-#     + step
-#   Proposed change, decision.why:
-#     - where a cheaper model produces the same result
-#     + where a cheaper model may produce the same result, which a test on your own cases has to
-#     + show
+# ===== UNCERTAIN: a decision for the owner (8) =====
 #
-# ORCH-TRAINING-CUTOFF-1 (v4)
-#   The rule cites LLM09:2025. In the 2026 list Misinformation is LLM07:2026 and its first
-#   advice is now to ground claims in "authoritative and current sources" before acting. The
-#   rule sends every such question to a human instead.
-#   Replaced by: LLM07:2026 Misinformation: ground and verify each claim against a current
-#   source, with approval for high-impact actions.
-#   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
-#   Proposed change, sources, title:
-#     - LLM09:2025 Misinformation
-#     + LLM07:2026 Misinformation
-#   Proposed change, sources, address:
-#     - https://genai.owasp.org/llm-top-10/
-#     + https://genai.owasp.org/llm2026/llm072026-misinformation/
-#   Proposed change, option, directive:
-#     - the agent does not decide unilaterally.
-#     + the agent first reads the current official source. It decides alone only when that
-#     + source settles the question and the effect is small.
-#   Also: The option "fetch and auto-decide" is close to what the new page advises.
-#
-# ===== UNCERTAIN: a decision for the owner (7) =====
-#
-# ORCH-CLEAR-WINNER-1 (v4)
-#   This is a working rule of this project with no outside standard to compare. No page can
-#   confirm or refute it.
-#   Question: Leave this rule out of client inspections? It describes how an autonomous agent
-#   should work and not a property of client code.
-#
-# ORCH-CONFLICTING-ROBUSTNESS-1 (v3)
-#   This is a working rule of this project with no outside standard to compare. No page can
-#   confirm or refute it.
-#   Question: Leave this rule out of client inspections? It describes how an autonomous agent
-#   should work and not a property of client code.
-#
-# ORCH-ENV-GATED-QUALITY-1 (v5)
-#   Stages before production are still recommended by Azure's guide to safe deployment. The rule
-#   says a step must not depend on "someone remembering to push a button" and calls manual
-#   approval a bottleneck. CICD-PRIVILEGED-DEPLOY-GATE-1 calls the absence of that same approval
-#   a defect.
-#   Question: Which one applies between the last test stage and production? A client who follows
-#   one of these rules is reported by the other.
+# ORCH-ENV-GATED-QUALITY-1 (v5), high
+#   Changes what is reported. The rule calls manual approval a bottleneck and wants automated
+#   checks alone, while the OWASP CI/CD cheat sheet says to "require manual approval and review"
+#   before a production deployment. CICD-PRIVILEGED-DEPLOY-GATE-1 follows OWASP, so a client who
+#   follows one of the two rules is reported by the other.
+#   Recommended: Limit this rule to the stages before production and leave the last step to
+#   CICD-PRIVILEGED-DEPLOY-GATE-1.
 #   Proposed change, option, directive:
 #     - advancement through each one is gated by automated checks rather than reviewer judgment.
 #     + advancement between test stages is gated by automated checks. The last step into
@@ -104,104 +95,138 @@
 #   answer, because its kind is decision. The Azure guide says every deployment must follow a
 #   standard pattern.
 #
-# ORCH-NO-NATURAL-BREAK-1 (v5)
-#   This is a working rule of this project with no outside standard to compare. No page can
-#   confirm or refute it.
-#   Question: Leave this rule out of client inspections? It describes how an autonomous agent
-#   should work and not a property of client code.
-#
-# ORCH-NOVELTY-1 (v4)
-#   This is a working rule of this project with no outside standard to compare. No page can
-#   confirm or refute it.
-#   Question: Leave this rule out of client inspections? It describes how an autonomous agent
-#   should work and not a property of client code.
-#
-# ORCH-PREREVIEW-1 (v3)
-#   No outside standard asks for an AI review before the human review. GitHub offers one as a
-#   second opinion and still requires that a human reviews and merges the pull requests of its
-#   own agent.
-#   Question: Should "AI review replaces human review" stay a neutral option? GitHub does not
-#   allow it for its own agent.
-#
-# PROC-STORY-DOCS-1 (v3)
-#   This is a working rule of this project with no outside standard to compare. No page can
-#   confirm or refute it.
-#   Question: Leave this rule out of client inspections? The file names belong to this project's
-#   own tooling.
-#   Also: The one cited source could not be opened. By its title it covers kinds of
-#   documentation and not files per story.
-#
-# ===== UNCERTAIN: source not reachable from here (8) =====
-#
-# AGENTIC-NO-TEST-TAMPER-1 (v4)
-#   Source not reachable from here for the cited article. Anthropic's current guide supports the
-#   core with the prompt "it is unacceptable to remove or edit tests", but no opened page asks
-#   for a separate human approval of every changed test.
+# AGENTIC-NO-TEST-TAMPER-1 (v4), medium
+#   Changes what is reported. Anthropic's guide supports the core with the prompt "it is
+#   unacceptable to remove or edit tests", but the cited article could not be opened. No opened
+#   page asks for a separate approval of every changed test.
+#   Recommended: Accept a changed test in the same change request when the wanted behavior
+#   changed, because the rule reports normal work otherwise.
 #   Also: The option that allows a justified test change in the same change request is marked as
 #   a fault. A wanted change of behavior always needs that, so the rule would report normal
 #   work.
 #
-# ORCH-CONFORMANCE-1 (v4)
-#   Source not reachable from here (a book page). OWASP LLM03:2026 supports one part: decisions
-#   about what is allowed belong in logic and not in the model.
+# ORCH-CONFORMANCE-1 (v4), medium
+#   The cited book page could not be opened. OWASP LLM03:2026 supports one part, namely that
+#   decisions about what is allowed belong in logic and not in the model.
+#   Recommended: Ask for at least one deterministic check, because the rule accepts an AI
+#   reviewer as the only gate.
 #   Also: The rule accepts an AI reviewer as an enforcing gate. LLM03:2026 warns against leaving
 #   the decision to a model. The text should ask for at least one deterministic check.
 #
-# ORCH-CONTEXT-OVERRIDE-1 (v4)
-#   Source not reachable from here. Microsoft's page on decision records supports a durable
-#   record of an override. It does not say that an agent must wait for a human.
+# ORCH-PREREVIEW-1 (v3), medium
+#   Changes what is reported. GitHub offers an AI review as a second opinion and still requires
+#   that a human reviews and merges the pull requests of its own agent. The rule keeps "AI
+#   review replaces human review" as a neutral option.
+#   Recommended: Mark the option without a human review as a fault.
+#
+# ORCH-CLEAR-WINNER-1 (v4), low
+#   This is a working rule of this project with no outside standard to compare. No page can
+#   confirm or refute it.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
+#
+# ORCH-CONFLICTING-ROBUSTNESS-1 (v3), low
+#   This is a working rule of this project with no outside standard to compare. No page can
+#   confirm or refute it.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
+#
+# ORCH-NO-NATURAL-BREAK-1 (v5), low
+#   This is a working rule of this project with no outside standard to compare. No page can
+#   confirm or refute it.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
+#
+# ORCH-NOVELTY-1 (v4), low
+#   This is a working rule of this project with no outside standard to compare. No page can
+#   confirm or refute it.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
+#
+# ===== UNCERTAIN: only a page that could not be opened (8) =====
+#
+# ORCH-CONTEXT-OVERRIDE-1 (v4), low
+#   The cited article could not be opened. Microsoft's page on decision records supports a
+#   durable record of an override and does not say that an agent must wait for a human.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
 #   Also: The rule offers "override autonomously, review later" as an acceptable answer. The
 #   project's own AGENTS.md says that a silent override is forbidden and that the agent resumes
 #   only after sign-off.
 #
-# ORCH-ONE-WAY-DOOR-1 (v4)
-#   Source not reachable from here. No other opened page describes the split into reversible and
-#   irreversible decisions as a rule for agents.
+# ORCH-NEW-PATH-TESTS-1 (v4), low
+#   Azure Pipelines and NISTIR 8397 still support a check on the coverage of changed lines. The
+#   Google article that the rule cites could not be opened.
+#   Recommended: Confirm as current once the Google article opens.
+#   Also: NISTIR 8397 also recommends a project-wide minimum of 80 % statement coverage. The
+#   rule should say that such a threshold is fine next to a check on the change. The mutation
+#   check has no opened source.
+#
+# ORCH-ONE-WAY-DOOR-1 (v4), low
+#   The cited letter to shareholders could not be opened. No other opened page describes the
+#   split into reversible and irreversible decisions as a rule for agents.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
 #   Also: Contradicts ORCH-TIERED-ESCALATION-1: this rule always stops for data model and public
 #   interface changes, the other one stops only for authentication, payments, infrastructure and
 #   CI.
 #
-# ORCH-OUTPUT-DIGEST-1 (v3)
-#   Source not reachable from here. Azure's observability guide supports less noise together
-#   with prompt notice of critical problems. The daily digest is not in it.
+# ORCH-OUTPUT-DIGEST-1 (v3), low
+#   The cited page of the Google SRE book could not be opened. Azure's guide supports less noise
+#   together with prompt notice of critical problems and does not mention a daily digest.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
 #
-# ORCH-PRECISION-RECALL-1 (v6)
-#   Source not reachable from here. No other opened page covers the choice between recall and
-#   precision.
+# ORCH-PRECISION-RECALL-1 (v6), low
+#   The cited Google page could not be opened. No other opened page covers the choice between
+#   recall and precision.
+#   Recommended: Leave this rule out of client inspections, because it describes how an agent
+#   should work and not a property of client code.
 #   Also: The rule is stored as a defect, so a team that tunes for precision is told it is
 #   wrong. The title of its source makes recall the better choice only when a miss costs more
 #   than a false alarm.
 #
-# ORCH-REVIEWER-SPLIT-1 (v4)
-#   Source not reachable from here for the cited paper. Microsoft's agent guide supports a
-#   checker that is a separate agent from the maker. It does not say that the reviewer must not
-#   see the author's reasoning. In its pattern both write into one shared thread.
+# ORCH-REVIEWER-SPLIT-1 (v4), low
+#   The cited paper could not be opened. Microsoft's agent guide supports a checker that is a
+#   separate agent and does not say that the reviewer must not see the author's reasoning.
+#   Recommended: Confirm once the paper opens and keep the rule out of client inspections until
+#   then.
 #
-# ORCH-TIERED-ESCALATION-1 (v4)
-#   Source not reachable from here. OWASP LLM03:2026 supports a stop for high-impact actions. It
-#   does not support a fixed list of areas.
+# ORCH-TIERED-ESCALATION-1 (v4), low
+#   The cited page of the Google SRE book could not be opened. OWASP LLM03:2026 supports a stop
+#   for high-impact actions and no fixed list of areas.
+#   Recommended: Leave this rule out of client inspections and settle its conflict with
+#   ORCH-ONE-WAY-DOOR-1.
 #   Also: Contradicts ORCH-ONE-WAY-DOOR-1 and ORCH-NOVELTY-1, which stop in cases this rule only
 #   logs.
 #
-# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (1) =====
+# PROC-STORY-DOCS-1 (v3), low
+#   The file names belong to this project's own tooling and no outside standard asks for them.
+#   The one cited page could not be opened.
+#   Recommended: Leave this rule out of client inspections.
+#   Also: The one cited source could not be opened. By its title it covers kinds of
+#   documentation and not files per story.
 #
-# ORCH-NEW-PATH-TESTS-1 (v4)
-#   NISTIR 8397 also recommends a project-wide minimum of 80 % statement coverage. The rule
-#   should say that such a threshold is fine next to a check on the change. The mutation check
-#   has no opened source.
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (0) =====
+# none
 #
 
 [[entry]]
 rule = "AGENTIC-NO-TEST-TAMPER-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here for the cited article. Anthropic's current guide supports the core with the prompt \"it is unacceptable to remove or edit tests\", but no opened page asks for a separate human approval of every changed test."
+reason = "Changes what is reported. Anthropic's guide supports the core with the prompt \"it is unacceptable to remove or edit tests\", but the cited article could not be opened. No opened page asks for a separate approval of every changed test."
+cause = "source not reached"
+seriousness = "medium"
+recommend = "Accept a changed test in the same change request when the wanted behavior changed, because the rule reports normal work otherwise."
 
 [[entry.sources]]
 title = "Claude Platform Docs: Prompting best practices"
 address = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"
 version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://deepmind.google/discover/blog/specification-gaming-the-flip-side-of-ai-ingenuity/"
@@ -211,65 +236,104 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-AUTOCALLS-LEDGER-1"
 rule_version = 4
 verdict = "SHIFTED"
-reason = "The rule cites LLM06:2025 Excessive Agency. OWASP has published the LLM Top 10 for 2026, where Excessive Agency is LLM03:2026. The new page still asks for human approval of high-impact actions and for logging."
-replaced_by = "LLM03:2026 Excessive Agency."
+reason = "The rule cites LLM06:2025 Excessive Agency, which is LLM03:2026 in the OWASP LLM Top 10 for 2026. The new page still asks for human approval of high-impact actions and for logging."
 since = "OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)"
+should_say = "The rule stays as it is and cites LLM03:2026 Excessive Agency."
+seriousness = "low"
+recommend = "Change the title and address of the source."
+
+[[entry.sources]]
+title = "LLM06:2025 Excessive Agency - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "LLM03:2026 Excessive Agency - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/llm2026/llm032026-excessive-agency/"
 version = "2026-10-27"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "LLM 2026 - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
 version = "2026-11-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ORCH-BUDGET-MONITOR-1"
 rule_version = 4
 verdict = "SHIFTED"
-reason = "The rule cites LLM10:2025. The 2026 list moved Unbounded Consumption to LLM06:2026 and made it stricter in the direction of this rule: hard spending caps that stop inference and a cost ceiling for each agent run."
-replaced_by = "LLM06:2026 Unbounded Consumption, with hard spending caps and agent circuit breakers (step, recursion, time and cost limits)."
+reason = "The rule cites LLM10:2025, which is LLM06:2026 in the new list. The new page is stricter and asks for hard spending caps and a cost ceiling for each agent run."
 since = "OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)"
+should_say = "A wrapper enforces hard limits before invoking the model, including limits on steps, recursion depth and run time. The source is LLM06:2026 Unbounded Consumption."
+seriousness = "low"
+recommend = "Change the source and add the limits on steps and run time."
+
+[[entry.sources]]
+title = "OWASP LLM10: 2025 Unbounded Consumption"
+address = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "LLM06:2026 Unbounded Consumption - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
 version = "2026-10-27"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "LLM 2026 - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
 version = "2026-11-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry]]
 rule = "ORCH-CLEAR-WINNER-1"
 rule_version = 4
 verdict = "UNCERTAIN"
 reason = "This is a working rule of this project with no outside standard to compare. No page can confirm or refute it."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry]]
 rule = "ORCH-CONFLICTING-ROBUSTNESS-1"
 rule_version = 3
 verdict = "UNCERTAIN"
 reason = "This is a working rule of this project with no outside standard to compare. No page can confirm or refute it."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry]]
 rule = "ORCH-CONFORMANCE-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here (a book page). OWASP LLM03:2026 supports one part: decisions about what is allowed belong in logic and not in the model."
+reason = "The cited book page could not be opened. OWASP LLM03:2026 supports one part, namely that decisions about what is allowed belong in logic and not in the model."
+cause = "source not reached"
+seriousness = "medium"
+recommend = "Ask for at least one deterministic check, because the rule accepts an AI reviewer as the only gate."
 
 [[entry.sources]]
 title = "LLM03:2026 Excessive Agency - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/llm2026/llm032026-excessive-agency/"
 version = "2026-10-27"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/"
@@ -279,13 +343,18 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-CONTEXT-OVERRIDE-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here. Microsoft's page on decision records supports a durable record of an override. It does not say that an agent must wait for a human."
+reason = "The cited article could not be opened. Microsoft's page on decision records supports a durable record of an override and does not say that an agent must wait for a human."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry.sources]]
 title = "Microsoft Learn: Maintain an architecture decision record (ADR) - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/architect-role/architecture-decision-record"
 version = "2026-04-13"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions"
@@ -295,25 +364,42 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-ENV-GATED-QUALITY-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "Stages before production are still recommended by Azure's guide to safe deployment. The rule says a step must not depend on \"someone remembering to push a button\" and calls manual approval a bottleneck. CICD-PRIVILEGED-DEPLOY-GATE-1 calls the absence of that same approval a defect."
+reason = "Changes what is reported. The rule calls manual approval a bottleneck and wants automated checks alone, while the OWASP CI/CD cheat sheet says to \"require manual approval and review\" before a production deployment. CICD-PRIVILEGED-DEPLOY-GATE-1 follows OWASP, so a client who follows one of the two rules is reported by the other."
+cause = "sources disagree"
+seriousness = "high"
+recommend = "Limit this rule to the stages before production and leave the last step to CICD-PRIVILEGED-DEPLOY-GATE-1."
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture strategies for safe deployment practices - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/safe-deployments"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Pipeline deployment approvals"
 address = "https://learn.microsoft.com/en-us/azure/devops/pipelines/process/approvals?view=azure-devops"
 version = "2026-12-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "GitHub Docs: Deployments and environments"
 address = "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments"
 version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP CI/CD Security Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.not_opened]]
 address = "https://continuousdelivery.com/"
@@ -327,39 +413,45 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-MODEL-TIERING-1"
 rule_version = 4
 verdict = "SHIFTED"
-reason = "The cited page has moved on. It still names a small model for high-volume work, but it now adds that tuning the effort setting \"often works better than switching models\" and that most workloads start with one strong model. The rule knows only the choice between models."
-replaced_by = "Choose a model by testing on your own cases and tune its effort setting before splitting work across models."
+reason = "The cited page still names a small model for high-volume work, but it now adds that tuning the effort setting \"often works better than switching models\". The rule knows only the choice between models."
 since = "unknown, read in the current page"
+should_say = "Choose a model by testing it on your own cases and tune its effort setting before splitting work across models."
+seriousness = "medium"
+recommend = "Add the effort setting as a fourth option."
 
 [[entry.sources]]
-title = "Claude Platform Docs: Choosing the right model"
+title = "Choosing the right model - Claude Platform Docs and Choosing the right model"
 address = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model"
 version = "undated"
 read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Choosing the right model - Claude Platform Docs"
-address = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model"
-version = "undated"
-read_on = "2026-12-22"
+publisher = true
+supports = "no"
+cited = "https://docs.anthropic.com/en/docs/about-claude/models/choosing-a-model"
 
 [[entry]]
 rule = "ORCH-NEW-PATH-TESTS-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "Azure Pipelines still separates full coverage from diff coverage and describes the second as the one that answers whether changed lines are tested. NISTIR 8397 agrees that uncovered code is more likely to hold bugs and that a high percentage alone proves little."
+verdict = "UNCERTAIN"
+reason = "Azure Pipelines and NISTIR 8397 still support a check on the coverage of changed lines. The Google article that the rule cites could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the Google article opens."
 
 [[entry.sources]]
 title = "Microsoft Learn: Review and configure code coverage results in Azure Pipelines"
 address = "https://learn.microsoft.com/en-us/azure/devops/pipelines/test/review-code-coverage-results?view=azure-devops"
 version = "2026-11-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "NISTIR 8397: Guidelines on Minimum Standards for Developer Verification of Software, section 3.3"
 address = "https://nvlpubs.nist.gov/nistpubs/ir/2021/NIST.IR.8397.pdf"
 version = "2021-10"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://testing.googleblog.com/2020/08/code-coverage-best-practices.html"
@@ -370,18 +462,27 @@ rule = "ORCH-NO-NATURAL-BREAK-1"
 rule_version = 5
 verdict = "UNCERTAIN"
 reason = "This is a working rule of this project with no outside standard to compare. No page can confirm or refute it."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry]]
 rule = "ORCH-NOVELTY-1"
 rule_version = 4
 verdict = "UNCERTAIN"
 reason = "This is a working rule of this project with no outside standard to compare. No page can confirm or refute it."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry]]
 rule = "ORCH-ONE-WAY-DOOR-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here. No other opened page describes the split into reversible and irreversible decisions as a rule for agents."
+reason = "The cited letter to shareholders could not be opened. No other opened page describes the split into reversible and irreversible decisions as a rule for agents."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry.not_opened]]
 address = "https://s2.q4cdn.com/299287126/files/doc_financials/annual/2015-Letter-to-Shareholders.PDF"
@@ -391,13 +492,18 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-OUTPUT-DIGEST-1"
 rule_version = 3
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here. Azure's observability guide supports less noise together with prompt notice of critical problems. The daily digest is not in it."
+reason = "The cited page of the Google SRE book could not be opened. Azure's guide supports less noise together with prompt notice of critical problems and does not mention a daily digest."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture Strategies for Designing a Monitoring System - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/observability"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://sre.google/sre-book/monitoring-distributed-systems/"
@@ -407,7 +513,10 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-PRECISION-RECALL-1"
 rule_version = 6
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here. No other opened page covers the choice between recall and precision."
+reason = "The cited Google page could not be opened. No other opened page covers the choice between recall and precision."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections, because it describes how an agent should work and not a property of client code."
 
 [[entry.not_opened]]
 address = "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall"
@@ -417,19 +526,26 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-PREREVIEW-1"
 rule_version = 3
 verdict = "UNCERTAIN"
-reason = "No outside standard asks for an AI review before the human review. GitHub offers one as a second opinion and still requires that a human reviews and merges the pull requests of its own agent."
+reason = "Changes what is reported. GitHub offers an AI review as a second opinion and still requires that a human reviews and merges the pull requests of its own agent. The rule keeps \"AI review replaces human review\" as a neutral option."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Mark the option without a human review as a fault."
 
 [[entry.sources]]
 title = "GitHub Docs: Risks and mitigations for GitHub Copilot cloud agent"
 address = "https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations"
 version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "GitHub Docs: Agentic code review"
 address = "https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/code-review"
 version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://research.google/pubs/modern-code-review-a-case-study-at-google/"
@@ -439,13 +555,18 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-REVIEWER-SPLIT-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here for the cited paper. Microsoft's agent guide supports a checker that is a separate agent from the maker. It does not say that the reviewer must not see the author's reasoning. In its pattern both write into one shared thread."
+reason = "The cited paper could not be opened. Microsoft's agent guide supports a checker that is a separate agent and does not say that the reviewer must not see the author's reasoning."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm once the paper opens and keep the rule out of client inspections until then."
 
 [[entry.sources]]
 title = "Microsoft Learn: AI Agent Orchestration Patterns"
 address = "https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/ai-agent-design-patterns"
 version = "2026-12-09"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://arxiv.org/abs/2404.13076"
@@ -455,19 +576,26 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-TIERED-ESCALATION-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here. OWASP LLM03:2026 supports a stop for high-impact actions. It does not support a fixed list of areas."
+reason = "The cited page of the Google SRE book could not be opened. OWASP LLM03:2026 supports a stop for high-impact actions and no fixed list of areas."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections and settle its conflict with ORCH-ONE-WAY-DOOR-1."
 
 [[entry.sources]]
 title = "LLM03:2026 Excessive Agency - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/llm2026/llm032026-excessive-agency/"
 version = "2026-10-27"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture Strategies for Designing a Monitoring System - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/observability"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://sre.google/sre-book/monitoring-distributed-systems/"
@@ -477,27 +605,44 @@ why = "host not allowed by the session's network settings"
 rule = "ORCH-TRAINING-CUTOFF-1"
 rule_version = 4
 verdict = "SHIFTED"
-reason = "The rule cites LLM09:2025. In the 2026 list Misinformation is LLM07:2026 and its first advice is now to ground claims in \"authoritative and current sources\" before acting. The rule sends every such question to a human instead."
-replaced_by = "LLM07:2026 Misinformation: ground and verify each claim against a current source, with approval for high-impact actions."
+reason = "The rule cites the 2025 list, in which Misinformation was LLM09. In the 2026 list it is LLM07 and its first advice is to ground claims in \"authoritative and current sources\", while the rule sends every such question to a human."
 since = "OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)"
+should_say = "The agent first reads the current official source. It decides alone only when that source settles the question and the effect is small."
+seriousness = "medium"
+recommend = "Change the source and put reading the official source before asking a human."
+
+[[entry.sources]]
+title = "LLMRisks Archive - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llm-top-10/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "LLM07:2026 Misinformation - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/llm2026/llm072026-misinformation/"
 version = "2026-10-27"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
 title = "LLM 2026 - OWASP Gen AI Security Project"
 address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
 version = "2026-11-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "PROC-STORY-DOCS-1"
 rule_version = 3
 verdict = "UNCERTAIN"
-reason = "This is a working rule of this project with no outside standard to compare. No page can confirm or refute it."
+reason = "The file names belong to this project's own tooling and no outside standard asks for them. The one cited page could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Leave this rule out of client inspections."
 
 [[entry.not_opened]]
 address = "https://diataxis.fr/"
