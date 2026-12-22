@@ -12,7 +12,7 @@ use super::functions::{
     verifies_app_check, verifies_caller, writes_with_admin_sdk, AuthPolicy, Discovery, Handler,
     HandlerKind,
 };
-use super::{held, RULE_APP_CHECK, RULE_FUNCTIONS_AUTH};
+use super::{RULE_APP_CHECK, RULE_FUNCTIONS_AUTH};
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_INFO, SEVERITY_MEDIUM,
 };
@@ -203,50 +203,7 @@ fn function_row(
             )
         }
     };
-    let mut found = row(handler, what, &why);
-    if handler.kind == HandlerKind::Request && compares_a_shared_secret(&handler.body) {
-        let why = "the function compares a header with a secret that it shares with another system";
-        found.message = format!("{} {}", held(why), found.message);
-    }
-    Some(found)
-}
-
-/// The handler reads a header and compares something with a secret of its environment. Whether it
-/// then refuses is for the reviewer.
-fn compares_a_shared_secret(body: &str) -> bool {
-    let code: Vec<&str> = body
-        .lines()
-        .map(str::trim)
-        .filter(|line| !["//", "/*", "*"].iter().any(|mark| line.starts_with(mark)))
-        .collect();
-    let reads_header = ["headers", ".header(", ".get('", ".get(\"", ".get(`"];
-    if !code
-        .iter()
-        .any(|line| reads_header.iter().any(|h| line.contains(h)))
-    {
-        return false;
-    }
-    let is_secret = |side: &str| {
-        let lower = side.to_ascii_lowercase();
-        (side.contains("process.env.") || side.contains(".value()"))
-            && ["secret", "key", "token", "pass"]
-                .iter()
-                .any(|word| lower.contains(word))
-    };
-    // Seen from the operator: the start of the right side, the end of the left one.
-    const CONSTANTS: &[&str] = &["undefined", "null", "true", "false", "'", "\""];
-    let starts_constant = |side: &str| CONSTANTS.iter().any(|c| side.trim().starts_with(c));
-    let ends_constant = |side: &str| CONSTANTS.iter().any(|c| side.trim().ends_with(c));
-    code.iter()
-        .flat_map(|line| line.split(';'))
-        .flat_map(|part| part.split("&&"))
-        .flat_map(|part| part.split("||"))
-        .filter_map(|part| part.split_once("!=").or_else(|| part.split_once("==")))
-        .map(|(left, right)| (left, right.trim_start_matches('=')))
-        .any(|(left, right)| {
-            (is_secret(left) && !is_secret(right) && !starts_constant(right))
-                || (is_secret(right) && !is_secret(left) && !ends_constant(left))
-        })
+    Some(row(handler, what, &why))
 }
 
 /// One held finding about a handler: `what` it is and `why` it is held.
@@ -332,69 +289,6 @@ fn member_app(source: &str, object: &str) -> bool {
     })
 }
 
-/// The client uses a part of Firebase that needs no App Check, and nothing in the code names a
-/// service that clients could reach with it.
-fn uses_no_data_service(files: &[(String, String)]) -> bool {
-    const DATA: &[&str] = &[
-        "firestore",
-        "database",
-        "storage",
-        "functions",
-        "data-connect",
-        "ai",
-        "vertexai",
-    ];
-    const OTHER: &[&str] = &["auth", "analytics", "messaging"];
-    const DART_DATA: &[&str] = &[
-        "cloud_firestore",
-        "firebase_database",
-        "firebase_storage",
-        "cloud_functions",
-        "firebase_data_connect",
-        "firebase_ai",
-        "firebase_vertexai",
-    ];
-    const HOSTS: &[&str] = &[
-        "firestore.googleapis.com",
-        "firebasestorage.googleapis.com",
-        "firebaseio.com",
-        "firebasedatabase.app",
-        "cloudfunctions.net",
-    ];
-    let names = |source: &str, services: &[&str]| {
-        services.iter().any(|service| {
-            ["firebase/", "firebase/compat/"].iter().any(|package| {
-                let module = format!("{package}{service}");
-                source.match_indices(&module).any(|(at, _)| {
-                    let next = source[at + module.len()..].chars().next();
-                    next.is_some_and(|c| matches!(c, '\'' | '"' | '`' | '/'))
-                })
-            })
-        })
-    };
-    let mut other = false;
-    for (path, source) in files {
-        if is_test_path(path) || path.split('/').any(|s| s == "node_modules") {
-            continue;
-        }
-        if names(source, DATA)
-            || DART_DATA
-                .iter()
-                .chain(HOSTS)
-                .any(|name| source.contains(name))
-            || source.contains(".firestore(")
-            || source.contains("httpsCallable")
-        {
-            return false;
-        }
-        other |= names(source, OTHER)
-            || ["firebase_auth", "firebase_analytics", "firebase_messaging"]
-                .iter()
-                .any(|name| source.contains(&format!("package:{name}/")));
-    }
-    other
-}
-
 fn app_check_row(files: &[(String, String)], discovery: &Discovery) -> Option<ArchViolation> {
     let (path, line) = client_init(files)?;
     if app_check_present(files) {
@@ -411,12 +305,6 @@ fn app_check_row(files: &[(String, String)], discovery: &Discovery) -> Option<Ar
         1 => "enforced on its callable function".to_string(),
         n => format!("enforced on any of its {n} callable functions"),
     };
-    let opening = if uses_no_data_service(files) {
-        let why = "the client uses Firebase only for sign-in, Analytics or Cloud Messaging";
-        format!("{} ", held(why))
-    } else {
-        String::new()
-    };
     Some(ArchViolation {
         grade: ViolationGrade::Review,
         rule_id: RULE_APP_CHECK.to_string(),
@@ -424,7 +312,7 @@ fn app_check_row(files: &[(String, String)], discovery: &Discovery) -> Option<Ar
         line,
         object: None,
         message: format!(
-            "{opening}This Firebase app initialises the client SDK (`{path}`, line {line}) but App Check is neither initialised in the client nor {enforced_on}. Firebase's callable guide says to enable App Check before launch so that only your apps can reach your function endpoints. Whether abuse matters for this app is your call; enforcement for Firestore, Storage and Realtime Database is switched on in the Firebase console, which a repo inspection cannot see."
+            "This Firebase app initialises the client SDK (`{path}`, line {line}) but App Check is neither initialised in the client nor {enforced_on}. Firebase's callable guide says to enable App Check before launch so that only your apps can reach your function endpoints. Whether abuse matters for this app is your call; enforcement for Firestore, Storage and Realtime Database is switched on in the Firebase console, which a repo inspection cannot see."
         ),
         severity: SEVERITY_MEDIUM,
     })

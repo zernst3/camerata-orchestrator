@@ -29,30 +29,35 @@ fn admin(repo: &[(&str, &str)]) -> &'static str {
     judge(&FirebaseAdminSdkClientChecker, RULE_ADMIN_SDK_CLIENT, repo)
 }
 
+/// A folder name proves nothing about who imports the file or serves it.
 #[test]
-fn a_public_folder_inside_server_code_is_held() {
+fn a_folder_that_is_named_for_a_server_still_fires() {
     for (manifest, path) in [
         (EXPRESS, "src/public/orders.ts"),
-        (EXPRESS, "src/www/start.ts"),
         (FUNCTIONS, "src/http/public/list.ts"),
         (VITE, "server/static/files.ts"),
+        (VITE, "src/server/db.ts"),
+        (VITE, "src/api/users/list.ts"),
     ] {
         let repo = [("package.json", manifest), (path, IMPORT)];
-        assert_eq!(admin(&repo), "held", "{path}");
+        assert_eq!(admin(&repo), "high", "{path}");
     }
-    let repo = [
-        ("package.json", VITE),
-        ("functions/package.json", FUNCTIONS),
-        ("functions/src/public/list.ts", IMPORT),
-    ];
-    assert_eq!(admin(&repo), "held");
-}
-
-#[test]
-fn a_server_folder_in_a_browser_package_is_held() {
-    for path in ["src/server/db.ts", "src/api/users/list.ts"] {
-        let repo = [("package.json", VITE), (path, IMPORT)];
-        assert_eq!(admin(&repo), "held", "{path}");
+    // The browser entry imports the file, directly or through another one.
+    for (entry, middle) in [
+        ("import './api/orders';\n", ""),
+        (
+            "import { load } from './load';\n",
+            "export { load } from '@/api/orders';\n",
+        ),
+        ("const { load } = await import('./api/orders');\n", ""),
+    ] {
+        let repo = [
+            ("package.json", VITE),
+            ("src/main.tsx", entry),
+            ("src/load.ts", middle),
+            ("src/api/orders.ts", IMPORT),
+        ];
+        assert_eq!(admin(&repo), "high", "{entry}");
     }
 }
 
@@ -141,7 +146,7 @@ fn rules_that_let_someone_in_need_tests() {
 }
 
 #[test]
-fn tests_with_another_library_are_held() {
+fn tests_with_another_library_are_for_a_reviewer() {
     for (path, test) in [
         (
             "integration_test/rules_test.dart",
@@ -156,7 +161,7 @@ fn tests_with_another_library_are_held() {
             "HOST = os.environ['FIRESTORE_EMULATOR_HOST']\nassert r.status == 'PERMISSION_DENIED'\n",
         ),
     ] {
-        assert_eq!(rules_tests("allow read;", SHUT_NODE, &[(path, test)]), "held", "{path}");
+        assert_eq!(rules_tests("allow read;", SHUT_NODE, &[(path, test)]), "review", "{path}");
     }
     // The emulator without a refusal may test the app and not the rules.
     let app = [(
@@ -180,6 +185,11 @@ fn code_that_only_looks_like_a_test_of_the_rules_does_not_count() {
         ("tests/rules.test.ts", &comment),
         ("tests/orders.test.ts", server),
         ("tests/errors.test.ts", refusal),
+        // The setting alone, for the Admin SDK that another file starts.
+        (
+            "tests/setup.ts",
+            "process.env.FIRESTORE_EMULATOR_HOST = 'localhost:8080';\n",
+        ),
         ("node_modules/x/tests/a.test.ts", &source),
     ] {
         assert_eq!(
@@ -202,17 +212,10 @@ fn app_check(more: &[(&str, &str)]) -> &'static str {
 }
 
 #[test]
-fn an_app_that_calls_no_data_service_is_held() {
-    for service in ["auth", "analytics", "messaging"] {
-        let import = format!("import {{ x }} from 'firebase/{service}';\n");
-        assert_eq!(app_check(&[("src/a.ts", &import)]), "held", "{service}");
-    }
-}
-
-#[test]
-fn an_app_that_may_call_a_data_service_is_not_held() {
+fn an_app_without_app_check_is_for_a_reviewer() {
     let auth = "import { getAuth } from 'firebase/auth';\n";
     assert_eq!(app_check(&[]), "review");
+    assert_eq!(app_check(&[("src/a.ts", auth)]), "review");
     for source in [
         "import { getFirestore } from 'firebase/firestore';\n",
         "import { getStorage } from '@firebase/storage';\n",
@@ -237,20 +240,13 @@ fn function(check: &str) -> &'static str {
     judge(&FirebaseFunctionsChecker, RULE_FUNCTIONS_AUTH, &repo)
 }
 
+/// Whether a comparison really refuses is not read, so none is called correct.
 #[test]
-fn a_function_that_compares_a_shared_secret_is_held() {
+fn a_function_that_compares_something_is_for_a_reviewer() {
     for check in [
         "if (req.get('x-key') !== process.env.SYNC_KEY) { res.status(403).end(); return; }",
-        "const key = req.headers['x-key'];\n  if (key !== syncSecret.value()) return res.sendStatus(401);",
-        "if (`Bearer ${process.env.SYNC_TOKEN}` !== req.headers.authorization) return res.sendStatus(401);",
-    ] {
-        assert_eq!(function(check), "held", "{check}");
-    }
-}
-
-#[test]
-fn a_comparison_that_is_no_shared_secret_is_not_held() {
-    for check in [
+        "if (req.get('x-key') && req.get('x-key') !== process.env.SYNC_KEY) return res.sendStatus(401);",
+        "if (req.get('x-key') !== process.env.SYNC_KEY) console.warn('wrong key');",
         "",
         "if (process.env.NODE_ENV !== 'production') console.log(req.headers);",
         "if (req.get('x-version') !== process.env.APP_VERSION) return res.sendStatus(400);",

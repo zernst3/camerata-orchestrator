@@ -9,13 +9,11 @@
 //!
 //! A package's own `scripts/`, `server/`, `api/`, `seed/` and similar top-level folders run under
 //! Node, and `*.config.*` files are tool configuration; neither is the bundle, so neither is
-//! flagged. A `public/` style folder inside server code and `src/server/` or `src/api/` of a browser
-//! package are held for a reviewer: the names speak for server code but prove nothing. A file
-//! outside `src/` in a browser package might still be a script the bundler never
+//! flagged. A file outside `src/` in a browser package might still be a script the bundler never
 //! sees, so it is held for review rather than asserted.
 
 use super::functions::manifest_dependencies;
-use super::{held, RULE_ADMIN_SDK_CLIENT};
+use super::RULE_ADMIN_SDK_CLIENT;
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
@@ -73,21 +71,11 @@ const SERVER_SIDE_FOLDERS: &[&str] = &[
     "emulator",
 ];
 
-/// Folders under `src/` whose names say that a server runs the code.
-const SERVER_FOLDERS_IN_SRC: &[&str] = &["server", "api"];
-
 /// Why a file is browser-bundled, and whether that is certain.
 struct Bundled {
     reason: String,
-    evidence: Evidence,
-}
-
-enum Evidence {
-    Certain,
-    /// Only the package's bundler, and the file sits outside `src/`.
-    OutsideSrc,
-    /// The rule's text calls the file correct when this reason holds.
-    ServerCode(String),
+    /// `false` when the evidence is only the package's bundler and the file sits outside `src/`.
+    certain: bool,
 }
 
 /// The checker for the Admin SDK in browser code.
@@ -121,24 +109,18 @@ impl ArchChecker for FirebaseAdminSdkClientChecker {
             else {
                 continue;
             };
-            let Some(Bundled { reason, evidence }) = browser_bundled(path, source, repo.files)
+            let Some(Bundled { reason, certain }) = browser_bundled(path, source, repo.files)
             else {
                 continue;
             };
-            let (grade, severity, opening, caveat) = match evidence {
-                Evidence::Certain => (ViolationGrade::Defect, SEVERITY_HIGH, String::new(), ""),
-                Evidence::ServerCode(why) => (
-                    ViolationGrade::Review,
-                    SEVERITY_HIGH,
-                    format!("{} ", held(&why)),
-                    "",
-                ),
-                Evidence::OutsideSrc => (
+            let (grade, severity, caveat) = if certain {
+                (ViolationGrade::Defect, SEVERITY_HIGH, "")
+            } else {
+                (
                     ViolationGrade::Review,
                     SEVERITY_MEDIUM,
-                    String::new(),
                     " This file is outside `src/`, so it may be a script or server entry point the bundler never sees; if it is not bundled for the browser, no change is needed.",
-                ),
+                )
             };
             out.push(ArchViolation {
                 grade,
@@ -147,7 +129,7 @@ impl ArchChecker for FirebaseAdminSdkClientChecker {
                 line: import.line,
                 object: None,
                 message: format!(
-                    "{opening}`{path}` (line {}) imports `firebase-admin`, and {reason}. The Admin SDK is for privileged server environments; in a browser bundle it either fails to build or ships the service-account credentials it is initialised with.{caveat}",
+                    "`{path}` (line {}) imports `firebase-admin`, and {reason}. The Admin SDK is for privileged server environments; in a browser bundle it either fails to build or ships the service-account credentials it is initialised with.{caveat}",
                     import.line
                 ),
                 severity,
@@ -177,45 +159,37 @@ fn is_admin_specifier(specifier: &str) -> bool {
 fn browser_bundled(path: &str, source: &str, files: &[(String, String)]) -> Option<Bundled> {
     let certain = |reason: String| Bundled {
         reason,
-        evidence: Evidence::Certain,
+        certain: true,
     };
     if has_use_client(source) {
         return Some(certain(
             "this file is a Next.js client component (`\"use client\"`)".to_string(),
         ));
     }
-    let manifest = nearest_manifest(path, files);
-    let relative = match &manifest {
-        Some((dir, _)) => path
-            .strip_prefix(dir.as_str())
-            .map_or(path, |r| r.trim_start_matches('/')),
-        None => path,
-    };
-    let served = |s: &&str| matches!(*s, "public" | "static" | "www");
-    if let Some(folder) = path.split('/').find(served) {
-        // The folder at the top of a package is the one that is served, also by a server.
-        let at_top = relative.split('/').next().is_some_and(|top| served(&top));
-        let is_server = runs_outside_the_bundle(relative)
-            || manifest
-                .as_ref()
-                .is_some_and(|(dir, deps)| has_server_runtime(dir, deps, files));
-        if at_top || !is_server {
-            return Some(certain(format!(
-                "this file is under `{folder}/`, which is served to browsers"
-            )));
-        }
-        return Some(Bundled {
-            reason: format!("this file is under `{folder}/`, a name that often stands for files that are served to browsers"),
-            evidence: Evidence::ServerCode(format!(
-                "`{folder}/` lies inside the code of a server here"
-            )),
-        });
+    if let Some(folder) = path
+        .split('/')
+        .find(|s| matches!(*s, "public" | "static" | "www"))
+    {
+        return Some(certain(format!(
+            "this file is under `{folder}/`, which is served to browsers"
+        )));
     }
-    let (manifest_dir, deps) = manifest?;
-    if runs_outside_the_bundle(relative) || has_server_runtime(&manifest_dir, &deps, files) {
+    let (manifest_dir, deps) = nearest_manifest(path, files)?;
+    let relative = path
+        .strip_prefix(manifest_dir.as_str())
+        .map_or(path, |r| r.trim_start_matches('/'));
+    if runs_outside_the_bundle(relative) {
         return None;
     }
     let has = |name: &str| deps.iter().any(|d| d == name);
+    if SERVER_RUNTIMES.iter().any(|s| has(s))
+        || deps
+            .iter()
+            .any(|d| d.starts_with("@remix-run/") || d.starts_with("@nestjs/"))
+        || (has("react-router") && has_react_router_root(&manifest_dir, files))
+    {
+        return None;
+    }
     let bundler = CLIENT_BUNDLERS
         .iter()
         .find(|b| has(b))
@@ -223,25 +197,8 @@ fn browser_bundled(path: &str, source: &str, files: &[(String, String)]) -> Opti
         .or_else(|| (has("webpack") && has("react")).then_some("webpack"))?;
     Some(Bundled {
         reason: format!("this package is a browser application (`{bundler}` in `package.json`)"),
-        evidence: match relative.strip_prefix("src/").and_then(|r| r.split_once('/')) {
-            Some((folder, _)) if SERVER_FOLDERS_IN_SRC.contains(&folder) => {
-                Evidence::ServerCode(format!(
-                    "`src/{folder}/` is named for server code, which may sit in the same package as browser code"
-                ))
-            }
-            _ if relative.starts_with("src/") => Evidence::Certain,
-            _ => Evidence::OutsideSrc,
-        },
+        certain: relative.starts_with("src/"),
     })
-}
-
-/// The package keeps server code, by its dependencies.
-fn has_server_runtime(dir: &str, deps: &[String], files: &[(String, String)]) -> bool {
-    deps.iter().any(|d| {
-        SERVER_RUNTIMES.contains(&d.as_str())
-            || d.starts_with("@remix-run/")
-            || d.starts_with("@nestjs/")
-    }) || (deps.iter().any(|d| d == "react-router") && has_react_router_root(dir, files))
 }
 
 /// A file the bundler does not build: under one of the package's own server-side top-level
