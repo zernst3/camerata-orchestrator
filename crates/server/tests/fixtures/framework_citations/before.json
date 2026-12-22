@@ -618,23 +618,23 @@
       "entries": 10
     },
     "ARCH-ATOMIC-UPDATE-1": {
-      "sources": "0181aa8f83f26dab1138e800a4d5dba7d40482a0f8e64a980e88fe0a0e292c2f",
-      "citations": "40db3349940ab7fb39c8c49a947a23fd1697ae0cc208a9417768a1eeae6010eb",
+      "sources": "533014e62c05a773d8acc7c206a81de9f7cd76109331b1ba7e950b0e2c5cf4eb",
+      "citations": "8ebdda6ae6060a5325e49a408960fd25ef997bb2127de7876228178a906ccbb4",
       "entries": 10
     },
     "ARCH-BOUNDARY-VALIDATION-1": {
-      "sources": "fd9ef317dfe6ab9cc6dec20d82ac5f47d61723816c8d6f91d6534406d93ef373",
-      "citations": "c1b6fa829a5374d9ce64f925602ddf87182b00b7f4db4cf39b38cc4f857526bf",
+      "sources": "2c1cb76af49d8b35bdc28a520fd82e2a60f7280f7d15f4dc56fe11f59292cc4b",
+      "citations": "e571ad18dcaf63723586e348bb99a76bc4b7fa9042e9f2b9cd92cb98ddaf30dc",
       "entries": 10
     },
     "ARCH-BOUNDED-LIST-READS-1": {
-      "sources": "53720a4edce5cd4208c38f32be38fb523658fef37b52fa227876ab7e0fc1dc3d",
-      "citations": "35fbc95e88f265dd23f91e18248f62a1119d381d0b76a9d40998ac70b8a8da61",
+      "sources": "c06a9811e2e5f70ea26de1361a9424dcea32bedc0db7a8cdb982f6443acb13f1",
+      "citations": "7e5b899dedc3f551cac3c923d246bed1627587c7ca3f40e66aabdc8d09ddea98",
       "entries": 10
     },
     "ARCH-CURRENCY-CONSISTENCY-1": {
-      "sources": "55aaebf17d440d9e429e7001dadd54ce1432ca6501b300fa49822d0066d651e5",
-      "citations": "5ba1614304fcb76192dcc834fb19c9995bae859e48f9cc14438024995b75a23e",
+      "sources": "33e3aaba3bba9bdb83e20af1ead35b0522819ff3da51f093c6d9a7c0ad86287f",
+      "citations": "3347e400af21f2aec764bf8610af34bc3caf2d7f4c6707164a0414f9f70db45a",
       "entries": 10
     },
     "ARCH-CURSOR-PAGINATION-1": {
@@ -673,8 +673,8 @@
       "entries": 10
     },
     "ARCH-EXTERNAL-EFFECT-RECORDED-1": {
-      "sources": "c141c656b58acbb1955d9450619c5c219c6993e5c288437eb79d8e508047a97f",
-      "citations": "430cb43a956269de5af184bff242a85b546ac66028fda1c8b4c2e2aed5b48710",
+      "sources": "94f87074b7b5f10ae3bc1542f808cf01feaa50a043108c999398b1ee943de8d8",
+      "citations": "2f4b3ec6c60ee2c482e9f30f304b445c6d0701b44de96e7df200b9a641940e34",
       "entries": 10
     },
     "ARCH-FAILED-CALL-HANDLED-1": {
@@ -713,8 +713,8 @@
       "entries": 10
     },
     "ARCH-JOB-SAFE-RERUN-1": {
-      "sources": "5b009df8d0eea33202699d39370f63d4525aea65524f6bcfcfad2c4d59632efb",
-      "citations": "fd45f746b5d9c7453fe608837bae82db6f1d1462ae6eabf71764f2d775883941",
+      "sources": "44708d4bd61550f576e5b164ae6ac4bc11af07ff7e1453465191ebeb2152081e",
+      "citations": "78e738916d4cbc8934eb2a2a565f85e1ad52291896a4ea15096c13d2de853009",
       "entries": 10
     },
     "ARCH-MESSAGE-BOTH-ENDS-1": {
@@ -748,18 +748,18 @@
       "entries": 10
     },
     "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1": {
-      "sources": "127a891faca4426414806ab82330d367b33bb0b896e8e69412994d209ebb42ac",
-      "citations": "7a5f3b1deca35d904e2eae1d0765b71bc0c10ea5766b8dd4834d3414ff3298ff",
+      "sources": "5eab0c0631aa2d0dd30a46e3f1fca73c897a43ea724ddc1b779af28788a514bd",
+      "citations": "7b07db8a4a3a1444c2af6ac97cd8da40ab5d1d7417909b3f7b8b82848fc08e08",
       "entries": 10
     },
     "ARCH-NO-LEAKY-ERROR-DETAILS-1": {
-      "sources": "10e0eb053c234731847b44cdc911620919ee653c6aa869b0c6939982bbe8e006",
-      "citations": "e61675c0605559bb548f797548655502106e133c513b756994ba4484a0a31d1e",
+      "sources": "fe5c9ded868cd9d61962b288bdf9a04f534f08d55278db1e32f9f0580fa212e1",
+      "citations": "6f05e9e52756517f66e20d98297552309e650142b0394e94f94626e20fd72238",
       "entries": 10
     },
     "ARCH-NO-PAN-STORAGE-1": {
-      "sources": "cca647097a23c16de8da22632a32e16de0c94fc3e33cdcc53f88169050fe1b93",
-      "citations": "e8f7b4c37daa91cdc3f73e00b43a6654dd1542d490b858e9f3b179f903bad3fd",
+      "sources": "c7a6711f5484d22b8d49d968b67a3028098e7328ec8ad57104bcc5c7aefabd0f",
+      "citations": "9054ca365c1bc3349b495b25fc0ba88e7b5a728f027cc1ac1bf7e780a6e137b2",
       "entries": 10
     },
     "ARCH-NO-SECRETS-IN-URL-1": {

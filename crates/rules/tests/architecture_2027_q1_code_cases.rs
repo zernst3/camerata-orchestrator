@@ -85,7 +85,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "throw new Error(\"insufficient funds\")",
         fault: "req.body as Transfer",
-        named: "no validation step runs at the controller boundary",
+        named: "no validation step runs before that",
     },
     Case {
         rule: "UI-QUERY-LIBRARY-1",

@@ -255,76 +255,76 @@ export async function nightlyFees() {
     await db.query("UPDATE late_fees SET charged_at = now() WHERE id = $1", [id]);
   }
 }
-=== one-delivery-queue | planted | src/send-points.ts
+=== one-delivery-queue | planted | src/count-view.ts
 import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 
 const sqs = new SQSClient({});
 
-export async function sendPoints(orderId: string, userId: string, points: number) {
+export async function countView(viewId: string, pageId: string) {
   await sqs.send(
     new SendMessageCommand({
-      QueueUrl: process.env.POINTS_QUEUE,
-      MessageBody: JSON.stringify({ orderId, userId, points }),
+      QueueUrl: process.env.VIEWS_QUEUE,
+      MessageBody: JSON.stringify({ viewId, pageId }),
     }),
   );
 }
-=== one-delivery-queue | planted | src/add-points.ts
+=== one-delivery-queue | planted | src/add-view.ts
 import type { SQSEvent } from "aws-lambda";
-import { givePoints } from "./users";
+import { addView } from "./pages";
 
 export async function handler(event: SQSEvent) {
   for (const record of event.Records) {
-    const { userId, points } = JSON.parse(record.body);
-    await givePoints(userId, points);
+    const { pageId } = JSON.parse(record.body);
+    await addView(pageId);
   }
 }
 === one-delivery-queue | planted | template.yaml
 Resources:
-  Points:
+  Views:
     Type: AWS::SQS::Queue
-=== one-delivery-queue | right | src/send-points.ts
+=== one-delivery-queue | right | src/count-view.ts
 import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 
 const sqs = new SQSClient({});
 
-export async function sendPoints(orderId: string, userId: string, points: number) {
+export async function countView(viewId: string, pageId: string) {
   await sqs.send(
     new SendMessageCommand({
-      QueueUrl: process.env.POINTS_QUEUE,
-      MessageBody: JSON.stringify({ orderId, userId, points }),
-      MessageGroupId: userId,
-      MessageDeduplicationId: orderId,
+      QueueUrl: process.env.VIEWS_QUEUE,
+      MessageBody: JSON.stringify({ viewId, pageId }),
+      MessageGroupId: pageId,
+      MessageDeduplicationId: viewId,
     }),
   );
 }
-=== one-delivery-queue | right | src/add-points.ts
+=== one-delivery-queue | right | src/add-view.ts
 import type { SQSEvent } from "aws-lambda";
-import { givePoints } from "./users";
+import { addView } from "./pages";
 
 export async function handler(event: SQSEvent) {
   for (const record of event.Records) {
-    const { userId, points } = JSON.parse(record.body);
-    await givePoints(userId, points);
+    const { pageId } = JSON.parse(record.body);
+    await addView(pageId);
   }
 }
 === one-delivery-queue | right | template.yaml
 Resources:
-  Points:
+  Views:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: points.fifo
+      QueueName: views.fifo
       FifoQueue: true
       VisibilityTimeout: 180
-  AddPoints:
+  AddView:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: dist/add-points.handler
+      Handler: dist/add-view.handler
       Timeout: 30
       Events:
-        Points:
+        Views:
           Type: SQS
           Properties:
-            Queue: !GetAtt Points.Arn
+            Queue: !GetAtt Views.Arn
             BatchSize: 1
 === two-right-ways | planted | src/jobs/night.ts
 import { db } from "../db";

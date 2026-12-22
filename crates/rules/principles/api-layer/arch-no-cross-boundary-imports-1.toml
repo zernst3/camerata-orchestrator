@@ -1,41 +1,61 @@
 id = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
-version = 5
-title = "No cross-boundary imports: modules import only their declared dependencies"
+version = 6
+title = "Imports keep to the module boundaries that the project itself declares"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
-kind = "defect"
+kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Architectural check (AST tier): a static-analysis pass parses the import/use declarations of each module and rejects any import that crosses a declared architectural boundary (a controller importing a repository, a domain module importing an infrastructure module, a feature module importing another feature's internals). This is a structural fact about the module graph, not a text pattern: an import string alone does not say which boundary it crosses; the checker needs the boundary map plus the parsed import list. No LLM is needed. The dependency either is or is not in the allowed set. Conformance holds when the import-boundary AST check runs in CI and a forbidden import fails the build; it fails when any module can import any other with nothing enforcing the layering."
+qualifies = "Applies only where the repository itself says which modules may import which: an import rule in its linter, the configuration of a tool that checks imports or a written architecture rule that names the modules. The fault is an import that this statement forbids. A repository that states no boundary is not at fault, and neither is one that has no check for it in CI. A call to the database past the app's data layer is reported under ARCH-STRICT-LAYERING-1 or ARCH-HANDLER-NO-DB-1 and not here."
 verification = "grounded"
 
 [[sources]]
-url = "docs/decisions/2026-06-19_ast_architectural_rule_tier.md"
-title = "Decision: An AST-checkable architectural enforcement tier: §ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 named as production rule"
+url = "https://raw.githubusercontent.com/sverweij/dependency-cruiser/main/doc/rules-reference.md"
+title = "dependency-cruiser documentation: Rules reference: a project lists the dependencies that are forbidden or allowed, and each violation is reported"
 
 [[sources]]
-url = "https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html"
-title = "Robert C. Martin: The Clean Architecture (the Dependency Rule)"
+url = "https://import-linter.readthedocs.io/en/stable/"
+title = "Import Linter documentation: a project imposes constraints on the imports between its Python modules"
 
 [decision]
-question = "How do modules limit which layers and siblings they import from?"
+question = "Does the project say which modules may import which, and do its imports keep to that?"
 default = "modules-import-only-across-declared-allowed-boundaries"
-why = "Architecture lives or dies by its dependency direction. Once a single forbidden import lands (a domain type reaching into the web framework, a feature reaching into a sibling's internals) the boundary is gone and every later change is free to lean on the leak. An AST/import-graph check holds the direction mechanically, so the architecture diagram and the actual module graph never drift apart. Relying on review to police imports fails because a forbidden `use` line is one of the easiest things to miss in a large diff. This rule enforces the same layering as `arch-strict-layering-1` and `arch-handler-no-db-1`, but at the import-graph level rather than the call-site level: it catches a forbidden dependency even before any call is made across it (a handler module importing a repository module, whether or not it ends up calling anything in it). The three-way split between the umbrella principle and its two AST-checkable instances is deliberate: the umbrella principle states the architectural intent, and each AST-checkable instance is a specific check that can be enforced independently."
+why = "A project that declares its boundaries relies on them: a team changes the inside of a module and trusts that nobody outside uses it. One import that goes around the boundary breaks that trust, and it is easy to miss in a large change. Which boundaries a project needs, and whether it needs any, is its own choice, so an app that declares none has nothing to break."
 
 [[option]]
 id = "modules-import-only-across-declared-allowed-boundaries"
-label = "No cross-boundary imports: modules import only their declared dependencies"
-directive = "Each architectural layer/feature declares which other modules it may depend on; an AST import-graph check parses every module's imports and rejects any that crosses a forbidden boundary (controller→repository, domain→infrastructure, feature→sibling-internals). The allowed dependency direction is enforced in CI so a forbidden import fails the build, keeping the real module graph aligned with the intended architecture."
+label = "Imports keep to the module boundaries that the project itself declares"
+directive = "Where the repository itself says which modules may import which, its imports keep to that. Such a statement is an import rule in a linter, the configuration of a tool that checks imports (dependency-cruiser, Import Linter, ArchUnit) or a written architecture rule in the repository that names the modules. The fault is an import that this statement forbids: a change inside one module then breaks another that was never meant to use it. Name the statement and the import. All imports that break the same statement are one problem. These are correct and not a fault: any import in a repository that states no such boundary, however its folders are named; an import that the statement allows or lists as an exception; an import in a test or in the file that puts the app together, unless the statement names those too; a statement that no check in CI enforces. A call to the database past the app's data layer is covered by the conventions on strict layering and on handlers without database access and not by this one. When the statement is unclear, or the part it names can't be seen, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Remove the forbidden import that crosses a declared module boundary (for example a controller importing a repository directly, or domain importing infrastructure) and route the dependency through the allowed layer instead. Add or confirm the AST import-graph check runs in CI and fails the build on this class of import. Verify by confirming the offending import is gone and the CI import-boundary check passes.
+Remove the import at <path> that the project's own statement forbids. Take what is needed through
+the module that the statement allows, or move the shared code to a place that both sides may
+import. When the statement no longer fits the project, change it on purpose and in its own commit
+and don't add a silent exception. A check of the imports in CI keeps the boundary that way.
+Verify by running the project's import check, or by searching for the import when there is none,
+and confirming that nothing forbidden is left and that the app still builds.
 """
 effort = "medium"
-why = "Dependency direction is the architecture; enforcing it by AST keeps the diagram and the code in lockstep, where review alone reliably misses a single forbidden `use` line in a large diff."
+why = "A boundary that every import keeps to lets each side change without breaking the other."
 
 [[option]]
 id = "modules-may-import-any-other-module"
+label = "The project declares no boundaries between its modules"
+directive = "The repository doesn't say which modules may import which, and modules import each other as needed. That is a free choice and not a fault."
+why = "A small app often needs no declared boundaries. When it grows, an import rule in the linter is the usual first step."
+
+[[option]]
+id = "imports-break-a-declared-boundary"
 violates = true
-label = "Unrestricted module imports"
-directive = "modules may import any other module freely, with no import-boundary check and no declared dependency direction"
-why = "Nothing stops architectural erosion as the codebase grows: any module can reach into any other, so boundaries exist only by habit. Unrestricted imports remove friction only while the codebase is small."
+label = "Some imports cross a boundary that the project has declared"
+directive = "The repository says which modules may import which, and some imports break that."
+why = "The boundary exists on paper only: a change inside one module breaks another that was never meant to use it, and nobody expects it there."
+remediation = """
+Remove the import at <path> that the project's own statement forbids. Take what is needed through
+the module that the statement allows, or move the shared code to a place that both sides may
+import. When the statement no longer fits the project, change it on purpose and in its own commit
+and don't add a silent exception. A check of the imports in CI keeps the boundary that way.
+Verify by running the project's import check, or by searching for the import when there is none,
+and confirming that nothing forbidden is left and that the app still builds.
+"""
+effort = "medium"

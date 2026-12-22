@@ -22,7 +22,7 @@ const RULE: Spec = Spec {
         ),
         (
             "never-delivered-again",
-            "a queue that by its settings never delivers a started message again (Celery without `acks_late` and without a retry, RabbitMQ with `noAck`)",
+            "a queue that by its settings never delivers a started message again (RabbitMQ with `noAck`; Celery without `acks_late`, a retry or, on Redis or SQS, a delay longer than the visibility timeout",
         ),
         (
             "one-mail-at-the-end",
@@ -39,7 +39,7 @@ const RULE: Spec = Spec {
         ),
         (
             "one-delivery-queue",
-            "a FIFO queue with a deduplication id whose handler deletes each message after its work and within the queue's own time",
+            "a FIFO queue with a deduplication id whose handler deletes each message after its work and within the queue's own time, for a notice or a count that may be off by one",
         ),
         (
             "two-right-ways",
@@ -54,6 +54,7 @@ const RULE: Spec = Spec {
         "sends, charges or adds up again",
         "also a claim that is only given back in a `catch`",
         "a FIFO queue whose handler you can't see",
+        "not a charge, an order, points or stock: a handler that stops before the delete gets the message again",
         "the answer is \"not determined\" and no fault is asserted",
     ],
     fix: &[
@@ -129,7 +130,7 @@ async fn an_endpoint_that_is_called_again_is_reported_by_the_older_rule() {
 #[tokio::test]
 async fn a_fifo_queue_without_its_handler_is_not_settled() {
     let mut sender = cases(&RULE.bundles()[0])["one-delivery-queue"][1].clone();
-    sender.retain(|(path, _)| path == "src/send-points.ts");
+    sender.retain(|(path, _)| path == "src/count-view.ts");
     let why = "The handler of the queue is not in the code.";
     RULE.holds_what_the_code_does_not_settle(sender, 6, why)
         .await;

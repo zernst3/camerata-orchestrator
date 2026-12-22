@@ -32,6 +32,7 @@ const RULE: Spec = Spec {
         "Save the intent before the call",
         "as the idempotency key where the provider honors one",
         "looks each one up at the provider",
+        "\"Not found\" isn't yet \"failed\"",
         "Never repeat a charge or an order only because the row is still open",
         "Verify by stopping the process right after the call",
     ],

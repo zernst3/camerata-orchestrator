@@ -51,14 +51,14 @@ const EXPECTED: [Expected; 3] = [
             "is checked and changed in one step in the database",
             // Tried on PostgreSQL 16 with two sessions in both orders.
             "A condition such as `stock >= 1` around a value that the app computed doesn't close the gap, and neither does repeatable read around a count of records.",
-            "These are correct and not a fault: one conditional update that checks and computes the value in the database (`SET stock = stock - 1 WHERE stock > 0`), with the number of changed rows looked at; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s)`) and that treats zero changed rows as a refusal; a unique constraint whose error is handled; a serializable transaction that is retried when it fails, or on PostgreSQL a repeatable read one when both requests change the same row; a field that only its owner edits, where the last change may win.",
+            "These are correct and not a fault: one conditional update that checks and computes the value in the database (`SET stock = stock - 1 WHERE stock > 0`), with the number of changed rows looked at; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s).select()`) and that treats zero returned rows as a refusal; a unique constraint whose error is handled; a check constraint that refuses the result, when the database computes the value and the error is handled; a serializable transaction (a Firestore transaction that reads and writes through the transaction object works the same way), or on PostgreSQL a repeatable read one when both requests change the same row: the second change is refused, so without a retry one user sees an error and nothing is overwritten; an atomic step in another store whose result decides, such as Redis `INCR`; a field that only its owner edits, where the last change may win.",
         ],
         fix: &[
             "For stock, credits or a limit kept in one row, use one conditional update",
             "or counts other records, such as the seats taken, first lock the row they belong to",
             "add a unique constraint and handle its error",
             "The Supabase client can't write `stock = stock - 1`.",
-            "(`.eq('stock', s)`)",
+            "(`.eq('stock', s)`), add `.select()`, because an update returns no rows without it, and treat zero returned rows as a refusal",
             "or use a database function: as `security invoker`, or with a check of the caller inside it, with `search_path` set and closed to `public` and `anon`",
             "Verify by sending two requests at the same moment",
         ],

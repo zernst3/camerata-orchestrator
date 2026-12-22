@@ -1,6 +1,6 @@
 id = "ARCH-BOUNDARY-VALIDATION-1"
-version = 5
-title = "Validate every request at the boundary; downstream code trusts only validated values"
+version = 6
+title = "A request value is checked before the app stores it, sends it on or decides by it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -8,43 +8,64 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to code that takes values from a request (body, query, path, headers) and stores them, sends them on or decides by them. The fault is a value that gets there with no check of its type, shape or range. The check may stand in the handler, in the framework, in the model or in a service that every caller goes through, and a second check is no fault. When it may be in code that isn't there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html"
-title = "OWASP Input Validation Cheat Sheet"
+title = "OWASP Input Validation Cheat Sheet: validate both syntax (type and format) and semantics (whether the value makes sense for the operation)"
 
 [[sources]]
-url = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
-title = "Alexis King: Parse, Don't Validate"
+url = "https://guides.rubyonrails.org/active_record_validations.html"
+title = "Ruby on Rails Guides: Active Record Validations: model-level validations keep invalid data out of the database, and which methods skip them"
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-model-layer-validations"
 title = "Microsoft: Design validations in the domain model layer (a domain entity keeps itself valid)"
 
 [decision]
-question = "Where is incoming request data validated, and what do downstream layers assume about it?"
+question = "Is every request value that the code uses checked before it is stored, sent on or used in a decision?"
 default = "validate-every-request-at-the-boundary"
-why = "Centralizing validation at one tier eliminates the defensive re-validation that otherwise creeps into every service method. Downstream code becomes simpler and faster because every value it receives is, by construction, valid. Validating everywhere (each layer re-checks) hurts performance because the same checks run multiple times, and different layers eventually disagree on what counts as valid, since each layer's checks evolve independently. Trusting incoming data and failing late at the database or external service produces vague errors far from the source, and the request may have already partially succeeded before the failure surfaces, leaving inconsistent state behind. `arch-typed-path-params-1` is a specific instance of this rule, scoped to path/query parameters rather than the full request."
+why = "A value from a request can be missing, of the wrong type or out of range, whatever the app's own form allows, because anyone can send a request without the form. When nothing checks it, a negative quantity becomes an order, a text lands where a number belongs or the request fails halfway with an error from the database that names no field. A check before the first write stops all of that at the start. Where the check stands is a choice: a schema in the handler, a validation in the model and a check in a shared service all do it, and a second check further down does no harm."
 
 [[option]]
 id = "validate-every-request-at-the-boundary"
-label = "Validate every request at the boundary; downstream code trusts only validated values"
-directive = "All HTTP input (body, query, path, headers) is parsed and validated against a typed schema at the controller layer. Services and repositories do not repeat those checks; they trust the types they receive. A domain type that enforces its own business rules when it is created or changed is not a repeated check. Validation produces a typed value (not raw strings or loosely-shaped objects), and fields that fail validation produce a 4xx response with a structured error envelope before any business logic runs."
+label = "A request value is checked before the app stores it, sends it on or decides by it"
+directive = "A value from a request that the code uses (body, query, path, a header it relies on) is checked before it is stored, sent on or used in a decision. The fault is a request value that reaches a write, an outside call or a decision with no check of its type, shape or range on the way, or with one that lets through a value the code can't handle, such as a negative quantity: wrong data is saved or the work stops halfway. A type assertion such as `req.body as Transfer` checks nothing at run time. One handler is one problem, not one for each field. These are correct and not a fault: a schema, a form request, a serializer or a typed parameter that the framework checks itself; model validations behind a list of permitted fields, as in Rails, when the write runs them (`update_column` and `insert_all` don't); a check in a service or an entry function that every caller goes through, such as a route and a queue worker; a domain type that enforces its own business rules when it is created or changed; the same check made again further down; an id from the path that only looks up a record, when a record that isn't found is handled; free text that may hold anything; a header or a field that the code doesn't use; a refusal in the protocol's own form, such as GraphQL errors with status 200. When the check may stand in code that you can't see (a middleware, a gateway, a shared package), the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a typed schema validator at the controller layer for this endpoint that checks the request body, query, path and headers before the handler runs, and have it produce a 4xx response with field-level errors on failure. Remove any repeat of the same input checks further down in the service or repository layer, since they should trust the typed value they receive, but keep the business rules a domain type enforces on itself. Verify by sending a malformed request to the endpoint and confirming it is rejected at the boundary with a structured error, never reaching the service layer.
+Check the values that the handler at <path> uses before anything is stored or sent: with a schema,
+a form request, a serializer or the model validations of the framework in use. Check the type, the
+range and the length or the allowed values. For an update that sends only some fields, check the
+fields that are sent and don't require the others. Answer a bad value with a 4xx response (or the
+protocol's own error) that names the field. Checks further down can stay. Remove one only when
+every caller of that function, jobs and message handlers included, has already made it. Look at
+what the existing clients send before you make a field stricter, so that correct requests still
+pass. Verify by sending a wrong type, a missing field and a value out of range and confirming that
+each is refused and nothing is stored, and that a correct request still works.
 """
-why = "Centralizing validation at one tier eliminates the defensive re-validation that otherwise creeps into every service method."
+effort = "medium"
+why = "A value that was checked before the first write can't leave wrong data behind."
 
 [[option]]
 id = "every-layer-controller-service-repository-re-val"
-violates = true
-label = "Every layer re-validates"
-directive = "every layer (controller, service, repository) re-validates every input it receives, with no canonical boundary that owns the validation pass"
-why = "Re-validating at every layer hurts performance and lets layers diverge: each layer's checks evolve independently, so they eventually disagree on what counts as valid."
+label = "Several layers check the same input"
+directive = "The handler, the service and the model each check the input they receive. That costs a little time and isn't a fault."
+why = "A function with several callers stays safe whichever of them forgets the check. The price is that the checks have to be kept in agreement."
 
 [[option]]
 id = "no-validation-step-runs-at-the-controller-bounda"
 violates = true
-label = "No boundary validation"
-directive = "no validation step runs at the controller boundary; the request is parsed into typed values minimally and bad data is detected when the database or external service rejects it"
-why = "Trusting incoming data and failing late produces vague errors far from the source; the request may have already partially succeeded before the failure surfaces, leaving inconsistent state behind."
+label = "Request values are used without a check"
+directive = "The code stores a request value, sends it on or decides by it, and no validation step runs before that. Bad data is found when the database or another service refuses it, or not at all."
+why = "Wrong values are saved as if they were right, or the request fails after a part of its work is done, with an error that doesn't say which field was wrong."
+remediation = """
+Check the values that the handler at <path> uses before anything is stored or sent: with a schema,
+a form request, a serializer or the model validations of the framework in use. Check the type, the
+range and the length or the allowed values. For an update that sends only some fields, check the
+fields that are sent and don't require the others. Answer a bad value with a 4xx response (or the
+protocol's own error) that names the field. Checks further down can stay. Remove one only when
+every caller of that function, jobs and message handlers included, has already made it. Look at
+what the existing clients send before you make a field stricter, so that correct requests still
+pass. Verify by sending a wrong type, a missing field and a value out of range and confirming that
+each is refused and nothing is stored, and that a correct request still works.
+"""
+effort = "medium"

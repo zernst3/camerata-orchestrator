@@ -38,6 +38,7 @@ const RULE: Spec = Spec {
         "a platform that keeps one instance for each id, such as a Durable Object",
         "in a repository whose own files show that the app runs on serverless hosting or as several instances",
         "The repository's list of files counts too",
+        "Several worker processes count for what is kept in memory and not for files, because they share the disk.",
         "A container file, a port, a start command or `maxDuration` alone doesn't show how many instances run.",
         HELD,
         "the answer is \"not determined\" and no fault is asserted: an app on one server isn't broken because it could have two.",

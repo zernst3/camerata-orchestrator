@@ -1,5 +1,5 @@
 id = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
-version = 1
+version = 2
 title = "What was done at another service can always be found again"
 domain = "api-layer"
 layer = "universal"
@@ -27,6 +27,10 @@ title = "Stripe documentation: Advanced error handling: the outcome of a request
 url = "https://docs.stripe.com/metadata"
 title = "Stripe documentation: Metadata: an id of the app's own is stored on the provider's object to link the two records"
 
+[[sources]]
+url = "https://docs.stripe.com/search"
+title = "Stripe documentation: Search: not for reads right after a write, data is searchable in under a minute and later during an outage; list calls have no such delay"
+
 [decision]
 question = "When the app stops right after the card was charged, who finds out?"
 default = "the-intent-is-saved-before-the-call"
@@ -41,11 +45,13 @@ Save the intent before the call at <path>: a row with its own id and the state `
 call with that id, as the idempotency key where the provider honors one and as a reference in the
 provider's own record (`metadata` at Stripe). Mark the row as done with the provider's id after
 the call. Add a job that takes rows that stay `pending` for longer than the call can take, looks
-each one up at the provider by that reference and marks it as done or as failed. Never repeat a
-charge or an order only because the row is still open. A webhook that saves the result does the
+each one up at the provider by that reference and marks it as done or as failed. "Not found" isn't
+yet "failed": a provider's search can lag (at Stripe up to a minute and longer during an outage),
+so ask through a list call or look again later before you mark it. Never repeat a charge or an
+order only because the row is still open. A webhook that saves the result does the
 same work, when it can create the record as well as change it. Verify by stopping the process
 right after the call and confirming that the job or the webhook finds what was done and sets the
-record right.
+record right, in the provider's test mode.
 """
 effort = "medium"
 why = "A row that exists before the call is the one thing that can't be lost, so every open item can be looked up and settled."
@@ -60,11 +66,13 @@ Save the intent before the call at <path>: a row with its own id and the state `
 call with that id, as the idempotency key where the provider honors one and as a reference in the
 provider's own record (`metadata` at Stripe). Mark the row as done with the provider's id after
 the call. Add a job that takes rows that stay `pending` for longer than the call can take, looks
-each one up at the provider by that reference and marks it as done or as failed. Never repeat a
-charge or an order only because the row is still open. A webhook that saves the result does the
+each one up at the provider by that reference and marks it as done or as failed. "Not found" isn't
+yet "failed": a provider's search can lag (at Stripe up to a minute and longer during an outage),
+so ask through a list call or look again later before you mark it. Never repeat a charge or an
+order only because the row is still open. A webhook that saves the result does the
 same work, when it can create the record as well as change it. Verify by stopping the process
 right after the call and confirming that the job or the webhook finds what was done and sets the
-record right.
+record right, in the provider's test mode.
 """
 effort = "medium"
 why = "Customers pay for orders that don't exist, accounts stay behind that nobody knows and each case is solved by hand after a complaint."

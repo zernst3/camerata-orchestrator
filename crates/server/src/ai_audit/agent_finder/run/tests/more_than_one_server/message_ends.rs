@@ -24,6 +24,8 @@ const RULE: Spec = Spec {
         ("outside-system", "an outside system on the other side (a payment provider, an analytics service, a mobile app)"),
     ],
     says: &[
+        "a table of handlers with the event names as keys",
+        "low when the event only announces something",
         "There the answer is \"not compared\" with the reason, and no fault is asserted.",
         "and a repository or a part of the code that you can't see",
     ],

@@ -68,7 +68,7 @@ const SAMPLES: [Samples; 3] = [
             ("row-lock", "a row lock held from the read to the write"),
             ("version-check", "a version check in the write"),
             ("unique-constraint", "a unique constraint whose error is handled"),
-            ("isolation-level", "a serializable transaction that is retried when it fails"),
+            ("isolation-level", "a serializable transaction (a Firestore transaction that reads and writes through the transaction object works the same way)"),
             ("weaker-isolation", "neither does repeatable read around a count of records"),
             ("value-in-condition", "a write whose condition names the value that was read"),
             ("owner-field", "a field that only its owner edits, where the last change may win"),

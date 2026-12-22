@@ -106,13 +106,21 @@ async fn a_framework_error_page_limited_to_development_is_no_leak() {
         correct_code: &[
             "own developer error page",
             "only when the environment is explicitly set to development",
+            "`process.env.NODE_ENV === 'development'`",
+            "the message of the app's own error class or of a framework's HTTP exception, when the app wrote it",
+            "the field errors of a validation library",
+            "a missing correlation id",
         ],
         still_a_fault: &[
-            "never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint`",
+            "The fault is the raw text of a caught error in an HTTP response",
+            "`new AppError(dbError.message)`",
             "`NODE_ENV !== 'production'`",
             "staging",
         ],
-        gone: &["This holds in every environment, not only production"],
+        gone: &[
+            "This holds in every environment, not only production",
+            "never by forwarding the exception's own",
+        ],
     }])
     .await;
 }
@@ -155,12 +163,19 @@ async fn an_appointment_keeps_its_local_time_and_zone_name() {
 async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
     check(&[Case {
         rule: "ARCH-BOUNDARY-VALIDATION-1",
-        correct_code: &["enforces its own business rules when it is created or changed"],
-        still_a_fault: &[
-            "All HTTP input (body, query, path, headers) is parsed and validated",
-            "do not repeat those checks",
+        correct_code: &[
+            "enforces its own business rules when it is created or changed",
+            "model validations behind a list of permitted fields, as in Rails",
+            "a check in a service or an entry function that every caller goes through",
+            "the same check made again further down",
+            "a header or a field that the code doesn't use",
         ],
-        gone: &["never re-validate"],
+        still_a_fault: &[
+            "a request value that reaches a write, an outside call or a decision with no check of its type, shape or range",
+            "A type assertion such as `req.body as Transfer` checks nothing at run time.",
+            "(`update_column` and `insert_all` don't)",
+        ],
+        gone: &["never re-validate", "All HTTP input", "do not repeat those checks"],
     }])
     .await;
 }
@@ -570,11 +585,11 @@ const PLANTED: &[Planted] = &[
         fault: &[
             (
                 "amount * 100",
-                "explicitly branches on whether the currency is zero-decimal",
+                "multiplied or divided by 100 for a currency without decimals (JPY, KRW)",
             ),
             (
                 "amount / 100",
-                "explicitly branches on whether the currency is zero-decimal",
+                "multiplied or divided by 100 for a currency without decimals (JPY, KRW)",
             ),
         ],
     },

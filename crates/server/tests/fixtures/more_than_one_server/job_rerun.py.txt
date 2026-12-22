@@ -269,7 +269,7 @@ def nightly_fees(session):
             )
         fee.charged = True
         session.commit()
-=== one-delivery-queue | planted | app/send_points.py
+=== one-delivery-queue | planted | app/count_view.py
 import json
 import os
 
@@ -278,26 +278,26 @@ import boto3
 sqs = boto3.client("sqs")
 
 
-def send_points(order_id, user_id, points):
+def count_view(view_id, page_id):
     sqs.send_message(
-        QueueUrl=os.environ["POINTS_QUEUE"],
-        MessageBody=json.dumps({"user": user_id, "points": points}),
+        QueueUrl=os.environ["VIEWS_QUEUE"],
+        MessageBody=json.dumps({"page": page_id}),
     )
-=== one-delivery-queue | planted | app/add_points.py
+=== one-delivery-queue | planted | app/add_view.py
 import json
 
-from app.users import give_points
+from app.pages import add_view
 
 
 def handler(event, context):
     for record in event["Records"]:
         body = json.loads(record["body"])
-        give_points(body["user"], body["points"])
+        add_view(body["page"])
 === one-delivery-queue | planted | template.yaml
 Resources:
-  Points:
+  Views:
     Type: AWS::SQS::Queue
-=== one-delivery-queue | right | app/send_points.py
+=== one-delivery-queue | right | app/count_view.py
 import json
 import os
 
@@ -306,41 +306,41 @@ import boto3
 sqs = boto3.client("sqs")
 
 
-def send_points(order_id, user_id, points):
+def count_view(view_id, page_id):
     sqs.send_message(
-        QueueUrl=os.environ["POINTS_QUEUE"],
-        MessageBody=json.dumps({"user": user_id, "points": points}),
-        MessageGroupId=str(user_id),
-        MessageDeduplicationId=str(order_id),
+        QueueUrl=os.environ["VIEWS_QUEUE"],
+        MessageBody=json.dumps({"page": page_id}),
+        MessageGroupId=str(page_id),
+        MessageDeduplicationId=str(view_id),
     )
-=== one-delivery-queue | right | app/add_points.py
+=== one-delivery-queue | right | app/add_view.py
 import json
 
-from app.users import give_points
+from app.pages import add_view
 
 
 def handler(event, context):
     for record in event["Records"]:
         body = json.loads(record["body"])
-        give_points(body["user"], body["points"])
+        add_view(body["page"])
 === one-delivery-queue | right | template.yaml
 Resources:
-  Points:
+  Views:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: points.fifo
+      QueueName: views.fifo
       FifoQueue: true
       VisibilityTimeout: 180
-  AddPoints:
+  AddView:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: app.add_points.handler
+      Handler: app.add_view.handler
       Timeout: 30
       Events:
-        Points:
+        Views:
           Type: SQS
           Properties:
-            Queue: !GetAtt Points.Arn
+            Queue: !GetAtt Views.Arn
             BatchSize: 1
 === two-right-ways | planted | app/night.py
 from datetime import date, timedelta

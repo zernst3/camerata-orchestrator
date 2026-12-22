@@ -1,5 +1,5 @@
 id = "ARCH-ATOMIC-UPDATE-1"
-version = 1
+version = 2
 title = "A value that several requests can change is checked and changed in one step"
 domain = "api-layer"
 layer = "universal"
@@ -13,7 +13,7 @@ max_severity = "high"
 default = true
 cwe = ["CWE-362"]
 verification = "grounded"
-qualifies = "Applies to code that changes a value several requests can change at the same time (a balance, stock, seats, credits, a usage limit) or that creates a record which may exist only once. The fault is a read, a decision in the app and a separate write, or a look for a record followed by its creation with no unique constraint. Not a fault: one conditional update that computes the value in the database and whose number of changed rows is looked at, a row lock, a version check, a condition that names the value that was read, a unique constraint whose error is handled, a serializable transaction that is retried and a field only its owner edits. When the code doesn't show whether a constraint, a lock or a version check is there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code that changes a value several requests can change at the same time (a balance, stock, seats, credits, a usage limit) or that creates a record which may exist only once. The fault is a read, a decision in the app and a separate write, or a look for a record followed by its creation with no unique constraint. Not a fault: one conditional update that computes the value in the database and whose number of changed rows is looked at, a row lock, a version check, a condition that names the value that was read, a unique or check constraint whose error is handled, a serializable transaction, a Firestore transaction and a field only its owner edits. When the code doesn't show whether a constraint, a lock or a version check is there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/transaction-iso.html"
@@ -40,6 +40,22 @@ url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x11-V2-Valida
 title = "OWASP ASVS 5.0.0: V2 Validation and Business Logic, 2.3.4: locking keeps limited quantity resources from being double-booked"
 
 [[sources]]
+url = "https://supabase.com/docs/reference/javascript/update"
+title = "Supabase JavaScript reference: update: updated rows are not returned unless .select() is chained"
+
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/transaction-data-contention"
+title = "Firestore documentation: Transaction serializability and isolation: a transaction fails or is retried when a document it read has changed"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+title = "PostgreSQL documentation: Constraints: a check constraint refuses a value that doesn't satisfy its condition"
+
+[[sources]]
+url = "https://redis.io/docs/latest/commands/incr/"
+title = "Redis documentation: INCR: an atomic counter whose returned value decides, as in a rate limit"
+
+[[sources]]
 url = "https://cwe.mitre.org/data/definitions/362.html"
 title = "CWE-362: Concurrent Execution using Shared Resource with Improper Synchronization"
 
@@ -51,18 +67,19 @@ why = "Two requests that arrive together both read the last unit in stock, both 
 [[option]]
 id = "shared-values-change-in-one-step"
 label = "A value several requests can change is checked and changed in one database step or under a lock, a version check or a unique constraint"
-directive = "A value that several requests can change at the same time (a balance, stock, seats, credits, a usage limit) is checked and changed in one step in the database. The fault is code that reads such a value, decides in the app and writes the result in a separate step: two requests read the same value, both pass the check and both write. It is the same fault when code looks whether a record exists and then creates it with no unique constraint behind it. A transaction alone doesn't prevent either one at PostgreSQL's default isolation level (read committed). A condition such as `stock >= 1` around a value that the app computed doesn't close the gap, and neither does repeatable read around a count of records. These are correct and not a fault: one conditional update that checks and computes the value in the database (`SET stock = stock - 1 WHERE stock > 0`), with the number of changed rows looked at; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s)`) and that treats zero changed rows as a refusal; a unique constraint whose error is handled; a serializable transaction that is retried when it fails, or on PostgreSQL a repeatable read one when both requests change the same row; a field that only its owner edits, where the last change may win. When the code doesn't show whether a constraint, a lock or a version check is there (the database schema isn't in it, for example), the answer is \"not determined\" and no fault is asserted. A payment provider's event that is delivered twice is covered by the convention on recording the provider's event id and not by this one."
+directive = "A value that several requests can change at the same time (a balance, stock, seats, credits, a usage limit) is checked and changed in one step in the database. The fault is code that reads such a value, decides in the app and writes the result in a separate step: two requests read the same value, both pass the check and both write. It is the same fault when code looks whether a record exists and then creates it with no unique constraint behind it. A transaction alone doesn't prevent either one at PostgreSQL's default isolation level (read committed). A condition such as `stock >= 1` around a value that the app computed doesn't close the gap, and neither does repeatable read around a count of records. These are correct and not a fault: one conditional update that checks and computes the value in the database (`SET stock = stock - 1 WHERE stock > 0`), with the number of changed rows looked at; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s).select()`) and that treats zero returned rows as a refusal; a unique constraint whose error is handled; a check constraint that refuses the result, when the database computes the value and the error is handled; a serializable transaction (a Firestore transaction that reads and writes through the transaction object works the same way), or on PostgreSQL a repeatable read one when both requests change the same row: the second change is refused, so without a retry one user sees an error and nothing is overwritten; an atomic step in another store whose result decides, such as Redis `INCR`; a field that only its owner edits, where the last change may win. When the code doesn't show whether a constraint, a lock or a version check is there (the database schema isn't in it, for example), the answer is \"not determined\" and no fault is asserted. A payment provider's event that is delivered twice is covered by the convention on recording the provider's event id and not by this one."
 remediation = """
 Make the check and the change at <path> one step, in the way that fits. For stock, credits or a
 limit kept in one row, use one conditional update
 (`UPDATE ... SET stock = stock - 1 WHERE id = ... AND stock > 0`) and treat zero changed rows as a
 refusal. The Supabase client can't write `stock = stock - 1`. There, put the value that was read
-in the condition (`.eq('stock', s)`) and treat zero changed rows as a refusal or use a database
-function: as `security invoker`, or with a check of the caller inside it, with `search_path` set
+in the condition (`.eq('stock', s)`), add `.select()`, because an update returns no rows without it,
+and treat zero returned rows as a refusal, or use a database function: as `security invoker`, or with a check of the caller inside it, with `search_path` set
 and closed to `public` and `anon`. When the decision needs more than one condition or counts other
 records, such as the seats taken, first lock the row they belong to (`SELECT ... FOR UPDATE`) in
 the same transaction as the write. When a record may exist only once, add a unique constraint and
-handle its error. Verify by sending two requests at the same moment for the last unit and
+handle its error. Merge the duplicates that exist already before you add it,
+after a backup. Verify by sending two requests at the same moment for the last unit in a test environment and
 confirming that exactly one succeeds and that the stored value is right.
 """
 effort = "medium"
@@ -78,12 +95,13 @@ remediation = """
 Make the check and the change at <path> one step, in the way that fits. For stock, credits or a
 limit kept in one row, use one conditional update and treat zero changed rows as a refusal. The
 Supabase client can't write `stock = stock - 1`. There, put the value that was read in the
-condition (`.eq('stock', s)`) and treat zero changed rows as a refusal or use a database function:
-as `security invoker`, or with a check of the caller inside it, with `search_path` set and closed
+condition (`.eq('stock', s)`), add `.select()`, because an update returns no rows without it, and
+treat zero returned rows as a refusal, or use a database function: as `security invoker`, or with a check of the caller inside it, with `search_path` set and closed
 to `public` and `anon`. When the decision needs more than one condition or counts other records,
 such as the seats taken, first lock the row they belong to in the same transaction as the write.
-When a record may exist only once, add a unique constraint and handle its error. Verify by sending
-two requests at the same moment for the last unit and confirming that exactly one succeeds and
+When a record may exist only once, add a unique constraint and handle its error. Merge the
+duplicates that exist already before you add it, after a backup. Verify by sending
+two requests at the same moment for the last unit in a test environment and confirming that exactly one succeeds and
 that the stored value is right.
 """
 effort = "medium"

@@ -6402,7 +6402,6 @@ mod tests {
         // transcription rather than an inference.
         for id in [
             "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
-            "ARCH-NO-PAN-STORAGE-1",
             "SUPABASE-AUTH-USERS-EXPOSED-1",
             // "either shape means the secret reaches every visitor's browser, which is the
             // single most severe finding class this audit produces" (default option `why`).
@@ -6421,6 +6420,8 @@ mod tests {
         // "Flag as high severity: …" / "Report at high severity when …" / "Emit a
         // high-severity finding" / "Severity is High." — one named severity, one failure mode.
         for id in [
+            // Storing a card is critical, only passing it on is high.
+            "ARCH-NO-PAN-STORAGE-1",
             "ARCH-SERVER-COMPUTED-AMOUNT-1",
             "SQL-FK-CASCADE-FINANCIAL-1",
             "SQL-MONEY-FLOAT-1",
