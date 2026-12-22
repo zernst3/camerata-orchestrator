@@ -360,11 +360,12 @@ impl Model {
 fn liveview_serves_only_the_review_lanes() {
     let stack = Stack::open(Seed::Base);
     // The five lanes of the review shell, in order, and nothing of the cockpit around them.
-    let tabs = stack.js_string(
+    stack.wait_reads(
+        "the five lanes, in order",
         "T.all('.triage-tab').map(e => e.innerText.trim().split(/\\s+\\d/)[0]).join('|')",
+        "Tree|Escalations|Engine Check|Flat view|Settings",
     );
-    assert_eq!(tabs, "Tree|Escalations|Engine Check|Flat view|Settings");
-    assert_eq!(stack.js("T.count('.review-shell')"), 1);
+    stack.wait_reads("the review shell", "T.count('.review-shell')", 1);
     for foreign in [
         ".cockpit-nav",
         ".cockpit-nav-tab",
@@ -490,10 +491,10 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
         &subgroup,
         members.len(),
     );
-    assert_eq!(
-        stack.js("T.count('.site-row .col-tick input')"),
+    stack.wait_reads(
+        "a tick on each outlier row",
+        "T.count('.site-row .col-tick input')",
         2,
-        "an outlier row has a tick"
     );
 
     // Tick both outliers, then put the cursor on the sub-group and ask to confirm all of it.
@@ -842,10 +843,13 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
     // Review shows the row as decided by the edit: no held line, and the export panel counts it out.
     stack.click(".triage-tab", "Tree");
     open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
-    let detail = stack.text(".site-detail");
-    assert!(
-        !detail.contains("Held from export"),
-        "Review no longer holds the row after its severity edit: {detail}"
+    stack.wait_for(
+        "Review no longer to hold the row after its severity edit",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {}) && \
+             !T.text('.site-detail').includes('Held from export')",
+            support::js_str(&place)
+        ),
     );
     stack.wait_for(
         "the export panel to count the row out",
@@ -1068,8 +1072,8 @@ fn edit_a_headline_and_the_workbook_export_carries_it() {
     let clean = model.clean_strip();
     stack.assert_shell_counts(&clean);
     // The gate is clear: the Export button is there and no blocked panel.
+    stack.wait_reads("the Export button", "T.count('.export-clear .btn-run')", 1);
     assert_eq!(stack.js("T.count('.export-blocked')"), 0);
-    assert_eq!(stack.js("T.count('.export-clear .btn-run')"), 1);
 
     // Edit the headline of sql-05 in the tree.
     let site = model.site("sql-05");
@@ -1151,8 +1155,8 @@ fn merge_into_a_target_and_the_row_remains() {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     let (source, target) = (place_of(&model, "sql-04"), place_of(&model, "sql-03"));
     open_site(&stack, "cat:injection", rule, &source);
-    let rows_before = stack.js("T.count('.site-row')").as_u64().unwrap();
-    assert_eq!(rows_before, 13);
+    let rows_before = 13;
+    stack.wait_reads("the sub-group's rows", "T.count('.site-row')", rows_before);
 
     stack.click(".site-detail-merge", "");
     stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
@@ -1237,6 +1241,11 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
     };
     // The rerun moved two rows and left one decision and one edit behind on their old keys.
     assert_eq!(stale_of(&stack), (1, 1, 2, 1));
+    // The first run's 32 rows and the new one.
+    stack.wait_for(
+        "the strip to count 33 rows",
+        "/\\bof 33\\b/.test(T.text('.review-strip'))",
+    );
     let opening = stack.strip();
     assert_eq!(opening.total, 33, "the first run's 32 rows and the new one");
 
@@ -1249,6 +1258,7 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         &format!("sub:{rule}/0"),
         1,
     );
+    stack.wait_reads("the two stale chips", "T.count('.site-row .mark-stale')", 2);
     // The cell shows at most two chips and folds the rest into `+N`, whose tooltip lists them
     // (the noise rule), so read both. The decided row is high and its decision stayed on the old
     // key, so it is held for a decision of its own (#1133) and the held chip comes first.
@@ -1799,9 +1809,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
         !counts.contains("over budget"),
         "nothing is over a budget of {budget}: {counts}"
     );
-    assert!(stack
-        .text(".triage-tab:nth-child(2)")
-        .contains(&escalated.to_string()));
+    stack.wait_text(".triage-tab:nth-child(2)", &escalated.to_string());
 
     // The export follows the line as it stands now. The PDF is a summary and states no budget (the
     // sentence is for the operator), but it prints one entry in "The most serious problems" for
@@ -1833,6 +1841,11 @@ fn adding_a_finding_with_a_stale_snippet_is_held_and_the_gate_refuses_the_export
     let stack = Stack::open_without_commit(Seed::Clean);
     let clean = model.clean_strip();
     stack.assert_shell_counts(&clean);
+    stack.wait_reads(
+        "the Export button: the gate starts clear",
+        "T.count('.export-clear .btn-run')",
+        1,
+    );
     assert_eq!(
         stack.js("T.count('.export-blocked')"),
         0,
@@ -2029,11 +2042,7 @@ fn held_count_rises_and_falls_through_the_engine_check_and_the_export_panel_door
     let clean = model.clean_strip();
     assert_eq!(clean.held, 0);
     stack.assert_shell_counts(&clean);
-    assert_eq!(
-        stack.js("T.count('.export-clear .btn-run')"),
-        1,
-        "the Export button is there"
-    );
+    stack.wait_reads("the Export button", "T.count('.export-clear .btn-run')", 1);
 
     // Engine Check, card 1: press N, pick "wrong severity" with its digit, change it to high,
     // commit. The Held count stays where it was and the card says corrected.
@@ -2124,15 +2133,15 @@ fn held_count_rises_and_falls_through_the_engine_check_and_the_export_panel_door
     // Correct it: the Held count falls and the Export button is back.
     stack.click(".engine-card button", "Correct it");
     stack.wait_for("the correction form", "T.count('.engine-correction') === 1");
+    // The correction picks a severity the row does not already have, below critical (the row's
+    // own severity is read from the form). Any severity edit is the reviewer's decision on the
+    // row, so this test is about the Engine Check hold falling whichever way it goes.
+    let current = stack.js_string("T.find('.engine-correction select').value");
     stack.type_into(
         ".engine-correction .queue-reason-input",
         "",
         "this one is a real finding, just a medium one",
     );
-    // The correction picks a severity the row does not already have, below critical (the row's
-    // own severity is read from the form). Any severity edit is the reviewer's decision on the
-    // row, so this test is about the Engine Check hold falling whichever way it goes.
-    let current = stack.js_string("T.find('.engine-correction select').value");
     let chosen = if current == "medium" { "low" } else { "medium" };
     stack.js(&format!("(() => {{ const s = T.find('.engine-correction select'); s.value = '{chosen}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); return s.value; }})()"));
     stack.click(".engine-correction .queue-prompt-commit", "");
@@ -2223,10 +2232,10 @@ fn the_add_forms_file_picker_goes_through_the_platform_and_fills_the_path() {
     stack.wait_for("the add form", "T.count('.site-detail-add-form') === 1");
     stack.type_into(".site-detail-add-form input", "", "acme/portal");
     let file_field = "T.all('.site-detail-add-form input.addressee-input')[1].value";
-    assert_eq!(
-        stack.js_string(file_field),
+    stack.wait_reads(
+        "the form to start on the open site's own file",
+        file_field,
         "src/orders/repo.rs",
-        "the form starts on the open site's own file"
     );
 
     // The dialog answers a path inside a clone of the repo; the field takes the part inside it.
@@ -2392,9 +2401,10 @@ fn o_opens_real_code_and_y_copies_the_permalink_through_the_platform() {
     stack.wait_for("the search box", "T.count('.cv-search-input') === 1");
     let first_line = copied.lines().next().unwrap();
     stack.type_into(".cv-search-input", "", first_line);
-    assert_eq!(
-        stack.js_string("T.find('.cv-search-input').value"),
-        first_line
+    stack.wait_reads(
+        "the pasted line in the search box",
+        "T.find('.cv-search-input').value",
+        first_line,
     );
 
     stack.key("Escape");
@@ -2418,6 +2428,7 @@ fn a_copy_without_the_clipboard_bridge_selects_the_text_and_asks_the_webview_to_
     );
     let bridge = bridge_copy_script(text).expect("encodes");
     assert_eq!(
+        // read at once: the script's own answer, nothing the app draws
         stack.js(&format!("(function () {{ {bridge} }})()")),
         Value::Bool(false),
         "with no bridge, the bridge script does not claim the copy"
@@ -2432,6 +2443,7 @@ fn a_copy_without_the_clipboard_bridge_selects_the_text_and_asks_the_webview_to_
     );
     let copy = copy_script(text).expect("encodes");
     assert_eq!(
+        // read at once: the script's own answer, nothing the app draws
         stack.js(&format!("(function () {{ {copy} }})()")),
         Value::Bool(true),
         "the page-script copy reports the copy"
@@ -2700,7 +2712,7 @@ fn a_press_that_lands_off_its_target_is_pressed_again() {
              }, { capture: true, once: true }); return true; })()"
         ));
     });
-    assert_eq!(stack.js("T.count('#t-cover')").as_u64(), Some(0));
+    stack.wait_reads("the cover to be gone", "T.count('#t-cover')", 0);
     stack.wait_text(".review-queue-budget", "Budget");
 }
 
@@ -2820,9 +2832,9 @@ fn a_press_on_a_twin_in_another_row_with_no_id_fails_the_test() {
 fn a_press_inside_another_row_that_listens_fails_the_test() {
     let stack = Stack::open(Seed::Base);
     // The liveview marks each node it listens on, as it does a tree node's click handler.
-    assert!(
-        stack.js_bool("!!document.querySelector('.tree-node[data-dioxus-id]')"),
-        "the liveview no longer marks the nodes it listens on"
+    stack.wait_for(
+        "the liveview's mark on the nodes it listens on",
+        "!!document.querySelector('.tree-node[data-dioxus-id]')",
     );
     // Between the find and the press, the target's row is removed and the press lands on the
     // next row's text. Nothing there is a control, but the row has a click handler (a site row
