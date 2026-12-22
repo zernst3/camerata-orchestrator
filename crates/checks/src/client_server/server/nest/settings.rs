@@ -535,6 +535,15 @@ const REACH: Reach = Reach {
     steps: MAX_USES,
 };
 
+/// `app.useWebSocketAdapter(new WsAdapter(app))` of Nest answers sockets and no address.
+fn is_socket_adapter(program: &Program<'_>, call: At) -> bool {
+    program.kind(call) == "new_expression"
+        && callee_of(program, call).is_some_and(|c| {
+            matches!(program.value(c), Value::Outside(o)
+                if matches!(o.specifier, "@nestjs/platform-ws" | "@nestjs/platform-socket.io"))
+        })
+}
+
 /// Every use of the app that is no call `read` knows may do anything to it.
 fn audit(program: &Program<'_>, starts: &[At], settings: &mut Settings) {
     for start in starts {
@@ -545,7 +554,8 @@ fn audit(program: &Program<'_>, starts: &[At], settings: &mut Settings) {
                     member_call(program, call).is_some_and(|(object, _)| is_app(program, object))
                 }
                 ([], Act::Leaves(Some(call))) => {
-                    arguments(program, call).iter().any(|a| is_app(program, *a))
+                    is_socket_adapter(program, call)
+                        || arguments(program, call).iter().any(|a| is_app(program, *a))
                 }
                 (_, Act::Replaced(_)) => true,
                 _ => false,
@@ -783,6 +793,7 @@ fn hands_on(program: &Program<'_>, call: At, settings: &mut Settings) {
                 settings.lost(program, call);
             }
         }
+        _ if is_socket_adapter(program, call) => {}
         _ => settings.lost(program, call),
     }
 }

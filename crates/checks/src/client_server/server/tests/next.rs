@@ -3,7 +3,7 @@ use crate::client_server::server::{BasePath, Destination};
 
 const PACKAGE: (&str, &str) = ("package.json", r#"{"dependencies":{"next":"16"}}"#);
 
-fn app(files: &[(&str, &str)]) -> Vec<String> {
+pub(super) fn app(files: &[(&str, &str)]) -> Vec<String> {
     let mut all = vec![PACKAGE];
     all.extend(files);
     only(&all)

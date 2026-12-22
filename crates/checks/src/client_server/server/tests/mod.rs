@@ -14,6 +14,7 @@ mod next;
 mod on_the_way;
 mod on_the_way_b;
 mod services;
+mod sign_in;
 mod supabase;
 
 use crate::arch_checker::RepoView;

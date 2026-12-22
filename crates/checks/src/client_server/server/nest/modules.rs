@@ -129,7 +129,8 @@ enum Adds {
     NotShown,
 }
 
-/// Read 2026-12-22 on the page of each package.
+/// Read 2026-12-22 in what each package publishes on https://registry.npmjs.org: whether it has
+/// a controller or registers an address on the server.
 fn of_package(specifier: &str) -> Adds {
     match specifier {
         "@nestjs/graphql" => Adds::Below("graphql"),
@@ -146,7 +147,6 @@ fn of_package(specifier: &str) -> Adds {
         | "nestjs-command"
         | "nest-keycloak-connect"
         | "nest-access-control"
-        | "@nestjs-modules/mailer"
         | "@nestjs-modules/ioredis"
         | "@liaoliaots/nestjs-redis"
         | "@songkeys/nestjs-redis"

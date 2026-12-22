@@ -11,6 +11,7 @@ use self::front::{calls_of_given, front, hands_same_request};
 use self::known::{changes_of, known_package, package_behind, wraps_a_function};
 use super::reply::Style;
 use super::{Methods, OpenReason, Route};
+use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::module::is_function;
@@ -241,11 +242,30 @@ fn of_package(program: &Program<'_>, call: Option<At>, outside: &Outside<'_>) ->
             Some(&("json" | "urlencoded" | "text" | "raw" | "static"))
         )
     );
-    if helper || known_package(outside) {
+    // Read 2026-12-22 in
+    // https://github.com/clerk/javascript/blob/main/packages/express/src/authenticateRequest.ts:
+    // it hands on, redirects or refuses. With `frontendApiProxy` it answers below a path.
+    let is_clerk = (specifier, member) == ("@clerk/express", Some(&"clerkMiddleware"))
+        && call.is_some_and(|call| hands_on_only(program, call));
+    if helper || is_clerk || known_package(outside) {
         Verdict::PassesOn(changes_of(program, call, specifier, member.copied()))
     } else {
         NOT_READ
     }
+}
+
+fn hands_on_only(program: &Program<'_>, call: At) -> bool {
+    let given = program
+        .module(call.file)
+        .map(|m| m.arguments(call.node))
+        .unwrap_or_default();
+    given.iter().all(|node| {
+        let options = At {
+            file: call.file,
+            node: *node,
+        };
+        matches!(setting(program, options, "frontendApiProxy"), Slot::Absent)
+    })
 }
 
 /// A function of the repository.

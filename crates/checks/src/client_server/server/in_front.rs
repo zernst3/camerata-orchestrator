@@ -1,6 +1,8 @@
 //! `middleware.ts` and `proxy.ts` of Next.js: what stands in front of every route. A check of
 //! the sign-in changes no address. A rewrite and an answer of its own do, so the app opens there.
 
+mod next_auth;
+
 use std::collections::BTreeSet;
 
 use super::next::NextApp;
@@ -46,6 +48,8 @@ pub(super) fn read(program: &Program<'_>, file: FileId, app: &mut NextApp) {
         .map(|n| program.exported(file, n));
     let mut does = Does::default();
     match function {
+        // `export { auth as middleware } from "./auth"`.
+        Some(Value::Unknown) => next_auth::read(program, file, &mut does),
         Some(value) => of_value(program, value, &mut does, MAX_FOLLOW),
         None => does.anything = true,
     }
@@ -157,6 +161,19 @@ fn of_value(program: &Program<'_>, value: Value<'_>, does: &mut Does, left: usiz
                 file: at.file,
                 node,
             };
+            // `export default auth((request) => ...)` with the `auth` of NextAuth.
+            let callee = module.tree.child(at.node, "function");
+            if callee.is_some_and(|f| next_auth::is_guard(program, here(f), does)) {
+                for argument in module.arguments(at.node) {
+                    match program.value(here(argument)) {
+                        Value::Code(f) if is_function(program.kind(f)) => {
+                            of_function(program, f, does, left);
+                        }
+                        _ => does.anything = true,
+                    }
+                }
+                return;
+            }
             let made_by = module
                 .tree
                 .child(at.node, "function")
