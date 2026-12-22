@@ -93,6 +93,11 @@ env:
   # `clickthrough` job: the verify job fails when a shard's result is missing.
   UI_SHARDS: 3
 
+# The runner pool (#1569): while the repository variable RUNNER_LANES is `on` each job also waits in a
+# lane (the class is `people` for pushes and pull requests, `auto` for dispatches), one run at a time
+# per lane. A run uses four machines at once, so a class has four lane slots: lane-<class>-ui-1 for
+# the build and then the visual check (they never overlap: the visual job needs the build), and
+# lane-<class>-ui-2 to -4 for the three click-through shards. See ci.yml.
 jobs:
   # Job 1: the build, once, and the list of click-through tests.
   build:
@@ -100,6 +105,10 @@ jobs:
     # GitHub's arm64 Linux runner: free on a public repository, 4 CPUs and 16 GB, and the image's
     # own architecture, so nothing runs under emulation.
     runs-on: ubuntu-24.04-arm
+    # The runner pool (#1569): one slot per machine of the lane (see the note above `jobs`).
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-build', github.run_id) || format('lane-{0}-ui-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      queue: max
     # Measured 11 min for the build; the archive and its upload come on top. This only stops a hang.
     timeout-minutes: 60
     outputs:
@@ -207,6 +216,10 @@ jobs:
     name: Click-throughs (shard ${{ matrix.shard }} of 3)
     needs: build
     runs-on: ubuntu-24.04-arm
+    # The runner pool (#1569): one slot per machine of the lane (see the note above `jobs`).
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-shard-{1}', github.run_id, matrix.shard) || format('lane-{0}-ui-{1}', github.event_name == 'workflow_dispatch' && 'auto' || 'people', matrix.shard == 1 && '2' || matrix.shard == 2 && '3' || '4') }}
+      queue: max
     # One third of the 56 min the biggest binary took, plus the image, the download and the
     # unpack. This only stops a hang.
     timeout-minutes: 75
@@ -299,6 +312,10 @@ jobs:
     name: Visual check (report only)
     needs: build
     runs-on: ubuntu-24.04-arm
+    # The runner pool (#1569): the build's slot, free again once the build is done.
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-visual', github.run_id) || format('lane-{0}-ui-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      queue: max
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
