@@ -47,12 +47,14 @@
 //!
 //! - `FOR ROLE` of `ALTER DEFAULT PRIVILEGES` is not matched against the role that runs the
 //!   migrations, which no file names: the revoke is taken to apply.
-//! - Statements inside a `DO` block are not read. Overloads are told apart by the number of
+//! - A loop in a `DO` block that takes the right away from functions it finds at run time is not
+//!   run: [`FunctionFacts::reach_unsure`] says so. Plain statements in a block count. Overloads are told apart by the number of
 //!   their input parameters, not by the types.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::named_exposed_schemas;
+use super::do_block::{is_conditional, quoted_texts, runs_text, DoBlock};
 use super::harmless_types::is_harmless;
 use super::replay_files::{describes_the_database, run_order, undo_starts_at};
 use super::splitter::{split_statements, SqlStatement};
@@ -60,7 +62,7 @@ use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
     skip_ws,
 };
-use super::sql_quotes::{closing_paren, code_chars};
+use super::sql_quotes::{closing_paren, code_chars, quoted_end};
 use crate::arch_checker::{matches_any_glob, RepoView};
 
 /// The files the three function rules read: every `.sql` file, and the Supabase configuration
@@ -135,10 +137,29 @@ impl Reach {
     }
 }
 
-/// What the replay knows about one function.
+/// Whether a function has a `search_path` of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Path {
+    Fixed,
+    /// A block sets one for functions it picks at run time.
+    Unsure,
+    Open,
+}
+
+/// What the replay knows about one function.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FunctionFacts {
     pub(super) reach: Reach,
+    /// A block takes rights away from functions it picks at run time, so `reach` may be too wide.
+    pub(super) reach_unsure: bool,
+    /// Declared or altered to `SECURITY DEFINER`, and not back.
+    pub(super) definer: bool,
+    pub(super) path: Path,
+    /// Its present name, after any `SET SCHEMA` or `RENAME TO`.
+    pub(super) name: Name,
+    /// Where its present definition stands.
+    pub(super) file: String,
+    pub(super) line: usize,
     /// Declared `RETURNS boolean`: it answers yes or no and hands back no rows.
     pub(super) returns_boolean: bool,
 }
@@ -165,6 +186,9 @@ struct Function {
     arity: usize,
     kind: Kind,
     returns_boolean: bool,
+    definer: bool,
+    path: Path,
+    rights_unsure: bool,
     dropped: bool,
     /// Broad roles a statement gave the right to.
     granted: BTreeSet<String>,
@@ -289,6 +313,12 @@ impl FunctionAccess {
             .filter_map(|f| {
                 let facts = FunctionFacts {
                     reach: self.reach_of(f),
+                    reach_unsure: f.rights_unsure,
+                    definer: f.definer,
+                    path: f.path,
+                    name: f.name.clone(),
+                    file: f.file.clone(),
+                    line: f.definition.line,
                     returns_boolean: f.returns_boolean,
                 };
                 parse(&f.definition, &f.file).map(|parsed| (parsed, facts))
@@ -335,8 +365,64 @@ impl FunctionAccess {
             self.alter_defaults(&stmt, i);
         } else if let Some(i) = stmt.words(start, &["ALTER"]) {
             self.alter_function(&stmt, i);
+        } else if stmt.words(start, &["DO"]).is_some() {
+            self.run_block(definition, file);
         } else {
             self.change_rights(&stmt, start);
+        }
+    }
+
+    /// The statements of a `DO` block that change a function, and the loops that may change it.
+    fn run_block(&mut self, definition: &SqlStatement, file: &str) {
+        const STARTS: &[&[&str]] = &[
+            &["ALTER", "FUNCTION"],
+            &["DROP", "FUNCTION"],
+            &["GRANT"],
+            &["REVOKE"],
+            &["ALTER", "DEFAULT", "PRIVILEGES"],
+        ];
+        // A condition on what exists decides nothing here: without the function or the role there
+        // is nothing to change.
+        const ASKS: &[&str] = &["pg_proc", "pg_roles", "information_schema", "to_regproc"];
+        let Some(block) = DoBlock::read(&definition.text) else {
+            return;
+        };
+        let sure = !is_conditional(&block.code, &block.text, ASKS);
+        for piece in &block.pieces {
+            if let Some(text) = DoBlock::statement_in(&piece.text, STARTS) {
+                // Under any other condition only a grant is taken to have run.
+                if sure || text.to_ascii_lowercase().starts_with("grant") {
+                    let line = definition.line + piece.line - 1;
+                    let end_line = line;
+                    self.apply(
+                        &SqlStatement {
+                            text,
+                            line,
+                            end_line,
+                        },
+                        file,
+                    );
+                }
+                continue;
+            }
+            if !runs_text(&piece.text) {
+                continue;
+            }
+            let texts = quoted_texts(&piece.text).join(" ").to_lowercase();
+            let sets_path = texts.contains("alter ") && texts.contains("search_path");
+            let revokes = texts.contains("revoke ")
+                && ["function", "routine"]
+                    .iter()
+                    .any(|kind| texts.contains(kind));
+            for f in self.functions.iter_mut().filter(|f| !f.dropped) {
+                if !block.may_pick_from(&f.name.0) {
+                    continue;
+                }
+                if sets_path && f.path == Path::Open {
+                    f.path = Path::Unsure;
+                }
+                f.rights_unsure |= revokes;
+            }
         }
     }
 
@@ -358,6 +444,9 @@ impl FunctionAccess {
             kind = Kind::Trigger;
         }
         let returns_boolean = matches!(returned.as_deref(), Some("boolean" | "bool"));
+        let options = Options::read(&stmt.raw[after..]);
+        let definer = options.definer == Some(true);
+        let path = options.path.unwrap_or(Path::Open);
         let arity = arity.unwrap_or(0);
 
         if let Some(known) = self
@@ -370,6 +459,8 @@ impl FunctionAccess {
             known.definition = definition.clone();
             known.kind = kind;
             known.returns_boolean = returns_boolean;
+            known.definer = definer;
+            known.path = path;
         } else {
             let mut granted = self.defaults.everywhere.clone();
             granted.extend(
@@ -392,6 +483,9 @@ impl FunctionAccess {
                 arity,
                 kind,
                 returns_boolean,
+                definer,
+                path,
+                rights_unsure: false,
                 dropped: false,
                 granted,
                 default_right: self.defaults.public,
@@ -409,10 +503,23 @@ impl FunctionAccess {
         };
         let i = stmt.words(i, &["IF", "EXISTS"]).unwrap_or(i);
         for (name, arity) in stmt.routines(i).0 {
-            for f in self.named(&name, arity) {
+            for f in self.exactly(&name, arity) {
                 f.dropped = true;
             }
         }
+    }
+
+    /// The living functions of that name, and with that number of input parameters when the
+    /// statement lists them. An `IF EXISTS` for an overload that is gone means no other one.
+    fn exactly(
+        &mut self,
+        name: &Name,
+        arity: Option<usize>,
+    ) -> impl Iterator<Item = &mut Function> {
+        let name = name.clone();
+        self.functions.iter_mut().filter(move |f| {
+            !f.dropped && f.name == name && arity.is_none_or(|count| count == f.arity)
+        })
     }
 
     fn alter_function(&mut self, stmt: &Stmt<'_>, i: usize) {
@@ -430,6 +537,12 @@ impl FunctionAccess {
             for f in self.named(&name, arity) {
                 f.name = renamed.clone();
             }
+            return;
+        }
+        let options = Options::read(&stmt.raw[after..]);
+        for f in self.exactly(&name, arity) {
+            f.definer = options.definer.unwrap_or(f.definer);
+            f.path = options.path.unwrap_or(f.path);
         }
     }
 
@@ -555,6 +668,67 @@ impl Function {
                 self.default_right = false;
             }
         }
+    }
+}
+
+/// The options in `CREATE FUNCTION` and `ALTER FUNCTION` that the rules ask about, `None` for one
+/// that isn't written.
+#[derive(Debug, Default)]
+struct Options {
+    definer: Option<bool>,
+    path: Option<Path>,
+}
+
+impl Options {
+    /// Reads what follows the parameters. The body and every other quoted text say nothing, but a
+    /// quoted name does: a dump writes `SET "search_path" TO 'public'`.
+    fn read(after_parameters: &[char]) -> Self {
+        let mut code: Vec<char> = Vec::with_capacity(after_parameters.len());
+        let mut i = 0;
+        while i < after_parameters.len() {
+            let c = after_parameters[i];
+            match quoted_end(after_parameters, i) {
+                Some(end) if c == '"' => {
+                    let name = &after_parameters[i + 1..end.saturating_sub(1).max(i + 1)];
+                    code.push(' ');
+                    code.extend(name.iter().map(char::to_ascii_uppercase));
+                    code.push(' ');
+                    i = end;
+                }
+                Some(end) => {
+                    code.push(' ');
+                    i = end;
+                }
+                None => {
+                    code.push(c.to_ascii_uppercase());
+                    i += 1;
+                }
+            }
+        }
+        let mut found = Self::default();
+        for i in 0..code.len() {
+            let words = |words: &[&str]| match_kw_seq(&code, i, words);
+            if words(&["SECURITY", "DEFINER"]).is_some() {
+                found.definer = Some(true);
+            } else if words(&["SECURITY", "INVOKER"]).is_some() {
+                found.definer = Some(false);
+            } else if let Some(end) = words(&["SET", "SEARCH_PATH"]) {
+                let end = skip_ws(&code, end);
+                let end =
+                    match_kw_seq(&code, end, &["TO"]).unwrap_or(if code.get(end) == Some(&'=') {
+                        end + 1
+                    } else {
+                        end
+                    });
+                let default = match_kw_seq(&code, skip_ws(&code, end), &["DEFAULT"]).is_some();
+                found.path = Some(if default { Path::Open } else { Path::Fixed });
+            } else if words(&["RESET", "SEARCH_PATH"]).is_some()
+                || words(&["RESET", "ALL"]).is_some()
+            {
+                found.path = Some(Path::Open);
+            }
+        }
+        found
     }
 }
 

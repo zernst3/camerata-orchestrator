@@ -5,11 +5,9 @@
 //! [`Reach::Unsure`] when a condition or a filter decides it, or [`Reach::No`]. A name in a comment
 //! or in a message counts for nothing.
 
-use super::splitter::split_statements;
-use super::sql_parse::{
-    classify_statements, contains_kw_seq, first_dollar_quote_start, match_kw_seq, ParsedStmt,
-};
-use super::sql_quotes::{code_chars, quoted_end, strip_sql_comments};
+use super::do_block::{has_word, is_conditional, one_line, quoted_texts, DoBlock};
+use super::sql_parse::{classify_statements, first_dollar_quote_start, ParsedStmt};
+use super::sql_quotes::strip_sql_comments;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reach {
@@ -82,54 +80,33 @@ impl Block {
     /// The block in `text`, a statement as the splitter gives it. `None` for any other statement
     /// and for a block that says nothing about Row Level Security or policies.
     pub(super) fn read(text: &str) -> Option<Self> {
-        let raw: Vec<char> = text.chars().collect();
-        let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
-        match_kw_seq(&upper, 0, &["DO"])?;
-        let start = (0..raw.len()).find(|&i| matches!(raw[i], '\'' | '$'))?;
-        let end = quoted_end(&raw, start)?;
-        let inside: String = raw[start..end].iter().collect();
-        let body = if raw[start] == '\'' {
-            inside.trim_matches('\'').replace("''", "'")
-        } else {
-            let mark = inside[1..].find('$')? + 2;
-            inside
-                .get(mark..inside.len().saturating_sub(mark).max(mark))?
-                .to_string()
-        };
-        let body = strip_sql_comments(&body);
-        let lower = one_line(&body);
-        if !lower.contains("row level security") && !lower.contains("create policy") {
+        let read = DoBlock::read(text)?;
+        if !read.text.contains("row level security") && !read.text.contains("create policy") {
             return None;
         }
-        let code = code_only(&lower);
         let mut block = Self {
             steps: Vec::new(),
-            conditional: is_conditional(&code, &lower),
+            conditional: is_conditional(&read.code, &read.text, CATALOG),
             literals: Vec::new(),
-            text: lower,
-            code,
+            text: read.text,
+            code: read.code,
         };
         let runs_text = has_word(&block.code, "execute");
-        for piece in split_statements(&body) {
+        for piece in &read.pieces {
             block.read_piece(&piece.text, piece.line - 1, runs_text);
         }
         Some(block)
     }
 
     fn read_piece(&mut self, piece: &str, line: usize, runs_text: bool) {
-        let chars: Vec<char> = piece.chars().collect();
-        let upper: Vec<char> = code_only(piece).to_uppercase().chars().collect();
-        // Blanking keeps the length in bytes, not in letters outside ASCII.
-        let same_length = upper.len() == chars.len();
-        let starts = [["ALTER", "TABLE"], ["CREATE", "POLICY"], ["DROP", "POLICY"]];
-        let found = (0..upper.len()).find(|&i| {
-            starts
-                .iter()
-                .any(|words| match_kw_seq(&upper, i, words).is_some())
-        });
-        if let Some(at) = found.filter(|_| same_length) {
-            let rest: String = chars[at..].iter().collect();
-            for stmt in classify_statements(&rest) {
+        // `execute 'alter table public.notes enable row level security'` names its table itself.
+        const STARTS: &[&[&str]] = &[
+            &["ALTER", "TABLE"],
+            &["CREATE", "POLICY"],
+            &["DROP", "POLICY"],
+        ];
+        if let Some(statement) = DoBlock::statement_in(piece, STARTS) {
+            for stmt in classify_statements(&statement) {
                 self.steps.push(Step::Plain {
                     stmt,
                     sure: !self.conditional,
@@ -138,11 +115,10 @@ impl Block {
             }
             return;
         }
-        let literals = quoted_texts(piece);
-        let says = contains_kw_seq(&upper, &["RAISE"]);
-        if !runs_text || says {
+        if !runs_text || has_word(&one_line(piece), "raise") {
             return;
         }
+        let literals = quoted_texts(piece);
         let whole = literals.join(" ").to_lowercase();
         let does = if whole.contains("enable row level security") {
             Some((Does::Enable, "alter table"))
@@ -157,17 +133,6 @@ impl Block {
             self.literals.extend(literals);
             return;
         };
-        // `execute 'alter table public.notes enable row level security'` names its table itself.
-        if literals.len() == 1 && !literals[0].contains('%') && !piece.contains("||") {
-            for stmt in classify_statements(literals[0].trim_end_matches(';')) {
-                self.steps.push(Step::Plain {
-                    stmt,
-                    sure: !self.conditional,
-                    line,
-                });
-            }
-            return;
-        }
         let schema = schema_before_a_gap(&whole, before_name);
         self.literals.extend(
             literals
@@ -281,70 +246,6 @@ fn schema_before_a_gap(template: &str, before_name: &str) -> Option<String> {
         None if name.starts_with("%i") => Some("public".to_string()),
         None => None,
     }
-}
-
-/// Whether some `if` in the block asks for something other than the catalog.
-fn is_conditional(code: &str, text: &str) -> bool {
-    let mut from = 0;
-    while let Some(at) = code[from..].find("if ").map(|i| i + from) {
-        from = at + 3;
-        let inside_word = at > 0
-            && code[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_');
-        // `alter table if exists` and `end if` are no conditions.
-        let Some(then) = code[from..].find(" then") else {
-            continue;
-        };
-        let condition = &code[from..from + then];
-        if (inside_word && !code[..at].ends_with("els"))
-            || condition.contains(';')
-            || code[..at].trim_end().ends_with("end")
-        {
-            continue;
-        }
-        let whole = text.get(from..from + then).unwrap_or(condition);
-        if !CATALOG.iter().any(|w| whole.contains(w)) {
-            return true;
-        }
-    }
-    has_word(code, "case")
-}
-
-/// `text` in lower case, with one space for every run of white space.
-fn one_line(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    words.join(" ").to_lowercase()
-}
-
-/// `text` with everything quoted blanked, byte for byte.
-fn code_only(text: &str) -> String {
-    let mut out = vec![b' '; text.len()];
-    for (i, c) in code_chars(text) {
-        if !matches!(c, '\'' | '"' | '$') && c.is_ascii() {
-            out[i] = if c.is_whitespace() { b' ' } else { c as u8 };
-        }
-    }
-    String::from_utf8(out).unwrap_or_default()
-}
-
-fn has_word(code: &str, word: &str) -> bool {
-    code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|w| w.eq_ignore_ascii_case(word))
-}
-
-/// Every `'...'` in `text`, without its quotes.
-fn quoted_texts(text: &str) -> Vec<String> {
-    let bytes = text.as_bytes();
-    let quotes = code_chars(text).filter(|&(_, c)| c == '\'');
-    quotes
-        .filter_map(|(i, _)| {
-            let end = quoted_end(bytes, i)?;
-            let inside = text.get(i + 1..end.saturating_sub(1).max(i + 1))?;
-            Some(inside.replace("''", "'"))
-        })
-        .collect()
 }
 
 /// What a function that an event trigger calls does for a table made in some schema.

@@ -11,9 +11,9 @@
 //!   statement text (`CREATE/DROP/RENAME TABLE`, `ALTER ... ROW LEVEL SECURITY`,
 //!   `CREATE/DROP POLICY`, `CREATE [OR REPLACE] FUNCTION`).
 //! - [`timeline`]: the shared migration-timeline replay fold both checkers below build on.
-//! - `replay_files`, `rls_blocks`, `rls_replay`, `table_rights`: what the timeline also reads for
-//!   the table rules: which files run and in which order, `DO` blocks and event triggers, and who
-//!   has rights on a table.
+//! - `replay_files`, `do_block`: which files run and in which order, and the text of a `DO` block.
+//! - `rls_blocks`, `rls_replay`, `table_rights`: what the timeline also reads for the table rules:
+//!   loops and event triggers that switch protection on, and who has rights on a table.
 //! - [`config`]: the exposed schemas (`api.schemas`) from the Supabase settings file in force:
 //!   `config.jsonc`, `config.json` or `config.toml`.
 //! - [`function_access`]: who can call each function, replayed from the statements that grant and
@@ -43,6 +43,7 @@
 
 pub mod config;
 pub mod cross_tenant_definer_read_checker;
+mod do_block;
 mod drizzle;
 pub mod dynamic_sql_exec_checker;
 mod function_access;
@@ -65,3 +66,5 @@ pub mod timeline;
 mod function_rules_tests;
 #[cfg(test)]
 mod rls_text_tests;
+#[cfg(test)]
+mod search_path_text_tests;
