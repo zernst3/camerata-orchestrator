@@ -1,5 +1,5 @@
 id = "SQL-DB-INDEX-2"
-version = 5
+version = 6
 title = "Index WHERE-clause columns based on query frequency, selectivity and access pattern, not indiscriminately"
 domain = "sql"
 layer = "universal"
@@ -34,7 +34,7 @@ why = "After missing FK indexes, missing indexes on columns that are actually ho
 [[option]]
 id = "every-where-clause-column-has-a-supporting-index"
 label = "Index WHERE-clause columns that are frequently queried and selective, or serve real join/lookup volume"
-directive = "Columns used in WHERE predicates, ORDER BY or JOIN keys get a supporting index when they are frequently queried AND selective (the predicate filters out most rows) or when they anchor a join/lookup pattern with real, measured query volume. Low-cardinality columns (e.g. a boolean or a small enum) queried alone, or columns that appear in a WHERE clause but are rarely queried in practice, are not automatically indexed just because they appear in a WHERE clause: every index has a write-side cost (slower INSERT/UPDATE/DELETE, extra storage) that has to be justified by real read-side benefit. For composite (multi-column) indexes, column order follows the actual query patterns that will use the index: the index is most efficient when the query constrains its leading columns, equality-filter columns are generally ordered before range-filter columns, and 'most selective column first' is a reasonable starting heuristic for equality-only lookups but is not a universal rule once range predicates or ORDER BY requirements are involved."
+directive = "Columns used in WHERE predicates, ORDER BY or JOIN keys get a supporting index when they are frequently queried AND selective (the predicate filters out most rows) or when they anchor a join/lookup pattern with real, measured query volume. Low-cardinality columns (e.g. a boolean or a small enum) queried alone, or columns that appear in a WHERE clause but are rarely queried in practice, are not automatically indexed just because they appear in a WHERE clause: every index has a write-side cost (slower INSERT/UPDATE/DELETE, extra storage) that has to be justified by real read-side benefit. An index that stands on a foreign-key column is never a finding of this rule, also when the column holds few different values. For composite (multi-column) indexes, column order follows the actual query patterns that will use the index: the index is most efficient when the query constrains its leading columns, equality-filter columns are generally ordered before range-filter columns, and 'most selective column first' is a reasonable starting heuristic for equality-only lookups but is not a universal rule once range predicates or ORDER BY requirements are involved."
 remediation = """
 Add a supporting index for the WHERE/ORDER BY/JOIN-key column now, based on its actual or expected query frequency and selectivity, rather than waiting until production queries are already slow. Skip indexing low-cardinality columns that wouldn't meaningfully narrow a scan. Verify by running EXPLAIN on the slow query and confirming the planner now uses the new index instead of a full table scan.
 """

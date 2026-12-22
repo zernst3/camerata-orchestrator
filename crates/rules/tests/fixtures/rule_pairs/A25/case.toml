@@ -1,0 +1,46 @@
+entry = "A25"
+
+[[says]]
+rule = "SQL-DB-INDEX-1"
+in = "finder"
+silent = [
+    "points to a short, fixed list whose rows are not deleted in normal use",
+    "when the migration gives the reason in a comment",
+]
+reported = [
+    "When a migration adds a foreign-key column, the same migration adds an index on it",
+    "A list that grows with use, such as customers or products, is not short and fixed",
+]
+
+[[says]]
+rule = "SQL-DB-INDEX-1"
+in = "qualifies"
+silent = ["a short, fixed list whose rows are not deleted in normal use"]
+reported = ["it fails when any other FK column ships with no index"]
+gone = ["the audit query returns zero rows"]
+
+[[says]]
+rule = "SQL-DB-INDEX-2"
+in = "finder"
+silent = ["An index that stands on a foreign-key column is never a finding of this rule"]
+reported = ["get a supporting index when they are frequently queried AND selective"]
+
+[[app]]
+folder = "short_list"
+silent_for = ["SQL-DB-INDEX-1", "SQL-DB-INDEX-2"]
+
+[[app]]
+folder = "reason_given"
+silent_for = ["SQL-DB-INDEX-1"]
+
+[[app]]
+folder = "index_on_short_list"
+silent_for = ["SQL-DB-INDEX-1", "SQL-DB-INDEX-2"]
+
+[[app]]
+folder = "growing_table"
+
+[[app.report]]
+rule = "SQL-DB-INDEX-1"
+file = "supabase/migrations/20260901090000_orders.sql"
+at = "customer_id uuid not null references customers (id)"
