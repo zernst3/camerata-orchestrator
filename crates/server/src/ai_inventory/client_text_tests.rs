@@ -250,13 +250,26 @@ fn the_not_determined_count_names_each_field_with_the_figure_and_points_to_the_r
         "{}",
         v.not_determined_line
     );
-    // The context lists are not extracted on this base, so every call counts for each.
+    // The code settles the prompts, the tools and the stores of the sample's calls, so only the
+    // data inputs join the model id.
     assert!(
-        v.not_determined_line.contains(&format!(
-            "the tools at {calls} and the vector stores at {calls}"
-        )),
+        v.not_determined_line
+            .contains(&format!(" and the data inputs at {calls}.")),
         "{}",
         v.not_determined_line
+    );
+    // A list the code leaves open at every call counts for each of them.
+    let mut open = section.clone();
+    for site in &mut open.call_sites {
+        site.tools_note = "the tools are built at runtime".into();
+        site.stores_note = "the stores are built at runtime".into();
+    }
+    let line = view(&open).not_determined_line;
+    assert!(
+        line.contains(&format!(
+            "the tools at {calls} and the vector stores at {calls}"
+        )),
+        "{line}"
     );
     assert!(
         v.not_determined_line
@@ -304,9 +317,22 @@ fn a_model_from_an_environment_default_names_the_variable() {
 fn reasons_shared_by_several_fields_are_said_once_with_the_fields_listed() {
     let section = client_section(&ai_run());
     let site = row_of(&section, "src/literal.js");
-    // On this base the context lists are not extracted: one reason for the four of them.
     assert_eq!(
         not_determined_cell(site),
+        "Data inputs: inputs not traced beyond this function."
+    );
+    // One reason for the four lists.
+    let mut site = site.clone();
+    for note in [
+        &mut site.prompts_note,
+        &mut site.inputs_note,
+        &mut site.tools_note,
+        &mut site.stores_note,
+    ] {
+        *note = "not extracted by this inspection".into();
+    }
+    assert_eq!(
+        not_determined_cell(&site),
         "Prompts, data inputs, tools and vector stores: not extracted by this inspection."
     );
 }
@@ -394,6 +420,29 @@ fn the_limits_note_names_the_three_limits() {
         "files the inspection did not read",
     ] {
         assert!(note.contains(limit), "{limit:?} in {note:?}");
+    }
+}
+
+/// "No call to a model was found." must never read as every kind of file having been searched:
+/// the note under it points to the list of what the map does not follow, and each example it
+/// gives is on that list.
+#[test]
+fn the_limits_note_points_to_the_kinds_of_code_the_map_does_not_follow() {
+    for report in [ai_run(), no_call_run()] {
+        let note = view(&client_section(&report)).limits_note;
+        assert!(
+            note.contains("The AI coverage statement names each kind of code and call"),
+            "{note}"
+        );
+        for kind in [".vue", "notebook cells"] {
+            assert!(note.contains(kind), "{kind} in {note}");
+            assert!(
+                camerata_checks::model_calls::NOT_FOLLOWED
+                    .iter()
+                    .any(|line| line.contains(kind)),
+                "{kind} is on the list the statement prints"
+            );
+        }
     }
 }
 

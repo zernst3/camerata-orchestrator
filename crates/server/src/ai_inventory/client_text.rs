@@ -26,12 +26,16 @@ pub const NO_CALL: &str = "No call to a model was found.";
 
 /// The three limits of the inventory, said wherever the inventory is (#464): a plain HTTP request
 /// to a host the provider table does not list (#723 reads the listed ones), a
-/// value set only when the app runs and code the inspection did not read.
+/// value set only when the app runs and code the inspection did not read. The kinds of code the
+/// map does not follow are the coverage statement's own list (#725), so the note points there.
 pub const LIMITS_NOTE: &str = "What this inventory cannot show: a plain HTTP request to a \
                                model host the inspection does not recognize (a proxy, for \
                                example), a value set only when the app runs (a model id read from settings \
                                or chosen by a user) and code in files the inspection did not \
-                               read (other repositories and files left out of the inspection).";
+                               read (other repositories and files left out of the inspection). \
+                               The AI coverage statement names each kind of code and call this \
+                               inventory does not follow (the script blocks of .vue files and \
+                               notebook cells, for example).";
 
 /// The line above the reasons the AI passes did not finish.
 pub const INCOMPLETE_INTRO: &str = "The inspection could not read all of the AI layer, so this \

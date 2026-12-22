@@ -2088,6 +2088,7 @@ workbook's **AI inventory** sheet (after Rules checked; Start here lists it with
 tools, vector stores and data inputs of each call site, with the reasons for each value not
 determined printed under the row and a note on what the inventory cannot show (a plain HTTP request
 to a host the inspection does not recognize, a value set only when the app runs and code in files the inspection did not read). The
+note points to the AI coverage statement for each kind of code and call the inventory does not follow. The
 sheet has every column, and its Model id cell reads exactly as the PDF's. Both list facts about the
 code and judge none; a finding at a call stays with the findings. An AI library with no call says "No
 call to a model was found." in both. A run with no AI use has neither, and no placeholder heading.
