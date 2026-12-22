@@ -1,20 +1,26 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 82 addresses on 40 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 93 addresses on 51 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
 ```
 api.rubyonrails.org
+arxiv.org
 blog.cleancoder.com
 cheatsheetseries.owasp.org
+continuousdelivery.com
 datatracker.ietf.org
+deepmind.google
 developer.mozilla.org
 developer.paypal.com
+developers.google.com
+diataxis.fr
 docs.python.org
 docs.rs
 docs.ruby-lang.org
 docs.stripe.com
+dora.dev
 endoflife.date
 eslint.org
 expressjs.com
@@ -34,11 +40,16 @@ owasp.org
 postgrest.org
 pugjs.org
 react.dev
+research.google
+s2.q4cdn.com
+sre.google
 supabase.com
+testing.googleblog.com
 www.amazon.com
 www.cisa.gov
 www.cognitect.com
 www.manning.com
+www.oreilly.com
 www.pcisecuritystandards.org
 www.postgresql.org
 www.prisma.io
@@ -53,6 +64,10 @@ www.wiley.com
 
 - https://api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html: SEC-NO-UNSAFE-HTML-SINK-1
 - https://api.rubyonrails.org/classes/String.html: SEC-NO-UNSAFE-HTML-SINK-1
+
+### arxiv.org
+
+- https://arxiv.org/abs/2404.13076: ORCH-REVIEWER-SPLIT-1
 
 ### blog.cleancoder.com
 
@@ -76,9 +91,17 @@ www.wiley.com
 - https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
 
+### continuousdelivery.com
+
+- https://continuousdelivery.com/: ORCH-ENV-GATED-QUALITY-1
+
 ### datatracker.ietf.org
 
 - https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/: ARCH-IDEMPOTENCY-KEYS-1
+
+### deepmind.google
+
+- https://deepmind.google/discover/blog/specification-gaming-the-flip-side-of-ai-ingenuity/: AGENTIC-NO-TEST-TAMPER-1
 
 ### developer.mozilla.org
 
@@ -88,6 +111,14 @@ www.wiley.com
 ### developer.paypal.com
 
 - https://developer.paypal.com/api/rest/webhooks/rest/: ARCH-WEBHOOK-EVENT-DEDUP-1
+
+### developers.google.com
+
+- https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall: ORCH-PRECISION-RECALL-1
+
+### diataxis.fr
+
+- https://diataxis.fr/: PROC-STORY-DOCS-1
 
 ### docs.python.org
 
@@ -111,6 +142,10 @@ www.wiley.com
 - https://docs.stripe.com/webhooks#best-practices: ARCH-PAYMENT-RECONCILIATION-1
 - https://docs.stripe.com/webhooks#handle-duplicate-events: ARCH-WEBHOOK-EVENT-DEDUP-1
 - https://docs.stripe.com/webhooks#verify-official-libraries: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1
+
+### dora.dev
+
+- https://dora.dev/: ORCH-ENV-GATED-QUALITY-1
 
 ### endoflife.date
 
@@ -203,11 +238,27 @@ www.wiley.com
 
 - https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html: SEC-NO-UNSAFE-HTML-SINK-1
 
+### research.google
+
+- https://research.google/pubs/modern-code-review-a-case-study-at-google/: ORCH-PREREVIEW-1
+
+### s2.q4cdn.com
+
+- https://s2.q4cdn.com/299287126/files/doc_financials/annual/2015-Letter-to-Shareholders.PDF: ORCH-ONE-WAY-DOOR-1
+
+### sre.google
+
+- https://sre.google/sre-book/monitoring-distributed-systems/: ORCH-OUTPUT-DIGEST-1 ORCH-TIERED-ESCALATION-1
+
 ### supabase.com
 
 - https://supabase.com/docs/guides/api/api-keys: SEC-NO-VENDOR-TOKEN-1
 - https://supabase.com/docs/guides/database/connecting-to-postgres: SEC-NO-VENDOR-TOKEN-1
 - https://supabase.com/docs/reference/javascript/range: ARCH-BOUNDED-LIST-READS-1
+
+### testing.googleblog.com
+
+- https://testing.googleblog.com/2020/08/code-coverage-best-practices.html: ORCH-NEW-PATH-TESTS-1
 
 ### www.amazon.com
 
@@ -219,11 +270,15 @@ www.wiley.com
 
 ### www.cognitect.com
 
-- https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions: SPIRIT-DOC-DECISIONS-1
+- https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions: ORCH-CONTEXT-OVERRIDE-1 SPIRIT-DOC-DECISIONS-1
 
 ### www.manning.com
 
 - https://www.manning.com/books/dependency-injection-principles-practices-patterns: ARCH-SERVICE-DI-1
+
+### www.oreilly.com
+
+- https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/: ORCH-CONFORMANCE-1
 
 ### www.pcisecuritystandards.org
 
