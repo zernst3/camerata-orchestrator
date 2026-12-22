@@ -1,0 +1,292 @@
+# What `owner_table.py` adds to the queue files. Written by the runbook session on 2026-12-22.
+# The answers are recommendations to the owner. No rule changes because of this file.
+
+[corrected]
+SQL-FK-CASCADE-FINANCIAL-1 = "#1634"
+ARCH-WEBHOOK-EVENT-DEDUP-1 = "#1634"
+
+[[question]]
+rules = ["ORCH-ENV-GATED-QUALITY-1", "CICD-PRIVILEGED-DEPLOY-GATE-1"]
+ask = "Does a person approve a production deploy, or do automated checks decide alone?"
+facts = "One rule calls a manual approval a bottleneck to avoid. The other calls its absence a defect. A client who follows one breaks the other. GitHub offers required reviewers in private repositories only on some paid plans, so a client can also be unable to follow the second."
+recommend = "both, each in its place. Automated checks decide every step before production. A person approves the step into production. The first rule loses its words against approval for that last step, the second accepts another approval step where the plan has no required reviewers."
+
+[[question]]
+rules = ["ARCH-MIDDLEWARE-FIRST-1", "ARCH-FETCH-THEN-AUTHORIZE-1"]
+ask = "Where does an access check belong: in middleware or after the record is loaded?"
+facts = "The first rule wants every shared concern in middleware, access gates included. The second wants the check after the record is loaded. Microsoft's page on resource-based authorization says that a check before loading is not enough when the answer depends on the record."
+recommend = "split by what the check needs. Signed in and role go in middleware. Access to one record is checked after loading. The second rule also accepts a plain check in the handler and stops asking for a special authorized type."
+
+[[question]]
+rules = ["ARCH-HANDLER-NO-DB-1", "ARCH-STRICT-LAYERING-1"]
+ask = "Is a database call in a handler always a defect?"
+facts = "The first rule says yes, always. The second accepts vertical slices, where the handler side owns its queries. Microsoft's architecture guide allows a data context in a controller for simple services."
+recommend = "no. The first rule applies only where the project chose layers. In a project with vertical slices or a small service it is not reported. This changes what is reported."
+
+[[question]]
+rules = ["UI-AUTH-TOKEN-STORAGE-1"]
+ask = "Is every token that browser code can read a defect?"
+facts = "The rule bans localStorage, sessionStorage and every cookie that scripts can read. CWE-79 and RFC 6265 support HttpOnly cookies. Microsoft's MSAL.js keeps tokens in sessionStorage by default, so every client who uses it gets a defect."
+recommend = "keep HttpOnly cookies as the advice and keep localStorage as a defect. Report sessionStorage used by a sign-in library at a lower severity, held for review, with the reason. This changes what is reported."
+
+[[question]]
+rules = ["ARCH-TOKEN-REFRESH-ROTATION-1"]
+ask = "Is refresh token rotation the only right design?"
+facts = "Microsoft's identity platform does not revoke a used refresh token and issues long access tokens that it can revoke within a short time. The rule reports both as faults. The rule also cites CWE-613, which is deprecated since CWE 5.0."
+recommend = "no. Report a long-lived token only when it has neither rotation nor a way to revoke it. Cite CWE-1463 and CWE-1464. This changes what is reported."
+
+[[candidate]]
+seriousness = "high"
+what = "A Supabase function that runs a whole SQL string handed in by its caller is not found today. Supabase rates it ERROR. A test on 2026-12-22 gave 0 findings."
+recommend = "Yes: extend SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 before the first inspection (entry 0)."
+
+[[candidate]]
+seriousness = "high"
+what = "Four gaps with a current source and no rule that covers them: Server Actions with no check of the caller, SSRF, model output used without checks and Supabase queues with no access rules."
+recommend = "Yes to all four as new rules (entries 1 to 4). Entries 1 to 3 start held for review."
+
+[[candidate]]
+seriousness = "medium"
+what = "Eight more gaps: tenant limits in embedding search, limits on model calls, secrets in prompts, powers of model tools, file paths, uploads outside Supabase, XML entities and install scripts with the lockfile."
+recommend = "Yes, after the first inspection (entries 5 to 11 and 13)."
+
+[[candidate]]
+seriousness = "low"
+what = "Supabase advisor checks with no rule, slow regular expressions, checks that fail open and CWE-1478."
+recommend = "Take four of the Supabase checks. Look at the next two again in Q2. No rule for CWE-1478 (entries 12 and 14 to 16)."
+
+# Sweep 1 wrote no rank and no recommended answer. These are this session's, from the sweep's reasons.
+
+[rule.CICD-PIN-THIRD-PARTY-ACTIONS-1]
+seriousness = "high"
+changes_report = true
+recommend = "Accept: a workflow covered by the lockfile is reported as a fault today although GitHub calls it the strongest protection. Count the lockfile as conforming and keep the SHA for reusable workflows."
+
+[rule.PROCESS-ADO-LINK-1]
+seriousness = "high"
+recommend = "Accept: a client who follows the rule puts the reference in the pull request title, where it creates no link."
+
+[rule.ARCH-HOT-READ-CACHE-1]
+seriousness = "high"
+recommend = "Accept: the rule tells a client to cache permissions, which its own source advises against."
+
+[rule.SEC-NO-UNSAFE-DESERIALIZATION-1]
+seriousness = "high"
+recommend = "Accept: the text calls FullLoader safe for untrusted YAML, which the library's own page does not."
+
+[rule.CICD-NO-SECRETS-ON-FORK-PR-1]
+seriousness = "medium"
+recommend = "Accept: add the new default protections and the warning that artifacts from a fork are untrusted."
+
+[rule.UI-QUERY-LIBRARY-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept: a Next.js app that reads data in Server Components follows the current guide and fits no option."
+
+[rule.UI-STATE-SHAPE-1]
+seriousness = "low"
+recommend = "Accept: name the lint rule that now exists. The advice stays."
+
+[rule.CICD-CODEQL-SECURITY-SCAN-1]
+seriousness = "medium"
+recommend = "Accept: the product name, the plans and the claim about builds are out of date in a text a client reads."
+
+[rule.CICD-SECRETS-VIA-SECRETS-STORE-1]
+seriousness = "medium"
+recommend = "Accept: add short-lived tokens for cloud access as the first choice and keep the secrets store for the rest."
+
+[rule.SQL-DB-INDEX-2]
+seriousness = "medium"
+recommend = "Accept: say that the leading column decides how much of the index is read, not whether it can be used."
+
+[rule.IAC-TERRAFORM-ACCESS-LOGGING-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept: the current CIS edition covers Network Load Balancers, CloudFront and API Gateway, which the rule leaves out. The sweep read CIS from a copy in the Prowler package, not from CIS, so open the CIS page before the edit."
+
+[rule.IAC-TERRAFORM-ENCRYPTION-AT-REST-1]
+seriousness = "low"
+recommend = "Accept: cite CIS v7.1.0 and replace CWE-311. The sweep read CIS from a copy in the Prowler package, not from CIS, so open the CIS page before the edit."
+
+[rule.IAC-TERRAFORM-NETWORK-EXPOSURE-1]
+seriousness = "low"
+recommend = "Accept: cite CIS v7.1.0 with its new numbers. Check that IPv6 is covered. The sweep read CIS from a copy in the Prowler package, not from CIS, so open the CIS page before the edit."
+
+[rule.IAC-TERRAFORM-PUBLIC-BUCKET-1]
+seriousness = "low"
+recommend = "Accept: cite CIS v7.1.0 with its new number. The sweep read CIS from a copy in the Prowler package, not from CIS, so open the CIS page before the edit."
+
+[rule.IAC-TERRAFORM-WILDCARD-IAM-POLICY-1]
+seriousness = "low"
+recommend = "Accept: cite CIS v7.1.0 with its new number. The sweep read CIS from a copy in the Prowler package, not from CIS, so open the CIS page before the edit."
+
+[rule.SEC-NO-AI-REVIEWER-INSTRUCTIONS-1]
+seriousness = "low"
+recommend = "Accept: cite LLM01:2026."
+
+[rule.SEC-NO-END-OF-LIFE-RUNTIME-1]
+seriousness = "low"
+recommend = "Accept: cite A03:2025 once its own page can be opened."
+
+[rule.SEC-NO-KNOWN-VULNERABLE-RUNTIME-1]
+seriousness = "low"
+recommend = "Accept: cite A03:2025 once its own page can be opened."
+
+[rule.ORCH-AUTOCALLS-LEDGER-1]
+seriousness = "low"
+recommend = "Accept: cite LLM03:2026."
+
+[rule.ORCH-BUDGET-MONITOR-1]
+seriousness = "low"
+recommend = "Accept: cite LLM06:2026."
+
+[rule.ORCH-TRAINING-CUTOFF-1]
+seriousness = "low"
+recommend = "Accept the new citation, LLM07:2026. Keep sending these questions to a person: that is our own choice and stricter."
+
+[rule.ORCH-MODEL-TIERING-1]
+seriousness = "low"
+recommend = "Accept: add the effort setting as a step before a second model."
+
+[rule.IAC-TERRAFORM-DATABASE-EXPOSURE-1]
+seriousness = "high"
+recommend = "Drop \"or leave it unset\" from the advice: an unset value can mean public. Read the AWS page first."
+
+[rule.ARCH-NO-STORE-SENSITIVE-RESPONSES-1]
+seriousness = "high"
+changes_report = true
+recommend = "Accept only no-store as conforming: the other form lets a browser keep the response."
+
+[rule.SEC-NO-SECRET-FILE-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Look at the first line of a .pem file: a public certificate is not a leaked secret."
+
+[rule.ARCH-BOUNDARY-VALIDATION-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Drop \"never re-validate\": business rules may be checked again inside the domain."
+
+[rule.ARCH-NO-LEAKY-ERROR-DETAILS-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Limit the finding to what can reach production."
+
+[rule.ARCH-IDEMPOTENCY-KEYS-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Ask for a key on POST and PATCH with an effect, not on every PUT and DELETE."
+
+[rule.ARCH-EXACT-DECIMALS-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept whole cents as conforming everywhere in the text. Floats stay the defect."
+
+[rule.ARCH-EXPLICIT-TX-1]
+seriousness = "medium"
+recommend = "Replace \"forbidden\" with a preference, because the rule is stored as a free decision."
+
+[rule.ARCH-REPO-PER-AGGREGATE-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Report it only where the project chose repositories."
+
+[rule.ARCH-SERVER-AUTHZ-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Keep the server half as the defect. Hiding a button by role is not a fault when the server checks too."
+
+[rule.ARCH-UTC-TIMESTAMPS-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept types that carry an offset. Storage in UTC stays."
+
+[rule.ARCH-TYPED-PATH-PARAMS-1]
+seriousness = "medium"
+recommend = "Make it agree with ARCH-BOUNDARY-VALIDATION-1: raw strings through the app are not a neutral choice."
+
+[rule.SEC-NO-RAW-SQL-CONCAT-1]
+seriousness = "medium"
+recommend = "Store it as a defect, so that escaping and concatenating is no longer a choice a project can tick."
+
+[rule.SEC-NO-WEAK-TOKEN-RANDOMNESS-1]
+seriousness = "low"
+recommend = "Drop the randomUUID example from the advice. Do not report existing tokens made that way."
+
+[rule.SPIRIT-OPTIMIZE-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Store it as advice: tuning after measuring is what the publishers recommend."
+
+[rule.SPIRIT-DOC-DECISIONS-1]
+seriousness = "low"
+recommend = "Limit it to decisions that shape the structure or are hard to undo."
+
+[rule.CICD-DEPENDENCY-AUDIT-1]
+seriousness = "medium"
+recommend = "Fix our own sample workflow: pin the action and set permissions. Drop the sentence on the weekly standard."
+
+[rule.PROC-AUTO-MERGE-1]
+seriousness = "medium"
+recommend = "Limit the default to dependency updates at patch level."
+
+[rule.ARCH-TRIGGER-ENV-1]
+seriousness = "low"
+recommend = "Keep the tags. Say that the hotfix step is one of two accepted orders."
+
+[rule.ARCH-TRUNK-SYNC-1]
+seriousness = "low"
+recommend = "Confirm it as our own policy and say so in the text."
+
+[rule.SQL-DB-INDEX-1]
+seriousness = "low"
+changes_report = true
+recommend = "Change \"every\" to \"a foreign key that is joined on or whose parent is deleted\"."
+
+[rule.SQL-PRIVILEGED-WRITE-AUDIT-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept an application log or a platform audit log as well as a table."
+
+[rule.SQL-SOFT-DELETE-PARTIAL-INDEX-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Lower the severity from high: the harm is a sign-up that fails."
+
+[rule.SQL-AUDIT-COLUMNS-1]
+seriousness = "low"
+changes_report = true
+recommend = "Accept columns filled by ORM hooks."
+
+[rule.TESTING-ARRANGE-ACT-ASSERT-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Limit it to unit tests and store it as advice."
+
+[rule.TESTING-DETERMINISTIC-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept a quarantine that names its test and its follow-up."
+
+[rule.TESTING-PYRAMID-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Report only a suite that is mostly end-to-end tests, so that it no longer clashes with the honeycomb option."
+
+[rule.UI-IMAGE-COMPONENT-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Accept direct use of the framework's own image component."
+
+[rule.UI-UTC-DATES-1]
+seriousness = "low"
+recommend = "Confirm the display part as our own policy."
+
+[rule.PROC-MIGRATION-ROLE-GRANTS-1]
+seriousness = "medium"
+recommend = "Say in ARCH-EXPAND-CONTRACT-1 that role grants are allowed in a migration, so the two no longer clash."
+
+[rule.PROC-PERMISSION-CONFIG-1]
+seriousness = "medium"
+changes_report = true
+recommend = "Take it out of client inspections: code cannot show how a support request was sorted."

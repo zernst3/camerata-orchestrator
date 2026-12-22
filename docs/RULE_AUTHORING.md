@@ -103,6 +103,9 @@ current_recommendation = "…"   # W32, optional, REQUIRED WITH superseded_since
   refuses (writing nothing) if a rule changed without a bump, so it cannot be used to make a
   missed bump go away; never hand-edit the lock to silence the gate. A new rule needs
   `version = 1` and a `camerata corpus lock` run to enter the lock.
+- **The whole corpus is reviewed once a quarter.** `docs/CORPUS_REVIEW.md` is the runbook: the fixed
+  source list, the steps and what only the owner does. New rule candidates come out of it and then
+  follow this guide.
 - **`last_reviewed` is optional and is NOT a change.** Set it when you personally confirm this one
   rule is still current best practice between full domain sweeps. It must be a real `YYYY-MM-DD`
   date that is not in the future (`rules_with_invalid_last_reviewed`). Setting or advancing it

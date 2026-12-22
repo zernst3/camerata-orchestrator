@@ -2,10 +2,10 @@
 
 ## Status
 
-Design, not yet built. No urgency: every rule was authored in spring 2026 or later
-(the Supabase pack within the last few months), so nothing is stale today. This exists
-to PREPARE - a sweep before the first client, and a recurring sweep thereafter - and
-to give Camerata a way to nag me when the corpus is overdue for one.
+**Built, apart from the sweep command** (2026-12-22, #1221). The watermark, the warning, `corpus check` and
+`corpus confirm` exist. The sweep of Q1 2027 is done by hand with `docs/CORPUS_REVIEW.md`. A command
+that repeats it is planned for the Q2 2027 review. The rest of this page is the design as written on
+2026-10-20 with its later amendment.
 
 ## The problem
 

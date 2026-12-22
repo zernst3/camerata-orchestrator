@@ -15,7 +15,8 @@ One TOML file per top-level domain, named after its folder in `crates/rules/prin
 
 `rust/axum`, `rust/tokio` and the rest of the subfolders go in `queue/rust.toml`. One file has one
 author, so the sessions never edit the same file. Records are sorted by rule id. The owner's table
-of SHIFTED and UNCERTAIN rules is made from these files at the end, so do not write one yourself.
+of SHIFTED and UNCERTAIN rules is made from these files by `owner_table.py`, so do not write one
+yourself.
 
 ## A CURRENT record
 
@@ -103,6 +104,12 @@ why = "host not allowed by the session's network settings"
 ## Fields of `[[entry.not_opened]]`: a page you tried and could not open
 
 `address` and `why`, both required. Say what happened: a blocked host, `HTTP 404` or a time-out.
+
+## A change that alters what is reported
+
+The Product Owner asked for this on 2026-12-22: when a proposed change would alter which findings a
+client gets, and not only how the rule reads, the `reason` starts with the sentence "Changes what is
+reported." The owner's table shows it in a column of its own.
 
 ## How to choose the verdict
 
