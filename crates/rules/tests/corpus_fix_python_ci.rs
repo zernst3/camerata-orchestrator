@@ -478,6 +478,17 @@ const FIXES: &[Fix] = &[
             "llm062025",
         ],
     },
+    Fix {
+        rule: "ORCH-TRAINING-CUTOFF-1",
+        silent: &[],
+        reported: &[
+            "The trigger is the CATEGORY of question",
+        ],
+        gone: &[
+            "LLM09:2025",
+            "https://genai.owasp.org/llm-top-10/",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
