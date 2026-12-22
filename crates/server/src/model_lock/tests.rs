@@ -510,6 +510,146 @@ async fn a_model_profile_leaves_the_locked_models_and_asks_nothing() {
     }
 }
 
+// ── Going back, a pick made while a run prepares, and an import (PR review) ─────────────────
+
+/// Picking the model the inspections used again is no change of what the next one uses.
+#[tokio::test]
+async fn going_back_to_the_model_the_inspections_used_asks_nothing() {
+    let before = Before::new();
+    let state = before.state();
+    let away = serde_json::json!({
+        "step": "group_review", "model": "claude-opus-5-5", "confirmed": true
+    });
+    let (_, body) = step(&state, "proj-1", away).await;
+    assert_eq!(body["ok"], true, "{body}");
+    // A third model is still a question.
+    let (status, body) = step(
+        &state,
+        "proj-1",
+        serde_json::json!({ "step": "group_review", "model": "claude-opus-5" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = step(
+        &state,
+        "proj-1",
+        serde_json::json!({ "step": "group_review", "model": "claude-fable-5-1" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    let p = state.projects.get("proj-1").unwrap();
+    assert_eq!(p.review.group_review_model, "claude-fable-5-1");
+    let lock = p.inspection_models.expect("locked");
+    assert_eq!(lock.changes.len(), 2, "both changes stay on record");
+}
+
+/// The lock of a run is saved after it has prepared. A pick made in that time is the operator's.
+#[test]
+fn a_pick_made_while_the_first_inspection_prepares_is_kept_and_recorded() {
+    for (pick, kept) in [
+        ("claude-opus-5", "claude-opus-5".to_string()),
+        // Cleared during the preparation: the default it stands for, never a blank row.
+        ("", InspectionDefaults::built_in().finder),
+    ] {
+        let state = AppState::from_data_dir(TempDir::new().unwrap().path());
+        let id = state.projects.create("acme-new", vec![]).unwrap().id;
+        state.projects.update(&id, |p| {
+            p.review.finder_model = "claude-sonnet-5".to_string();
+        });
+        let as_read = state.projects.get(&id).unwrap();
+        let mut run = as_read.clone();
+        let models = first_inspection_models(
+            &run,
+            RequestPicks::default(),
+            true,
+            &InspectionDefaults::built_in(),
+        );
+        apply_lock(&mut run, &models, Default::default(), &today());
+
+        state.projects.update(&id, |p| {
+            p.review.finder_model = pick.to_string();
+        });
+        state
+            .commit_inspection_lock(&run, &as_read, "run-1")
+            .unwrap();
+
+        let p = state.projects.get(&id).unwrap();
+        assert_eq!(p.review.finder_model, kept, "the pick {pick:?} is kept");
+        let lock = p.inspection_models.expect("locked");
+        assert_eq!(lock.used(InspectionRole::Finder), Some("claude-sonnet-5"));
+        assert_eq!(lock.changes.len(), 1, "{:?}", lock.changes);
+        let change = &lock.changes[0];
+        assert_eq!(change.role, InspectionRole::Finder);
+        assert_eq!(change.old_model, "claude-sonnet-5");
+        assert_eq!(change.new_model, kept);
+        assert_eq!(change.inspections_used, "claude-sonnet-5");
+    }
+}
+
+fn import_body(name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "name": name,
+        "repos": ["acme/ledger"],
+        "onboarded": ["acme/ledger"],
+        "overwrite": true,
+        "step_models": {
+            "audit": "claude-opus-5", "calibration": "claude-sonnet-5", "fix": "claude-opus-5"
+        }
+    })
+}
+
+/// A project inspected before the lock has no mark yet: an import over it locks it first, so the
+/// file's models never stand in for the ones its inspections used.
+#[tokio::test]
+async fn an_import_over_an_older_inspected_project_keeps_its_models() {
+    let before = Before::new();
+    let state = before.state();
+    let (_, body) = call(
+        &state,
+        "POST",
+        "/api/projects/import",
+        import_body("acme-ledger"),
+    )
+    .await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(rows(&state, "proj-1"), older_project_rows());
+    let p = state.projects.get("proj-1").unwrap();
+    assert!(p.inspection_models.is_some(), "locked before the overwrite");
+
+    // A project never inspected takes the file's models.
+    let (_, body) = call(
+        &state,
+        "POST",
+        "/api/projects/import",
+        import_body("acme-billing"),
+    )
+    .await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(
+        state.projects.get("proj-2").unwrap().step_models.fix,
+        "claude-opus-5"
+    );
+}
+
+#[tokio::test]
+async fn an_import_whose_lock_cannot_be_saved_overwrites_nothing() {
+    let before = Before::new();
+    let state = before.state();
+    std::fs::create_dir(before.dir.path().join("projects.json.tmp")).unwrap();
+    let (_, body) = call(
+        &state,
+        "POST",
+        "/api/projects/import",
+        import_body("acme-ledger"),
+    )
+    .await;
+    assert_eq!(body["ok"], false, "{body}");
+    assert_eq!(body["message"], "the project could not be saved", "{body}");
+    let p = state.projects.get("proj-1").unwrap();
+    assert_eq!(p.step_models.audit, "claude-sonnet-5-5", "nothing changed");
+}
+
 // ── Inspections ─────────────────────────────────────────────────────────────────────────────
 
 struct Rig {
@@ -665,6 +805,7 @@ async fn an_inspected_project_keeps_its_models_when_the_defaults_change() {
     );
     let lock = rig.lock().expect("the first inspection locks");
     assert_eq!(lock.set_on, today());
+    assert!(lock.changes.is_empty(), "nobody picked: {:?}", lock.changes);
     let entry = rig
         .fx
         .state

@@ -92,6 +92,10 @@ const SPEC_STATES: &[&str] = &[
     "inspection-settings/registry-missing",
     "inspection-settings/non-anthropic-warning",
     "inspection-settings/exclusions-listed",
+    "inspection-settings/locked",
+    "inspection-settings/locked-changed",
+    "inspection-settings/change-model-dialog",
+    "inspection-settings/locked-rules-rows",
     "inspection/start-agent",
     "inspection/start-engine",
     "inspection/estimate-unavailable",
@@ -378,4 +382,31 @@ fn route_sends_the_gallery_subcommand_to_the_gallery_and_nothing_to_the_app() {
     assert_eq!(route(&args(&["gallery"])), Launch::Gallery(Vec::new()));
     assert_eq!(route(&[]), Launch::App);
     assert_eq!(route(&args(&["--something"])), Launch::App);
+}
+
+/// The locked states draw what they are named for, so a picture of them is not a picture of
+/// unlocked rows (#1612).
+#[test]
+fn the_locked_model_states_show_the_lock_lines_and_the_dialog() {
+    let page = |id: &str| {
+        registry()
+            .iter()
+            .find(|s| s.id() == id)
+            .unwrap_or_else(|| panic!("{id} is not registered"))
+            .render()
+    };
+    let set = "Set by the first inspection on 2026-12-20.";
+    let changed = "Changed on 2026-12-22. Earlier inspections used Claude Fable 5.2.";
+    let locked = page("inspection-settings/locked");
+    assert!(locked.contains(set));
+    assert!(
+        !locked.contains("(not set: Claude"),
+        "a locked row holds a model"
+    );
+    assert!(page("inspection-settings/locked-changed").contains(changed));
+    let dialog = page("inspection-settings/change-model-dialog");
+    assert!(dialog.contains("role=\"alertdialog\""));
+    assert!(dialog.contains("very-long-model-name"));
+    let rules = page("inspection-settings/locked-rules-rows");
+    assert!(rules.contains(set) && rules.contains("step-model-lock"));
 }

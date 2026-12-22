@@ -2716,6 +2716,9 @@ pub(crate) async fn start_audit_job(
         .as_deref()
         .and_then(|id| state.projects.get(id))
         .or_else(|| state.projects.active());
+    // The settings as they were when the run read them: what a pick made while the run prepares
+    // is told apart by.
+    let project_as_read = active_project.clone();
     // #1612: a project keeps the models of its first inspection. A new run reads them as locked
     // (a project inspected before the lock from its record; one never inspected locks what this
     // run resolves, saved just before the first model call). A resumed run keeps the run's own
@@ -3501,7 +3504,10 @@ pub(crate) async fn start_audit_job(
                     let inspection_id = run_store
                         .as_ref()
                         .map_or_else(|| body_jid.clone(), |store| store.run_id());
-                    if let Err(e) = scan_state.commit_inspection_lock(project, &inspection_id) {
+                    let as_read = project_as_read.as_ref().unwrap_or(project);
+                    if let Err(e) =
+                        scan_state.commit_inspection_lock(project, as_read, &inspection_id)
+                    {
                         tracing::warn!(error = %e, "could not save the project's model lock");
                         body_jobs.fail(&body_jid, crate::model_lock::NOT_SAVED.to_string());
                         return;

@@ -4107,6 +4107,8 @@ html, body {
   min-width: 0;
   width: 100%;
 }
+/* The lock line of an inspection row sits under its picker. */
+.step-model-row .step-model-lock { grid-column: 2; }
 
 /* ── Model-profile selector (ModelProfileEditor) ──────────────────────── */
 /* Each option is its own distinct visual block: label on one line, muted   */

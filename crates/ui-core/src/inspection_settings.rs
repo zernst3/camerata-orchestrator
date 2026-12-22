@@ -336,11 +336,11 @@ fn model_name(id: &str) -> String {
     }
 }
 
-/// The line beside a locked row (#1612): the latest change by hand, else that the first
-/// inspection set it. `None` for a project that has no lock.
+/// The line beside a locked row (#1612): the latest change by hand that was not taken back, else
+/// that the first inspection set it. `None` for a project that has no lock.
 pub fn lock_line(lock: Option<&InspectionModelLock>, role: InspectionRole) -> Option<String> {
     let lock = lock?;
-    Some(match lock.latest_change(role) {
+    Some(match lock.standing_change(role) {
         Some(change) => {
             let used = if change.inspections_used.is_empty() {
                 &change.old_model

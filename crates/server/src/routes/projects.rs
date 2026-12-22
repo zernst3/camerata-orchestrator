@@ -337,6 +337,20 @@ pub(crate) async fn import_project(
         .and_then(serde_json::Value::as_u64)
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or_else(crate::project::default_max_iterations);
+    // #1612: a project inspected before the lock has no mark yet. It is locked from its own
+    // record before an overwrite, so the file's models never replace the ones it was inspected on.
+    if req.overwrite {
+        let existing = state
+            .projects
+            .list()
+            .into_iter()
+            .find(|p| p.name == req.name);
+        if let Some(existing) = existing {
+            if state.lock_inspected_project(&existing.id).is_err() {
+                return not_saved();
+            }
+        }
+    }
     let name = req.name.clone();
     let imported_routines = req.routines;
     let import = ProjectImport {
@@ -983,7 +997,6 @@ fn change_locked_model(
     model: &str,
     confirmed: bool,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    use crate::project::StepKind;
     let model = if !model.is_empty() {
         model.to_string()
     } else if matches!(role, InspectionRole::Audit | InspectionRole::Calibration) {
@@ -991,15 +1004,8 @@ fn change_locked_model(
             StatusCode::OK,
             Json(serde_json::json!({ "ok": false, "message": "model must not be empty" })),
         );
-    } else if role == InspectionRole::Fix
-        && !crate::efficiency::EfficiencyConfig::from_env_or_default().fix_on_haiku
-    {
-        project
-            .model_for_step(StepKind::Calibration)
-            .trim()
-            .to_string()
     } else {
-        state.projects.inspection_defaults().model(role).to_string()
+        crate::model_lock::blank_pick_model(project, &state.projects.inspection_defaults(), role)
     };
     let mut after = project.clone();
     crate::model_lock::set_role_model(&mut after, role, &model);
@@ -1010,7 +1016,7 @@ fn change_locked_model(
             Json(serde_json::json!({ "ok": true, "project": project })),
         );
     }
-    if !confirmed {
+    if !confirmed && crate::model_lock::changes_need_confirmation(project, &changes) {
         return confirm_needed(project, &changes);
     }
     // What changed is read under the store's lock, so two windows never record a stale model.
@@ -2084,7 +2090,7 @@ pub(crate) async fn apply_model_profile(
         let mut after = project.clone();
         apply(&mut after);
         let changes = crate::model_lock::changes_between(&project, &after);
-        if !changes.is_empty() && !req.confirmed {
+        if !req.confirmed && crate::model_lock::changes_need_confirmation(&project, &changes) {
             return confirm_needed(&project, &changes);
         }
     }

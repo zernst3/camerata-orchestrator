@@ -460,14 +460,24 @@ impl crate::AppState {
     /// Save the lock of a run about to make its first model call: `run_project` is the project as
     /// the run read it, its models being the ones the run calls. A first inspection's lock is
     /// named by `inspection_id`; a project already locked only records what this inspection
-    /// started with.
+    /// started with. `as_read` is the project as it was stored when the run read it: a row that
+    /// is different now was picked while the run prepared, so a first lock keeps that pick and
+    /// records it as a change from the run's model.
     pub(crate) fn commit_inspection_lock(
         &self,
         run_project: &Project,
+        as_read: &Project,
         inspection_id: &str,
     ) -> std::io::Result<()> {
+        let defaults = self.first_lock_defaults(&run_project.id);
         let saved = self.projects.update_checked(&run_project.id, |p| {
+            let mut picked = Vec::new();
             if p.inspection_models.is_none() {
+                for role in InspectionRole::ALL {
+                    if role_model(p, role) != role_model(as_read, role) {
+                        picked.push((role, role_model(p, role).to_string()));
+                    }
+                }
                 copy_lock(p, run_project);
             }
             if let Some(lock) = p.inspection_models.as_mut() {
@@ -476,6 +486,18 @@ impl crate::AppState {
                 }
                 lock.inspected_with = role_models(run_project);
             }
+            let before = p.clone();
+            for (role, pick) in picked {
+                // A row cleared in that time stands for its default: a locked row is never blank.
+                let model = if pick.is_empty() {
+                    blank_pick_model(run_project, &defaults, role)
+                } else {
+                    pick
+                };
+                set_role_model(p, role, &model);
+            }
+            let changes = changes_between(&before, p);
+            record_changes(p, &changes, &today());
         })?;
         saved
             .map(|_| ())
@@ -554,6 +576,34 @@ impl crate::AppState {
         let has_provider_list = fetched.iter().any(|entry| entry.id.contains('/'));
         !(model.contains('/') && has_provider_list)
     }
+}
+
+/// The model a blank pick on a locked row of `project` stands for: the built-in default, or for
+/// the fix stage with the `fix_on_haiku` measure off, the calibration model it follows.
+pub fn blank_pick_model(
+    project: &Project,
+    defaults: &InspectionDefaults,
+    role: InspectionRole,
+) -> String {
+    if role == InspectionRole::Fix
+        && !crate::efficiency::EfficiencyConfig::from_env_or_default().fix_on_haiku
+    {
+        role_model(project, InspectionRole::Calibration).to_string()
+    } else {
+        defaults.model(role).to_string()
+    }
+}
+
+/// Whether applying `changes` to `project` must be asked about: at least one role would end on
+/// another model than the project's inspections used.
+pub fn changes_need_confirmation(
+    project: &Project,
+    changes: &[(InspectionRole, String, String)],
+) -> bool {
+    let lock = project.inspection_models.as_ref();
+    changes
+        .iter()
+        .any(|(role, _, new)| lock.and_then(|l| l.used(*role)) != Some(new.as_str()))
 }
 
 /// Copy `from`'s locked models and its mark onto `to`.

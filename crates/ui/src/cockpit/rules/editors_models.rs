@@ -776,6 +776,46 @@ pub(in crate::cockpit) fn StepModelsEditor(project: ProjectView) -> Element {
     }
 }
 
+/// The review gallery's picture of the inspection model rows of the Rules view, on `project`.
+#[component]
+pub(crate) fn StepModelRowsPicture(project: ProjectView) -> Element {
+    let ids = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+    let models: Option<AuditModelsResp> = serde_json::from_value(serde_json::json!({
+        "models": ids.map(|id| serde_json::json!({
+            "label": camerata_api_types::project::model_display_name(id),
+            "id": id,
+            "provider": "claude",
+        })),
+    }))
+    .ok();
+    let rows = [
+        ("audit", "Scan", project.step_models.audit.clone()),
+        (
+            "calibration",
+            "Calibration",
+            project.step_models.calibration.clone(),
+        ),
+        ("fix", "Fix", project.step_models.fix.clone()),
+    ];
+    rsx! {
+        div { class: "tier-map-rows",
+            for (step_key , label , current) in rows {
+                StepModelRow {
+                    key: "{step_key}",
+                    project_id: project.id.clone(),
+                    step_key,
+                    label,
+                    current,
+                    hint: "Saved to this project.".to_string(),
+                    unset_label: None,
+                    models: models.clone(),
+                    locked_line: step_lock_line(project.inspection_models.as_ref(), step_key),
+                }
+            }
+        }
+    }
+}
+
 /// One row of [`StepModelsEditor`]: a label + a model `<select>` that POSTs the chosen model
 /// for its single step on change. Self-contained (owns its local selection + saving signals)
 /// so a save on one step never touches another. `unset_label`, when given, adds a first option

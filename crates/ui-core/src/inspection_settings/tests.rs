@@ -475,6 +475,45 @@ fn a_locked_row_says_who_set_it_and_then_when_it_changed() {
 }
 
 #[test]
+fn a_change_that_was_taken_back_is_passed_over_by_the_line() {
+    let change = |old: &str, new: &str, used: &str, on: &str| ModelChange {
+        role: InspectionRole::Fix,
+        old_model: old.to_string(),
+        new_model: new.to_string(),
+        inspections_used: used.to_string(),
+        changed_on: on.to_string(),
+    };
+    let line = |changes: Vec<ModelChange>| {
+        let mut lock = lock();
+        lock.changes = changes;
+        lock_line(Some(&lock), InspectionRole::Fix)
+    };
+    let haiku = "claude-haiku-5-5";
+    let opus = "claude-opus-5-5";
+    let sonnet = "claude-sonnet-5-5";
+    let away = change(haiku, opus, haiku, "2026-12-21");
+    let further = change(opus, sonnet, haiku, "2026-12-21");
+    let back = change(sonnet, haiku, haiku, "2026-12-22");
+    assert_eq!(
+        line(vec![away.clone(), further, back.clone()]).as_deref(),
+        Some("Set by the first inspection on 2026-12-20.")
+    );
+    // An earlier change, an inspection on it, then a change and its undoing: the earlier stands.
+    let taken = change(opus, sonnet, opus, "2026-12-22");
+    let undone = change(sonnet, opus, opus, "2026-12-22");
+    assert_eq!(
+        line(vec![away.clone(), taken, undone]).as_deref(),
+        Some("Changed on 2026-12-21. Earlier inspections used Claude Haiku 5.5.")
+    );
+    // The clean twin: an inspection ran in between, so going back is a change.
+    let after_a_run = change(opus, haiku, opus, "2026-12-22");
+    assert_eq!(
+        line(vec![away, after_a_run]).as_deref(),
+        Some("Changed on 2026-12-22. Earlier inspections used Claude Opus 5.5.")
+    );
+}
+
+#[test]
 fn only_inspection_rows_carry_a_lock_line_and_a_locked_row_offers_no_unset_choice() {
     let mut v = values(ProjectFinder::Agent).with_lock(Some(lock()));
     v.finder_model = "claude-opus-5-5".to_string();

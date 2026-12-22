@@ -204,6 +204,10 @@ const SPEC: &[(&str, &str, &[&str])] = &[
             "registry-missing",
             "non-anthropic-warning",
             "exclusions-listed",
+            "locked",
+            "locked-changed",
+            "change-model-dialog",
+            "locked-rules-rows",
         ],
     ),
     (

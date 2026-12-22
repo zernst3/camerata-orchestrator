@@ -113,6 +113,31 @@ impl InspectionModelLock {
         self.changes.iter().rev().find(|c| c.role == role)
     }
 
+    /// The latest change to `role` that was not taken back. When a change leads back to the
+    /// model the inspections had used before it, that change and the ones right before it from
+    /// the same inspection model are passed over.
+    pub fn standing_change(&self, role: InspectionRole) -> Option<&ModelChange> {
+        fn used_before(change: &ModelChange) -> &str {
+            if change.inspections_used.is_empty() {
+                &change.old_model
+            } else {
+                &change.inspections_used
+            }
+        }
+        let mut changes: Vec<&ModelChange> =
+            self.changes.iter().filter(|c| c.role == role).collect();
+        while let Some(last) = changes.last() {
+            let used = used_before(last);
+            if last.new_model != used {
+                break;
+            }
+            while changes.last().is_some_and(|c| used_before(c) == used) {
+                changes.pop();
+            }
+        }
+        changes.pop()
+    }
+
     /// The model the project's inspections used for `role`, when recorded.
     pub fn used(&self, role: InspectionRole) -> Option<&str> {
         self.inspected_with.get(&role).map(String::as_str)

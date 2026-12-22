@@ -2255,6 +2255,11 @@ models of that project: a new inspection, a resumed one and a rescan of changes 
 * **You can still change a model by hand.** The app asks **"Change the model for this project?"** and
   says which model the inspections used and which the next one will use. **Change model** saves it and
   the row then reads **"Changed on DATE. Earlier inspections used MODEL."** **Cancel** keeps the model.
+* Picking the model the inspections used again asks nothing: the change is undone and the row's line
+  no longer mentions it.
+* A model you pick while the first inspection is still preparing is kept. That inspection runs on
+  the models it started with and the row records your pick as a change.
+* Importing project settings over an inspected project keeps its Scan, Calibration and Fix models.
 * If the models cannot be saved, the inspection does not start: **"The inspection did not start: this
   project's models could not be saved."**
 * If a saved model has been retired, the inspection does not start and nothing is switched: **"The
