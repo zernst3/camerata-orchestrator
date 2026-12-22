@@ -121,7 +121,9 @@ fn the_matcher_finds_our_own_scan_and_spares_another_tools() {
         own_scans("Run the scan again and check the scanner."),
         vec!["scan", "scanner."]
     );
-    assert!(own_scans("Open the tool status page of code scanning, then run osv-scanner.").is_empty());
+    assert!(
+        own_scans("Open the tool status page of code scanning, then run osv-scanner.").is_empty()
+    );
     assert!(own_scans("The planner no longer does a full table scan.").is_empty());
     // A phrase covers only the words inside it.
     assert_eq!(
