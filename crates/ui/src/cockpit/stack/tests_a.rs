@@ -357,8 +357,11 @@ fn app() -> Element {
             let held = super::super::export_gate::HeldRows::new();
             let mut gate = held.gate;
             gate.set(GATE.with(|g| g.borrow().clone()));
-            let mut loaded = held.loaded;
-            loaded.set(mode == GateMode::Loaded);
+            let mut read = held.read;
+            read.set(match mode {
+                GateMode::Loaded => super::super::export_gate::GateRead::Read,
+                _ => super::super::export_gate::GateRead::Reading,
+            });
             held
         })),
     };
