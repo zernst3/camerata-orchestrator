@@ -1198,6 +1198,7 @@ fn NotReadRowView(index: usize, row: camerata_ui_core::readiness::NotReadRow) ->
                 id: "{NOT_READ_ROW_ID_PREFIX}{index}",
                 class: "btn-edit-sm not-read-row-toggle",
                 r#type: "button",
+                title: "{row.line}",
                 "aria-expanded": "{expanded}",
                 onclick: move |_| open.toggle(),
                 if expanded {
@@ -1279,10 +1280,17 @@ pub fn OverLimitNotice(
                 p { class: "not-inspected-versions-paths", "{versions_paths}" }
             }
             if !block.not_read_rows.is_empty() {
-                div { class: "not-read-groups",
+                // Dozens of rows on a many-repo scan: collapsed by default, the open body scrolls.
+                details { class: "not-read-groups",
+                    summary { class: "not-read-summary",
+                        span { class: "not-read-title", "Files not read" }
+                        span { class: "not-read-count", "{block.not_read_rows.len()}" }
+                    }
                     p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
-                    for (i , row) in block.not_read_rows.iter().enumerate() {
-                        NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
+                    div { class: "not-read-rows-body",
+                        for (i , row) in block.not_read_rows.iter().enumerate() {
+                            NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
+                        }
                     }
                 }
             }

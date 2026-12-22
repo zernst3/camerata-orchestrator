@@ -1296,17 +1296,44 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
             }
             if !report.coverage_notes.is_empty() {
-                div { class: "scan-coverage-notes",
-                    p { class: "scan-coverage-notes-title", "Scan coverage" }
-                    for note in report.coverage_notes.iter() {
-                        div { class: "scan-coverage-note",
-                            span { class: "scan-coverage-note-tool", "{note.tool}" }
-                            // #894: the repository the note is about, so a scan of several says
-                            // which one.
-                            if let Some(repo) = note.named_repo() {
-                                span { class: "scan-coverage-note-repo", "{repo}" }
+                // The notes can run to hundreds of lines on a many-repo scan, so they sit in a
+                // collapsed container whose open body scrolls inside itself. The header counts
+                // every note; a note repeated across repos is one group line (#1583). Every row
+                // uses the same fixed columns (tool | repo | message) so each message starts at
+                // one x.
+                details { class: "scan-coverage-notes",
+                    summary { class: "scan-coverage-summary",
+                        span { class: "scan-coverage-notes-title", "Scan coverage" }
+                        span { class: "scan-coverage-count", "{report.coverage_notes.len()}" }
+                    }
+                    div { class: "scan-coverage-grid",
+                        for group in super::coverage_groups::group_coverage_notes(&report.coverage_notes) {
+                            if group.repos.len() > 1 {
+                                details { class: "scan-coverage-group",
+                                    summary { class: "scan-coverage-group-head",
+                                        span { class: "scan-coverage-note-tool", title: "{group.tool}", "{group.tool}" }
+                                        span { class: "scan-coverage-note-repo", "{group.repos.len()} repos" }
+                                        span { class: "scan-coverage-note-msg", "{group.message}" }
+                                    }
+                                    ul { class: "scan-coverage-group-repos",
+                                        for repo in group.repos.iter() {
+                                            li { key: "{repo}", title: "{repo}", "{repo}" }
+                                        }
+                                    }
+                                }
+                            } else {
+                                div { class: "scan-coverage-note",
+                                    span { class: "scan-coverage-note-tool", title: "{group.tool}", "{group.tool}" }
+                                    // #894: the repository the note is about. A note about the
+                                    // whole scan leaves the cell empty so columns stay aligned.
+                                    if let Some(repo) = group.repos.first() {
+                                        span { class: "scan-coverage-note-repo", title: "{repo}", "{repo}" }
+                                    } else {
+                                        span { class: "scan-coverage-note-norepo" }
+                                    }
+                                    span { class: "scan-coverage-note-msg", "{group.message}" }
+                                }
                             }
-                            span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
                 }

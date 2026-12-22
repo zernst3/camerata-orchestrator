@@ -277,3 +277,10 @@ mod ai_app_stack_tests;
 /// The scan results panel names the repository on each coverage note (#894).
 #[cfg(test)]
 mod coverage_note_repo_tests;
+
+/// The coverage list groups a note repeated across repos into one line (#1583).
+mod coverage_groups;
+
+/// The coverage list and the not-read files sit in collapsible, scrolling, aligned containers.
+#[cfg(test)]
+mod coverage_layout_tests;

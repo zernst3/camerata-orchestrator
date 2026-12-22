@@ -6758,12 +6758,31 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .chat-md pre code { background: none; padding: 0; }
 
 /* ── Part 2: scan coverage notes (scan.rs) — a card matching .scan-stacks. ── */
-.scan-coverage-notes { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.scan-coverage-notes-title { font-size: 12px; font-weight: 700; color: var(--ink); margin: 0 0 2px; }
-.scan-coverage-note { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+.scan-coverage-notes { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.scan-coverage-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.scan-coverage-notes-title { font-size: 12px; font-weight: 700; color: var(--ink); }
+.scan-coverage-count { font-size: 11px; font-weight: 600; color: var(--ink-soft); border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
+/* The open body scrolls inside itself so the page never grows by hundreds of lines. Every row is a
+   grid with the same fixed columns (tool, repo, message) and a vertical divider between them, so
+   every message starts at the same x. */
+.scan-coverage-grid { display: flex; flex-direction: column; margin-top: 8px; max-height: 320px; overflow-y: auto; border-top: 1px solid var(--line); }
+.scan-coverage-note, .scan-coverage-group-head { display: grid; grid-template-columns: 110px 230px minmax(0, 1fr); align-items: start; font-size: 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.scan-coverage-group-head { cursor: pointer; list-style-position: inside; }
+.scan-coverage-note > span, .scan-coverage-group-head > span { padding: 3px 8px; min-width: 0; }
+.scan-coverage-note > span + span, .scan-coverage-group-head > span + span { border-left: 1px solid var(--line); }
+.scan-coverage-note-tool, .scan-coverage-note-repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scan-coverage-note-tool { font-weight: 700; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .scan-coverage-note-repo { font-weight: 600; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.scan-coverage-note-msg { color: var(--ink-soft); }
+.scan-coverage-note-msg { color: var(--ink-soft); overflow-wrap: anywhere; }
+.scan-coverage-group-repos { margin: 0; padding: 2px 0 4px 118px; list-style: none; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid var(--line); }
+.scan-coverage-group-repos li { padding: 1px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+/* The pre-start check's not-read files: a collapsed container whose open body scrolls. */
+.not-read-groups { margin: 8px 0; }
+.not-read-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 12px; }
+.not-read-count { font-size: 11px; font-weight: 600; border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
+.not-read-rows-body { max-height: 320px; overflow-y: auto; margin-top: 6px; border-top: 1px solid var(--line); text-align: left; }
+.not-read-row { border-bottom: 1px solid var(--line); }
+.not-read-row-toggle { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* `.test-flag` was the "Test" chip the removed "Needs review" cell renderer drew for an
    `in_test` row (design §9.3). The Confidence column keeps that state — `confidence_tag`
