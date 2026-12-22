@@ -245,6 +245,20 @@ const FIXES: &[Fix] = &[
             "Models include domain logic; views are simple",
         ],
     },
+    Fix {
+        rule: "PYTHON-FLASK-CONFIG-FROM-ENV-1",
+        silent: &[
+            "`app.config.from_prefixed_env()`, which reads every variable that starts with `FLASK_`",
+            "`app.config.from_envvar()` loads a configuration file whose path is in the variable",
+        ],
+        reported: &[
+            "`app.config['SECRET_KEY'] = 'some-literal-string'`",
+        ],
+        gone: &[
+            "via a config object (class-based config pattern) or `app.config.from_envvar()`; every",
+            "(os.environ.get or app.config.from_envvar())",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
