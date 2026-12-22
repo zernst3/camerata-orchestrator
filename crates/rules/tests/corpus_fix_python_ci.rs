@@ -68,6 +68,21 @@ const FIXES: &[Fix] = &[
             "without a corresponding `select_related` or `prefetch_related` is the antipattern",
         ],
     },
+    Fix {
+        rule: "PYTHON-FLASK-REQUEST-VALIDATION-1",
+        silent: &[
+            "a WTForms form (Flask-WTF included) for an HTML form",
+            "an HTML form route may instead show the form again with its errors",
+        ],
+        reported: &[
+            "passing the raw value to a service without schema validation is forbidden",
+            "validate presence and type with manual `if` checks before use",
+        ],
+        gone: &[
+            "against a marshmallow Schema or a pydantic model before any business logic runs. Deserialized",
+            "title = \"Flask docs: Request.json (raw untrusted client data)\"",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
