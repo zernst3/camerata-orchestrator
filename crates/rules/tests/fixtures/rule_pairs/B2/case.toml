@@ -1,0 +1,30 @@
+entry = "B2"
+
+[[says]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+in = "finder"
+silent = [
+    "One query for the children of a page counts as bounded when the parent ids come from a limited page and one parent has few children by its nature, such as the items of an order",
+]
+reported = [
+    "The messages of a conversation or the events of an account are not few, so that read carries a bound of its own",
+    "A filter alone is not a bound when the filtered set can grow",
+]
+
+[[says]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+in = "qualifies"
+silent = ["one query for the children of a limited page of parents, where one parent has few children by its nature"]
+reported = ["all messages in one channel"]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "many_per_parent"
+
+[[app.report]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+file = "lib/conversations.ts"
+at = ".from(\"messages\")"
