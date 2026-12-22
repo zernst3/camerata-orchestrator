@@ -49,15 +49,17 @@ pub struct NotReadKind {
 /// files under test, vendored or built paths.
 pub const TEST_AND_BUILT_KIND: &str = "test, vendored and built code";
 
-/// What the map does not read. Every kind is always listed, including those with no file in this
-/// repository, so a reader never has to guess which kinds the map covers.
+/// What the map does not read. The component and notebook kinds and the test and built code are
+/// always listed, including those with no file in this repository; a source file in any other
+/// language the map does not read is listed under its extension when the repository has one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapCoverage {
     /// The kinds, in a fixed order.
     pub not_read: Vec<NotReadKind>,
     /// Files the inspection's walk named but did not hand to the map (over the size limit, beyond
-    /// the file cap, not text, nested too deeply, excluded by agreement, generated, or pruned as
-    /// build output and dependencies). The walk's own tally, set by the inspection; zero when the
+    /// the file cap, not text, nested too deeply, excluded by agreement, generated, pruned as
+    /// build output and dependencies, of a type the inspection does not read, under a name that
+    /// is not valid text, or a symbolic link). The walk's own tally, set by the inspection; zero when the
     /// map was built outside an inspection.
     #[serde(default)]
     pub walk_skipped_files: usize,
@@ -83,7 +85,7 @@ impl MapCoverage {
             })
             .collect();
         let mut said = format!(
-            "This map does not read {}. A model call in those files has no entry here, so a map \
+            "This map reads JavaScript, TypeScript and Python only. It does not read {}. A model call in those files has no entry here, so a map \
              with no call listed does not mean no call was made.",
             kinds.join(", ")
         );
@@ -96,8 +98,9 @@ impl MapCoverage {
             };
             said.push_str(&format!(
                 " The inspection also skipped {files} while it walked the repo (too large, \
-                 not text, past the file limit, excluded, generated or build output), and none of \
-                 them was read for this map."
+                 not text, past the file limit, excluded, generated, build output, a type the \
+                 inspection does not read, a name that is not valid text or a symbolic link), \
+                 and none of them was read for this map."
             ));
         }
         said

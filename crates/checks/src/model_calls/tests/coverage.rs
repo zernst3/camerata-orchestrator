@@ -126,3 +126,48 @@ fn a_map_that_states_no_coverage_never_reads_as_complete() {
     );
     assert!(said.contains("does not mean no call was made"), "{said}");
 }
+
+#[test]
+fn a_go_app_names_go_as_not_read_and_says_which_languages_the_map_reads() {
+    // PR 1156 review: with a call in `main.go` the map was empty and named Go nowhere.
+    let inv = inventory(&[
+        (
+            "go.mod",
+            "module acme/api\nrequire github.com/sashabaranov/go-openai v1.0.0\n",
+        ),
+        ("main.go", "package main\nfunc main() {}\n"),
+        ("cmd/tool.go", "package main\n"),
+        ("src/Main.java", "class Main {}\n"),
+        ("README.md", "# acme\n"),
+    ]);
+    assert!(inv.map.call_sites().is_empty(), "the map does not read Go");
+    let k = kinds(&inv);
+    assert!(k.contains(&(".go".to_string(), 2)), "{k:?}");
+    assert!(k.contains(&(".java".to_string(), 1)), "{k:?}");
+    assert!(
+        !k.iter().any(|(kind, _)| kind == ".md" || kind == ".mod"),
+        "only source files are listed: {k:?}"
+    );
+    let said = inv.map.coverage().statement();
+    assert!(said.contains(".go (2 files)"), "{said}");
+    assert!(
+        said.contains("reads JavaScript, TypeScript and Python only"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_repo_with_only_languages_the_map_reads_lists_no_other_language() {
+    let inv = inventory(&[("src/ok.ts", SDK_CALL), ("tools/a.py", "x = 1\n")]);
+    let k: Vec<String> = kinds(&inv).into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(
+        k,
+        [
+            ".vue",
+            ".svelte",
+            ".astro",
+            ".ipynb",
+            "test, vendored and built code"
+        ]
+    );
+}
