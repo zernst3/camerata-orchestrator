@@ -1,5 +1,5 @@
 id = "CICD-CODEQL-SECURITY-SCAN-1"
-version = 3
+version = 4
 title = "Run the CodeQL security suite in CI (layer-3 only)"
 domain = "ci-cd"
 layer = "universal"
@@ -23,8 +23,8 @@ title = "CodeQL: semantic code analysis engine"
 linter = "codeql"
 
 [[sources]]
-url = "https://docs.github.com/en/code-security/code-scanning/introduction-to-code-scanning/about-code-scanning-with-codeql"
-title = "GitHub docs: About code scanning with CodeQL"
+url = "https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning"
+title = "GitHub docs: Code scanning with CodeQL"
 linter = "codeql"
 
 [[sources]]

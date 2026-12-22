@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
-version = 4
+version = 5
 title = "A security-headers middleware is mounted app-wide"
 domain = "javascript:express"
 layer = "framework"
@@ -10,7 +10,7 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://expressjs.com/en/advanced/best-practice-security.html"
+url = "https://expressjs.com/en/advanced/best-practice-security/"
 title = "Express.js: Production best practices (Security: Use Helmet)"
 
 [decision]

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
-version = 3
+version = 4
 title = "Async event handlers, effects and callbacks catch the failure of every awaited call and show or report it, so no rejection goes unhandled"
 domain = "javascript"
 layer = "language"
@@ -47,7 +47,7 @@ title = "MDN Web Docs: Window: unhandledrejection event"
 # and its rejection. Cited for the mechanism; it reports such handlers whether or not they catch
 # internally, so it is not annotated as this rule's linter.
 [[sources]]
-url = "https://typescript-eslint.io/rules/no-misused-promises"
+url = "https://typescript-eslint.io/rules/no-misused-promises/"
 title = "typescript-eslint: no-misused-promises (checksVoidReturn: promise-returning functions passed where a void return is expected)"
 
 # Source note: The recognised weakness code for an exception that is never caught; the code this

@@ -1,5 +1,5 @@
 id = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
-version = 4
+version = 5
 title = "A channel topic must not be a guessable/enumerable identifier or an unvalidated client-supplied string standing in for an authorization check"
 domain = "supabase:realtime"
 layer = "platform"
@@ -16,8 +16,8 @@ verification = "grounded"
 qualifies = "Whether a channel's topic string is constructed in a way that an attacker could guess, enumerate, or directly control is a semantic judgment over the client code constructing the topic, not a pattern match, so this rule routes to prose: the `supabase.channel('<topic-expression>')` call site is fed to Claude with the question: is the topic built from a sequential/predictable id, or from a raw client-controlled value (a route param, query string, user-editable field) with no server-side validation that the caller is entitled to that specific topic? Conformance holds when topic construction either embeds an unguessable identifier (a UUID) scoped by an authorization check (SUPABASE-REALTIME-AUTHORIZATION-1's realtime.messages policy) that binds the connecting user to that specific topic, or the topic value itself is server-issued rather than client-chosen; it fails when the topic is built from a sequential integer id, a freely client-editable string with no server-side ownership/membership binding, or treated as if secrecy of the topic name were itself an access control."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/realtime/channels"
-title = "Supabase docs: Channels: topics are arbitrary client-chosen strings (e.g. 'realtime:chat-room'); for public channels, the documentation provides no restriction beyond knowing the topic name (topic secrecy is not an access control, only `private: true` plus a realtime.messages policy is)"
+url = "https://supabase.com/docs/guides/realtime/concepts#channels"
+title = "Supabase docs: Realtime Concepts: any user can subscribe to a public channel by its topic name, so topic secrecy is not an access control; a private channel needs Realtime Authorization"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/639.html"

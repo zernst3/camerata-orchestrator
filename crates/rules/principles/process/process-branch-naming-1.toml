@@ -1,5 +1,5 @@
 id = "PROCESS-BRANCH-NAMING-1"
-version = 4
+version = 5
 title = "Branch names start with an allowed prefix"
 domain = "process"
 layer = "universal"
@@ -22,7 +22,7 @@ url = "https://nvie.com/posts/a-successful-git-branching-model/"
 title = "A successful Git branching model (branch-prefix conventions)"
 
 [[sources]]
-url = "https://docs.github.com/en/actions/learn-github-actions/contexts#github-context"
+url = "https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context"
 title = "GitHub Actions: github.ref / branch context (CI-wirable branch-name check)"
 
 [decision]

@@ -1,5 +1,5 @@
 id = "ARCH-NAMING-ONE-CONCEPT-1"
-version = 6
+version = 7
 title = "A helper that does one thing exists once under one name that says what it does, and two modules do not each carry their own copy of it under different names"
 domain = "universal"
 layer = "universal"
@@ -30,10 +30,6 @@ title = "MITRE CWE-1041: Use of Redundant Code (several functions that contain t
 [[sources]]
 url = "docs/design/2026-10-21_w29-detector-implementation.md"
 title = "Design notes: how the check finds the same helper kept under different names, and the cases it must not report"
-
-[[sources]]
-url = "CORPUS_WORK_ORDER_CONSISTENCY_RULES.md"
-title = "Project policy: one concept has one name"
 
 [[sources]]
 url = "docs/decisions/2026-10-28_consistency_rules_scope.md"

@@ -1,5 +1,5 @@
 id = "ARCH-DEAD-CODE-1"
-version = 4
+version = 5
 title = "Every source file is used: another file imports it, a framework or tool loads it by convention or a comment records how it is loaded"
 domain = "universal"
 layer = "universal"
@@ -30,10 +30,6 @@ title = "MITRE CWE-561: Dead Code (code that can never be executed degrades main
 [[sources]]
 url = "docs/design/2026-10-21_w29-detector-implementation.md"
 title = "Design notes: how the check decides that a source file is unreachable, and the cases it must not report"
-
-[[sources]]
-url = "CORPUS_WORK_ORDER_CONSISTENCY_RULES.md"
-title = "Project policy: every source file is used"
 
 [[sources]]
 url = "docs/decisions/2026-10-28_consistency_rules_scope.md"

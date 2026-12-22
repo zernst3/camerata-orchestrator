@@ -1,5 +1,5 @@
 id = "CICD-LEAST-PRIVILEGE-TOKEN-1"
-version = 6
+version = 7
 title = "The CI job token's default permissions are scoped to least privilege explicitly, never left at the platform's broad default"
 domain = "ci-cd"
 layer = "universal"
@@ -15,8 +15,8 @@ verification = "grounded"
 qualifies = "Deterministically checkable by scanning workflow files for the presence (or absence) of a top-level `permissions:` block, and, where present, whether it sets `contents: write` or broader scopes a given job's steps do not actually need. A workflow with NO `permissions:` key at all inherits the repository's or organization's configured default for the automatic GITHUB_TOKEN, which on many repositories (particularly older ones, or ones that have not explicitly tightened the organization default) is read/write access to most scopes. Conformance holds when every workflow (or, more granularly, every job) sets an explicit `permissions:` block granting only the scopes its own steps use, defaulting the rest to `read` or none; it fails when no `permissions:` key is present and the repository/organization default has not been independently confirmed to already be least-privilege, or when a broader scope than a job's steps require is explicitly granted."
 
 [[sources]]
-url = "https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token"
-title = "GitHub docs: Automatic token authentication: setting the permissions for the GITHUB_TOKEN, and the recommendation to set the default to read-only at the repository/organization level"
+url = "https://docs.github.com/en/actions/reference/security/secure-use#use-secrets-for-sensitive-information"
+title = "GitHub docs: Secure use reference: set the default permission for the GITHUB_TOKEN to read access only and raise it for individual jobs as required"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"

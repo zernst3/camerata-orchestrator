@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
-version = 5
+version = 6
 title = "A view in an exposed schema must set security_invoker = true so it does not bypass base-table RLS"
 domain = "supabase:rls"
 layer = "platform"
@@ -21,7 +21,7 @@ verification = "grounded"
 qualifies = "Enforced by a statement-granular scan of CREATE VIEW statements in exposed schemas (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse): a view lacking the `security_invoker = true` WITH-option (available Postgres 15+) executes with its OWNER's privileges by default, which silently bypasses the RLS policies on its underlying base tables. Conformance holds when every view in an exposed schema explicitly sets security_invoker = true, or is a security-barrier view intentionally curated as a controlled, narrower surface over a locked-down base table (a legitimate exception the finding should name, not silently allow)."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/database/database-advisors?lint=0010_security_definer_view"
+url = "https://supabase.com/docs/guides/observability/advisors?lint=0010_security_definer_view"
 title = "Supabase Database Linter: 0010_security_definer_view (\"View bypasses row-level security\")"
 linter = "splinter: security_definer_view"
 

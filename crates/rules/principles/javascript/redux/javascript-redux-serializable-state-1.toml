@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
-version = 5
+version = 6
 title = "Only plain serializable values live in the store and in actions"
 domain = "javascript:redux"
 layer = "library"
@@ -15,7 +15,7 @@ url = "https://redux.js.org/style-guide/#do-not-put-non-serializable-values-in-s
 title = "Redux Style Guide: Do Not Put Non-Serializable Values in State or Actions (Priority A: Essential)"
 
 [[sources]]
-url = "https://redux-toolkit.js.org/api/serializabilityMiddleware"
+url = "https://redux.js.org/toolkit/api/serializabilityMiddleware"
 title = "Redux Toolkit: Serializability Middleware"
 
 [decision]

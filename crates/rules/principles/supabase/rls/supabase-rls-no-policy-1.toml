@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-NO-POLICY-1"
-version = 5
+version = 6
 title = "A table with Row Level Security enabled but zero policies denies all anon/authenticated access"
 domain = "supabase:rls"
 layer = "platform"
@@ -29,7 +29,7 @@ url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
 title = "Supabase docs: Row Level Security guide (deny-by-default with RLS enabled and no policy)"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/database/database-advisors?lint=0008_rls_enabled_no_policy"
+url = "https://supabase.com/docs/guides/observability/advisors?lint=0008_rls_enabled_no_policy"
 title = "Supabase Database Linter: 0008_rls_enabled_no_policy (\"No access rules defined\")"
 linter = "splinter: rls_enabled_no_policy"
 

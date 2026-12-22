@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"
-version = 5
+version = 6
 title = "Request input is validated at the boundary before use"
 domain = "javascript:express"
 layer = "framework"
@@ -10,7 +10,7 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://expressjs.com/en/advanced/best-practice-security.html"
+url = "https://expressjs.com/en/advanced/best-practice-security/"
 title = "Express.js: Production best practices (Security: Do not trust user input)"
 
 [decision]

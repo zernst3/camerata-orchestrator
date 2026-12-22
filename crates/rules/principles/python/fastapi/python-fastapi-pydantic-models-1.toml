@@ -1,5 +1,5 @@
 id = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
-version = 4
+version = 5
 title = "Request and response bodies use explicit Pydantic models, not dict or ORM objects"
 domain = "python:fastapi"
 layer = "framework"
@@ -39,7 +39,7 @@ directive = "Endpoints accept untyped `dict` request bodies and return ORM model
 why = "Discards FastAPI's boundary validation, risks unchecked KeyErrors and (critically, because no response_model is declared to filter the output) leaks internal ORM fields (e.g. password hashes) into responses. This is a different failure mode from returning an ORM object under a compatible, sensitive-field-free response_model, which is a supported pattern; the danger is specifically the missing (or mismatched) response_model, not the mere fact that the returned object came from the ORM."
 
 [[sources]]
-url = "https://fastapi.tiangolo.com/tutorial/request-body/"
+url = "https://fastapi.tiangolo.com/tutorial/body/"
 title = "FastAPI Tutorial: Request Body (Pydantic models for validation and type conversion)"
 
 [[sources]]

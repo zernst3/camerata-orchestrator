@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"
-version = 4
+version = 5
 title = "The compiler runs in strict mode"
 domain = "javascript:typescript"
 layer = "language"
@@ -11,7 +11,7 @@ qualifies = "Enforced by tsconfig.json with \"strict\": true (which enables stri
 verification = "grounded"
 
 [[sources]]
-url = "https://www.typescriptlang.org/tsconfig#strict"
+url = "https://www.typescriptlang.org/tsconfig/#strict"
 title = "TypeScript tsconfig reference: strict option"
 
 [decision]

@@ -1,5 +1,5 @@
 id = "PYTHON-NO-BARE-EXCEPT-1"
-version = 3
+version = 4
 title = "Exception handlers catch specific types; bare except is forbidden"
 domain = "python"
 layer = "language"
@@ -46,10 +46,10 @@ title = "Ruff E722: bare-except"
 linter = "Ruff: E722"
 
 [[sources]]
-url = "https://docs.astral.sh/ruff/rules/blind-exception/"
-title = "Ruff BLE001: blind-exception (flake8-blind-except)"
+url = "https://docs.astral.sh/ruff/rules/catch-exception-or-base-exception/"
+title = "Ruff BLE001: catch-exception-or-base-exception (flake8-blind-except)"
 linter = "Ruff: BLE001"
 
 [[sources]]
-url = "https://peps.python.org/pep-0008/#exception-handling"
-title = "PEP 8: Exception Handling (bare except clause)"
+url = "https://peps.python.org/pep-0008/#programming-recommendations"
+title = "PEP 8: Programming Recommendations (bare except clause)"

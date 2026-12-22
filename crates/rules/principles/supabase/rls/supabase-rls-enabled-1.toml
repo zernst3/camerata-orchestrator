@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-ENABLED-1"
-version = 6
+version = 7
 title = "Every table in an API-exposed schema has Row Level Security enabled in its replayed end-state"
 domain = "supabase:rls"
 layer = "platform"
@@ -20,7 +20,7 @@ url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
 title = "Supabase docs: Row Level Security guide (ENABLE ROW LEVEL SECURITY, policy mechanics)"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/database/database-advisors?lint=0013_rls_disabled_in_public"
+url = "https://supabase.com/docs/guides/observability/advisors?lint=0013_rls_disabled_in_public"
 title = "Supabase Database Linter: 0013_rls_disabled_in_public (\"Table publicly accessible\")"
 linter = "splinter: rls_disabled_in_public"
 

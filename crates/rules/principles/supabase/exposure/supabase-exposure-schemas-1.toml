@@ -1,5 +1,5 @@
 id = "SUPABASE-EXPOSURE-SCHEMAS-1"
-version = 5
+version = 6
 title = "Extra PostgREST-exposed schemas widen the API surface to tables that may never have been RLS-reviewed"
 domain = "supabase:exposure"
 layer = "platform"
@@ -23,7 +23,7 @@ url = "https://supabase.com/docs/guides/api/using-custom-schemas"
 title = "Supabase docs: Using custom schemas: exposing an additional schema via the API settings 'Exposed schemas' list"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/cli/config"
+url = "https://supabase.com/docs/guides/local-development/cli/config"
 title = "Supabase docs: CLI config reference: [api] schemas in supabase/config.toml"
 
 [decision]

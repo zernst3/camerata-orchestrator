@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1"
-version = 4
+version = 5
 title = "The non-null assertion operator (!) is forbidden; narrow instead"
 domain = "javascript:typescript"
 layer = "language"
@@ -11,7 +11,7 @@ qualifies = "Enforced by the @typescript-eslint/no-non-null-assertion rule, whic
 verification = "grounded"
 
 [[sources]]
-url = "https://typescript-eslint.io/rules/no-non-null-assertion"
+url = "https://typescript-eslint.io/rules/no-non-null-assertion/"
 title = "typescript-eslint: @typescript-eslint/no-non-null-assertion rule"
 linter = "@typescript-eslint: no-non-null-assertion"
 
