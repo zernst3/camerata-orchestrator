@@ -12474,14 +12474,16 @@ section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`) and send nothin
 Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and Comment link in
 Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
 Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
-Investigation. The other controls a client engagement refuses (the CI story buttons, issue assign,
-set parent, Create App and the publish of a unit or a design) still send nothing but show the
-sentence another way, not under the control; #1097 tracks moving them. Each control wraps its
-button and the notice in one `.delivery-control`, holds the notice in a signal set from
-`delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never reads
-as a missing token permission) and clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
-stays enabled on a client engagement, where no pull request can open, so its click explains
-itself.
+Investigation. From #1281 the same holds for the three CI story buttons (mechanical, architectural
+and VCS-metadata). The other controls a client engagement refuses (issue assign, set parent,
+Create App and the publish of a unit or a design) still send nothing but show the sentence another
+way, not under the control; #1097 tracks moving them. Each control wraps its button and the notice
+in one `.delivery-control`, holds the notice in a signal set from
+`delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never
+reads as a missing token permission) and clears it on the next click; a toast is left only for
+other failures (the CI story panel keeps its message line for a filed story and for any other
+failure). Like Open PR, Comment link stays enabled on a client engagement, where no pull request
+can open, so its click explains itself.
 
 Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
 listed on an internal project is refused inside one result rather than for the whole request.
@@ -12494,11 +12496,11 @@ turned into an error by it; triage Process still reports a real failure on anoth
 (the "failed (needs GitHub Issues write)" warning) beside the notice. Tests: the server route
 tests assert the mark for Apply, Open governance PR and Emit rules locally with a push. One
 real-component click test per control (`cockpit/rules/tests/delivery_click.rs`,
-`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs` and
-`delivery_comment_click_tests.rs`) clicks it against a refusing stub and asserts through
-`click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside the
-notice that follows the clicked control; the link button sits in that notice; a click on the link
-asks for the Docs section and sends nothing. The browser click-through
+`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs`,
+`delivery_comment_click_tests.rs` and `ci_story_click_tests.rs`) clicks it against a refusing stub
+and asserts through `click_support::assert_notice_under`: the sentence appears once (not also in a
+toast) inside the notice that follows the clicked control; the link button sits in that notice; a
+click on the link asks for the Docs section and sends nothing. The browser click-through
 (`crates/ui/tests/clickthrough/client_delivery.rs`) does the same for Emit rules locally with Push
 ticked against the real server and checks the clone keeps its commit and branch.
 
