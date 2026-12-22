@@ -569,7 +569,17 @@ fn callable_whose_in_place_policy_decides_is_silent() {
         "authPolicy: (auth) => { const uid = auth?.uid; return ADMINS.includes(uid); }",
         "authPolicy: (auth) => auth?.uid === process.env.OWNER_UID",
         "authPolicy: (auth) => process.env.OWNER_UID === auth?.uid",
+        // The same in strict mode, where the id may be missing.
+        "authPolicy: (auth) => ADMINS.has(auth?.uid ?? \"\")",
+        "authPolicy: (auth) => ADMINS.includes(auth?.uid || '')",
+        "authPolicy: (auth) => ADMINS.includes(auth?.uid as string)",
+        "authPolicy: (auth) => (auth?.uid ?? \"\") === OWNER",
+        "authPolicy: (auth) => { return (auth?.uid ?? \"\") === OWNER; }",
+        "authPolicy: (auth) => { const uid = auth?.uid ?? \"\"; return ADMINS.has(uid); }",
+        "authPolicy: (auth) => { switch (auth?.uid) { case OWNER: return true; default: return false; } }",
+        "authPolicy: (auth) => auth?.uid.startsWith(\"svc-\")",
         // Another function or a record decides.
+        "authPolicy: async (auth) => { await assertAdmin(auth); return true; }",
         "authPolicy: async (auth) => isAdmin(auth)",
         "authPolicy: async (auth) => isAdmin({ uid: auth.uid })",
         "authPolicy: async (auth) => (await db.doc(`admins/${auth.uid}`).get()).exists",
@@ -624,6 +634,26 @@ fn callable_whose_typed_policy_decides_nothing_is_reported_with_the_right_senten
         ),
         (
             "authPolicy: (auth, data) => { logger.info(\"input\", data); return !!auth; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => !!(auth?.uid ?? \"\")",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => (auth?.uid ?? \"\") !== \"\"",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => { log(auth.uid); return true; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => { Sentry.setUser({ id: auth.uid }); return true; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => isSignedIn(auth)",
             "any signed in user",
         ),
         (
