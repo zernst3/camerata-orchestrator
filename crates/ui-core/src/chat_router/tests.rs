@@ -369,3 +369,44 @@ fn a_piece_header_is_project_free_only_for_a_known_source() {
         assert!(!is_project_free_piece_header(refused), "{refused}");
     }
 }
+
+// ── the picker default (#1558) ──────────────────────────────────────────────
+
+#[test]
+fn a_new_chat_defaults_to_the_router() {
+    assert_eq!(initial_picker_value(None, None), ROUTER_CHOICE);
+    // Blank, "default" and "router" saved values are no pick.
+    assert_eq!(
+        initial_picker_value(Some("  "), Some("default")),
+        ROUTER_CHOICE
+    );
+    assert_eq!(initial_picker_value(Some("router"), None), ROUTER_CHOICE);
+}
+
+#[test]
+fn a_saved_pick_is_remembered_project_first() {
+    assert_eq!(
+        initial_picker_value(None, Some("claude-opus-5")),
+        "claude-opus-5"
+    );
+    assert_eq!(
+        initial_picker_value(Some("claude-sonnet-5-5"), Some("claude-opus-5")),
+        "claude-sonnet-5-5"
+    );
+}
+
+#[test]
+fn the_router_choice_is_no_override_and_a_pick_is() {
+    assert_eq!(
+        picker_to_choice("router", "claude-sonnet-5-5"),
+        ("claude-sonnet-5-5".to_string(), false)
+    );
+    assert_eq!(
+        picker_to_choice("", "claude-sonnet-5-5"),
+        ("claude-sonnet-5-5".to_string(), false)
+    );
+    assert_eq!(
+        picker_to_choice("claude-fable-5-2", "claude-sonnet-5-5"),
+        ("claude-fable-5-2".to_string(), true)
+    );
+}

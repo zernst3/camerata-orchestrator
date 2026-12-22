@@ -2250,7 +2250,7 @@ html, body {
 .chat-model { font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); flex: 1 1 auto; min-width: 0; }
 .chat-backend { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; }
 .chat-disclaimer { font-size: 10.5px; color: var(--ink-faint); margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--line-soft); }
-.chat-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.chat-log { flex: 1; min-height: 60px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .chat-empty { font-size: 12.5px; color: var(--ink-faint); margin: auto; text-align: center; }
 .chat-turn { display: flex; flex-direction: column; gap: 3px; max-width: 92%; }
 .chat-turn.you { align-self: flex-end; align-items: flex-end; }
@@ -6770,14 +6770,19 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* ── Part 1.5: research chat context-visibility strip (ChatBubble "what this
    assistant can see" panel) + the small "New chat" affordance — new since the
    panel had no dark-themed precedent to reuse verbatim. ── */
-.chat-context { padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 11px; }
-.chat-context-title { font-weight: 700; color: var(--ink-soft); margin-bottom: 4px; }
-.chat-context-project { color: var(--ink); font-weight: 600; margin-bottom: 4px; }
+.chat-context {
+  padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 11px;
+  /* Bounded inside the panel (#1558): the list scrolls, the toggle and the input stay on screen. */
+  display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 45%;
+}
+.chat-head, .chat-compose, .chat-disclaimer { flex-shrink: 0; }
+.chat-context-title { font-weight: 700; color: var(--ink-soft); margin-bottom: 4px; flex-shrink: 0; }
+.chat-context-project { color: var(--ink); font-weight: 600; margin-bottom: 4px; flex-shrink: 0; }
 .chat-context-blocked {
   margin-top: 6px; padding: 4px 8px; border-radius: 6px; color: var(--ink);
   background: var(--accent-wash); border: 1px solid rgba(202,138,4,0.35);
 }
-.chat-context-list { display: flex; flex-direction: column; gap: 2px; }
+.chat-context-list { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .chat-context-row { display: flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .chat-context-dot { color: var(--ink-faint); }
 .chat-context-dot.on { color: #4ade80; }
@@ -6788,7 +6793,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .chat-context-finding-icon { color: #fbbf24; }
 .chat-context-toggle {
-  align-self: flex-start; margin-top: 4px; background: none; border: none;
+  align-self: flex-start; margin-top: 4px; flex-shrink: 0; background: none; border: none;
   color: var(--accent-ink); font-size: 11px; font-weight: 600; cursor: pointer;
   padding: 0; text-decoration: underline;
 }

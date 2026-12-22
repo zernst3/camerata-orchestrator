@@ -271,6 +271,15 @@ pub fn DataSafetySettings() -> Element {
 
 // ── §5: the provider picker ──────────────────────────────────────────────────────
 
+/// True when `id` is one of the registry's OpenRouter models.
+fn is_openrouter_model(models: &Option<ModelsResp>, id: &str) -> bool {
+    models
+        .as_ref()
+        .and_then(|m| m.models.iter().find(|o| o.id == id))
+        .map(|o| o.provider == "openrouter")
+        .unwrap_or(false)
+}
+
 /// The per-model OpenRouter provider sub-selector. Renders nothing when the currently
 /// selected model (`model()`, looked up against `models` for its `provider` field) is not
 /// an OpenRouter model — Claude models have no provider concept here.
@@ -284,17 +293,23 @@ pub fn DataSafetySettings() -> Element {
 pub fn ProviderPicker(model: Signal<String>, models: Option<ModelsResp>) -> Element {
     let policy_signal = use_context::<ProviderPolicySignal>().0;
 
+    // Only an OpenRouter model has providers to list: any other pick (a Claude model, or the chat
+    // picker's router choice) asks the server for nothing.
+    let models_for_fetch = models.clone();
     let provider_res = use_resource(move || {
         let id = model();
-        async move { fetch_model_providers(&id).await }
+        let is_or = is_openrouter_model(&models_for_fetch, &id);
+        async move {
+            if is_or {
+                fetch_model_providers(&id).await
+            } else {
+                None
+            }
+        }
     });
 
     let current_id = model();
-    let is_openrouter = models
-        .as_ref()
-        .and_then(|m| m.models.iter().find(|o| o.id == current_id))
-        .map(|o| o.provider == "openrouter")
-        .unwrap_or(false);
+    let is_openrouter = is_openrouter_model(&models, &current_id);
 
     if !is_openrouter {
         return rsx! {};
