@@ -92,8 +92,10 @@ first_round_pr() { # issue owner pr-under-review (a first round is a lower numbe
 # (completed, conclusion action_required, no job ever ran) at the moment publish dispatches the real
 # run, so "the latest run" can be the held one. A pull_request run whose conclusion is action_required
 # is left out ONLY when a workflow_dispatch run of the same file exists in the list (the list is one
-# head). With no dispatched run it stays, so the answer is red or missing, never green. A run with any
-# other conclusion, and an action_required run of any other event, is never left out.
+# head). With no dispatched run it stays and counts like any other run: it makes the answer red
+# (action_required) when it is the latest run of that file, and a later green run of the same file at
+# that head still wins. A run with any other conclusion, and an action_required run of any other
+# event, is never left out.
 runs_of_file() { # file (runs json on stdin)
   jq -c --arg f "$1" '
     [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ] as $r

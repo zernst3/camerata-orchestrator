@@ -331,15 +331,17 @@ writes `fable-required.txt` with the reason.
 It refuses without spending anything unless every required workflow has completed with success at the
 exact head sha the review will read. It reads the workflow runs at that sha for every event
 (dispatched runs count) and takes the latest run of each workflow, so an earlier failed attempt does
-not count against a later green one. One run never decides: a `pull_request` run held for approval
-(completed with the conclusion `action_required`, no job ever ran), which GitHub creates on an agent PR
-at the moment publish dispatches the real run. It is left out only when a `workflow_dispatch` run of the
-same workflow file exists at the same head (`runs_of_file` in `scripts/agent-review-lib.sh`, also used by
-the merge gate). With no dispatched run it stays and the answer is red (`action_required`), never green and never missing. A run with
-any other conclusion, and an `action_required` run of any other event, is never left out, so a real
-failure, a running run or a cancelled run later than a success still decides. The required workflows are one setting, `REQUIRED_WORKFLOWS` in
-`scripts/agent-review-gate.sh`, as `Label=file.yml` entries separated by `;`. The default is
-`CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml`.
+not count against a later green one. GitHub creates a `pull_request` run held for approval (completed
+with the conclusion `action_required`, no job ever ran) on an agent PR at the moment publish
+dispatches the real run. That held run is left out only beside a `workflow_dispatch` run of the same
+workflow file at the same head (`runs_of_file` in `scripts/agent-review-lib.sh`, also used by the
+merge gate). With no dispatched run it counts like any other run, so it makes the answer red
+(`action_required`) when it is the latest run of that file, and a later green `pull_request` or `push`
+run of the same file at that head still wins. A run with any other conclusion, and an
+`action_required` run of any other event, is never left out, so a real failure, a running run or a
+cancelled run later than a success still decides. The required workflows are one setting,
+`REQUIRED_WORKFLOWS` in `scripts/agent-review-gate.sh`, as `Label=file.yml` entries separated by `;`.
+The default is `CI=ci.yml;UI checks (Linux)=ui-checks.yml;Script tests=script-tests.yml`.
 `ci.yml` is always required; any other entry is required once its file exists on the PR's base
 branch. To change the list, set the repository variable `REVIEW_REQUIRED_WORKFLOWS`.
 
@@ -1082,12 +1084,14 @@ cache write tokens, the turns and the cost in USD, read from the JSON result (`m
 over models so subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own
 estimate, not the bill; the Anthropic console has the bill. The comment is posted on every path:
 when the agent made no commits, when its commits leave the same files as the commit it started from
-(the work was already on the base, including a base that gained the identical change during the run, or an empty commit; for a fix round, only the branch head the round
-started from counts): publish then pushes nothing, opens no pull request, dispatches no workflow and the comment
-says the run ended with no file changes, so nothing was published; the job exits 0 when the agent
-exited 0 and 1 otherwise, exactly like the no commits case. It is not a delivered story. Also
-when it failed or timed out (the comment then says so and gives the
-exit code) and when the push or the PR creation failed.
+(the work was already on the base, or an empty commit; for a fix round, only the branch head the
+round started from counts) and when they leave the same files as the current base (a first round
+whose base gained the identical change during the run). In both no-change cases publish pushes
+nothing, opens no pull request and dispatches no workflow, and the comment says the run ended with no
+file changes, so nothing was published; the job exits 0 when the agent exited 0 and 1 otherwise,
+exactly like the no commits case. It is not a delivered story. The comment is also posted when the
+run failed or timed out (it then says so and gives the exit code) and when the push or the PR
+creation failed.
 
 ## When a run fails
 

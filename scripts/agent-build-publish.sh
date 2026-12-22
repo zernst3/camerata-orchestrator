@@ -101,7 +101,9 @@ decide_round() {
 # when the tip's tree equals the tree of the current origin/<BASE>: the base gained the identical
 # change during the run. For a fix round only the branch head counts (origin/<BASE> is that branch).
 # Returns 0 only when both trees are readable and equal; any read failure counts as "not equal", so
-# an unreadable tree never withholds a real change.
+# an unreadable tree never withholds a real change. NO_CHANGE_AGAINST says which match it was: "start"
+# (the commit the agent started from) or "base" (the current origin/<BASE>), for the note.
+NO_CHANGE_AGAINST=""
 tree_of() { git rev-parse --verify --quiet "${1}^{tree}" 2> /dev/null; }
 no_net_change() { # tip
   local a b ref
@@ -110,10 +112,11 @@ no_net_change() { # tip
   ref="${START_SHA:-none}"
   git rev-parse --verify --quiet "${ref}^{commit}" > /dev/null 2>&1 || ref="origin/${BASE}"
   b="$(tree_of "$ref")" || b=""
-  if [ -n "$b" ] && [ "$a" = "$b" ]; then return 0; fi
+  if [ -n "$b" ] && [ "$a" = "$b" ]; then NO_CHANGE_AGAINST=start; return 0; fi
   if [[ "$ISSUE" =~ ^[0-9]{1,9}$ ]] && [[ "$BASE" =~ ^agent/${ISSUE}-[0-9]{1,20}$ ]]; then return 1; fi
   b="$(tree_of "origin/${BASE}")" || return 1
-  [ -n "$b" ] && [ "$a" = "$b" ]
+  [ -n "$b" ] && [ "$a" = "$b" ] || return 1
+  NO_CHANGE_AGAINST=base
 }
 
 if [ "${WITHHELD:-false}" = true ]; then
@@ -144,7 +147,11 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
     # opened, no workflow is dispatched. The run ends like the "no commits" case: status stays 0 when
     # the agent exited 0 (a red run would read as a failure; a green one is not a delivered story, and
     # the usage comment below says so in plain words).
-    add_note "The run ended with no file changes: the agent's commits leave the same files as the commit it started from, so nothing was published (no branch pushed, no pull request opened, no workflow dispatched). The work may already be on the base."
+    if [ "$NO_CHANGE_AGAINST" = base ]; then
+      add_note "The run ended with no file changes to publish: the agent's commits leave the same files as the current ${BASE} already has (the base gained the identical change during the run), so nothing was published (no branch pushed, no pull request opened, no workflow dispatched)."
+    else
+      add_note "The run ended with no file changes: the agent's commits leave the same files as the commit it started from, so nothing was published (no branch pushed, no pull request opened, no workflow dispatched). The work may already be on the base."
+    fi
   elif ! decide_round; then
     status=1
     add_note "The open pull request on ${BASE} could not be read, so nothing was pushed (a fix round never falls back to opening a second pull request). Dispatch the round again."

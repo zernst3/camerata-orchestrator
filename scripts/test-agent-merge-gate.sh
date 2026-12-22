@@ -461,7 +461,7 @@ scenario heldalone; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 printf 'ci.yml completed success\nui-checks.yml completed success\n' > "$S/checks.state"
 echo '[{"id": 950, "event": "pull_request", "path": ".github/workflows/script-tests.yml", "head_branch": "GATE", "head_sha": "GATE", "status": "completed", "conclusion": "action_required", "created_at": "2026-12-19T11:00:00Z"}]' > "$S/extra-runs.json"
 before="$(feat_tip)"; gate GATE_WAIT_MINUTES=0
-[ "$(feat_tip)" = "$before" ] && pass "a held run with no dispatched run never lands" || { fail "a held run alone landed"; cat "$S/out.txt" >&2; }
+[ "$(feat_tip)" = "$before" ] && grep -q "script-tests.yml: action_required" "$S/bodies.md" && pass "a held run with no dispatched run never lands (the answer is red, action_required)" || { fail "a held run alone landed"; cat "$S/out.txt" >&2; }
 scenario latestred; set_pr 1501 agent/701-1 "$FEAT"; done_prs
 printf 'ci.yml completed success\nui-checks.yml completed success\nscript-tests.yml completed success\nci.yml completed failure\n' > "$S/checks.state"
 before="$(feat_tip)"; gate

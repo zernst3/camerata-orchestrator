@@ -819,6 +819,7 @@ git update-ref -d refs/agent-bundle/tip 2> /dev/null || true
 git fetch --quiet "$1" "refs/heads/agent/${3}-${4}:refs/agent-bundle/tip"
 git rev-parse --verify --quiet "refs/agent-bundle/tip^{commit}"
 CHK
+cp "$base/bin/precheck-copy" "$base/pubcopy/agent-build-precheck.sh"
 chmod +x "$base/pubcopy/"*.sh
 publish_nocheck() { PUBLISH="$base/pubcopy/agent-build-publish.sh" publish; }
 fix_publish_nocheck() { PUBLISH="$base/pubcopy/agent-build-publish.sh" fix_publish "$@"; }
@@ -877,20 +878,30 @@ git checkout -q -f -B "$BASE" "$START"; echo same > same-change.txt; git add -A;
 git push -q origin "$BASE"; git fetch -q origin
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 expect_nothing_published "the base gained the identical change"
+# the note for this match is its own: true of the base, never "the commit it started from"
+tail -n 20 "$base/comments.log" | grep -qF 'same files as the current' || fail "the base match: the note does not name the current base"
+tail -n 20 "$base/comments.log" | grep -qF 'the commit it started from' && fail "the base match: the note says the agent's files equal the start commit"
 # a different change on top of the moved base still publishes
 make_change_bundle agent/7-555 'echo other > other-change.txt'
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 publish || fail "a different change on a moved base: publish failed: $(cat "$base/out")"
 [ "$(origin_ref agent/7-555)" != none ] || fail "a different change on a moved base was withheld"
-# a fix round: only the branch head counts. The tip equals the tree of origin/<BASE of the PR> but not
-# the branch head, so it publishes.
+# a fix round: only the branch head counts. The story's own branch gains the tip's tree during the run
+# (someone pushed the same files): publish must not read that as "no file changes", it must try the
+# push, be rejected and end red with the moved-branch note. This is the one case that tells the guard
+# in no_net_change (a fix round never compares with origin/<BASE>) apart: without it the second
+# comparison reads the moved branch, matches the tip and the run ends green with "no file changes".
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
-git checkout -q -f -B "$BASE" "origin/$BASE"; git checkout -q -B tipcopy "$FIX_TIP"; git checkout -q -f "$BASE"
-git rev-parse "$FIX_TIP^{tree}" > /dev/null
-git checkout -q -f -B "$BASE" "origin/$BASE"; git read-tree -u --reset "$FIX_TIP"; git commit -q -m "the PR base gains the fix round's tree" || true
-git push -q origin "$BASE"; git fetch -q origin; git branch -q -D tipcopy
-fix_publish || fail "a fix round whose tip equals the PR base: publish failed: $(cat "$base/out")"
-[ "$(origin_ref "$FIX")" = "$FIX_TIP" ] || fail "a fix round whose tip equals the PR base's tree was withheld"
+MOVED="$(git commit-tree "$FIX_TIP^{tree}" -p "$FIX_START" -m "someone else pushed the same files")"
+git push -q origin "$MOVED:refs/heads/$FIX"; git fetch -q origin
+[ "$(git rev-parse "origin/$FIX^{tree}")" = "$(git rev-parse "$FIX_TIP^{tree}")" ] || fail "a fix round whose branch gained the tip's tree: the setup is wrong"
+fix_publish && fail "a fix round whose branch gained the tip's tree: publish ended green"
+[ "$(origin_ref "$FIX")" = "$MOVED" ] || fail "a fix round whose branch gained the tip's tree: $FIX was changed"
+grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "a fix round whose branch gained the tip's tree: the PR was commented"
+grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "a fix round whose branch gained the tip's tree: a workflow was dispatched"
+grep -qF 'no file changes' "$base/comments.log" && fail "a fix round whose branch gained the tip's tree was read as no file changes"
+grep -qF 'moved' "$base/comments.log" || fail "a fix round whose branch gained the tip's tree: the note does not say the branch moved"
 reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 
 # merge rounds: the agent starts from feat, which later gained a protected file (.github/w.yml), and
