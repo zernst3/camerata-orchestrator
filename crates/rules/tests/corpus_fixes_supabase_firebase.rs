@@ -1,0 +1,92 @@
+//! Corrections of the Supabase and Firebase rules found by the quarterly review (#1221).
+//!
+//! These rules are read by the model, so the text it is sent is what decides a verdict. Each test
+//! pins both sides of one correction: the correct code the publisher documents is named as
+//! conforming, and the unsafe code beside it is still named as the fault. Sources and dates are in
+//! `docs/corpus-reviews/2027-Q1/fixes/supabase.md`.
+
+use camerata_rules::{corpus_path, load_corpus_lenient, Rule};
+
+async fn rule(id: &str) -> Rule {
+    let (corpus, errors) = load_corpus_lenient(&corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let found = corpus.iter().find(|r| r.id.0 == id).cloned();
+    found.unwrap_or_else(|| panic!("{id} is in the library"))
+}
+
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The text of the option a project should follow: what the model is told the code must do.
+fn required(rule: &Rule) -> String {
+    let option = rule
+        .options
+        .iter()
+        .find(|o| !o.violates)
+        .expect("an option to follow");
+    flat(&option.directive)
+}
+
+/// The text of the option that names the fault.
+fn fault(rule: &Rule) -> String {
+    let option = rule
+        .options
+        .iter()
+        .find(|o| o.violates)
+        .expect("an option that names the fault");
+    flat(&format!("{} {}", option.label, option.directive))
+}
+
+fn fix(rule: &Rule) -> String {
+    let option = rule
+        .options
+        .iter()
+        .find(|o| !o.violates)
+        .expect("an option to follow");
+    flat(option.remediation.as_deref().unwrap_or_default())
+}
+
+fn assert_says(text: &str, phrases: &[&str]) {
+    for phrase in phrases {
+        assert!(text.contains(phrase), "missing `{phrase}` in: {text}");
+    }
+}
+
+fn assert_never_says(text: &str, phrases: &[&str]) {
+    for phrase in phrases {
+        assert!(!text.contains(phrase), "still says `{phrase}`: {text}");
+    }
+}
+
+/// The documented setup for service to service calls turns the platform check off and lets the
+/// handler check a secret key.
+#[tokio::test]
+async fn edge_jwt_counts_the_documented_wrapper_and_not_its_empty_mode() {
+    let rule = rule("SUPABASE-AUTH-EDGE-JWT-1").await;
+    let text = required(&rule);
+    assert_says(
+        &text,
+        &[
+            "a service to service call that authenticates with a secret key",
+            "`withSupabase({ auth: 'user' })` or `withSupabase({ auth: 'secret' })`",
+        ],
+    );
+    // `auth.uid()` is SQL: there is no such call in a handler.
+    assert_never_says(&fix(&rule), &["auth.uid()"]);
+    // Unsafe: a mode that checks nothing, a key every visitor has, no check at all.
+    assert_says(
+        &text,
+        &[
+            "`auth: 'none'` checks nothing",
+            "`auth: 'publishable'` accepts a key that every visitor of the app has",
+            "accepts requests from anyone on the internet with no check of any kind",
+        ],
+    );
+    assert_says(&fault(&rule), &["only `withSupabase({ auth: 'none' })`"]);
+    // The same wrapper with a list lets in whoever passes the weakest entry.
+    assert_says(
+        &text,
+        &["A list such as `auth: ['user', 'publishable']` is only as strict as its weakest mode"],
+    );
+}
