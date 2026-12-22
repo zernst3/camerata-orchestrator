@@ -41,6 +41,10 @@ enum Family {
     EventLoopCode,
     /// Pages, server code and database rules, where a check may stand only in the page.
     PageAndServer,
+    /// Code of a page in any of the frontend frameworks.
+    BrowserPages,
+    /// Code of a React app.
+    ReactApp,
 }
 
 impl Family {
@@ -260,6 +264,27 @@ impl Family {
                 ("app/checkout.py", ""),
                 ("supabase/migrations/0003_policies.sql", ""),
             ],
+            Family::BrowserPages => vec![
+                ("src/pages/Orders.jsx", ""),
+                ("src/pages/Orders.tsx", ""),
+                ("src/hooks/useOrders.js", ""),
+                ("src/hooks/useOrders.ts", ""),
+                ("public/orders.mjs", ""),
+                ("app/orders/actions.ts", ""),
+                ("src/Orders.vue", ""),
+                ("src/routes/orders/+page.svelte", ""),
+                ("src/pages/orders.astro", ""),
+            ],
+            Family::ReactApp => vec![
+                ("src/main.jsx", ""),
+                ("src/main.tsx", ""),
+                ("src/index.js", ""),
+                ("src/router.ts", ""),
+                ("app/layout.tsx", ""),
+                ("app/global-error.tsx", ""),
+                ("app/root.tsx", ""),
+                ("pages/_app.js", ""),
+            ],
             Family::ServerCode => vec![
                 ("app/api/signup/route.ts", ""),
                 ("pages/api/signup.jsx", ""),
@@ -325,6 +350,10 @@ impl Family {
             Family::AppAndSchema | Family::PageAndServer => {
                 ("infra/main.tf", "resource \"aws_sqs_queue\" \"orders\" {}")
             }
+            // A Python server draws no page in the browser.
+            Family::BrowserPages | Family::ReactApp => {
+                ("app/orders.py", "def orders():\n    return Order.objects.all()\n")
+            }
             // A page doesn't change the shape of the database.
             Family::Migrations => (
                 "src/components/OrderList.tsx",
@@ -387,6 +416,12 @@ const REVIEWED: &[(&str, Family)] = &[
     ("ARCH-FAILED-CALL-HANDLED-1", Family::CallingCode),
     ("ARCH-NO-BLOCKING-IN-ASYNC-1", Family::EventLoopCode),
     ("ARCH-SERVER-ENFORCED-RULES-1", Family::PageAndServer),
+    ("ARCH-CACHE-REFRESH-1", Family::BrowserPages),
+    ("ARCH-LOAD-IN-STEPS-1", Family::BrowserPages),
+    ("UI-DOUBLE-SUBMIT-1", Family::BrowserPages),
+    ("UI-OPTIMISTIC-UNDO-1", Family::BrowserPages),
+    ("UI-STALE-RESPONSE-1", Family::BrowserPages),
+    ("UI-ERROR-BOUNDARY-1", Family::ReactApp),
     ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", Family::ReactEffects),
     ("JAVASCRIPT-ASYNC-REJECTION-HANDLED-1", Family::AsyncCode),
     ("IAC-TERRAFORM-ENCRYPTION-AT-REST-1", Family::Terraform),

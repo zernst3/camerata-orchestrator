@@ -105,12 +105,25 @@ const STOP_WORDS: &[&str] = &[
 ];
 
 /// Library rules whose ids start with `AI-` (#742 round 1). They are rules of the library, raised
-/// by a checker, never names a model made up: a run that never asks the judge (no AI review, or
+/// by a checker (its constant) or by the reviewer, never names a model made up: a run that never asks the judge (no AI review, or
 /// one the compliance gate blocks) must not be held for them, and the judge must never refile
-/// their rows. Each is the checker's own constant; `no_rule_of_the_shipped_library_reads_as_made_up`
-/// fails on the next library rule with an `AI-` id that is not listed here.
-const LIBRARY_AI_IDS: &[&str] =
-    &[camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS];
+/// their rows. `no_rule_of_the_shipped_library_reads_as_made_up` fails on the next library rule with an `AI-` id that is not listed here.
+const LIBRARY_AI_IDS: &[&str] = &[
+    camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS,
+    "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+    "AI-APP-ENDPOINT-CALLER-CHECK-1",
+    "AI-APP-FAILURE-HANDLED-1",
+    "AI-APP-MODEL-OUTPUT-CHECKED-1",
+    "AI-APP-MODEL-USE-BOUNDED-1",
+    "AI-APP-NO-DANGEROUS-SETTINGS-1",
+    "AI-APP-OUTSIDE-TEXT-IS-DATA-1",
+    "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
+    "AI-APP-PROMPT-DATA-MINIMAL-1",
+    "AI-APP-SEARCH-SCOPED-1",
+    "AI-APP-THREE-RISKS-APART-1",
+    "AI-APP-TOOLS-ACT-AS-USER-1",
+    "AI-APP-TOOLS-ASK-FIRST-1",
+];
 
 /// Whether `rule_id` is a name a model made up: an `AI-` id that is neither the engine's own nor a
 /// rule of the library.

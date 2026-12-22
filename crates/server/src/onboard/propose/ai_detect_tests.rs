@@ -147,6 +147,67 @@ fn an_ai_repo_binds_every_ai_app_rule_the_corpus_has() {
     assert!(unbound.is_empty(), "{unbound:?}");
 }
 
+/// The rules for AI features that the reviewer judges, on by default in an app that calls a model,
+/// in each language they are written for.
+#[test]
+fn an_ai_app_in_each_language_is_offered_every_rule_for_ai_features() {
+    const RULES: &[&str] = &[
+        "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
+        "AI-APP-ENDPOINT-CALLER-CHECK-1",
+        "AI-APP-FAILURE-HANDLED-1",
+        "AI-APP-MODEL-OUTPUT-CHECKED-1",
+        "AI-APP-MODEL-USE-BOUNDED-1",
+        "AI-APP-NO-DANGEROUS-SETTINGS-1",
+        "AI-APP-OUTSIDE-TEXT-IS-DATA-1",
+        "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
+        "AI-APP-PROMPT-DATA-MINIMAL-1",
+        "AI-APP-SEARCH-SCOPED-1",
+        "AI-APP-THREE-RISKS-APART-1",
+        "AI-APP-TOOLS-ACT-AS-USER-1",
+        "AI-APP-TOOLS-ASK-FIRST-1",
+    ];
+    for (language, repo) in [
+        (
+            "JavaScript",
+            files(&[
+                ("package.json", r#"{"dependencies":{"openai":"6.0.0"}}"#),
+                ("src/chat.js", ""),
+            ]),
+        ),
+        (
+            "TypeScript",
+            files(&[
+                (
+                    "package.json",
+                    r#"{"dependencies":{"ai":"6.0.0","@ai-sdk/openai":"3.0.0"}}"#,
+                ),
+                ("src/chat.ts", ""),
+            ]),
+        ),
+        (
+            "Python",
+            files(&[
+                ("requirements.txt", "anthropic==0.70.0\n"),
+                ("app/chat.py", ""),
+            ]),
+        ),
+    ] {
+        let domains = domains_for_stack(&detect_stack("acme/chat", &repo));
+        let proposed = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(propose_corpus_rules(&[("acme/chat".to_string(), domains)]));
+        for id in RULES {
+            let rule = proposed.iter().find(|r| r.id == *id).expect(id);
+            assert!(
+                rule.is_auto_recommended && rule.repos.iter().any(|x| x == "acme/chat"),
+                "{id} for {language}"
+            );
+        }
+    }
+}
+
 // ── Fixtures on disk, read the way a real inspection reads a repo ────────────────────────────
 
 fn fixture_stack(name: &str) -> crate::onboard::RepoStack {
