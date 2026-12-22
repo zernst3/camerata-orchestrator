@@ -112,3 +112,11 @@ correct_text = "A column name or sort direction that comes from a request is the
 unsafe = "db.Order(r.URL.Query().Get(\"sort\")).Find(&users)"
 unsafe_text = "A string given to db.Order, Select, Group, Having, Table or Joins can reach the SQL as it is and so can an inline condition such as db.First(&user, input)."
 gone = ["automatically parameterizes arguments and escapes strings", "Strongest safety guarantee"]
+
+[[case]]
+rule = "GO-WEB-REQUEST-BINDING-VALIDATION-1"
+correct = "type Req struct { Name string `json:\"name\" binding:\"required\"` }; c.ShouldBindJSON(&req)"
+correct_text = "`binding` in Gin, which ignores `validate`, and `validate` in Echo or with the validator library itself"
+unsafe = "type Req struct { Name string `json:\"name\" validate:\"required\"` }; c.ShouldBindJSON(&req)"
+unsafe_text = "`binding` in Gin, which ignores `validate`"
+gone = ["the validate tag (via the validator library in Gin", "binds body, query and path params together"]
