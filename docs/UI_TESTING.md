@@ -242,8 +242,9 @@ the carrier's rule and commits with a typed reason, and the path fails if any ot
 Saving the key makes the server read the provider's model list once; the path allows that one read
 (`assert_no_model_calls_except`) and no other, and the app opened again makes none.
 Each step asserts what the operator sees (the text, the counts and the enabled state), and every
-move between screens goes through `Screen`, `open_screen`, `wait_for_screen`, `create_project` and
-`open_review` in `support.rs`. A step this path cannot walk is not faked: a `STEP MARKER` comment
+move between screens goes through `Screen`, `open_screen` and `wait_for_screen` in `support.rs` and
+`create_project` and `open_review` in `inspection_steps.rs`.
+A step this path cannot walk is not faked: a `STEP MARKER` comment
 says where it is proved instead (A0 the packaged app, by `scripts/check-app.sh` on a Mac; A7 a crash
 and resume, by `clickthrough_crash_resume.rs`; A9b a deterministic only inspection exports with no
 key, by `clickthrough_det_only_no_key.rs`). `A11_LOG` in the file lists every point where the path asked the operator something with no default, needed the
