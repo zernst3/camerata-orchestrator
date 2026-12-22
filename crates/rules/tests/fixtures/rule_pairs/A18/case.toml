@@ -1,0 +1,53 @@
+entry = "A18"
+
+[[says]]
+rule = "ARCH-API-DTOS-1"
+in = "option:endpoints-return-domain-types-directly-in-the-re"
+silent = ["One type for both is fine"]
+reported = ["The answer still names its fields, and the request takes only the fields that the caller may set"]
+
+[[says]]
+rule = "ARCH-API-DTOS-1"
+in = "option:the-project-uses-a-single-shared-model-type-acro"
+silent = ["One type for both is fine"]
+reported = ["The answer still names its fields, and the request takes only the fields that the caller may set"]
+
+[[says]]
+rule = "ARCH-API-DTOS-1"
+in = "fix:endpoints-return-domain-types-directly-in-the-re"
+reported = ["The answer still names its fields, and the request takes only the fields that the caller may set"]
+gone = ["matches the domain type's fields"]
+
+[[says]]
+rule = "ARCH-API-DTOS-1"
+in = "fix:the-project-uses-a-single-shared-model-type-acro"
+reported = ["The answer still names its fields, and the request takes only the fields that the caller may set"]
+
+[[says]]
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+in = "finder"
+silent = ["One plain type for the row and the domain is fine"]
+reported = ["The query or the answer still names its fields", "never imports or names a persistence representation"]
+
+[[says]]
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+in = "fix"
+reported = ["The answer still names its fields, and the request takes only the fields that the caller may set"]
+
+[[app]]
+folder = "named_fields"
+silent_for = [
+    "ARCH-API-DTOS-1",
+    "ARCH-REPO-RETURNS-DOMAIN-1",
+    "ARCH-RESPONSE-FIELD-PROJECTION-1",
+    "ARCH-SERVER-CLIENT-PROJECTION-1",
+]
+
+[[app]]
+folder = "whole_row"
+silent_for = ["ARCH-API-DTOS-1", "ARCH-REPO-RETURNS-DOMAIN-1"]
+
+[[app.report]]
+rule = "ARCH-RESPONSE-FIELD-PROJECTION-1"
+file = "app/api/teams/current/members/route.ts"
+at = "return Response.json(await listMembers(me.team_id));"

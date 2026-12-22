@@ -1,5 +1,5 @@
 id = "ARCH-REPO-RETURNS-DOMAIN-1"
-version = 5
+version = 6
 title = "Repositories return domain types, never persistence representations"
 domain = "api-layer"
 layer = "universal"
@@ -25,9 +25,9 @@ why = "Keeping the persistence representation an infrastructure detail is what m
 [[option]]
 id = "repositories-return-domain-types-never-persistence-representations"
 label = "Repositories return domain types, never persistence representations"
-directive = "Repository methods take and return domain types only. The translation between the persistence library's row, entity or document representation and the domain type happens inside the repository implementation (via a mapping layer). The domain layer never imports or names a persistence representation."
+directive = "Repository methods take and return domain types only. The translation between the persistence library's row, entity or document representation and the domain type happens inside the repository implementation (via a mapping layer). The domain layer never imports or names a persistence representation. One plain type for the row and the domain is fine. The query or the answer still names its fields."
 remediation = """
-Add a mapping step inside the repository implementation that translates the persistence library's row/entity/document into the domain type before returning it. Remove any place the domain layer imports or names the persistence representation directly. Verify by confirming the repository method's return type is the domain type and no persistence-library type leaks past the repository boundary.
+Add a mapping step inside the repository implementation that translates the persistence library's row/entity/document into the domain type before returning it. Remove any place the domain layer imports or names the persistence representation directly. The answer still names its fields, and the request takes only the fields that the caller may set. Verify by confirming the repository method's return type is the domain type and no persistence-library type leaks past the repository boundary.
 """
 why = "Keeping the persistence representation an infrastructure detail is what makes the domain layer survive persistence-library changes."
 

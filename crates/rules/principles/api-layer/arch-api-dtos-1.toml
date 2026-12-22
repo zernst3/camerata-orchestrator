@@ -1,5 +1,5 @@
 id = "ARCH-API-DTOS-1"
-version = 4
+version = 5
 title = "API wire types: dedicated DTOs, the domain types directly or one shared model"
 domain = "api-layer"
 layer = "universal"
@@ -35,9 +35,9 @@ why = "Decouples the wire format from the domain model so each evolves on its ow
 [[option]]
 id = "endpoints-return-domain-types-directly-in-the-re"
 label = "endpoints return domain types directly, with no DTO layer"
-directive = "Endpoints return domain types directly in the response body and accept domain types in the request body, with no DTO layer in between."
+directive = "Endpoints return domain types directly in the response body and accept domain types in the request body, with no DTO layer in between. One type for both is fine. The answer still names its fields, and the request takes only the fields that the caller may set."
 remediation = """
-Remove the DTO mapping layer around the endpoint and have it accept and return the domain type directly. Confirm no other consumer of this endpoint depends on a wire shape that differs from the domain type before making the change. Verify by confirming the request/response body matches the domain type's fields with no separate DTO class in between.
+Remove the DTO mapping layer around the endpoint and have it accept and return the domain type directly. The answer still names its fields, and the request takes only the fields that the caller may set. Confirm no other consumer of this endpoint depends on a wire shape that differs from the domain type before making the change. Verify by confirming no separate DTO class stands in between, the response holds only the fields it names and a request that sets another field doesn't change it.
 """
 effort = "medium"
 why = "The lightest option: no mapping tier to write or maintain, and one type per concept. The natural fit for an internal API whose only consumer ships alongside it, where the wire shape and the domain shape move together anyway and a coordinated change is free. Its trade-off is that the wire shape follows the internal model, so it stops fitting once the API gains consumers that must not be broken by an internal refactor."
@@ -45,9 +45,9 @@ why = "The lightest option: no mapping tier to write or maintain, and one type p
 [[option]]
 id = "the-project-uses-a-single-shared-model-type-acro"
 label = "the project uses one shared model type across wire and domain"
-directive = "The project uses a single shared model type across both the wire format and the domain core, rather than maintaining separate DTOs and domain types."
+directive = "The project uses a single shared model type across both the wire format and the domain core, rather than maintaining separate DTOs and domain types. One type for both is fine. The answer still names its fields, and the request takes only the fields that the caller may set."
 remediation = """
-Consolidate the separate wire and domain types for this concept into one shared model type used on both sides. Delete the now-redundant DTO or domain type and update call sites to reference the single model. Verify by confirming only one type definition exists for this concept and it is used consistently across the wire and domain layers.
+Consolidate the separate wire and domain types for this concept into one shared model type used on both sides. Delete the now-redundant DTO or domain type and update call sites to reference the single model. The answer still names its fields, and the request takes only the fields that the caller may set. Verify by confirming only one type definition exists for this concept and it is used consistently across the wire and domain layers.
 """
 effort = "medium"
 why = "Keeps exactly one definition per concept, avoiding the double-definition and drift between a DTO and its domain twin. The fit for a small or monorepo codebase where the wire shape and the domain shape are genuinely the same thing and maintaining two would be the larger cost. The trade-off is coupling: API concerns sit in the domain core and release cadence is tied to client tolerance, which is acceptable while the API and its clients evolve together."
