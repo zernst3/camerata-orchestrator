@@ -935,3 +935,86 @@ cat > /dev/null
     assert!(format!("{err:#}").contains("there is no place for the list"));
     assert!(!fake.dir.join("ran.txt").exists());
 }
+
+/// #1000: a model call stays in flight on its list until its `claude` process is gone, so a
+/// delete of the list (which waits for the calls in flight) never removes the list while the
+/// process can still write its session file. The stand-in marks that it ran; the call's end is
+/// observed through the list's hook, and by then the stand-in must have run.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_call_stays_in_flight_on_its_list_until_its_process_is_gone() {
+    let fake = FakeClaude::new(
+        "in-flight",
+        r#"#!/bin/sh
+cat > /dev/null
+touch "$(dirname "$0")/ran.txt"
+printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    let list = fake.dir.join("list.jsonl");
+    let ran = fake.dir.join("ran.txt");
+    let seen_at_end: std::sync::Arc<std::sync::Mutex<Vec<bool>>> = Default::default();
+    let _hook = {
+        let seen_at_end = seen_at_end.clone();
+        let ran = ran.clone();
+        crate::session_sink::list_hooks::set(&list, move |point| {
+            if point == crate::session_sink::ListPoint::CallEnded {
+                seen_at_end.lock().unwrap().push(ran.exists());
+            }
+        })
+    };
+    let llm = cli_llm().with_session_sink(SessionSink::journaled(&list));
+
+    llm.complete(LlmRequest::new("a prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect("fake claude answers");
+
+    assert_eq!(
+        *seen_at_end.lock().unwrap(),
+        [true],
+        "the one call ended on its list only after its process had run"
+    );
+}
+
+/// #1000 round 1: a call refused because its list is being deleted says so, and tells the user
+/// to run it again once the delete has finished. Nothing is wrong with the state folder, so the
+/// message does not send them to make it writable. The deletion's hold on the calls is taken by
+/// hand, as it is between its wait and the list's lock.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_call_refused_while_its_list_is_deleted_says_to_run_it_again_after_the_delete() {
+    let fake = FakeClaude::new(
+        "journal-deleting",
+        r#"#!/bin/sh
+touch "$(dirname "$0")/ran.txt"
+cat > /dev/null
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    let list = fake.dir.join("list.jsonl");
+    std::fs::write(&list, "").unwrap();
+    let calls = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(crate::session_sink::calls_lock_path(&list))
+        .unwrap();
+    calls.lock().unwrap();
+    let llm = cli_llm().with_session_sink(SessionSink::journaled(&list));
+
+    let err = llm
+        .complete(LlmRequest::new("prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect_err("the call must not be made");
+
+    let text = format!("{err:#}");
+    assert!(text.contains("is being deleted right now"), "{text}");
+    assert!(
+        text.contains("Run it again once the delete has finished."),
+        "{text}"
+    );
+    assert!(!text.contains("writable"), "{text}");
+    assert!(!fake.dir.join("ran.txt").exists(), "no call was made");
+}
