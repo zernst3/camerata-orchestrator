@@ -1,0 +1,21 @@
+[[entry]]
+rule = "ARCH-HOT-READ-CACHE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Confirmed. The cache-aside page says of data that is sensitive or security related to always read it from the primary source. The rule names permission checks among the things to cache."
+since = "unknown, read in the current page"
+should_say = "Cache ordinary read-heavy data only and read permissions and other security data from the primary store. Write-through caching is an accepted alternative."
+seriousness = "high"
+recommend = "Fact. Following the rule leaves a client less safe, because a cached permission outlives its withdrawal. #1666 changes the same rule, so the sentence belongs there."
+
+[[entry.sources]]
+title = "Microsoft Learn: Cache-Aside Pattern - Azure Architecture Center"
+address = "https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside"
+version = "2026-11-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/caching"
+why = "not opened again: the other pages settle it"

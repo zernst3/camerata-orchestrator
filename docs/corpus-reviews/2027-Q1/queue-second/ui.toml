@@ -1,0 +1,73 @@
+[[entry]]
+rule = "UI-AUTH-TOKEN-STORAGE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. OWASP says not to store session identifiers in local storage. Supabase's own library keeps the session there by default and its guide for server rendering says that HttpOnly cookies are not necessary, because the browser needs the refresh token. MSAL.js uses sessionStorage by default. So every ordinary Supabase app with a sign in gets a defect for the setup its supplier documents."
+seriousness = "high"
+recommend = "Choice. Hold the default session store of a sign in library, such as supabase-js or MSAL.js, for review at a lower severity and give the reason. A token that the app writes to browser storage itself stays a defect. Tokens held only in memory conform."
+
+[[entry.sources]]
+title = "MITRE CWE-522: Insufficiently Protected Credentials"
+address = "https://cwe.mitre.org/data/definitions/522.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+why = "not opened again: the other pages settle it"
+
+[[entry.sources]]
+title = "OWASP HTML5 Security Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage"
+
+[[entry.sources]]
+title = "MITRE CWE-79: Improper Neutralization of Input During Web Page Generation"
+address = "https://cwe.mitre.org/data/definitions/79.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
+why = "not opened again: the other pages settle it"
+
+[[entry.sources]]
+title = "Microsoft Learn: Caching in MSAL.js"
+address = "https://learn.microsoft.com/en-us/entra/msal/javascript/browser/caching"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://learn.microsoft.com/en-us/aspnet/core/blazor/security/blazor-web-app-with-oidc?view=aspnetcore-11.0"
+why = "not opened again: the other pages settle it"
+
+[[entry.not_opened]]
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/samesite?view=aspnetcore-11.0"
+why = "not opened again: the other pages settle it"
+
+[[entry.sources]]
+title = "Supabase JavaScript reference: Initializing"
+address = "https://supabase.com/docs/reference/javascript/initializing"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Supabase docs: Server-side rendering, advanced guide"
+address = "https://supabase.com/docs/guides/auth/server-side/advanced-guide"
+version = "2026-11-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"

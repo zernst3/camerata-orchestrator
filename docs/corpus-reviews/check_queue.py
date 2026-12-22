@@ -12,6 +12,7 @@ PRINCIPLES = Path(__file__).resolve().parents[2] / "crates/rules/principles"
 VERDICTS = ("CURRENT", "SHIFTED", "UNCERTAIN")
 CAUSES = ("source not reached", "sources disagree", "no outside source", "inconclusive")
 SERIOUSNESS = ("high", "medium", "low")
+MARKS = ("Fact.", "Choice.", "Wording or source.")
 SUPPORTS = ("yes", "partly", "no")
 # Which verdicts each conditional field belongs to: required there, not allowed elsewhere.
 CONDITIONAL = {
@@ -88,7 +89,7 @@ def check_current(sources, not_opened, problems):
         problems.append("a page says no, so the verdict cannot be CURRENT")
 
 
-def check_entry(entry, corpus):
+def check_entry(entry, corpus, second_look=False):
     problems = []
     rule, verdict = entry.get("rule"), entry.get("verdict")
     if unknown := set(entry) - ENTRY_KEYS:
@@ -105,6 +106,9 @@ def check_entry(entry, corpus):
     for key, allowed in (("cause", CAUSES), ("seriousness", SERIOUSNESS)):
         if key in entry and entry[key] not in allowed:
             problems.append(f"{key} must be one of {', '.join(allowed)}")
+
+    if second_look and verdict in CONDITIONAL["recommend"] and not str(entry.get("recommend", "")).startswith(MARKS):
+        problems.append(f"in a second look recommend starts with {' or '.join(MARKS)}")
 
     sources = tables(entry, "sources", SOURCE_KEYS, {"cited"}, problems)
     not_opened = tables(entry, "not_opened", NOT_OPENED_KEYS, set(), problems)
@@ -148,7 +152,7 @@ def check_file(path, partial):
     problems = []
     for number, entry in enumerate(entries, 1):
         name = entry.get("rule") or f"entry {number}"
-        problems += [f"{name}: {p}" for p in check_entry(entry, corpus)]
+        problems += [f"{name}: {p}" for p in check_entry(entry, corpus, path.parent.name.startswith("queue-"))]
     ids = [str(e.get("rule")) for e in entries]
     problems += [f"{r}: {n} entries, expected one" for r, n in Counter(ids).items() if n > 1]
     if ids != sorted(ids):

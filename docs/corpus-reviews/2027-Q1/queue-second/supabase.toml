@@ -1,0 +1,441 @@
+[[entry]]
+rule = "SUPABASE-AUTH-ANON-SIGNIN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Confirmed. The access control page checks is_anonymous in a restrictive policy and also shows a helper function, in a schema that the API does not expose, that reads it from auth.users. A policy that calls such a function is correct and names no is_anonymous itself."
+since = "Supabase CLI v3.4.0, 2026-11-23"
+should_say = "In `qualifies` replace \"supabase/config.toml's `[auth] enable_anonymous_sign_ins = true`\" with \"`enable_anonymous_sign_ins` under `auth` in supabase/config.toml or supabase/config.jsonc\". After \"scan CREATE POLICY statements granted `to authenticated` for any reference to `is_anonymous` anywhere in the predicate\" add \"or a call to a helper function that decides whether the user is permanent\". Add after the first sentence of the remediation: \"A restrictive policy only narrows access, so the table also needs a permissive policy that grants it.\""
+seriousness = "medium"
+recommend = "Fact. Correct code is reported as wrong today when the check sits in a helper function. The severity is a question for the owner."
+
+[[entry.sources]]
+title = "Anonymous sign-ins | Supabase Docs"
+address = "https://supabase.com/docs/guides/auth/auth-anonymous"
+version = "2026-12-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE - CWE-863: Incorrect Authorization (5.1)"
+address = "https://cwe.mitre.org/data/definitions/863.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Restrict anonymous user access | Supabase Docs"
+address = "https://supabase.com/docs/guides/auth/auth-anonymous/access-control"
+version = "2026-12-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Advisors | Supabase Docs"
+address = "https://supabase.com/docs/guides/observability/advisors?lint=0012_auth_allow_anonymous_sign_ins"
+version = "2026-10-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://supabase.com/changelog"
+why = "not opened again: the other pages settle it"
+
+[[entry]]
+rule = "SUPABASE-AUTH-EDGE-JWT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Confirmed on both pages. verify_jwt accepts a publishable key too, so it does not prove who calls, and `verify_jwt = false` with a check in the handler is the documented setup for service calls and public functions. The fix in the rule names auth.uid(), which is SQL and does not exist in a handler."
+since = "unknown (Securing Edge Functions page updated 2026-12-16)"
+should_say = "In the directive replace \"which rejects any request without a valid JWT before the handler runs\" with \"which rejects a request that carries neither a valid JWT nor a project API key. A publishable key passes this check, so it does not prove who the caller is\". Replace \"a webhook receiver, a deliberately public endpoint\" with \"a webhook receiver, a service to service call that authenticates with a secret key, a deliberately public endpoint\". Replace the remediation with: \"Re-enable `verify_jwt` for `<function-name>` if only signed in users call it or make the handler check the caller: `withSupabase({ auth: 'user' })` or `withSupabase({ auth: 'secret' })` from `@supabase/server` or the signature check of the webhook provider. Verify by confirming that a request with no credentials and a request with only the publishable key are both rejected with 401.\""
+seriousness = "high"
+recommend = "Fact. Correct code is reported as wrong today. Count `withSupabase` with any mode other than none as the check."
+
+[[entry.sources]]
+title = "Securing Edge Functions | Supabase Docs"
+address = "https://supabase.com/docs/guides/functions/auth"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Supabase CLI config | Supabase Docs"
+address = "https://supabase.com/docs/guides/local-development/cli/config"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://supabase.com/docs/guides/cli/config"
+
+[[entry.sources]]
+title = "CWE - CWE-306: Missing Authentication for Critical Functionality (5.1)"
+address = "https://cwe.mitre.org/data/definitions/306.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Authorization headers | Supabase Docs"
+address = "https://supabase.com/docs/guides/functions/auth-headers"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://supabase.com/changelog"
+why = "not opened again: the other pages settle it"
+
+[[entry]]
+rule = "SUPABASE-AUTH-GETSESSION-SERVER-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Confirmed. The guide says never to trust getSession in server code such as Proxy and names proxy.ts for Next.js 16 and middleware.ts before it. getClaims checks the signature locally only with asymmetric signing keys and asks the Auth server otherwise."
+since = "Next.js 16.0, 2025-10-22"
+should_say = "In the directive replace \"(middleware, route handlers,\" with \"(`proxy.ts` or `middleware.ts` before Next.js 16, route handlers,\". Replace \"`getClaims()` (verifies the JWT signature locally)\" with \"`getClaims()` (verifies the JWT signature, locally when the project uses asymmetric signing keys and through the Auth server otherwise)\". Make the same change where `qualifies` says \"no network round-trip\" and add `proxy.ts` to its list of server paths."
+seriousness = "medium"
+recommend = "Fact. A real problem is missed when proxy.ts is not looked at. Accept."
+
+[[entry.sources]]
+title = "Creating a Supabase client for SSR | Supabase Docs"
+address = "https://supabase.com/docs/guides/auth/server-side/creating-a-client?queryGroups=framework&framework=nextjs"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://supabase.com/docs/guides/auth/server-side/nextjs"
+
+[[entry.sources]]
+title = "CWE - CWE-345: Insufficient Verification of Data Authenticity (5.1)"
+address = "https://cwe.mitre.org/data/definitions/345.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Project structure and organization"
+address = "https://nextjs.org/docs/app/getting-started/project-structure"
+version = "2026-07-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Confirmed. Without a token getAuthenticatorAssuranceLevel reads the current session and rarely uses the network. With a token it asks the server. Only the second form, or the aal claim from getClaims, proves anything on a server."
+since = "unknown (the optional jwt argument is documented in the current supabase-js reference)"
+should_say = "In the directive replace \"or the `getAuthenticatorAssuranceLevel()` equivalent in a server-side handler\" with \"or, in a server-side handler, the `aal` claim returned by `getClaims()` or `getAuthenticatorAssuranceLevel(jwt)` called with the token of the request\". Make the same change in `qualifies`."
+seriousness = "medium"
+recommend = "Fact. A client who follows the rule does what SUPABASE-AUTH-GETSESSION-SERVER-1 reports as a defect. Accept."
+
+[[entry.sources]]
+title = "Supabase Auth multi-factor authentication | Supabase Docs"
+address = "https://supabase.com/docs/guides/auth/auth-mfa"
+version = "2026-11-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE - CWE-308: Use of Single-factor Authentication (5.1)"
+address = "https://cwe.mitre.org/data/definitions/308.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "JavaScript API Reference | Supabase Docs"
+address = "https://supabase.com/docs/reference/javascript/auth-mfa-getauthenticatorassurancelevel"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Confirmed. Supabase is deprecating anon and service_role in early 2027, the secret key bypasses row level security in the same way and withSupabase hands the handler ctx.supabaseAdmin."
+since = "unknown (deprecation of service_role announced for early 2027)"
+should_say = "In the title replace \"A service_role-backed client\" with \"A client backed by a secret key (`sb_secret_...`) or the legacy service_role key\". In the directive replace \"constructs or receives a service_role-backed Supabase client\" with \"constructs or receives a Supabase client backed by a secret key or by the legacy service_role key, including `ctx.supabaseAdmin` from `@supabase/server`\" and replace \"service_role carries BYPASSRLS\" with \"both carry BYPASSRLS\"."
+seriousness = "high"
+recommend = "Fact. A real problem is missed in every project set up with the new keys. Accept before the first inspection."
+
+[[entry.sources]]
+title = "API keys | Supabase Docs"
+address = "https://supabase.com/docs/guides/getting-started/api-keys"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://supabase.com/docs/guides/api/api-keys"
+
+[[entry.sources]]
+title = "CWE - CWE-862: Missing Authorization (5.1)"
+address = "https://cwe.mitre.org/data/definitions/862.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Securing Edge Functions | Supabase Docs"
+address = "https://supabase.com/docs/guides/functions/auth"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Confirmed. CWE-613 is deprecated since CWE 5.0 and must not be used for mapping. Its page names CWE-1463 and CWE-1464. A refresh token may be used again within a reuse interval of 10 seconds by default."
+since = "CWE 5.0, 2026-10-27"
+should_say = "Replace the CWE-613 source with CWE-1463 (Insufficient Session Timeout Value) and CWE-1464 (Improper Session Invalidation). In the directive replace \"so a leaked one stops working as soon as the legitimate holder refreshes\" with \"so reuse of an old one is detected, apart from a short reuse interval and ends the session\". Wherever the rule names `supabase/config.toml` write \"`supabase/config.toml` or `supabase/config.jsonc`\"."
+seriousness = "high"
+recommend = "Wording or source. Accept the new CWE numbers before any report is sent. Which cases the high floor covers is a question for the owner."
+
+[[entry.sources]]
+title = "Supabase CLI config | Supabase Docs"
+address = "https://supabase.com/docs/guides/local-development/cli/config"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE - CWE-613: DEPRECATED: Insufficient Session Expiration (5.1)"
+address = "https://cwe.mitre.org/data/definitions/613.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "CWE - CWE-1463: Insufficient Session Timeout Value (5.1)"
+address = "https://cwe.mitre.org/data/definitions/1463.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE - CWE-1464: Improper Session Invalidation (5.1)"
+address = "https://cwe.mitre.org/data/definitions/1464.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "User sessions | Supabase Docs"
+address = "https://supabase.com/docs/guides/auth/sessions"
+version = "2026-12-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://supabase.com/changelog"
+why = "not opened again: the other pages settle it"
+
+[[entry]]
+rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "Confirmed. The lint page recommends as its second fix a view over auth.users with security_invoker on, row level security on auth.users and a grant to authenticated. The rule calls exactly that a critical defect."
+since = "unknown (Advisors page updated 2026-10-02)"
+should_say = "Replace the first sentence of the directive with \"Nothing in an API-exposed schema reads from `auth.users` with its owner's privileges.\" Add at its end: \"A view created `with (security_invoker = on)` over `auth.users`, with row level security enabled on `auth.users` and a policy that limits each user to their own row, is the second fix Supabase recommends and is not a violation.\" In the remediation replace the last sentence with \"Verify by confirming that a signed in user can read no row of another account through the object.\""
+seriousness = "high"
+recommend = "Choice. Yes: accept the publisher's own second fix. The text is a fact, but an always-on security check then reports less, so the owner decides."
+
+[[entry.sources]]
+title = "Advisors | Supabase Docs"
+address = "https://supabase.com/docs/guides/observability/advisors?lint=0002_auth_users_exposed"
+version = "2026-10-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+cited = "https://supabase.com/docs/guides/database/database-advisors?lint=0002_auth_users_exposed"
+
+[[entry]]
+rule = "SUPABASE-EXPOSURE-MATVIEW-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Confirmed. The lint page revokes select from public, anon and authenticated, and a materialized view has no row level security. A client who follows our fix still shows every row."
+since = "unknown (Advisors page updated 2026-10-02)"
+should_say = "Replace the first two sentences of the remediation with: \"Run `revoke select on <matview> from public, anon, authenticated;` or move `<matview>` to a schema the API does not expose. If the API needs part of the data, serve it through a SECURITY DEFINER function that filters by `auth.uid()` itself: a `security_invoker` view does not add row filtering, because a materialized view has no row level security to apply.\" In the directive replace \"a thin `security_invoker` view or a SECURITY DEFINER function that applies its own row-scoping first\" with \"a SECURITY DEFINER function that applies its own row-scoping first\"."
+seriousness = "high"
+recommend = "Fact. Following the rule leaves a client less safe. Count a revoked select as conforming."
+
+[[entry.sources]]
+title = "Advisors | Supabase Docs"
+address = "https://supabase.com/docs/guides/observability/advisors?lint=0016_materialized_view_in_api"
+version = "2026-10-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+cited = "https://supabase.com/docs/guides/database/database-advisors?lint=0016_materialized_view_in_api"
+
+[[entry]]
+rule = "SUPABASE-FUNC-SEARCH-PATH-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "Confirmed. Lint 0011 and the functions guide use an empty search_path, while PostgreSQL shows trusted schemas with pg_temp last. Our check already accepts both, so only the advice changes."
+since = "unknown (Database functions page updated 2026-11-18)"
+should_say = "In the directive replace \"`SET search_path = <trusted schemas>, pg_temp`, with `pg_temp` listed last\" with \"`SET search_path = ''` with every relation written with its schema, as Supabase recommends or `SET search_path = <trusted schemas>, pg_temp` with `pg_temp` listed last, as PostgreSQL shows\". In the remediation replace \"add `SET search_path = public, pg_temp` (or your specific trusted schemas, with `pg_temp` listed last)\" with \"add `SET search_path = ''` and write the schema before every relation name\"."
+seriousness = "medium"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "PostgreSQL: Documentation: 19: CREATE FUNCTION"
+address = "https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY"
+version = "PostgreSQL 19"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Advisors | Supabase Docs"
+address = "https://supabase.com/docs/guides/observability/advisors?lint=0011_function_search_path_mutable"
+version = "2026-10-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+cited = "https://supabase.com/docs/guides/database/database-advisors?lint=0011_function_search_path_mutable"
+
+[[entry.sources]]
+title = "Database functions | Supabase Docs"
+address = "https://supabase.com/docs/guides/database/functions"
+version = "2026-11-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Confirmed. The publisher describes select as a way to make the payload smaller, the full row is the default and the subscriber chooses it. Column privileges are the control on the server."
+since = "unknown (Postgres Changes page updated 2026-12-01)"
+should_say = "Add to the directive: \"`select` is chosen by the client, so it reduces what a well behaved client receives and protects nothing. A column that some subscribers must not see is withheld on the server: a column privilege, a separate table or a Broadcast payload built by the server.\" In the remediation replace \"Add a `select` option to the `postgres_changes` subscription on `<table>`, naming only the columns\" with \"Revoke select on the sensitive columns of `<table>` from the subscribing role or move them to another table and then add a `select` option naming only the columns\"."
+seriousness = "high"
+recommend = "Fact. Following the rule leaves a client less safe: the finding closes and the column still leaks."
+
+[[entry.sources]]
+title = "Postgres Changes | Supabase Docs"
+address = "https://supabase.com/docs/guides/realtime/postgres-changes"
+version = "2026-12-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE - CWE-200: Exposure of Sensitive Information to an Unauthorized Actor (5.1)"
+address = "https://cwe.mitre.org/data/definitions/200.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Column Level Security | Supabase Docs"
+address = "https://supabase.com/docs/guides/database/postgres/column-level-security"
+version = "2026-12-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "SUPABASE-STORAGE-SIGNED-URL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Confirmed. The expiry is still a number of seconds and CWE-613 must not be used for mapping. CWE-1463 is the one of its two successors that fits."
+since = "CWE 5.0, 2026-10-27"
+should_say = "Replace the source \"CWE-613: Insufficient Session Expiration\" with \"CWE-1463: Insufficient Session Timeout Value\" at https://cwe.mitre.org/data/definitions/1463.html and change every mention of CWE-613 in the text to CWE-1463."
+seriousness = "medium"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "JavaScript API Reference | Supabase Docs"
+address = "https://supabase.com/docs/reference/javascript/storage-from-createsignedurl"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE - CWE-613: DEPRECATED: Insufficient Session Expiration (5.1)"
+address = "https://cwe.mitre.org/data/definitions/613.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "CWE - CWE-1463: Insufficient Session Timeout Value (5.1)"
+address = "https://cwe.mitre.org/data/definitions/1463.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Confirmed. A project wide limit applies to all buckets, at most 50 MB on the Free plan, so an unset bucket limit is not unlimited. A type pattern such as image/* is documented."
+since = "unknown (File limits page, read 2026-12-22)"
+should_say = "In the directive replace \"meaning unlimited size and any MIME type\" with \"which leaves only the project wide upload limit and accepts any MIME type\". In `why` replace \"(unlimited size, any MIME type accepted)\" with \"(only the project wide size limit applies and any MIME type is accepted)\". Add to `qualifies`: \"Limits set under `storage.buckets.<name>` in supabase/config.toml or supabase/config.jsonc count and so does a type pattern such as `image/*`.\""
+seriousness = "medium"
+recommend = "Wording or source. The lower severity floor is a question for the owner."
+
+[[entry.sources]]
+title = "JavaScript API Reference | Supabase Docs"
+address = "https://supabase.com/docs/reference/javascript/storage-createbucket"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE - CWE-434: Unrestricted Upload of File with Dangerous Type (5.1)"
+address = "https://cwe.mitre.org/data/definitions/434.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "File Upload - OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Storage upload limits | Supabase Docs"
+address = "https://supabase.com/docs/guides/storage/uploads/file-limits"
+version = "2026-12-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Supabase CLI config | Supabase Docs"
+address = "https://supabase.com/docs/guides/local-development/cli/config"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"

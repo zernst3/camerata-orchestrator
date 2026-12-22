@@ -1,9 +1,11 @@
 # What `owner_table.py` adds to the queue files. Written by the runbook session on 2026-12-22.
 # The answers are recommendations to the owner. No rule changes because of this file.
 
-[corrected]
-SQL-FK-CASCADE-FINANCIAL-1 = "#1634"
-ARCH-WEBHOOK-EVENT-DEDUP-1 = "#1634"
+[[question]]
+rules = ["UI-AUTH-TOKEN-STORAGE-1"]
+ask = "Is it a defect when a sign-in library keeps its session where browser code can read it?"
+facts = "Today it is, always. Supabase's own library keeps the session in local storage by default and its guide for server rendering says that HttpOnly cookies are not necessary, because the browser needs the refresh token. So every ordinary Supabase app with a sign-in gets a defect for the setup its supplier documents. MSAL.js does the same with sessionStorage. OWASP still advises against it, because a script that gets into the page can read the session."
+recommend = "no, not as a defect. Hold the default store of a known sign-in library for review at a lower severity, name the risk and say what limits it. A token that the app itself writes to browser storage stays a defect. A token held only in memory conforms. A security check then reports less, so this needs your yes."
 
 [[question]]
 rules = ["ORCH-ENV-GATED-QUALITY-1", "CICD-PRIVILEGED-DEPLOY-GATE-1"]
@@ -24,16 +26,10 @@ facts = "The first rule says yes, always. The second accepts vertical slices, wh
 recommend = "no. The first rule applies only where the project chose layers. In a project with vertical slices or a small service it is not reported. This changes what is reported."
 
 [[question]]
-rules = ["UI-AUTH-TOKEN-STORAGE-1"]
-ask = "Is every token that browser code can read a defect?"
-facts = "The rule bans localStorage, sessionStorage and every cookie that scripts can read. CWE-79 and RFC 6265 support HttpOnly cookies. Microsoft's MSAL.js keeps tokens in sessionStorage by default, so every client who uses it gets a defect."
-recommend = "keep HttpOnly cookies as the advice and keep localStorage as a defect. Report sessionStorage used by a sign-in library at a lower severity, held for review, with the reason. This changes what is reported."
-
-[[question]]
 rules = ["ARCH-TOKEN-REFRESH-ROTATION-1"]
 ask = "Is refresh token rotation the only right design?"
-facts = "Microsoft's identity platform does not revoke a used refresh token and issues long access tokens that it can revoke within a short time. The rule reports both as faults. The rule also cites CWE-613, which is deprecated since CWE 5.0."
-recommend = "no. Report a long-lived token only when it has neither rotation nor a way to revoke it. Cite CWE-1463 and CWE-1464. This changes what is reported."
+facts = "The rule reports every refresh token that does not rotate. The current standard, RFC 9700, asks for that only from apps in a browser or on a phone and accepts a token bound to the client as an equal way. A server that keeps the token needs neither. Supabase rotates by default, so its apps are not affected. The rule also cites CWE-613, which its publisher no longer allows for findings."
+recommend = "no. Report it only for a browser or phone app that has neither rotation nor a bound token. Cite CWE-1463 and CWE-1464. A security check then reports less, so this needs your yes."
 
 [[candidate]]
 seriousness = "high"
@@ -290,3 +286,25 @@ recommend = "Say in ARCH-EXPAND-CONTRACT-1 that role grants are allowed in a mig
 seriousness = "medium"
 changes_report = true
 recommend = "Take it out of client inspections: code cannot show how a support request was sorted."
+
+# The questions about the review itself, at the end of the owner's table.
+
+[[process]]
+ask = "Some publishers' pages cannot be opened from the cloud sessions. Who reads them?"
+facts = "The network of these sessions refuses among others www.rfc-editor.org, www.w3.org, martinfowler.com and slsa.dev. A second session on another machine opened almost all of them and `unreachable.md` lists the rest."
+recommend = "keep the network as it is and let one session that reaches them read the list each quarter. The runbook says so. PCI DSS is the one page that a person must open, because its text is behind a license form."
+
+[[process]]
+ask = "JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1 names a page of Express that does not say what the rule says. What becomes the source?"
+facts = "The page has no advice on business logic in route handlers. The Express FAQ says that there is no definitive answer on structure."
+recommend = "keep the rule as our own advice, remove the page as its source and say in the text that Express leaves the structure open. #1666 changes the same rule, so do it there."
+
+[[process]]
+ask = "The rules name `CORPUS_WORK_ORDER_CONSISTENCY_RULES.md`, which is not in the repository. Restore it or drop the reference?"
+facts = "The link check reports it as a missing document. Nobody can check what the rules took from it."
+recommend = "drop the reference, unless you still have the file."
+
+[[process]]
+ask = "Does each quarter review every rule or a quarter of them?"
+facts = "This review of all 456 rules took three sweep sessions, a second look and six correcting sessions. Three in four rules needed some correction, but most were only wording."
+recommend = "from Q2 on, a third of the rules in rotation, plus every rule for JavaScript and Supabase, every security rule and every rule whose source reports a change in the link check."

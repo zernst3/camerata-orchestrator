@@ -105,6 +105,24 @@ why = "host not allowed by the session's network settings"
 
 `address` and `why`, both required. Say what happened: a blocked host, `HTTP 404` or a time-out.
 
+## The second look
+
+A second session opens the pages again and writes its own record, in the same format and with its own
+sources, to `queue-<name>/<domain>.toml`. It wins over the first one and the first verdict stays visible
+in the owner's table. A file may hold only a part of its domain, so check it with `--partial`.
+
+In a second look the `recommend` of every SHIFTED and UNCERTAIN record starts with the mark:
+
+- `Fact.`: the rule contradicts the publisher's own page, and following it would harm the client or report
+  correct code.
+- `Choice.`: the publisher allows more than one way, and the rule picks one. Goes to the owner.
+- `Wording or source.`: nothing about what is reported changes.
+
+`marks.toml` holds the marks that no record has, what an open fact does to a report (1 correct code is no
+longer reported, 2 a real problem is reported that was missed, 3 nothing changes) and the rules another
+story changes. `fixes/<area>.md` holds the lists of the correcting sessions. `owner_table.py` merges all
+of it into `OWNER_TABLE.md`, for the owner, and `FACTS.md`, for the Product Owner.
+
 ## A change that alters what is reported
 
 The Product Owner asked for this on 2026-12-22: when a proposed change would alter which findings a

@@ -83,16 +83,22 @@ print(*ids[:math.ceil(len(ids) / 10)], sep='\n')
 More than 1 wrong in 20 means that the domain is swept again. A small domain gives a sample of one or two,
 where a single wrong answer is already more than that.
 
-### 6. The owner's table
+### 6. The two pages
 
 ```bash
 python3 docs/corpus-reviews/owner_table.py docs/corpus-reviews/2027-Q1
 ```
 
-It writes `OWNER_TABLE.md`: the questions to settle first, then one table of the SHIFTED rules, the
-UNCERTAIN rules and the candidates, most serious first, each with a recommended answer. CURRENT rules are
-only counted. `--ref <branch>` adds the queue files of a sweep branch that is not merged yet. Questions,
-candidates and corrections that are already under way are written in `owner_notes.toml`.
+It merges the first look (`queue/`), the second look (`queue-*/`) and the lists of the correcting
+sessions (`fixes/`) and writes two pages:
+
+- `FACTS.md`, for the Product Owner: each fact with its exact text, first what stops correct code from
+  being reported, then real problems missed, then wording.
+- `OWNER_TABLE.md`, for the owner: the open choices with a recommendation, new rules to consider, the rules
+  nobody looked at twice and every rule that is not current.
+
+`--ref <branch>` adds the files of a branch that is not merged yet. Questions and candidates are written in
+`owner_notes.toml`. Marks, the rules another story changes and how common the code is stand in `marks.toml`.
 
 ### 7. After the owner's answers
 
