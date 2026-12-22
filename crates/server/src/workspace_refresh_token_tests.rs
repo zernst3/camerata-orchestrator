@@ -12,7 +12,7 @@ use crate::workspace::refresh_resolved;
 /// real host. The plain address still reaches the test remote: git takes the longest matching
 /// rewrite and the in-process redirect takes the first one added.
 /// Both rewrites end when the guards drop.
-fn nothing_else_leaves(
+pub(super) fn nothing_else_leaves(
     remote: &TestRemote,
 ) -> (test_seams::RewriteGuard, test_seams::RewriteGuard) {
     let plain = github_is(remote);
@@ -21,7 +21,7 @@ fn nothing_else_leaves(
 }
 
 /// A linked clone of the test repository under `root`, made by the gate clone.
-async fn linked_clone(root: &Path, secret: &str) -> std::path::PathBuf {
+pub(super) async fn linked_clone(root: &Path, secret: &str) -> std::path::PathBuf {
     let first = clone_or_pull(root, REPO, secret).await;
     assert!(first.cloned, "the setup clone failed: {}", first.detail);
     root.join(REPO)

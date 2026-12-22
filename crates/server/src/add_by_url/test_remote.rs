@@ -148,6 +148,13 @@ impl TestRemote {
             work.path(),
             &["clone", "-q", "--bare", ".", &bare.to_string_lossy()],
         );
+        // Whoever may read may push, as with a GitHub token that can write.
+        git(&bare, &["config", "http.receivepack", "true"]);
+    }
+
+    /// The bare repository behind `owner/name`, to look at what a push left there.
+    pub fn repo_dir(&self, owner: &str, name: &str) -> PathBuf {
+        self.inner.root.join(owner).join(format!("{name}.git"))
     }
 
     /// Add one more commit to the served `owner/name`: `path` now holds `text` on `main`. For a

@@ -1112,7 +1112,12 @@ fn every_delivery_primitive_refuses_a_client_repository_before_anything_else() {
         let guard = body
             .find("refuse_client_repo(")
             .unwrap_or_else(|| panic!("{file}: {name} does not call refuse_client_repo"));
-        for later in ["git(", "transport.", "ReqwestTransport::new", "authed_url("] {
+        for later in [
+            "git(",
+            "transport.",
+            "ReqwestTransport::new",
+            "push_to_github(",
+        ] {
             if let Some(other) = body.find(later) {
                 assert!(
                     guard < other,
