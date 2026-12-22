@@ -143,6 +143,9 @@ fn a_joined_value_dressed_as_a_safe_one_keeps_its_row() {
         "where = []\nwhere.append(f\"a = '{a}'\")\ncur.execute(\"SELECT * FROM t WHERE \" + \" AND \".join(where))",
         "def int(x):\n    return x\ncur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")",
         "q = \"SELECT * FROM t WHERE n = '{}'\"\ncur.execute(q.format(name))",
+        // The keys come from the request, the values are fixed.
+        "fields = {}\nfor k in request.json:\n    fields[k] = 1\ncur.execute(\"UPDATE t SET \" + \", \".join(fields))",
+        "fields = {request.json['k']: 1}\ncur.execute(\"UPDATE t SET \" + \", \".join(fields.keys()))",
         "with open(p) as TABLE:\n    cur.execute(f\"SELECT * FROM {TABLE}\")",
         "ok, TABLE = load()\ncur.execute(f\"SELECT * FROM {TABLE}\")",
     ] {

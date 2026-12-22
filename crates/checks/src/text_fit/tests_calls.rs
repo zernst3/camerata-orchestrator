@@ -221,6 +221,7 @@ fn a_loader_is_judged_by_its_kind_and_its_data() {
         "with open(path) as f:\n    yaml.load(f)  # <-",
         "with open(\"a.yml\") as f, open(path) as g:\n    yaml.load(g)  # <-",
         "with open(\"model.pkl\", \"rb\") as f:\n    pickle.load(f)  # <-",
+        "with open(\"uploads/a.yml\") as f:\n    yaml.load(f)  # <-",
         "with open(\"/tmp/a.yml\") as f:\n    yaml.load(f)  # <-",
     ] {
         assert!(is_unclear(py(open)), "{open}: {:?}", py(open));
@@ -287,6 +288,7 @@ fn a_switch_that_production_can_reach_keeps_its_row() {
         "session.verify = False  # <-",
         "requests.get(\"https://localhost\" + rest, verify=False)  # <-",
         "requests.get(f\"https://localhost{rest}\", verify=False)  # <-",
+        "requests.get(url, headers={\"Origin\": \"https://localhost:3000\"}, verify=False)  # <-",
     ] {
         assert_eq!(floor("app/a.py", TLS, hostile), Fit::Fault, "{hostile}");
     }

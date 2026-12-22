@@ -200,18 +200,11 @@ fn env_entry(name: &str, value: &str) -> Fit {
         };
         let password = login.split_once(':').map_or("", |(_, p)| p);
         let machine = host.split(':').next().unwrap_or(host);
-        let own = matches!(
-            machine,
-            "localhost"
-                | "127.0.0.1"
-                | "db"
-                | "postgres"
-                | "mysql"
-                | "redis"
-                | "mongo"
-                | "host.docker.internal"
-        );
-        return if password.is_empty() || own || is_placeholder(password) {
+        let own = matches!(machine, "localhost" | "127.0.0.1" | "host.docker.internal");
+        let container = !machine.contains('.') && !is_placeholder(password) && !password.is_empty();
+        return if container && !own {
+            Fit::Unclear("a login of another container; whether it runs only on the developer's machine is not shown")
+        } else if password.is_empty() || own || is_placeholder(password) {
             Fit::Correct
         } else {
             Fit::Fault
@@ -244,6 +237,11 @@ fn env_entry(name: &str, value: &str) -> Fit {
         return Fit::Fault;
     }
     if !names_a_secret(&upper) {
+        if value.len() >= 20 && super::secret_names::looks_issued(value) {
+            return Fit::Unclear(
+                "a value that looks issued under a name that says nothing about it",
+            );
+        }
         return Fit::Correct;
     }
     // What a build puts into the page is public, unless its name says secret.
@@ -373,7 +371,7 @@ fn url_param(line: &str, name: &str, value: &str) -> Fit {
         .unwrap_or("");
     let variable = value.starts_with(['$', '{', '<', '%', '[']) || value.is_empty();
     // A map key and a publishable key are made for the browser.
-    if line.contains("maps.googleapis.com/maps/") || value.starts_with("pk.") {
+    if (name == "key" && line.contains("maps.googleapis.com/maps/")) || value.starts_with("pk.") {
         return Fit::Correct;
     }
     if (variable

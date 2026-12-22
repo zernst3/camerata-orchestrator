@@ -20,7 +20,7 @@ pub(super) fn fit(file: &FileText, line: usize) -> Fit {
         return Fit::Fault;
     };
     let pairs = pairs_on(file, tree.root_node(), line);
-    let judged = Fit::heaviest(pairs.iter().map(judge)).unwrap_or(Fit::Fault);
+    let judged = judge_line(file, line, &pairs);
     if file.is_test() && judged != Fit::Correct && !pairs.is_empty() {
         // An invented value in a test is correct; one that looks issued may be a real key.
         return if pairs
@@ -43,6 +43,25 @@ pub(super) fn floor_fit(file: &FileText, line: usize) -> Fit {
         return Fit::Fault;
     };
     let pairs = pairs_on(file, tree.root_node(), line);
+    judge_line(file, line, &pairs)
+}
+
+/// The heaviest pair decides, unless something else on the line could be the value the check
+/// means: an argument of a call, a part of a template.
+fn judge_line(file: &FileText, line: usize, pairs: &[Pair]) -> Fit {
+    let mut rest = file.line_text(line).to_string();
+    for pair in pairs {
+        if !pair.value.is_empty() {
+            rest = rest.replace(&pair.value, " ");
+        }
+    }
+    let other_value = looks_issued(&rest)
+        || rest
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|run| run.len() >= 24);
+    if other_value {
+        return Fit::Fault;
+    }
     Fit::heaviest(pairs.iter().map(judge)).unwrap_or(Fit::Fault)
 }
 
@@ -206,7 +225,7 @@ fn is_public_by_design(name: &str, value: &str) -> bool {
 }
 
 /// A long run of letters and digits mixed, the way a generated key or token looks.
-fn looks_issued(value: &str) -> bool {
+pub(super) fn looks_issued(value: &str) -> bool {
     value
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '=')))
         .any(|run| {

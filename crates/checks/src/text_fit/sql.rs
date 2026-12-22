@@ -374,6 +374,10 @@ impl<'a, 's> Scope<'a, 's> {
             "object" | "dictionary" => named_children(node).into_iter().all(|pair| {
                 pair.kind() == "comment"
                     || (pair.kind() == "pair"
+                        // A walk over the object or dictionary yields its keys.
+                        && pair.child_by_field_name("key").is_some_and(|k| {
+                            k.kind() == "property_identifier" || self.is_safe(k, depth)
+                        })
                         && pair
                             .child_by_field_name("value")
                             .is_some_and(|v| self.is_safe(v, depth)))
@@ -695,6 +699,11 @@ impl<'a, 's> Scope<'a, 's> {
                                 && p.kind().contains("assignment")
                         }) =>
                 {
+                    // The key counts too: a walk over the name yields it.
+                    let key = parent
+                        .child_by_field_name("subscript")
+                        .or_else(|| parent.child_by_field_name("index"))?;
+                    values.push(key);
                     values.push(parent.parent()?.child_by_field_name("right")?);
                 }
                 // Bound in a way that hides the value.

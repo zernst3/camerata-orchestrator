@@ -132,6 +132,12 @@ fn a_file_with_a_secret_name_is_judged_by_its_content() {
     ] {
         assert_eq!(row(path, hostile), Fit::Fault, "{path}: {hostile}");
     }
+    // Another container's database, and a value whose name says nothing.
+    assert!(is_unclear(row(
+        ".env",
+        "DATABASE_URL=postgres://app:s3cretpw@db:5432/app\n"
+    )));
+    assert!(is_unclear(row(".env", "WEBHOOK=q8Zt4LmX91vBn3KsQ8zT\n")));
     for path in [
         "store.p12",
         "release.keystore",
@@ -164,6 +170,7 @@ fn a_secret_in_an_address_is_judged_by_its_value() {
         "`${base}/unsubscribe?token=abc123def`",
         "`${base}/v1?key=${publishable_key}&password=${pw}`",
         "`${base}/f?signature=${sig}&token=${t}`",
+        "[`https://maps.googleapis.com/maps/api/js?key=${k}`, `${base}/x?token=${t}`]",
         "`${base}/reset?access_token=${session.token}`",
     ] {
         assert_eq!(row(hostile), Fit::Fault, "{hostile}");
@@ -189,6 +196,8 @@ fn a_public_value_is_no_secret_and_a_secret_is_never_public() {
         format!("const tokenName = '{long}';"),
         format!("const tokenUrl = 'https://a:{long}@example.com/';"),
         "const DB_DSN_PASSWORD = 'postgres://app:s3cretS3cret@db.example.com/app';".to_string(),
+        format!("const tokenType = 'bearer'; h.set('x-api-key', '{long}');"),
+        format!("const tokenType = 'bearer', secret = `{long}`;"),
         format!("const cfg = {{ siteKey: '{long}', secretKey: '{long}' }};"),
     ] {
         assert_eq!(row(&hostile), Fit::Fault, "{hostile}");

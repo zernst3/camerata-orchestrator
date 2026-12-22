@@ -569,6 +569,9 @@ fn reads_repo_file<'a>(scope: &Scope<'a, '_>, data: Node<'a>, call: Node<'a>) ->
                 p.kind() == "string"
                     && !path.starts_with(['/', '~', 'f'])
                     && !path.contains("..")
+                    && !["upload", "tmp", "incoming"]
+                        .iter()
+                        .any(|w| path.contains(w))
                     && !path.contains(['{', ':'])
             })
     };
@@ -736,28 +739,46 @@ fn is_local_call(scope: &Scope, switch: Node) -> bool {
     else {
         return false;
     };
-    collect(call, &|n| {
-        matches!(n.kind(), "string_fragment" | "string_content")
-    })
-    .into_iter()
-    .any(|n| {
-        let text = scope.file.text(n);
-        ["https://localhost", "https://127.0.0.1", "wss://localhost"]
-            .iter()
-            .any(|p| {
-                text.strip_prefix(p)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
-            })
-            // `localhost` + a value could still be another host.
-            && n.parent().is_some_and(|s| {
-                named_children(s).len() == 1 || text.matches('/').count() >= 3
-                    || named_children(s).iter().all(|c| matches!(c.kind(), "string_start" | "string_content" | "string_end" | "string_fragment"))
-            })
-            && !n
-                .parent()
-                .and_then(|s| s.parent())
-                .is_some_and(|p| matches!(p.kind(), "binary_expression" | "binary_operator"))
-    })
+    // The address is the first argument or has a name; a header may hold a local one too.
+    let first = call
+        .child_by_field_name("arguments")
+        .map(named_children)
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+        .filter(|n| matches!(n.kind(), "string" | "template_string"));
+    first
+        .into_iter()
+        .chain(
+            ["url", "base_url", "host"]
+                .iter()
+                .filter_map(|k| keyword(scope, call, k)),
+        )
+        .any(|address| is_fixed_local_address(scope, address))
+}
+
+/// `"https://localhost:8443/x"`, with nothing joined where the host could still grow.
+fn is_fixed_local_address(scope: &Scope, address: Node) -> bool {
+    let parts = named_children(address);
+    let Some(start) = parts
+        .iter()
+        .find(|n| n.kind() != "string_start")
+        .filter(|n| matches!(n.kind(), "string_fragment" | "string_content"))
+    else {
+        return false;
+    };
+    let whole = !parts
+        .iter()
+        .any(|n| matches!(n.kind(), "interpolation" | "template_substitution"));
+    let text = scope.file.text(*start);
+    ["https://localhost", "https://127.0.0.1", "wss://localhost"]
+        .iter()
+        .filter_map(|p| text.strip_prefix(p))
+        .any(|rest| {
+            (rest.is_empty() && whole)
+                || rest.starts_with('/')
+                || (rest.starts_with(':') && (whole || rest.contains('/')))
+        })
 }
 
 /// Whether `node` only runs outside production: it stands in the branch of a condition that
