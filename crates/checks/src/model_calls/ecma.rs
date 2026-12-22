@@ -16,7 +16,7 @@ use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
 use super::Recognized;
-use crate::ai_app::inventory::{Fact, Reason};
+use crate::ai_app::inventory::{Fact, Operation, Reason};
 use crate::extract::ecma_walk::{
     descendants, import_bindings, named_children, namespace_imports, parse_path, text, unquote,
 };
@@ -479,8 +479,10 @@ impl<'s, 't> File<'s, 't> {
             let callee = node.child_by_field_name("constructor")?;
             let (base, segments) = chain(callee, self.source);
             let (module, path) = self.qualify(&base, &segments)?;
-            let (sdk, shape) = find_shape(&module, &path, |sdk| sdk.constructors)?;
-            return Some(self.bound(node, sdk, shape, None));
+            if let Some((sdk, shape)) = find_shape(&module, &path, |sdk| sdk.constructors) {
+                return Some(self.bound(node, sdk, shape, None));
+            }
+            return self.unlisted_name(node, &module, &path, true);
         }
         let callee = node.child_by_field_name("function")?;
         let (base, segments) = chain(callee, self.source);
@@ -488,7 +490,10 @@ impl<'s, 't> File<'s, 't> {
             if let Some((sdk, shape)) = find_shape(&module, &path, |sdk| sdk.functions) {
                 return Some(self.bound(node, sdk, shape, None));
             }
-            if let Some(found) = self.unlisted_function(node, &module, &path) {
+            let class = path
+                .first()
+                .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
+            if let Some(found) = self.unlisted_name(node, &module, &path, class) {
                 return Some(found);
             }
         }
@@ -565,7 +570,8 @@ impl<'s, 't> File<'s, 't> {
     /// A method the table does not list on a receiver that may hold an SDK client, when the
     /// call passes an options object with a `model` key ([`receiver::unlisted_method`], #998).
     fn unlisted_method(&self, node: Node<'t>, held: &[Held], path: &str) -> Option<Recognized> {
-        let position = values::model_key_position(node, self.source)?;
+        let position =
+            values::model_key_position(node, table::UNLISTED_ECMA[0].model.keys, self.source)?;
         let call = receiver::unlisted_method(held, path)?;
         let shape = table::UNLISTED_ECMA.get(position)?;
         let mut found = self.bound(node, call.sdk, shape, call.provider);
@@ -574,25 +580,27 @@ impl<'s, 't> File<'s, 't> {
         Some(found)
     }
 
-    /// A function the table does not list, imported from a listed SDK module (or a path inside
-    /// it, `ai/rsc`), when the call passes an options object with a `model` key among its first
-    /// three arguments (#1025). It is an entry with the operation not determined, as an unlisted
-    /// method on a client is (#998); the provider and model id are read as for a listed function
-    /// of that SDK. Only the function the module exports counts: a method of something it
-    /// exports (`ns.chat.complete`), its default export and a name the table lists in any other
-    /// role (a client, a constructor, a provider function or factory) are not one.
-    fn unlisted_function(
+    /// A name the table does not list, imported from a listed SDK module (or a path inside it,
+    /// `ai/rsc`), when the call passes an options object with a model key among its first three
+    /// arguments (#1025, #1065). A capitalised name or a `new` expression is a class; any other
+    /// is a function. Only the name the module exports counts: a method of something it exports
+    /// (`ns.chat.complete`), its default export and a name the table lists in any other role (a
+    /// client, a constructor, a provider function or factory) are not one.
+    fn unlisted_name(
         &self,
         node: Node<'t>,
         module: &str,
         path: &[String],
+        class: bool,
     ) -> Option<Recognized> {
-        let sdk = table::sdks_for(SdkLang::Ecma).find(|sdk| {
-            sdk.modules
-                .iter()
-                .any(|m| module == *m || module.strip_prefix(m).is_some_and(|r| r.starts_with('/')))
+        let sdk = listed_sdk(module).or_else(|| {
+            if class {
+                listed_rows(module).into_iter().next()
+            } else {
+                None
+            }
         })?;
-        // The function the module exports itself (`{ x }`, `ns.x`), not a method of something it
+        // The name the module exports itself (`{ x }`, `ns.x`), not a method of something it
         // exports (`ns.chat.complete`) nor its default export.
         let [name] = path else {
             return None;
@@ -600,7 +608,18 @@ impl<'s, 't> File<'s, 't> {
         if name == "default" || table::lists_name(sdk, name) {
             return None;
         }
-        let position = values::model_key_position(node, self.source)?;
+        if class {
+            let keys = table::unlisted_class_model_keys(sdk);
+            let position = values::model_key_position(node, &keys, self.source)?;
+            let operation = resolve::unlisted_constructor(name, module);
+            let provider = resolve::unlisted_constructor_provider(name, module);
+            let mut found =
+                self.bound_with(node, sdk, &keys, Some(position), operation, Some(provider));
+            found.library = module.to_string();
+            return Some(found);
+        }
+        let keys = table::UNLISTED_ECMA[0].model.keys;
+        let position = values::model_key_position(node, keys, self.source)?;
         let shape = table::UNLISTED_ECMA.get(position)?;
         let mut found = self.bound(node, sdk, shape, None);
         found.operation = resolve::unlisted_function(name, module);
@@ -625,10 +644,33 @@ impl<'s, 't> File<'s, 't> {
         shape: &'static Shape,
         provider: Option<Fact<String>>,
     ) -> Recognized {
+        self.bound_with(
+            node,
+            sdk,
+            shape.model.keys,
+            shape.model.position,
+            resolve::operation(shape),
+            provider,
+        )
+    }
+
+    /// A recognized call of `sdk` whose model sits at `position` under one of `keys`, with
+    /// `operation` as the call's kind. The provider is the SDK's own (or, for the Vercel AI SDK,
+    /// the one the model value names) unless `provider` overrides it.
+    fn bound_with(
+        &self,
+        node: Node<'t>,
+        sdk: &'static Sdk,
+        keys: &[&str],
+        position: Option<usize>,
+        operation: Fact<Operation>,
+        provider: Option<Fact<String>>,
+    ) -> Recognized {
         let args = node.child_by_field_name("arguments");
         let resolved = values::model_of_call(
             args,
-            shape.model,
+            keys,
+            position,
             sdk,
             &self.names,
             &self.factories,
@@ -647,7 +689,7 @@ impl<'s, 't> File<'s, 't> {
             self.source,
             sdk.modules[0],
             provider,
-            resolve::operation(shape),
+            operation,
             model,
         )
     }
@@ -663,7 +705,8 @@ impl<'s, 't> File<'s, 't> {
         let args = node.child_by_field_name("arguments");
         let resolved = values::model_of_call(
             args,
-            first_shape.model,
+            first_shape.model.keys,
+            first_shape.model.position,
             first_sdk,
             &self.names,
             &self.factories,
@@ -700,6 +743,15 @@ fn names_export(path: &[String], name: &str) -> bool {
 
 fn is_sdk_module(module: &str) -> bool {
     table::sdks_for(SdkLang::Ecma).any(|sdk| sdk.modules.contains(&module))
+}
+
+/// The first row whose module is `module` or a parent of it (`ai/acme`).
+fn listed_sdk(module: &str) -> Option<&'static Sdk> {
+    table::sdks_for(SdkLang::Ecma).find(|sdk| {
+        sdk.modules
+            .iter()
+            .any(|m| module == *m || module.strip_prefix(m).is_some_and(|r| r.starts_with('/')))
+    })
 }
 
 /// The constructor or function shape named by an import path.

@@ -363,6 +363,26 @@ pub(crate) fn unlisted_function(name: &str, module: &str) -> Fact<Operation> {
     )))
 }
 
+/// A class the table of SDK constructors does not list, imported from a listed SDK module and
+/// constructed with a model (#1065): the next wrapper class an SDK adds, or one the table left
+/// out.
+pub(crate) fn unlisted_constructor(name: &str, module: &str) -> Fact<Operation> {
+    Fact::not_determined(because(format!(
+        "the class `{name}` from `{module}` is not in the table of SDK constructors this \
+         extractor reads, so the kind of call is not determined; it is listed because it names \
+         a model and comes from an SDK's module"
+    )))
+}
+
+/// The provider of a class the table of SDK constructors does not list (#1065).
+pub(crate) fn unlisted_constructor_provider(name: &str, module: &str) -> Fact<String> {
+    provider_not_determined(format!(
+        "the class `{name}` from `{module}` is not in the table of SDK constructors this \
+         extractor reads, so the provider is not determined; the call is listed because it \
+         names a model"
+    ))
+}
+
 /// The operation shared by every shape, or not determined when they disagree.
 pub(crate) fn shared_operation(shapes: &[&Shape]) -> Fact<Operation> {
     let first = shapes.first().and_then(|s| s.operation);

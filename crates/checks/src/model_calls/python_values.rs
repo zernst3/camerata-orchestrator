@@ -11,7 +11,7 @@ use super::python_writes::{
     declared_global, has_parameter, record_member_writes, record_writes, MemberWrite,
 };
 use super::resolve::{self, MAX_CONSTANT_HOPS};
-use super::table::{ModelArg, LANGCHAIN_PROVIDER_KEYS};
+use super::table::LANGCHAIN_PROVIDER_KEYS;
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, ModelId, Operation, Scope, ANONYMOUS};
 use crate::extract::ecma_walk::{descendants, named_children, text};
@@ -227,15 +227,16 @@ pub(super) struct Resolution {
     pub(super) visible: bool,
 }
 
-/// The model id of `call`, whose model sits at `spec`.
+/// The model id of `call`, whose model sits at `position` under one of `keys`.
 pub(super) fn model_of_call(
     call: Node<'_>,
-    spec: ModelArg,
+    keys: &[&str],
+    position: Option<usize>,
     names: &Names<'_>,
     source: &str,
 ) -> Resolution {
     let ctx = Ctx { names, source };
-    for key in spec.keys {
+    for key in keys {
         if let Some(value) = keyword(call, key, source) {
             return Resolution {
                 model: Some(ctx.value(value, 0)),
@@ -247,7 +248,7 @@ pub(super) fn model_of_call(
         .child_by_field_name("arguments")
         .map(named_children)
         .unwrap_or_default();
-    if let Some(position) = spec.position {
+    if let Some(position) = position {
         let positional = args.iter().filter(|a| {
             !matches!(
                 a.kind(),

@@ -48,7 +48,12 @@
 //! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
 //!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`). A function the table
 //!   does not list, exported by a listed SDK module and called with a `model` key, is still an
-//!   entry with the operation not determined (#1025);
+//!   entry with the operation not determined (#1025). A class the table does not list, imported
+//!   from a listed SDK module and constructed with a model (`new ChatAcmeNext({ model: "..." })`
+//!   or `ChatAcmeNext({ model: "..." })` in JavaScript, `ChatAcmeNext(model="...")` in Python),
+//!   is an entry with the operation and the provider not determined (#1065). An unlisted class
+//!   reads `model` plus every key the row's listed constructors read, so LangChain rows read
+//!   `modelName` and `model_name` too;
 //! - a method whose path is a table method but whose client is made in another file
 //!   (`import { openai } from "./lib/openai"`), when the call names a model. The entry names the
 //!   library by the call's shape and says the provider is not determined, because imports are
