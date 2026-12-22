@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
-use super::support::{post_json, Screen, Seed, Stack};
+use super::support::{post_json, Screen, Seed, Stack, PROJECTS_HOME};
 
 /// The Inspection tab: the setup screen of an inspection, where a project with nothing onboarded
 /// lands.
@@ -141,6 +141,54 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
                 .is_empty(),
         "the recorded judgments did not answer the finder and the batch passes: the inspection ran \
          on something else"
+    );
+    stack.assert_no_model_calls();
+}
+
+/// The search box and the project list as the page lays them out: each one's left and right edge.
+fn search_and_list_edges(stack: &Stack) -> [String; 2] {
+    ["[data-control='projects-search']", ".pg-list"].map(|selector| {
+        stack.js_string(&format!(
+            "(() => {{ const r = document.querySelector(\"{selector}\").getBoundingClientRect(); \
+             return Math.round(r.left) + ' to ' + Math.round(r.right); }})()"
+        ))
+    })
+}
+
+/// #1252: the Projects home is searched the way a person does it. Part of a name leaves one card,
+/// Open on it opens that project, and Back shows the same search. The box is as wide as the list
+/// at both window widths the app is laid out for.
+#[test]
+fn a_search_on_the_projects_home_leaves_one_card_and_opens_that_project() {
+    let stack = Stack::open_app(Seed::Inspect);
+    let (status, body) = post_json(
+        &format!("{}/api/projects", stack.server),
+        &json!({ "name": "Billing", "repos": [] }),
+    );
+    assert_eq!(status, 200, "{body}");
+    stack.reload();
+    stack.wait_text(".pg-count", "2 projects");
+    for width in [1440, 1000] {
+        stack.resize(width, 1000);
+        let [search, list] = search_and_list_edges(&stack);
+        assert_eq!(search, list, "the box is as wide as the list at {width}");
+    }
+
+    stack.type_into("[data-control='projects-search']", "", "me port");
+    stack.wait_text(".pg-count", "Showing 1 of 2 projects");
+    let cards = "T.all('.pg-card-name').map(e => e.textContent.trim()).join('|')";
+    assert_eq!(stack.js_string(cards), "Acme Portal");
+
+    stack.open_project("Acme Portal", &INSPECTION);
+    let before = stack.mark();
+    stack.click(".cockpit-nav-tab.back", "Projects");
+    stack.wait_for_screen(&PROJECTS_HOME);
+    stack.settle(before, PROJECTS_HOME.boot_reads);
+    stack.wait_text(".pg-count", "Showing 1 of 2 projects");
+    assert_eq!(stack.js_string(cards), "Acme Portal");
+    assert_eq!(
+        stack.js_string("document.querySelector(\"[data-control='projects-search']\").value"),
+        "me port"
     );
     stack.assert_no_model_calls();
 }

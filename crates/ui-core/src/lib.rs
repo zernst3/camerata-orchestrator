@@ -33,6 +33,7 @@ pub mod pane_context;
 pub mod patterns;
 pub mod product_export;
 pub mod progress;
+pub mod projects_home;
 pub mod provider_safety;
 pub mod queue;
 pub mod readiness;

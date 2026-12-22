@@ -58,6 +58,9 @@ pub fn CockpitShell() -> Element {
             own
         }
     };
+    // The Projects home's search text, kept here because the home unmounts while a project is open.
+    let projects_search = ProjectsSearch(use_signal(String::new));
+    use_context_provider(|| projects_search);
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
     // palette), and its popup host. The host draws nothing while the walkthrough is off.
     crate::walkthrough::provide_tour();
@@ -86,10 +89,12 @@ pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
             "cockpit-nav-tab"
         }
     };
+    let back_mark = "back-to-projects";
     rsx! {
         div { class: "cockpit-nav",
             button {
                 class: "cockpit-nav-tab back",
+                "data-control": back_mark,
                 onclick: move |_| {
                     screen.set(CockpitScreen::Projects);
                 },

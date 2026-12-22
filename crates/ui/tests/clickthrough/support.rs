@@ -1268,6 +1268,32 @@ impl Stack {
             .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
     }
 
+    /// Lay the page out in a window `width` by `height` CSS pixels.
+    pub fn resize(&self, width: u32, height: u32) {
+        self.tab
+            .call_method(Emulation::SetDeviceMetricsOverride {
+                width,
+                height,
+                device_scale_factor: 1.0,
+                mobile: false,
+                scale: None,
+                screen_width: None,
+                screen_height: None,
+                position_x: None,
+                position_y: None,
+                dont_set_visible_size: None,
+                screen_orientation: None,
+                viewport: None,
+                display_feature: None,
+                device_posture: None,
+            })
+            .unwrap_or_else(|e| panic!("resizing to {width} by {height} failed: {e}"));
+        self.wait_for(
+            &format!("the page to be {width} wide"),
+            &format!("window.innerWidth === {width}"),
+        );
+    }
+
     /// Press a key with Control held.
     pub fn ctrl_key(&self, key: &str) {
         self.tab

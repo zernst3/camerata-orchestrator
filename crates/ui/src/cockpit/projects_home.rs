@@ -2,6 +2,7 @@
 
 use super::*;
 use camerata_api_types::limits::ImportedLimits;
+use camerata_ui_core::projects_home::{count_line, matches_search};
 
 /// Which surface the projects-home navbar is showing. The home screen exposes only the
 /// project-INDEPENDENT surfaces (Docs + global Settings) alongside the project list, so docs and
@@ -16,6 +17,11 @@ pub(super) enum HomeView {
     /// Global-only settings (credentials, chat-assistant model, Bombe).
     Settings,
 }
+
+/// The text in the Projects home's search box (#1252). [`CockpitShell`] holds it, above the home and
+/// the open project, so it outlives a trip into a project. It is never saved.
+#[derive(Clone, Copy)]
+pub(super) struct ProjectsSearch(pub(super) Signal<String>);
 
 /// Outcome of an export attempt. `Cancelled` (the user dismissed the Save dialog)
 /// is distinct from `Failed` (network / non-2xx / write error) so the caller can
@@ -283,6 +289,9 @@ pub(super) fn ProjectsHome() -> Element {
         async move { fetch_projects().await }
     });
     let mut new_name = use_signal(String::new);
+    // A page mounted without the shell keeps its own search text.
+    let own_search = use_signal(String::new);
+    let mut search = try_consume_context::<ProjectsSearch>().map_or(own_search, |shared| shared.0);
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // The project id awaiting a delete confirm (two-click, with a warning toast).
     let mut pending_delete = use_signal(|| Option::<String>::None);
@@ -304,6 +313,12 @@ pub(super) fn ProjectsHome() -> Element {
     // on launch while the resource is pending.
     let loading = projects.read().is_none();
     let list = projects.read().clone().flatten().unwrap_or_default();
+    let shown: Vec<&ProjectView> = list
+        .iter()
+        .filter(|p| matches_search(&p.name, &search.read()))
+        .collect();
+    let search_mark = "projects-search";
+    let clear_mark = "projects-search-clear";
 
     rsx! {
         // Overwrite-confirm modal — shown when an import collides with an existing name.
@@ -423,13 +438,43 @@ pub(super) fn ProjectsHome() -> Element {
                     projects: if loading { None } else { Some(list.len()) },
                 }
 
+                if !list.is_empty() {
+                    p { class: "pg-count", {count_line(shown.len(), list.len())} }
+                    input {
+                        class: "pg-search",
+                        r#type: "text",
+                        "data-control": search_mark,
+                        "aria-label": "Search projects",
+                        placeholder: "Search projects",
+                        autocomplete: "off",
+                        spellcheck: "false",
+                        value: "{search}",
+                        oninput: move |e| search.set(e.value()),
+                        onkeydown: move |e: KeyboardEvent| {
+                            // While an input method composes, Esc is its own cancel key.
+                            if e.key() == Key::Escape && !e.is_composing() && !search.peek().is_empty() {
+                                e.prevent_default();
+                                search.set(String::new());
+                            }
+                        },
+                    }
+                }
+
                 if loading {
                     p { class: "pg-empty", "Loading projects\u{2026}" }
                 } else if list.is_empty() {
                     p { class: "pg-empty", "No projects yet. Create one below to begin." }
+                } else if shown.is_empty() {
+                    p { class: "pg-empty", "No projects match \"{search}\"." }
+                    button {
+                        class: "btn-edit-sm",
+                        "data-control": clear_mark,
+                        onclick: move |_| search.set(String::new()),
+                        "Clear search"
+                    }
                 } else {
                     div { class: "pg-list",
-                        for p in list.iter() {
+                        for p in shown {
                             {
                                 let id_export = p.id.clone();
                                 let name_export = p.name.clone();
@@ -441,6 +486,7 @@ pub(super) fn ProjectsHome() -> Element {
                                 let is_pending = pending_delete().as_deref() == Some(p.id.as_str());
                                 let remove_mark = "remove-from-list";
                                 let open_mark = "open-project";
+                                let control = |action: &str| format!("{action}-{}", p.id);
                                 let is_pending_reset = pending_reset().as_deref() == Some(p.id.as_str());
                                 rsx! {
                                     div { class: "pg-card", key: "{p.id}",
@@ -463,6 +509,7 @@ pub(super) fn ProjectsHome() -> Element {
                                         div { class: "pg-card-actions",
                                             button {
                                                 class: "pg-btn-secondary",
+                                                "data-control": control("export"),
                                                 onclick: move |_| {
                                                     let id = id_export.clone();
                                                     let name = name_export.clone();
@@ -477,6 +524,7 @@ pub(super) fn ProjectsHome() -> Element {
                                             if has_onboarded {
                                                 button {
                                                     class: if is_pending_reset { "pg-btn-secondary confirm" } else { "pg-btn-secondary" },
+                                                    "data-control": control("reset"),
                                                     onclick: move |_| {
                                                         let id = id_reset.clone();
                                                         if pending_reset().as_deref() == Some(id.as_str()) {
@@ -502,6 +550,7 @@ pub(super) fn ProjectsHome() -> Element {
                                             button {
                                                 class: if is_pending { "pg-btn-danger confirm" } else { "pg-btn-danger" },
                                                 "data-test": remove_mark,
+                                                "data-control": control("remove"),
                                                 onclick: move |_| {
                                                     let id = id_del.clone();
                                                     if pending_delete().as_deref() == Some(id.as_str()) {
@@ -529,6 +578,7 @@ pub(super) fn ProjectsHome() -> Element {
                                             button {
                                                 class: "btn-run",
                                                 "data-test": open_mark,
+                                                "data-control": control("open"),
                                                 onclick: move |_| {
                                                     let id = id_open.clone();
                                                     spawn(async move {

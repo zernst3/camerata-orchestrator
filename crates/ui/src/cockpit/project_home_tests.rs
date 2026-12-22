@@ -465,3 +465,358 @@ async fn an_overwrite_confirmed_in_the_modal_lists_the_limits_it_brought_in() {
         "{messages:?}"
     );
 }
+
+// ── The search box and the project count (#1252) ──
+
+use crate::click_harness::Mounted;
+use dioxus::html::Key;
+
+const SEARCH: &str = "projects-search";
+const CLEAR: &str = "projects-search-clear";
+
+/// The three projects the search tests list: a mixed-case name, a name another one shares a word
+/// with, and one already onboarded (so its card offers Reset onboarding).
+async fn three_projects() -> MockServer {
+    listing(serde_json::json!([
+        { "id": "p-1", "name": "Acme Portal", "repos": ["acme/web"] },
+        { "id": "p-2", "name": "Billing", "repos": ["acme/billing"] },
+        { "id": "p-3", "name": "Portal Admin", "repos": ["acme/api"], "onboarded": ["acme/api"] }
+    ]))
+    .await
+}
+
+/// A stub server that lists `projects`, opens any of them and accepts every per-project write.
+async fn listing(projects: serde_json::Value) -> MockServer {
+    use wiremock::matchers::path_regex;
+
+    let ok = || ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true}));
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(projects))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::Value::Null))
+        .mount(&server)
+        .await;
+    for verb in ["POST", "DELETE"] {
+        Mock::given(method(verb))
+            .and(path_regex("^/api/projects/"))
+            .respond_with(ok())
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+/// The Projects home over `server`, once its list has loaded.
+async fn loaded_home() -> Mounted {
+    // The app's scripted dialog, so an Export never opens a real Save dialog.
+    crate::click_harness::dialog();
+    let mut page = Mounted::mount_app(home);
+    page.until("the project list", |html| html.contains("pg-card-name"))
+        .await;
+    page
+}
+
+/// The project names on screen, in order.
+fn cards(html: &str) -> Vec<String> {
+    texts_of(html, "pg-card-name")
+}
+
+/// The count line, when there is one.
+fn count_line(html: &str) -> Option<String> {
+    texts_of(html, "pg-count").into_iter().next()
+}
+
+/// The text of every element whose class is exactly `class`.
+fn texts_of(html: &str, class: &str) -> Vec<String> {
+    html.split(&format!("class=\"{class}\""))
+        .skip(1)
+        .filter_map(|rest| {
+            let (_, text) = rest.split_once('>')?;
+            Some(text.split('<').next()?.trim().replace("&#34;", "\""))
+        })
+        .collect()
+}
+
+/// The value the search box shows, when there is one.
+fn search_value(html: &str) -> Option<String> {
+    let tag = html
+        .split("<input")
+        .skip(1)
+        .find(|tag| tag.contains(&format!("data-control=\"{SEARCH}\"")))?;
+    let tag = tag.split('>').next()?;
+    let value = tag
+        .split_once(" value=\"")
+        .map_or("", |(_, rest)| rest.split('"').next().unwrap_or_default());
+    Some(value.to_string())
+}
+
+/// Every `method path` the stub was asked, reads of the list aside.
+async fn asked(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.url.path()))
+        .collect()
+}
+
+/// #1252 C1: the count reads "3 projects", and "1 project" for one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_home_counts_its_projects_with_the_right_plural() {
+    let server = three_projects().await;
+    {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let page = loaded_home().await;
+        let html = dioxus_ssr::render(&page.vdom);
+        assert_eq!(count_line(&html).as_deref(), Some("3 projects"), "{html}");
+        let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+        assert!(
+            at("class=\"lede\"") < at("class=\"pg-count\"")
+                && at("class=\"pg-count\"") < at("class=\"pg-list\""),
+            "the count sits under the lede and above the list: {html}"
+        );
+    }
+
+    let one = listing(serde_json::json!([{ "id": "p-1", "name": "Acme", "repos": [] }])).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", one.uri());
+    let page = loaded_home().await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert_eq!(count_line(&html).as_deref(), Some("1 project"), "{html}");
+}
+
+/// #1252 C2: the box is there with its placeholder and its accessible label once projects are
+/// listed, and neither it nor the count shows while loading or with no projects, where today's
+/// sentences stay.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn no_search_box_while_loading_or_with_no_projects() {
+    let server = three_projects().await;
+    {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        crate::click_harness::dialog();
+        let mut page = Mounted::mount_app(home);
+        let loading = dioxus_ssr::render(&page.vdom);
+        assert!(loading.contains("Loading projects\u{2026}"), "{loading}");
+        assert_eq!(search_value(&loading), None, "{loading}");
+        assert_eq!(count_line(&loading), None, "{loading}");
+
+        let html = page
+            .until("the project list", |html| html.contains("pg-card-name"))
+            .await;
+        assert_eq!(search_value(&html).as_deref(), Some(""), "{html}");
+        assert!(html.contains("placeholder=\"Search projects\""), "{html}");
+        assert!(html.contains("aria-label=\"Search projects\""), "{html}");
+    }
+
+    let none = listing(serde_json::json!([])).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", none.uri());
+    let mut page = Mounted::mount_app(home);
+    let html = page
+        .until("the empty sentence", |html| {
+            html.contains("No projects yet. Create one below to begin.")
+        })
+        .await;
+    assert_eq!(search_value(&html), None, "{html}");
+    assert_eq!(count_line(&html), None, "{html}");
+}
+
+/// #1252 C3: the text matches inside a name, whatever its case and its outer spaces, and an empty
+/// (or blank) box shows every project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn search_filters_by_name_ignoring_case_and_outer_spaces() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = loaded_home().await;
+    let all = vec!["Acme Portal", "Billing", "Portal Admin"];
+    for (typed, expected) in [
+        ("portal", vec!["Acme Portal", "Portal Admin"]),
+        ("  BILL ", vec!["Billing"]),
+        ("me po", vec!["Acme Portal"]),
+        ("   ", all.clone()),
+        ("", all),
+    ] {
+        page.input(SEARCH, typed);
+        page.pump(100).await;
+        let html = dioxus_ssr::render(&page.vdom);
+        assert_eq!(cards(&html), expected, "typed {typed:?}: {html}");
+    }
+}
+
+/// #1252 C4: while the filter hides a project the count says how many of how many show; a text
+/// that hides none leaves the plain count.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_filtered_list_says_showing_m_of_n() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = loaded_home().await;
+    for (typed, expected) in [
+        ("billing", "Showing 1 of 3 projects"),
+        ("portal", "Showing 2 of 3 projects"),
+        ("i", "Showing 2 of 3 projects"),
+        ("l", "3 projects"),
+    ] {
+        page.input(SEARCH, typed);
+        page.pump(100).await;
+        let html = dioxus_ssr::render(&page.vdom);
+        assert_eq!(count_line(&html).as_deref(), Some(expected), "{typed:?}");
+    }
+}
+
+/// #1252 C5: no match shows the sentence with the typed text and a Clear search button, which
+/// empties the box and brings every project back.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn no_match_shows_the_sentence_and_clear_search_restores_all() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = loaded_home().await;
+    page.input(SEARCH, "zebra");
+    page.pump(100).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert!(cards(&html).is_empty(), "{html}");
+    assert_eq!(
+        texts_of(&html, "pg-empty"),
+        ["No projects match \"zebra\"."],
+        "{html}"
+    );
+    assert!(html.contains("Clear search"), "{html}");
+
+    page.click(CLEAR);
+    page.pump(100).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert_eq!(search_value(&html).as_deref(), Some(""), "{html}");
+    assert_eq!(cards(&html).len(), 3, "{html}");
+    assert!(!html.contains("Clear search"), "{html}");
+}
+
+/// #1252 C6: Esc empties the box; Esc with the box already empty changes nothing.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn esc_in_the_search_box_clears_it() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = loaded_home().await;
+    page.input(SEARCH, "billing");
+    page.pump(100).await;
+    // Another key is only typing: it never clears the box.
+    page.key(SEARCH, Key::Enter);
+    page.pump(100).await;
+    let html = dioxus_ssr::render(&page.vdom);
+    assert_eq!(search_value(&html).as_deref(), Some("billing"), "{html}");
+
+    page.key(SEARCH, Key::Escape);
+    page.pump(100).await;
+    let cleared = dioxus_ssr::render(&page.vdom);
+    assert_eq!(search_value(&cleared).as_deref(), Some(""), "{cleared}");
+    assert_eq!(cards(&cleared).len(), 3, "{cleared}");
+
+    page.key(SEARCH, Key::Escape);
+    page.pump(100).await;
+    assert_eq!(dioxus_ssr::render(&page.vdom), cleared);
+}
+
+/// #1252 C7: Open on the one card a filter leaves opens that card's project, not the project that
+/// was first in the full list.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn open_on_a_filtered_card_opens_that_project() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = loaded_home().await;
+    page.input(SEARCH, "admin");
+    page.pump(100).await;
+    assert_eq!(cards(&dioxus_ssr::render(&page.vdom)), ["Portal Admin"]);
+    page.click("open-p-3");
+    page.pump(400).await;
+    let opened: Vec<serde_json::Value> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/projects/active")
+        .filter_map(|r| serde_json::from_slice(&r.body).ok())
+        .collect();
+    assert_eq!(opened, [serde_json::json!({ "id": "p-3" })]);
+}
+
+/// #1252 C7: Export, Reset onboarding and Remove from list on a filtered card act on its project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn export_reset_and_remove_on_a_filtered_card_act_on_that_project() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = loaded_home().await;
+    page.input(SEARCH, "admin");
+    page.pump(100).await;
+    page.click("export-p-3");
+    page.pump(200).await;
+    // Reset and Remove each take two clicks: arm, then confirm.
+    for mark in ["reset-p-3", "reset-p-3", "remove-p-3", "remove-p-3"] {
+        page.click(mark);
+        page.pump(200).await;
+    }
+    let mut acted: Vec<String> = asked(&server)
+        .await
+        .into_iter()
+        .filter(|r| r.contains("/api/projects/"))
+        .collect();
+    acted.sort();
+    assert_eq!(
+        acted,
+        [
+            "DELETE /api/projects/p-3",
+            "GET /api/projects/p-3/export",
+            "POST /api/projects/p-3/reset-onboarding",
+        ]
+    );
+}
+
+/// The whole shell, with the contexts the app gives it, so a project really opens and closes.
+fn shell() -> Element {
+    use_context_provider(|| Signal::new(CockpitScreen::Projects));
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    rsx! { CockpitShell {} }
+}
+
+/// #1252 C8: the search text and its filtered list are still there after a project was opened and
+/// left again with the real Back button.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_search_text_survives_opening_a_project_and_coming_back() {
+    let server = three_projects().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    crate::click_harness::dialog();
+    let mut page = Mounted::mount_app(shell);
+    page.until("the project list", |html| html.contains("pg-card-name"))
+        .await;
+    page.input(SEARCH, "admin");
+    page.pump(100).await;
+    page.click("open-p-3");
+    page.until("the project to open", |html| {
+        !html.contains("Your projects")
+    })
+    .await;
+    page.click("back-to-projects");
+    let html = page
+        .until("the project list again", |html| {
+            html.contains("pg-card-name")
+        })
+        .await;
+    assert_eq!(search_value(&html).as_deref(), Some("admin"), "{html}");
+    assert_eq!(cards(&html), ["Portal Admin"], "{html}");
+    assert_eq!(
+        count_line(&html).as_deref(),
+        Some("Showing 1 of 3 projects"),
+        "{html}"
+    );
+}

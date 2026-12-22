@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use camerata_ui::platform::{RecordingPlatform, Script};
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations};
+use dioxus::html::{Code, Key, Location, Modifiers};
 use dioxus::prelude::*;
 
 /// The folder dialog every test in this binary answers through, installed once.
@@ -99,21 +100,56 @@ impl Mounted {
 
     /// Click the most recently drawn element marked `data-control=<mark>`.
     pub(crate) fn click(&self, mark: &str) {
+        self.fire(
+            "click",
+            mark,
+            Box::new(dioxus::html::SerializedMouseData::default()),
+        );
+    }
+
+    /// Put `value` in the text box marked `data-control=<mark>`, as typing it does.
+    pub(crate) fn input(&self, mark: &str, value: &str) {
+        self.fire(
+            "input",
+            mark,
+            Box::new(dioxus::html::SerializedFormData::new(
+                value.to_string(),
+                Vec::new(),
+            )),
+        );
+    }
+
+    /// Press `key` with the focus on the element marked `data-control=<mark>`.
+    pub(crate) fn key(&self, mark: &str, key: Key) {
+        self.fire(
+            "keydown",
+            mark,
+            Box::new(dioxus::html::SerializedKeyboardData::new(
+                key,
+                Code::Unidentified,
+                Location::Standard,
+                false,
+                Modifiers::empty(),
+                false,
+            )),
+        );
+    }
+
+    /// Fire `event` at the most recently drawn element marked `mark` that listens for it.
+    fn fire(&self, event: &str, mark: &str, data: Box<dyn std::any::Any>) {
         let marks = self.marks.borrow();
         let id = self
             .listeners
             .borrow()
             .iter()
             .rev()
-            .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| m == mark))
+            .find(|(name, id)| name == event && marks.get(id).is_some_and(|m| m == mark))
             .map(|(_, id)| *id)
-            .unwrap_or_else(|| panic!("no clickable {mark}: {marks:?}"));
-        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
-            dioxus::html::SerializedMouseData::default(),
-        )));
+            .unwrap_or_else(|| panic!("nothing marked {mark} listens for {event}: {marks:?}"));
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
         self.vdom
             .runtime()
-            .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
+            .handle_event(event, dioxus::dioxus_core::Event::new(data, true), id);
     }
 }
 

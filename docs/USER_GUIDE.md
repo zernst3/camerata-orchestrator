@@ -350,6 +350,10 @@ machine. Each repo a project references must resolve to a local git checkout (se
 
 A **project** holds its repos, ruleset and onboarded state. From the **Projects** home the operator can:
 - **Create** a project (just a name to start).
+- **Search** the list by name. The line above the list counts the projects ("3 projects"). Type part of
+  a name in **Search projects** and only the matching ones stay, whatever the letter case ("Showing 1 of
+  3 projects"). When none match, **Clear search** brings them all back, and so does Esc in the box. The
+  search is still there on coming back from a project; closing the app clears it.
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
   you left off** or **Start over** (start over throws away the unfinished draft only).
@@ -5518,6 +5522,7 @@ Rules that hold everywhere:
 
 | Where | Key | What it does |
 |---|---|---|
+| Projects home, search box | `Esc` | Empty the search box |
 | Review screen | `1` `2` `3` `4` `5` | Switch to Tree, Escalations, Engine Check, Flat view, Settings (not while typing) |
 | Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette |
 | Command palette | `Up` `Down`, `Enter`, `Esc` | Move, run the highlighted line, close and give the keyboard back |
@@ -5881,6 +5886,7 @@ above. A control not listed has its own heading in the section named for its scr
 | App menu | About, Hide, Quit, Window, Edit (Cmd+C, X, V, A, Z) | 19 |
 | App menu | Help > **Start walkthrough** | 2a |
 | Projects home | **Create & open**, project name field | 1 |
+| Projects home | **Search projects**, project count, **Clear search** | 1 |
 | Projects home | **Open**, **Export**, **Reset onboarding** (**Confirm reset**), **Remove from list** (**Confirm remove**), **Delete project and all its data** (Danger zone) | 1, 3 |
 | Projects home | **Import project (JSON)...**, **Overwrite project?** dialog | 1 |
 | Projects home | "Onboarding in progress": **Continue where you left off**, **Start over** | 3 |

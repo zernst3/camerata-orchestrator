@@ -2512,6 +2512,9 @@ html, body {
 .project-gate { flex: 1; width: 100%; overflow-y: auto; display: flex; justify-content: center; background: var(--paper); }
 .pg-inner { width: 100%; max-width: 720px; padding: 56px 28px 80px; }
 .pg-empty { font-size: 14px; color: var(--ink-soft); margin: 18px 0; }
+.pg-count { font-size: 13px; font-weight: 600; color: var(--ink-soft); margin: 24px 0 8px; }
+.pg-search { display: block; width: 100%; box-sizing: border-box; padding: 9px 12px; font-size: 13px; }
+.pg-search ~ .pg-list { margin-top: 12px; }
 .pg-list { display: flex; flex-direction: column; gap: 10px; margin: 24px 0; }
 /* flex-wrap so the actions row drops below the name/meta column instead of overflowing
    horizontally below ~1000px (page-wide is 90% width, so this triggers well before the
