@@ -154,6 +154,23 @@ const CORRECTIONS: &[Correction] = &[
         unsafe_case: "are stored directly in the state tree",
         gone: "all action payloads contain only",
     },
+    Correction {
+        rule: "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
+        good: "inject-function-as-default",
+        correct_case: "A provider factory (useFactory, or the factory option of @Service from Angular 22) may \
+                       call 'new'",
+        fault: "services-are-manually-instantiated-with-new-where",
+        unsafe_case: "services are instantiated manually using the 'new' keyword",
+        gone: "with providedIn: 'root' (or the appropriate provider)",
+    },
+    Correction {
+        rule: "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
+        good: "http-requests-are-made-through-typed-services",
+        correct_case: "as Observables or, for reads, as an httpResource",
+        fault: "components-call-httpclient-directly-for-data-fetc",
+        unsafe_case: "components inject HttpClient and make HTTP requests directly",
+        gone: "expose Observables of typed domain objects",
+    },
 ];
 
 async fn corpus() -> RuleSet {

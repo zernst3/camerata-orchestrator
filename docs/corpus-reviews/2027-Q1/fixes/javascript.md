@@ -58,6 +58,15 @@ These need only the gates of the library.
 
 **The first wave ends here: 31 rules, 15 of them change what is reported.**
 
+### Second wave: two more that change what is reported
+
+| Rule | Version | Before | After | Source | Opened | Changes |
+|---|---|---|---|---|---|---|
+| JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | 5 to 6 | `new` on a service is forbidden everywhere. | A provider factory may call `new`. | https://angular.dev/guide/di<br>https://angular.dev/style-guide | 2026-12-22 | 1 |
+| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | 5 to 6 | A service exposes Observables only. | For a read it may expose an `httpResource`. | https://angular.dev/guide/http/http-resource<br>https://angular.dev/guide/http/making-requests | 2026-12-22 | 1 |
+
+**The second wave ends here: 2 rules, both change what is reported.**
+
 ### What is decided by code, and what by the text
 
 The pages of `eslint-plugin-react-hooks`, TypeScript 6 and Angular 22 are #1639 too. Built here by its
@@ -121,8 +130,6 @@ what a model reports with the new text has not been measured.
 | JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1 | #1666 changes it. | The guide puts it in priority A, while the rule offers effects in a reducer as an open choice. It calls `console.log` a grey area, while the rule forbids it. Source: https://redux.js.org/style-guide/ |
 | JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1 | #1666 changes it. | The cited page has no such advice. On structure the Express FAQ says "There is no definitive answer". Keep it as our own advice and remove the source. Source: https://expressjs.com/en/starter/faq/ |
 | JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1 | #1666 changes it. | Nothing is wrong: the review found it current. |
-| JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | Comes with the second wave: the first holds its 15. | `new` on a service is correct inside a provider factory. Add to the directive: "A provider factory (useFactory, or the factory option of @Service from Angular 22) may call 'new', because the container runs it and owns the instance." Changes: 1. Source: https://angular.dev/guide/di |
-| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | Comes with the second wave: the first holds its 15. | A service may expose an `httpResource` for a read. In the directive: "expose typed domain objects to components, as Observables or, for reads, as an httpResource". Changes: 1. Source: https://angular.dev/guide/http/http-resource |
 | UI-REACT-HOOKS-LINT-1, the check in code | The gain is too small for the risk. | ESLint 10 ignores `.eslintrc`, and the check still counts such a file as enabling the rules. Not counting it would change no report in practice: a project that enables the rules depends on the plugin, and the check gives no answer for a project with that dependency and no readable configuration. |
 
 ### Addresses this environment cannot reach
@@ -564,6 +571,50 @@ tools is unchanged and was not checked. Pages at `github.com` were opened as the
 
 - Said: nothing on this.
 - Says: "Then send the requests behind the route to the server as that user and confirm the server refuses them, because a guard in the browser can be bypassed."
+
+### JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1
+
+**Why**
+
+- Said: nothing on this.
+- Says: "A provider factory is not that pattern: the Angular guide itself calls new inside a factory, where the container runs it and owns the instance."
+
+**Directive of option 1**
+
+- Said: nothing on this.
+- Says: "A provider factory (useFactory, or the factory option of @Service from Angular 22) may call 'new', because the container runs it and owns the instance."
+
+**Remediation of option 1**
+
+- Said: "Register the service with providedIn: 'root' (or the appropriate provider) instead of constructing it directly."
+- Says: "Register the service with @Service() (Angular 22 and later), with providedIn: 'root' or with the appropriate provider instead of constructing it directly."
+
+**Directive of violating option**
+
+- Said: "services are instantiated manually using the 'new' keyword where needed, rather than relying on dependency injection"
+- Says: "services are instantiated manually using the 'new' keyword where needed (outside a provider factory), rather than relying on dependency injection"
+
+### JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1
+
+**Why**
+
+- Said: "A component that needs data calls a service method that returns an Observable; the service handles the HTTP request, response parsing and error translation."
+- Says: "A component that needs data calls a service that returns an Observable or, for a read, an httpResource; the service handles the HTTP request, response parsing and error translation."
+
+**Directive of option 1**
+
+- Said: "Services inject HttpClient, define methods that call it (with proper return types and error handling) and expose Observables of typed domain objects to components." "A component that needs to fetch data injects a data service and subscribes to its Observable, or uses the async pipe."
+- Says: "Services inject HttpClient, define methods that call it (with proper return types and error handling) and expose typed domain objects to components, as Observables or, for reads, as an httpResource." "The type argument of a request is an assertion that nothing checks at runtime." "A component that needs to fetch data injects a data service and reads its httpResource, uses the async pipe or subscribes to its Observable."
+
+**Remediation of option 1**
+
+- Said: "Move the direct HttpClient call out of the component and into a typed service method that returns an Observable of a typed domain object, and have the component call the service instead."
+- Says: "Move the direct HttpClient call out of the component and into a typed service that returns an Observable or, for a read, an httpResource of a typed domain object, and have the component call the service instead."
+
+**Sources**
+
+- Said: nothing on this.
+- Says: "Angular: Reactive data fetching with httpResource (for reads, not for mutations) <https://angular.dev/guide/http/http-resource>"
 
 ### JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1
 
