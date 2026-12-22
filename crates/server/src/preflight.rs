@@ -726,6 +726,7 @@ pub(crate) async fn onboard_preflight(
     let finder_model = state
         .projects
         .active()
+        .map(|p| state.inspection_view(p))
         .map(|p| p.review.finder_model.trim().to_string())
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| crate::ai_audit::agent_finder::DEFAULT_FINDER_MODEL.to_string());

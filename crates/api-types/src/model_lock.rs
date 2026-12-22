@@ -1,0 +1,120 @@
+//! The models an inspected project is locked to (#1612).
+//!
+//! A project keeps the models of its first inspection until the operator changes them himself.
+//! The lock writes the exact model id of every role an inspection calls into the project's own
+//! settings and saves this mark beside them. These are the wire shapes the server saves and the
+//! settings screen reads.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// The id of the inspection that set a project's models: the id of its saved run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LockingInspectionId(pub String);
+
+/// A role an inspection calls a model in. The app chat and the development steps are not
+/// inspection roles and are never locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectionRole {
+    Finder,
+    GroupReview,
+    DuplicateCheck,
+    RuleFit,
+    CloneJudge,
+    Audit,
+    Calibration,
+    Fix,
+}
+
+impl InspectionRole {
+    /// Every inspection role.
+    pub const ALL: [InspectionRole; 8] = [
+        InspectionRole::Finder,
+        InspectionRole::Audit,
+        InspectionRole::Calibration,
+        InspectionRole::GroupReview,
+        InspectionRole::Fix,
+        InspectionRole::RuleFit,
+        InspectionRole::DuplicateCheck,
+        InspectionRole::CloneJudge,
+    ];
+
+    /// The `step` the step-models route takes for this role.
+    pub fn step_key(self) -> &'static str {
+        match self {
+            InspectionRole::Finder => "finder_model",
+            InspectionRole::Audit => "audit",
+            InspectionRole::Calibration => "calibration",
+            InspectionRole::GroupReview => "group_review",
+            InspectionRole::Fix => "fix",
+            InspectionRole::RuleFit => "rule_fit",
+            InspectionRole::DuplicateCheck => "duplicate_check",
+            InspectionRole::CloneJudge => "clone_judge",
+        }
+    }
+
+    /// The role a step key of the step-models route names, `None` for a step that is not an
+    /// inspection role.
+    pub fn from_step_key(step: &str) -> Option<Self> {
+        let step = step.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|r| r.step_key() == step)
+    }
+
+    /// The name of the role's row in the inspection settings.
+    pub fn row_label(self) -> &'static str {
+        match self {
+            InspectionRole::Finder => "Finder model",
+            InspectionRole::Audit => "Scan model",
+            InspectionRole::Calibration => "Calibration model",
+            InspectionRole::GroupReview => "Group review model",
+            InspectionRole::Fix => "Fix model",
+            InspectionRole::RuleFit => "Rule fit model",
+            InspectionRole::DuplicateCheck => "Duplicate check model",
+            InspectionRole::CloneJudge => "Clone judge model",
+        }
+    }
+}
+
+/// One confirmed change by hand to a locked role.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelChange {
+    pub role: InspectionRole,
+    pub old_model: String,
+    pub new_model: String,
+    /// The model the project's inspections had used for the role when it was changed. Differs
+    /// from `old_model` after two changes with no inspection between them.
+    #[serde(default)]
+    pub inspections_used: String,
+    /// `YYYY-MM-DD` (UTC).
+    pub changed_on: String,
+}
+
+/// The mark "inspection models set by" on a project, with every change made by hand since.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectionModelLock {
+    pub set_by: LockingInspectionId,
+    /// `YYYY-MM-DD` (UTC).
+    pub set_on: String,
+    /// The model each role had when the project's last inspection started: what "this project's
+    /// inspections used" names, so two changes with no inspection between them never name a
+    /// model that no inspection ran on.
+    #[serde(default)]
+    pub inspected_with: BTreeMap<InspectionRole, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<ModelChange>,
+}
+
+impl InspectionModelLock {
+    /// The latest change by hand to `role`, if there is one.
+    pub fn latest_change(&self, role: InspectionRole) -> Option<&ModelChange> {
+        self.changes.iter().rev().find(|c| c.role == role)
+    }
+
+    /// The model the project's inspections used for `role`, when recorded.
+    pub fn used(&self, role: InspectionRole) -> Option<&str> {
+        self.inspected_with.get(&role).map(String::as_str)
+    }
+}

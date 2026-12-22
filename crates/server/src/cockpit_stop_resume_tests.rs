@@ -386,6 +386,42 @@ fn pieces_of(seen: &[String], key: &str) -> usize {
     seen.iter().filter(|s| s.as_str() == key).count()
 }
 
+/// #1612: a resumed inspection runs on the models the project was locked to when it started,
+/// whatever the built-in defaults have become since.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_keeps_the_models_of_the_first_inspection_after_the_defaults_change() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for("a_resume_keeps_the_models") {
+            return;
+        }
+        let rig = rig();
+        let job = rig.start(Some(14.0)).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        let run_id = rig.last_scan().run_id.expect("saved as a run");
+        let locked = rig.state.projects.get(&rig.project_id).expect("project");
+        assert!(locked.inspection_models.is_some(), "a stopped run locks");
+        let finder = locked.review.finder_model.clone();
+        assert!(!finder.is_empty());
+
+        let mut later = crate::model_lock::InspectionDefaults::built_in();
+        later.finder = "claude-opus-5".to_string();
+        later.audit = "claude-sonnet-5".to_string();
+        rig.state.projects.set_inspection_defaults(later);
+        let job = rig
+            .resume(&run_id, Some(40.0))
+            .await
+            .unwrap_or_else(|(s, why)| panic!("the resume is accepted: {s} {why}"));
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        let record = crate::run_store::read_record(&run_id).expect("the run");
+        assert_eq!(record.models.finder_model, finder);
+        let after = rig.state.projects.get(&rig.project_id).expect("project");
+        assert_eq!(after.review.finder_model, finder);
+        assert_eq!(after.step_models, locked.step_models);
+        assert_eq!(after.inspection_models, locked.inspection_models);
+    });
+}
+
 /// A spend-limit stop of an app inspection: the pre-flight projection (three pieces at about $3.87
 /// and the joints, about $13.10) is under the $14 approved, so the first piece runs; it costs $6,
 /// and the cost checkpoint pauses the run before the second piece (spent $6, two pieces left,

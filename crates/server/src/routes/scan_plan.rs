@@ -218,7 +218,8 @@ pub(crate) async fn onboard_plan(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<serde_json::Value> {
-    let project = state.projects.active();
+    // #1612: the estimate prices the models the run would use, the locked ones included.
+    let project = state.projects.active().map(|p| state.inspection_view(p));
     let client_engagement = project.as_ref().is_none_or(|p| p.client_engagement);
     match app_plan(&state, project.as_ref(), &req).await {
         Ok(plan) => {

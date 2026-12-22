@@ -406,6 +406,28 @@ fn a_complete_run_is_imported_into_the_project_holding_its_repos_and_survives_a_
     );
 }
 
+/// #1612: an imported command line run counts as an inspection. When it is the project's first,
+/// the project is locked to the models that run recorded.
+#[test]
+fn an_imported_first_inspection_locks_the_project_to_the_models_of_the_run() {
+    use camerata_api_types::model_lock::InspectionRole;
+
+    let folder = saved_run(fixture_report());
+    let app = app();
+    import_cli_run(&app.state, &request(&folder.dir)).expect("import");
+    let reopened = AppState::from_data_dir(app._dir.path());
+    let p = reopened.projects.get(&app.project_id).expect("project");
+    let lock = p.inspection_models.as_ref().expect("locked");
+    assert_eq!(lock.set_by.0, RUN);
+    assert_eq!(lock.set_on, "2026-11-26");
+    let locked = |role| crate::model_lock::role_model(&p, role).to_string();
+    assert_eq!(locked(InspectionRole::Audit), "claude-sonnet-5-5");
+    // The run's own calibration model, not the default the project was created with.
+    assert_eq!(locked(InspectionRole::Calibration), "claude-sonnet-5-5");
+    assert_eq!(locked(InspectionRole::Fix), "claude-haiku-5-5");
+    assert!(!locked(InspectionRole::Finder).is_empty());
+}
+
 #[test]
 fn the_import_applies_the_app_secret_sweep_to_a_report_saved_unswept() {
     // A report.json that reached the folder with a raw secret (written without the seal).

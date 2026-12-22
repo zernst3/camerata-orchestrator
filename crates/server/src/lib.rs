@@ -209,6 +209,7 @@ pub mod junk_finding;
 /// W1 item 4: corpus-level build gate — every rule declaring `enforcement = "mechanical"`
 /// must resolve to a real wired detector. See the module doc comment.
 mod mechanical_gate;
+pub mod model_lock;
 pub mod model_profile_cascade;
 pub mod model_registry;
 pub mod model_tier;
@@ -2710,11 +2711,51 @@ pub(crate) async fn start_audit_job(
     // The job's own project (the named one, else the active one): every model the run calls is
     // read from it, so a job for a project that is not the active one runs (and is lock-checked)
     // on its own project's models.
-    let active_project = options
+    let mut active_project = options
         .project_id
         .as_deref()
         .and_then(|id| state.projects.get(id))
         .or_else(|| state.projects.active());
+    // #1612: a project keeps the models of its first inspection. A new run reads them as locked
+    // (a project inspected before the lock from its record; one never inspected locks what this
+    // run resolves, saved just before the first model call). A resumed run keeps the run's own
+    // models, so it reads the settings as they are.
+    let fresh = options.resume_run.is_none();
+    let asks_a_model = effective_scan_modes(req.run_ai_review, req.run_deterministic).0;
+    let mut model_refusal = None;
+    if fresh {
+        active_project = active_project.map(|p| state.inspection_view(p));
+    }
+    if let Some(project) = active_project.as_mut().filter(|_| fresh && asks_a_model) {
+        let picks = crate::model_lock::RequestPicks {
+            audit: req.model.as_deref(),
+            calibration: req.calibration_model.as_deref(),
+        };
+        let clone_rules = req
+            .rules
+            .iter()
+            .any(|r| camerata_checks::clone_rules::RULE_IDS.contains(&r.id.as_str()));
+        let roles =
+            crate::model_lock::roles_called(project.review.finder.into(), req.deep, clone_rules);
+        model_refusal = crate::model_lock::retired_model_refusal(project, &roles, |model| {
+            state.model_is_listed(model)
+        })
+        .or_else(|| crate::model_lock::request_pick_refusal(project, picks));
+        if project.inspection_models.is_none() {
+            let models = crate::model_lock::first_inspection_models(
+                project,
+                picks,
+                crate::efficiency::EfficiencyConfig::from_env_or_default().fix_on_haiku,
+                &state.first_lock_defaults(&project.id),
+            );
+            crate::model_lock::apply_lock(
+                project,
+                &models,
+                Default::default(),
+                &crate::model_lock::today(),
+            );
+        }
+    }
     let mut run_controls = req.run_controls_for_project(active_project.as_ref());
     let scan_scope = run_controls.scope.clone();
     // The request as given, for the spend checks after the client lock (#564).
@@ -2800,6 +2841,13 @@ pub(crate) async fn start_audit_job(
     };
     // The same efforts, for the run's pre-flight estimate (#866): it prices each stage at them.
     let preflight_stage_efforts = stage_efforts.clone();
+    // #1612: a locked model the registry no longer lists, or a request that names another model
+    // than the locked one: nothing is read and nothing is switched.
+    if let Some(why) = model_refusal {
+        let job_id = state.jobs.create("audit", project_id);
+        state.jobs.fail(&job_id, why);
+        return job_id;
+    }
     // The client-engagement lock, before any repository is located or read: the job fails at
     // once with the reason, and nothing is spawned.
     if let Some(why) = client_lock_refusal_for_scan(
@@ -3445,6 +3493,20 @@ pub(crate) async fn start_audit_job(
                     ),
                 );
                 return;
+            }
+            // #1612: the model lock is saved here, after every refusal of the start and before
+            // the first model call. A lock that cannot be saved stops the run.
+            if resume_run.is_none() && run_ai_review && !ai_review_blocked {
+                if let Some(project) = &engagement_project {
+                    let inspection_id = run_store
+                        .as_ref()
+                        .map_or_else(|| body_jid.clone(), |store| store.run_id());
+                    if let Err(e) = scan_state.commit_inspection_lock(project, &inspection_id) {
+                        tracing::warn!(error = %e, "could not save the project's model lock");
+                        body_jobs.fail(&body_jid, crate::model_lock::NOT_SAVED.to_string());
+                        return;
+                    }
+                }
             }
             // The run's control is in scope, so the meters the audit makes link the run's outage
             // stop to it: a call that is waiting out the network never sends after the stop.
