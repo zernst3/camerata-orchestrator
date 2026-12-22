@@ -421,3 +421,24 @@ fn a_cap_held_on_the_object_is_followed_to_where_it_is_set() {
         "set:6 / library / n/a"
     );
 }
+
+/// "No value" means no limit only where the library then has none. Where it fills one in, or the
+/// provider asks for one, it leaves the question open.
+#[test]
+fn no_value_is_no_limit_only_where_the_library_has_none() {
+    let cases = [
+        ("langchain fills it in", "import { ChatAnthropic } from \"@langchain/anthropic\";\nconst llm = new ChatAnthropic({ model: \"claude-opus-4-1\", maxTokens: undefined });\n", "open / library / n/a"),
+        ("the claude api asks for it", "import Anthropic from \"@anthropic-ai/sdk\";\nconst client = new Anthropic();\nexport const ask = () => client.messages.create({ model: \"claude-opus-4-1\", max_tokens: undefined, messages: [] });\n", "open / library / n/a"),
+        ("a provider that was not read", "export const ask = () => fetch(\"https://api.groq.com/openai/v1/chat/completions\", { method: \"POST\", body: JSON.stringify({ model: \"llama\", messages: [], max_tokens: null }) });\n", "open / open / n/a"),
+        ("openai has none then", "import { ChatOpenAI } from \"@langchain/openai\";\nconst llm = new ChatOpenAI({ model: \"gpt-4o\", maxTokens: undefined });\n", "off:2 / library / n/a"),
+    ];
+    table("src/ask.ts", &cases);
+    table(
+        "app/llm.py",
+        &[(
+            "llama index has its own",
+            "from llama_index.llms.anthropic import Anthropic\nllm = Anthropic(model=\"claude-opus-4-1\", max_tokens=None, timeout=30)\n",
+            "open / set:2 / n/a",
+        )],
+    );
+}

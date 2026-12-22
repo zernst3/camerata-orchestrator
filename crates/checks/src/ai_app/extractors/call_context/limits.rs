@@ -224,6 +224,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         let state = self.placed(call, &docs.output, |value| {
             clients::state_of(self.reader, value, self.reader.number(value, false))
         });
+        let state = no_value(state, docs.output.unset);
         if state != State::Absent || docs.output.unset == Unset::NotNeeded {
             return (state, docs.output.unset);
         }
@@ -306,6 +307,16 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
                 if let Some(why) = clients.iter().find_map(|c| c.on_the_way.clone()) {
                     state = State::Open(why);
                 }
+            }
+        }
+        // `None` turns a library's own limit off only where its page says so.
+        if matches!(state, State::Off(_)) && matches!(unset, Unset::Library(_)) {
+            let says_so =
+                S::LANG == SdkLang::Python && matches!(family, Family::OpenAi | Family::Anthropic);
+            if family == Family::Mistral {
+                state = State::Absent;
+            } else if !says_so {
+                state = State::Open(NOT_SAID.to_string());
             }
         }
         let settled = matches!(state, State::Set(_) | State::Open(_))
@@ -484,6 +495,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
                 Shown::Absent => {}
             }
         }
+        output = no_value(output, format.unset);
         if matches!(body, Shown::Absent) && format.unset != Unset::NotNeeded {
             output = State::Open("the request has no body the code shows".to_string());
         }
@@ -506,6 +518,20 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
             Steps::Open { why, starts } => ((State::Open(why), Unset::NoLimit), starts),
         };
         limits_of((output, format.unset), (time, unset), steps, starts)
+    }
+}
+
+/// What a value that means none leaves, where the library's page does not say.
+pub(crate) const NOT_SAID: &str = "the code gives a value that means none, and what the library \
+                                   does then was not read in its documentation";
+
+/// `max_tokens: undefined` is no limit where the library then has none. Where the library fills
+/// one in, or the provider asks for one, the answer stays open.
+fn no_value(state: State, unset: Unset) -> State {
+    match (state, unset) {
+        (State::Off(_), Unset::Depends(why)) => State::Open(why.to_string()),
+        (State::Off(_), Unset::Library(_) | Unset::NotRead) => State::Open(NOT_SAID.to_string()),
+        (state, _) => state,
     }
 }
 

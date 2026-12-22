@@ -222,3 +222,46 @@ fn common_ways_to_write_a_setting_are_read() {
     ];
     table("src/ask.ts", &cases);
 }
+
+/// `None` turns a library's own time limit off only where its page says so.
+#[test]
+fn none_turns_a_limit_off_only_where_the_library_says_so() {
+    table(
+        "app/ask.py",
+        &[
+            (
+                "mistral keeps its five minutes",
+                "from mistralai import Mistral\nclient = Mistral(timeout_ms=None)\ndef ask(q):\n    return client.chat.complete(model=\"mistral-small\", messages=[], max_tokens=5, timeout_ms=None)\n",
+                "set:4 / library / n/a",
+            ),
+            (
+                "anthropic turns it off",
+                "from anthropic import Anthropic\nclient = Anthropic(timeout=None)\ndef ask(q):\n    return client.messages.create(model=\"claude-opus-4-1\", max_tokens=5, messages=[])\n",
+                "set:4 / off:2 / n/a",
+            ),
+            (
+                "langchain for mistral does not say",
+                "from langchain_mistralai import ChatMistralAI\nllm = ChatMistralAI(model=\"mistral-small\", max_tokens=5, timeout=None)\n",
+                "set:2 / open / n/a",
+            ),
+            (
+                "aiohttp says so for a value of its class",
+                "import aiohttp\nasync def ask(q):\n    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None)) as session:\n        return await session.post(\"https://api.openai.com/v1/chat/completions\", json={\"model\": \"gpt-4o\", \"messages\": [], \"max_tokens\": 5})\n",
+                "set:4 / off:3 / n/a",
+            ),
+            (
+                "aiohttp does not say it for a bare none",
+                "import aiohttp\nasync def ask(q):\n    async with aiohttp.ClientSession(timeout=None) as session:\n        return await session.post(\"https://api.openai.com/v1/chat/completions\", json={\"model\": \"gpt-4o\", \"messages\": [], \"max_tokens\": 5})\n",
+                "set:4 / open / n/a",
+            ),
+        ],
+    );
+    // A number the OpenAI library does not document as "none".
+    assert_eq!(
+        one(
+            "src/ask.ts",
+            "import OpenAI from \"openai\";\nconst openai = new OpenAI({ timeout: Infinity });\nexport const ask = () => openai.chat.completions.create({ model: \"gpt-4o\", messages: [], max_tokens: 5 });\n"
+        ),
+        "set:3 / open / n/a"
+    );
+}

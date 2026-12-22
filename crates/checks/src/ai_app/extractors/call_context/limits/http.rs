@@ -299,7 +299,7 @@ impl<'t, S: Syntax> Request<'_, '_, 't, '_, S> {
             other => other,
         };
         match on_the_call {
-            Shown::Value(value) => return super::time_state(self.reader, value, false, &[]),
+            Shown::Value(value) => return self.python_value(value),
             Shown::Hidden(why) => return State::Open(why),
             Shown::Absent => {}
         }
@@ -338,10 +338,19 @@ impl<'t, S: Syntax> Request<'_, '_, 't, '_, S> {
             return open();
         }
         match self.reader.keyword(made, "timeout") {
-            Shown::Value(value) => super::time_state(self.reader, value, false, &[]),
+            Shown::Value(value) => self.python_value(value),
             Shown::Hidden(why) => State::Open(why),
             Shown::Absent => State::Absent,
         }
+    }
+
+    /// The value of a `timeout` keyword. aiohttp documents that a value of its own class can hold
+    /// none, and says nothing of a bare `None`.
+    fn python_value(&self, value: Node<'t>) -> State {
+        if self.library == "aiohttp" && is_nothing(S::inner(value), self.reader.source) {
+            return State::Open(super::NOT_SAID.to_string());
+        }
+        super::time_state(self.reader, value, false, &[])
     }
 
     /// A time limit set once for every request of the library, anywhere in the repository.

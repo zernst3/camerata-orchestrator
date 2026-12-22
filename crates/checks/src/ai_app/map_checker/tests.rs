@@ -78,3 +78,34 @@ fn a_file_the_map_cannot_read_is_a_row_at_the_file() {
     let found = rows(&[("src/deep.ts", deep.as_str())]);
     assert_eq!(found, [("src/deep.ts".to_string(), 1, "not_assessed")]);
 }
+
+/// One place gives one finding, whichever of the two AI rules runs first: the browser rule's.
+#[test]
+fn a_browser_call_gives_one_finding_in_either_order() {
+    let files = owned(&[(
+        "src/components/Ask.tsx",
+        "\"use client\";\nimport OpenAI from \"openai\";\nconst openai = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\nexport const ask = () => openai.chat.completions.create({ model: \"gpt-4o\", messages: [] });\nexport const raw = () => fetch(\"https://api.openai.com/v1/chat/completions\", { method: \"POST\", headers: { Authorization: k }, body: JSON.stringify({ model: \"gpt-4o\", messages: [] }) });\n",
+    )]);
+    let repo = RepoView {
+        spec: "acme/acme-shop",
+        files: &files,
+    };
+    let ai_rows = |turned: bool| {
+        let mut checkers = all_checkers();
+        if turned {
+            checkers.reverse();
+        }
+        let mut found: Vec<(String, usize)> = checkers
+            .iter()
+            .flat_map(|c| c.check(&repo))
+            .filter(|v| v.rule_id.starts_with("AI-APP-"))
+            .map(|v| (v.rule_id, v.line))
+            .collect();
+        found.sort();
+        found
+    };
+    let browser = crate::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS;
+    let want = vec![(browser.to_string(), 3), (browser.to_string(), 5)];
+    assert_eq!(ai_rows(false), want);
+    assert_eq!(ai_rows(true), want);
+}
