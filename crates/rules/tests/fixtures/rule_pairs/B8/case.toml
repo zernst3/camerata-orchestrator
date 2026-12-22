@@ -1,0 +1,28 @@
+entry = "B8"
+
+[[says]]
+rule = "ARCH-EXPLICIT-TX-1"
+in = "option:each-repository-call-opens-and-commits-its-own-s"
+silent = ["This is about writes that don't belong together."]
+reported = ["Writes that belong together, such as a payment and the event that reported it, are saved in one transaction"]
+
+[[says]]
+rule = "ARCH-EXPLICIT-TX-1"
+in = "finder"
+silent = ["A client that can't hold a transaction over two calls, such as the Supabase client, does it in one database function"]
+
+[[app]]
+folder = "writes_that_stand_alone"
+silent_for = ["ARCH-EXPLICIT-TX-1"]
+
+[[app]]
+folder = "one_database_function"
+silent_for = ["ARCH-EXPLICIT-TX-1", "ARCH-WEBHOOK-EVENT-DEDUP-1", "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"]
+
+[[app]]
+folder = "two_saves_that_belong_together"
+
+[[app.report]]
+rule = "ARCH-EXPLICIT-TX-1"
+file = "src/payments/service.ts"
+at = "await events.remember(eventId);"
