@@ -265,6 +265,45 @@ pub struct Assembled {
     pub dropped: Vec<String>,
 }
 
+/// The note naming the dropped pieces, never longer than `room` tokens (#1538). It names ids in
+/// order while they fit, then counts the rest, so hundreds of dropped pieces cannot push the
+/// prompt past the budget. The reserve keeps `room` at or above the bare note in practice; if even
+/// the bare note does not fit, the note is left out rather than break the budget.
+fn dropped_note(dropped: &[String], room: u64) -> String {
+    const HEAD: &str =
+        "NOTE: these pieces were not included because the chat context budget is full: ";
+    const TAIL: &str = ". Say so if the answer needs them.\n";
+    let note_for = |named: usize| -> String {
+        let mut list = dropped[..named].join(", ");
+        let left = dropped.len() - named;
+        if left > 0 {
+            if !list.is_empty() {
+                list.push_str(", ");
+            }
+            list.push_str(&format!("and {left} more"));
+        }
+        format!("{HEAD}{list}{TAIL}")
+    };
+    if estimate_tokens(&note_for(dropped.len())) <= room {
+        return note_for(dropped.len());
+    }
+    if estimate_tokens(&note_for(0)) > room {
+        return String::new();
+    }
+    // The note grows with the number of ids named, so the largest count that fits is found by
+    // halving: fast even with thousands of dropped pieces.
+    let (mut fits, mut too_big) = (0_usize, dropped.len());
+    while too_big - fits > 1 {
+        let mid = fits + (too_big - fits) / 2;
+        if estimate_tokens(&note_for(mid)) <= room {
+            fits = mid;
+        } else {
+            too_big = mid;
+        }
+    }
+    note_for(fits)
+}
+
 /// Build the system prompt from the fixed instructions, the directory and fetched pieces, never
 /// over `budget` estimated tokens. A piece that does not fit is dropped and named; a first piece
 /// that alone is too large is cut to fit.
@@ -302,10 +341,9 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
         }
     }
     if !dropped.is_empty() {
-        system.push_str(&format!(
-            "NOTE: these pieces were not included because the chat context budget is full: {}. \
-             Say so if the answer needs them.\n",
-            dropped.join(", ")
+        system.push_str(&dropped_note(
+            &dropped,
+            budget.saturating_sub(estimate_tokens(&system)),
         ));
     }
     Assembled {

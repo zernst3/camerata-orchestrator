@@ -155,6 +155,7 @@ pub mod run_plan;
 pub mod run_store;
 mod run_target;
 pub mod runtime_audit;
+pub(crate) mod saved_words;
 pub mod scan_cache;
 mod scan_cli_version;
 pub mod scan_mirror;
@@ -5063,7 +5064,7 @@ impl ModelRecord {
     /// scan pass, calibration and the clone judge, each only when present.
     pub fn with_models_from(mut self, provenance: &crate::onboard::ScanProvenance) -> Self {
         self.models = [
-            ("the scan", &provenance.audit_model),
+            ("the inspection", &provenance.audit_model),
             ("calibration", &provenance.calibration_model),
             ("the clone judge", &provenance.clone_judge_model),
         ]
