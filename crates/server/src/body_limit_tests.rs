@@ -232,6 +232,8 @@ fn tiny(limit: usize) -> Router {
             BodyLimit {
                 bytes: limit,
                 what: "The test body",
+                verb: "is",
+                ending: body_limit::ONE_SAVE,
             },
         ),
     )
@@ -320,5 +322,65 @@ fn a_heavy_finding_fits_its_budget() {
     assert!(
         bytes <= body_limit::FINDING_BYTES,
         "{bytes} bytes for one heavy finding"
+    );
+}
+
+/// A draft the server took but could not write to its file is refused with the reason, so the
+/// screen does not say it was saved: it would be gone after the app is closed. The next save that
+/// reaches the file is a saved one again.
+#[tokio::test]
+async fn a_draft_that_does_not_reach_the_disk_is_not_answered_as_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("data");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("Acme", vec!["acme/api".to_string()])
+        .unwrap();
+    assert!(state.projects.set_active(&project.id));
+    state.draft = crate::draft::DraftStore::at(
+        folder.join("onboarding-draft.json"),
+        std::slice::from_ref(&project.id),
+    );
+    let app = router(state);
+    let draft = || br#"{"scan":null}"#.to_vec();
+
+    // The folder is gone, as with a disk that was taken out.
+    std::fs::remove_dir_all(&folder).unwrap();
+    let (status, body) = send(&app, "POST", "/api/onboard/draft", draft()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["ok"], false, "{body}");
+    assert_eq!(body["code"], "draft_not_written", "{body}");
+    let said = body["message"].as_str().unwrap();
+    assert!(
+        said.contains("could not be written to disk") && said.contains("lost when Camerata closes"),
+        "{said}"
+    );
+
+    std::fs::create_dir_all(&folder).unwrap();
+    let (status, body) = send(&app, "POST", "/api/onboard/draft", draft()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+}
+
+/// A refusal reads as a sentence whatever the body is called: one draft "is" too large, the
+/// decisions "are", and a route that saves nothing does not say that something was not saved.
+#[test]
+fn a_refusal_agrees_with_what_was_sent() {
+    let said = |limit: BodyLimit| body_limit::refusal_message(limit, Some(200 * MIB as u64));
+    assert_eq!(
+        said(body_limit::DRAFT),
+        "The review draft is 200 MB, over the limit of 96 MB for one save. It was not saved."
+    );
+    assert_eq!(
+        said(body_limit::DISPOSITIONS),
+        "The review decisions are 200 MB, over the limit of 16 MB for one request. Nothing was \
+         changed."
+    );
+    assert_eq!(
+        said(body_limit::IGNORED_FINDINGS),
+        "The findings to ignore are 200 MB, over the limit of 48 MB for one request. Nothing was \
+         changed."
     );
 }

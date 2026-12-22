@@ -3,7 +3,7 @@
 //! axum refuses any body over 2 MB by default, with a bare `413` and no words. The onboarding
 //! draft of a large inspection is far over that, so it was never saved and the review log and the
 //! review view state were lost on every reopen. The routes here each get their own explicit
-//! limit, sized from the largest body the largest supported inspection makes (the arithmetic is
+//! limit, sized from the body an inspection of 20,000 heavy findings makes (the arithmetic is
 //! on each limit below and in docs/TECHNICAL.md, "Request body limits"), never an unbounded body.
 //! A body over the limit is refused with `413` and a message naming what it is, its size and the
 //! limit, so the screen can say why it was not saved.
@@ -20,7 +20,9 @@ use futures::StreamExt;
 /// One mebibyte. The messages call it "MB".
 pub const MIB: usize = 1024 * 1024;
 
-/// The largest inspection the limits are sized for, in findings.
+/// The inspection the limits are sized for, in findings, each at the heavy end of the row budgets
+/// below. It is not the largest one supported: findings average under half that size, so an ordinary
+/// inspection of 30,000 fits too, and one that does not is refused in words.
 pub const LARGEST_INSPECTION_FINDINGS: usize = 20_000;
 /// One finding as JSON at the heavy end: a 600 character detail, a 500 character fix, a 200
 /// character snippet, long paths and every optional field present (`a_heavy_finding_fits_its_budget`
@@ -38,7 +40,16 @@ pub struct BodyLimit {
     pub bytes: usize,
     /// What the body is, for the message ("The review draft is ...").
     pub what: &'static str,
+    /// "is" or "are", as [`Self::what`] needs.
+    pub verb: &'static str,
+    /// The end of the refusal: what the limit is for and what became of the body.
+    pub ending: &'static str,
 }
+
+/// The [`BodyLimit::ending`] of a body that is itself what is saved.
+pub const ONE_SAVE: &str = "for one save. It was not saved.";
+/// The [`BodyLimit::ending`] of a body a request works from (an export, a plan).
+pub const ONE_REQUEST: &str = "for one request. Nothing was changed.";
 
 /// `POST /api/onboard/draft`. The draft holds the scan and the review (two copies of every
 /// finding), each row's decision state and its review-log row:
@@ -47,6 +58,8 @@ pub struct BodyLimit {
 pub const DRAFT: BodyLimit = BodyLimit {
     bytes: 96 * MIB,
     what: "The review draft",
+    verb: "is",
+    ending: ONE_SAVE,
 };
 
 /// The routes whose body is the reviewer's dispositions, one per finding (the audit report, the
@@ -55,6 +68,8 @@ pub const DRAFT: BodyLimit = BodyLimit {
 pub const DISPOSITIONS: BodyLimit = BodyLimit {
     bytes: 16 * MIB,
     what: "The review decisions",
+    verb: "are",
+    ending: ONE_REQUEST,
 };
 
 /// `POST /api/onboard/ignore`: the findings to record as baseline suppressions, at most every
@@ -63,6 +78,8 @@ pub const DISPOSITIONS: BodyLimit = BodyLimit {
 pub const IGNORED_FINDINGS: BodyLimit = BodyLimit {
     bytes: 48 * MIB,
     what: "The findings to ignore",
+    verb: "are",
+    ending: ONE_REQUEST,
 };
 
 /// `route` with `limit` applied: axum's own limit raised to it (so the handler's `Json` reads the
@@ -116,21 +133,30 @@ pub async fn guard(State(limit): State<BodyLimit>, request: Request, next: Next)
     next.run(Request::from_parts(parts, Body::from(read))).await
 }
 
-/// The `413` for a body over `limit`; `size` is its declared size when it had one.
-fn too_large(limit: BodyLimit, size: Option<u64>) -> Response {
-    let message = match size {
+/// Why a body over `limit` is refused; `size` is its declared size when it had one.
+pub fn refusal_message(limit: BodyLimit, size: Option<u64>) -> String {
+    match size {
         Some(size) => format!(
-            "{} is {}, over the limit of {} for one save. It was not saved.",
+            "{} {} {}, over the limit of {} {}",
             limit.what,
+            limit.verb,
             size_words(size),
-            size_words(limit.bytes as u64)
+            size_words(limit.bytes as u64),
+            limit.ending
         ),
         None => format!(
-            "{} is over the limit of {} for one save. It was not saved.",
+            "{} {} over the limit of {} {}",
             limit.what,
-            size_words(limit.bytes as u64)
+            limit.verb,
+            size_words(limit.bytes as u64),
+            limit.ending
         ),
-    };
+    }
+}
+
+/// The `413` for a body over `limit`; `size` is its declared size when it had one.
+fn too_large(limit: BodyLimit, size: Option<u64>) -> Response {
+    let message = refusal_message(limit, size);
     (
         StatusCode::PAYLOAD_TOO_LARGE,
         Json(serde_json::json!({
