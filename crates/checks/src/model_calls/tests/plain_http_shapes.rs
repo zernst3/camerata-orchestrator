@@ -11,6 +11,20 @@ fn operation_reason(site: &CallSite) -> String {
         .unwrap_or_else(|| panic!("expected no kind, got {:?}", site.operation))
 }
 
+/// The provider is not determined, and the reason names `host` as what the code uses by default.
+#[track_caller]
+fn replaceable(site: &CallSite, host: &str) {
+    let reason = site
+        .provider
+        .reason()
+        .unwrap_or_else(|| panic!("the provider is settled: {site:#?}"))
+        .as_str();
+    assert!(
+        reason.contains(&format!("`{host}`")) && reason.contains("default"),
+        "{reason}"
+    );
+}
+
 // ── JavaScript and TypeScript ───────────────────────────────────────────────────────────────
 
 /// A base URL with an environment override (`??`, `||`) and `new URL(path, base)`.
@@ -31,6 +45,10 @@ fn a_url_with_a_fallback_or_built_by_new_url_reaches_the_request() {
         "{found:#?}"
     );
     assert!(found.iter().all(|s| s.library == "fetch"));
+    assert_eq!(provider(&found[1]), Some("openai"));
+    for site in [&found[0], &found[2]] {
+        replaceable(site, "api.openai.com");
+    }
 }
 
 /// A request whose URL is one of two provider hosts the code chooses at runtime is one entry,
@@ -182,6 +200,9 @@ fn python_url_builders_and_a_client_on_self_are_followed() {
     let models: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
     assert_eq!(models, [Some("acme-9"), Some("acme-10")], "{found:#?}");
     assert!(found.iter().all(|s| s.library == "requests"));
+    for site in &found {
+        replaceable(site, "api.anthropic.com");
+    }
     assert_eq!(found[0].location().scope, Scope::function(["Acme", "a"]));
 }
 
@@ -480,5 +501,123 @@ fn print_is_a_sink() {
         &format!("import requests\n{PY_CONSTANT}"),
         PY_REQUEST,
         "def trace(): print(\"calling\", URL_CHAT)",
+    );
+}
+
+// ── What the code at the call does not settle (review of the train) ─────────────────────────
+
+const CHAT: &str = "https://api.openai.com/v1/chat/completions";
+
+/// A parameter or a destructured local with the name of a top-level constant is not that
+/// constant: neither the body nor the whole options object is read from it.
+#[test]
+fn a_parameter_named_as_a_constant_is_not_the_body_or_the_options() {
+    for source in [
+        format!("const payload = JSON.stringify({{ model: \"acme-1\" }});\nexport function send(payload) {{\n  return fetch(\"{CHAT}\", {{ method: \"POST\", body: payload }});\n}}\n"),
+        format!("const options = {{ method: \"POST\", body: JSON.stringify({{ model: \"acme-1\" }}) }};\nexport function send(options) {{\n  return fetch(\"{CHAT}\", options);\n}}\n"),
+        format!("const payload = JSON.stringify({{ model: \"acme-1\" }});\nexport function send({{ payload }}) {{\n  return fetch(\"{CHAT}\", {{ method: \"POST\", body: payload }});\n}}\n"),
+        format!("const payload = JSON.stringify({{ model: \"acme-1\" }});\nexport function send(job) {{\n  const {{ payload }} = job;\n  return fetch(\"{CHAT}\", {{ method: \"POST\", body: payload }});\n}}\n"),
+        format!("const payload = JSON.stringify({{ model: \"acme-1\" }});\nexport async function send(jobs) {{\n  for (const payload of jobs) {{\n    await fetch(\"{CHAT}\", {{ method: \"POST\", body: payload }});\n  }}\n}}\n"),
+    ] {
+        let site = one("src/ai.js", &source);
+        assert_eq!(site.model.value(), None, "{source}\n{site:#?}");
+        assert_eq!(provider(&site), Some("openai"), "{source}");
+    }
+    // The twins: the constants themselves, read inside a function.
+    for source in [
+        format!("const payload = JSON.stringify({{ model: \"acme-1\" }});\nexport function send() {{\n  return fetch(\"{CHAT}\", {{ method: \"POST\", body: payload }});\n}}\n"),
+        format!("const options = {{ method: \"POST\", body: JSON.stringify({{ model: \"acme-1\" }}) }};\nexport function send() {{\n  return fetch(\"{CHAT}\", options);\n}}\n"),
+    ] {
+        assert_eq!(one("src/ai.js", &source).model.value(), Some("acme-1"), "{source}");
+    }
+    // Python reads a parameter the same way.
+    let python = one(
+        "app/ai.py",
+        &format!("import requests\npayload = {{\"model\": \"acme-1\"}}\ndef send(payload):\n    return requests.post(\"{CHAT}\", json=payload)\n"),
+    );
+    assert_eq!(python.model.value(), None, "{python:#?}");
+}
+
+/// A spread after the body key can replace the body.
+#[test]
+fn a_spread_after_the_body_key_hides_the_model() {
+    let after = one(
+        "src/ai.js",
+        &format!("export const send = (init) => fetch(\"{CHAT}\", {{ body: JSON.stringify({{ model: \"acme-1\" }}), ...init }});\n"),
+    );
+    assert!(
+        model_reason(&after).contains("built outside this call"),
+        "{after:#?}"
+    );
+    let before = one(
+        "src/ai.js",
+        &format!("export const send = (init) => fetch(\"{CHAT}\", {{ ...init, body: JSON.stringify({{ model: \"acme-1\" }}) }});\n"),
+    );
+    assert_eq!(before.model.value(), Some("acme-1"));
+}
+
+/// A URL another value can replace (an environment override, a branch that names no provider
+/// host) keeps its entry and its model, and the provider is not determined.
+#[test]
+fn a_url_something_else_can_replace_has_no_settled_provider() {
+    let post = "{ method: \"POST\", body: JSON.stringify({ model: \"acme-1\" }) }";
+    for source in [
+        format!("export const send = () => fetch(process.env.LLM_URL ?? \"{CHAT}\", {post});\n"),
+        format!("export const send = (proxy) => fetch(proxy ? proxy : \"{CHAT}\", {post});\n"),
+        format!("const URL_ = process.env.LLM_URL || \"{CHAT}\";\nexport const send = () => fetch(URL_, {post});\n"),
+        format!("const HOST = \"{CHAT}\";\nexport const send = (url) => fetch(url ?? HOST, {post});\n"),
+        format!("export const send = (base) => fetch(`${{base ?? \"https://api.openai.com/v1\"}}/chat/completions`, {post});\n"),
+    ] {
+        let site = one("src/ai.js", &source);
+        assert_eq!(site.model.value(), Some("acme-1"), "{source}");
+        replaceable(&site, "api.openai.com");
+    }
+    for source in [
+        format!("import os, requests\nrequests.post(os.environ.get(\"LLM_URL\") or \"{CHAT}\", json={{\"model\": \"acme-1\"}})\n"),
+        format!("import requests\ndef send(other):\n    return requests.post(other if other else \"{CHAT}\", json={{\"model\": \"acme-1\"}})\n"),
+        "import os, requests\nBASE = os.getenv(\"LLM_URL\", \"https://api.openai.com/v1\")\ndef send():\n    return requests.post(f\"{BASE}/chat/completions\", json={\"model\": \"acme-1\"})\n".to_string(),
+        format!("import os, requests\nrequests.post(os.environ.get(\"LLM_URL\", \"{CHAT}\"), json={{\"model\": \"acme-1\"}})\n"),
+    ] {
+        let site = one("app/ai.py", &source);
+        assert_eq!(site.library, "requests", "{source}\n{site:#?}");
+        assert_eq!(site.model.value(), Some("acme-1"), "{source}");
+        replaceable(&site, "api.openai.com");
+    }
+    // A host no request in the file uses is replaced in the same way.
+    replaceable(
+        &one(
+            "src/url.ts",
+            &format!("export const URL_ = process.env.LLM_URL ?? \"{CHAT}\";\n"),
+        ),
+        "api.openai.com",
+    );
+}
+
+/// A choice between constants that all name the same provider's hosts leaves the provider
+/// settled: nothing else can take the URL's place.
+#[test]
+fn a_choice_between_hosts_of_one_provider_keeps_the_provider() {
+    let js = one(
+        "src/ai.js",
+        &format!("const CHAT = \"{CHAT}\";\nconst EMBED = \"https://api.openai.com/v1/embeddings\";\nexport const send = (chat) => fetch(chat ? CHAT : EMBED, {{ method: \"POST\", body: \"\" }});\n"),
+    );
+    assert_eq!(provider(&js), Some("openai"), "{js:#?}");
+    let python = one(
+        "app/ai.py",
+        &format!("import requests\nCHAT = \"{CHAT}\"\nEMBED = \"https://api.openai.com/v1/embeddings\"\ndef send(chat):\n    return requests.post(CHAT if chat else EMBED, json={{\"model\": \"acme-1\"}})\n"),
+    );
+    assert_eq!(provider(&python), Some("openai"), "{python:#?}");
+}
+
+/// A default export of a host is listed at the literal, like a named one; the module a
+/// re-export names is not a host.
+#[test]
+fn a_default_export_of_a_host_is_an_entry() {
+    let site = one("src/endpoint.ts", &format!("export default \"{CHAT}\";\n"));
+    assert_eq!(site.library, PLAIN_HTTP);
+    assert_eq!(provider(&site), Some("openai"));
+    none(
+        "src/again.ts",
+        "export { chat } from \"https://api.openai.com/v1/mod.js\";\n",
     );
 }

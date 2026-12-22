@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost, RUNTIME_PART};
 use tree_sitter::Node;
 
-use super::http::{self, Reached, Use};
+use super::http::{self, Reached, Unsettled, Use};
 use super::python::Imports;
 use super::python_values::{self as values, assigned_key, unwrap, Names};
 use super::python_writes::{binds_name, declared_global, record_writes};
@@ -111,24 +111,24 @@ struct Reader<'r, 't> {
     clients: HashMap<String, &'static str>,
 }
 
-struct Reaching<'t> {
+struct Reaching<'r, 't> {
     call: Node<'t>,
     kind: Kind,
     hosts: Vec<ProviderHost>,
-    /// A name the file writes more than once that a host reached the call through.
-    unsettled: Option<String>,
+    /// Why a host that reaches the call is not settled there.
+    unsettled: Option<Unsettled<'r>>,
 }
 
-impl<'t> Reader<'_, 't> {
+impl<'r, 't> Reader<'r, 't> {
     fn read(&self) -> Vec<Recognized> {
-        let mut reached: BTreeMap<(usize, usize), Reaching<'t>> = BTreeMap::new();
+        let mut reached: BTreeMap<(usize, usize), Reaching<'r, 't>> = BTreeMap::new();
         let mut out = Vec::new();
         for literal in self.nodes.iter().copied() {
             let Some(host) = self.host_of(literal) else {
                 continue;
             };
             let mut uses = Vec::new();
-            self.uses_of(literal, 0, None, &mut uses);
+            let replaceable = self.uses_of(literal, 0, None, &mut uses);
             uses.retain(|u| !(u.kind == Kind::Unread && http::is_sink(&self.callee(u.call))));
             if uses.is_empty() {
                 let hosts = std::slice::from_ref(&host);
@@ -137,7 +137,7 @@ impl<'t> Reader<'_, 't> {
                     literal,
                     self.source,
                     PLAIN_HTTP,
-                    http::provider(hosts),
+                    http::provider_at(hosts, replaceable.then_some(Unsettled::Replaceable)),
                     operation,
                     model,
                 ));
@@ -164,7 +164,7 @@ impl<'t> Reader<'_, 't> {
                     entry.kind = kind;
                 }
                 entry.hosts.push(host.clone());
-                entry.unsettled = entry.unsettled.take().or(unsettled);
+                entry.unsettled = entry.unsettled.or(unsettled);
             }
         }
         out.extend(reached.into_values().map(|r| self.entry(r)));
@@ -237,16 +237,20 @@ impl<'t> Reader<'_, 't> {
         }
     }
 
+    /// The calls a value reaches, through what builds a URL from it and the names that hold it.
+    /// Says whether another value can take its place on the way.
     fn uses_of(
         &self,
         value: Node<'t>,
         hops: usize,
-        unsettled: Option<&str>,
-        out: &mut Vec<Use<'t, Kind>>,
-    ) {
+        unsettled: Option<Unsettled<'r>>,
+        out: &mut Vec<Use<'t, 'r, Kind>>,
+    ) -> bool {
         let top = climb(value, self.source);
+        let mut replaceable = self.replaceable(value, top);
+        let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
         let Some(parent) = top.parent() else {
-            return;
+            return replaceable;
         };
         match parent.kind() {
             "argument_list" => {
@@ -264,7 +268,7 @@ impl<'t> Reader<'_, 't> {
                     out.push(Use {
                         call,
                         kind: self.classify(call, Position::Arg(index)),
-                        unsettled: unsettled.map(str::to_string),
+                        unsettled,
                     });
                 }
             }
@@ -281,7 +285,7 @@ impl<'t> Reader<'_, 't> {
                     out.push(Use {
                         call,
                         kind: self.classify(call, Position::Keyword(name)),
-                        unsettled: unsettled.map(str::to_string),
+                        unsettled,
                     });
                 }
             }
@@ -293,10 +297,12 @@ impl<'t> Reader<'_, 't> {
                     .child_by_field_name("left")
                     .filter(|l| holds && l.kind() == "identifier" && hops < MAX_CONSTANT_HOPS)
                 else {
-                    return;
+                    return replaceable;
                 };
                 let wanted = text(name, self.source);
-                let unsettled = unsettled.or(self.rewritten(parent, wanted).then_some(wanted));
+                let unsettled = unsettled.or(self
+                    .rewritten(parent, wanted)
+                    .then_some(Unsettled::Rewritten(wanted)));
                 for reference in self.nodes.iter().copied().filter(|n| {
                     n.kind() == "identifier"
                         && n.id() != name.id()
@@ -304,10 +310,82 @@ impl<'t> Reader<'_, 't> {
                         && is_read(*n)
                         && self.resolves_to(*n, parent, wanted)
                 }) {
-                    self.uses_of(reference, hops + 1, unsettled, out);
+                    replaceable |= self.uses_of(reference, hops + 1, unsettled, out);
                 }
             }
             _ => {}
+        }
+        replaceable
+    }
+
+    /// Whether another value can take the place of `from` on the way up to `top`: an `or`, an
+    /// `and` or a conditional between them has another branch that names no provider host, or
+    /// `from` is the default of an environment read.
+    fn replaceable(&self, from: Node<'t>, top: Node<'t>) -> bool {
+        let mut node = from;
+        while node.id() != top.id() {
+            let Some(parent) = node.parent() else {
+                return false;
+            };
+            let replaced = match parent.kind() {
+                "boolean_operator" | "conditional_expression" => branches(parent)
+                    .into_iter()
+                    .any(|b| b.id() != node.id() && !self.names_host(b, 0)),
+                "argument_list" => parent
+                    .parent()
+                    .is_some_and(|call| environment_default(call, self.source).is_some()),
+                _ => false,
+            };
+            if replaced {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    }
+
+    /// Whether a URL expression names a provider host: itself, through what [`climb`] follows or
+    /// through a name that holds it. A branch of its own that names none is that branch's
+    /// literal to report.
+    fn names_host(&self, node: Node<'t>, hops: usize) -> bool {
+        let any = |nodes: Vec<Node<'t>>| nodes.into_iter().any(|n| self.names_host(n, hops));
+        if provider_host_of(&url_text(node, self.source).0).is_some() {
+            return true;
+        }
+        match node.kind() {
+            "parenthesized_expression"
+            | "concatenated_string"
+            | "await"
+            | "string"
+            | "interpolation" => any(named_children(node)),
+            "binary_operator" | "boolean_operator" | "conditional_expression" => {
+                any(branches(node))
+            }
+            "call" => {
+                let format_target = node
+                    .child_by_field_name("function")
+                    .and_then(|f| f.child_by_field_name("object"));
+                builds_url(node, self.source)
+                    && any(node
+                        .child_by_field_name("arguments")
+                        .map(named_children)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .chain(format_target)
+                        .collect())
+            }
+            "identifier" if hops < MAX_CONSTANT_HOPS => {
+                let name = text(node, self.source);
+                self.nodes.iter().any(|a| {
+                    a.kind() == "assignment"
+                        && a.child_by_field_name("left")
+                            .is_some_and(|n| text(n, self.source) == name)
+                        && self.resolves_to(node, *a, name)
+                        && a.child_by_field_name("right")
+                            .is_some_and(|v| self.names_host(v, hops + 1))
+                })
+            }
+            _ => false,
         }
     }
 
@@ -365,17 +443,14 @@ impl<'t> Reader<'_, 't> {
         Kind::Unread
     }
 
-    fn entry(&self, reaching: Reaching<'t>) -> Recognized {
+    fn entry(&self, reaching: Reaching<'r, 't>) -> Recognized {
         let Reaching {
             call,
             kind,
             hosts,
             unsettled,
         } = reaching;
-        let provider = match &unsettled {
-            Some(name) => http::provider_rewritten(name),
-            None => http::provider(&hosts),
-        };
+        let provider = http::provider_at(&hosts, unsettled);
         match kind {
             Kind::Request { library, body } => values::recognized(
                 call,
@@ -712,6 +787,53 @@ fn enclosing_scope(node: Node<'_>) -> Option<Node<'_>> {
     None
 }
 
+/// Whether `call` builds a URL from its arguments: `urljoin(BASE, ...)` or
+/// `"{}/messages".format(BASE)`.
+fn builds_url(call: Node<'_>, source: &str) -> bool {
+    call.child_by_field_name("function").is_some_and(|f| {
+        let callee = text(f, source);
+        let format = f.kind() == "attribute"
+            && f.child_by_field_name("attribute")
+                .is_some_and(|a| text(a, source) == "format");
+        format || callee == "urljoin" || callee.ends_with(".urljoin")
+    })
+}
+
+/// The default of an environment read, when `call` is one that has it
+/// (`os.getenv("LLM_URL", "https://api.openai.com/v1")`, `os.environ.get(..)`).
+fn environment_default<'t>(call: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let callee = text(call.child_by_field_name("function")?, source);
+    let reads = ["getenv", "environ.get"].iter().any(|read| {
+        callee
+            .strip_suffix(read)
+            .is_some_and(|p| matches!(p, "" | "os."))
+    });
+    if !reads {
+        return None;
+    }
+    let args = named_children(call.child_by_field_name("arguments")?);
+    let named = args.iter().find(|a| {
+        a.kind() == "keyword_argument"
+            && a.child_by_field_name("name")
+                .is_some_and(|n| text(n, source) == "default")
+    });
+    match named {
+        Some(default) => default.child_by_field_name("value"),
+        None => args.get(1).copied(),
+    }
+}
+
+/// The values an `or`, an `and`, a `+` or a conditional is made of, its condition left out.
+fn branches(node: Node<'_>) -> Vec<Node<'_>> {
+    if node.kind() == "conditional_expression" {
+        return named_children(node).into_iter().step_by(2).collect();
+    }
+    ["left", "right"]
+        .iter()
+        .filter_map(|field| node.child_by_field_name(field))
+        .collect()
+}
+
 /// The outermost expression that builds a URL from `node`.
 fn climb<'t>(mut node: Node<'t>, source: &str) -> Node<'t> {
     while let Some(parent) = node.parent() {
@@ -726,15 +848,9 @@ fn climb<'t>(mut node: Node<'t>, source: &str) -> Node<'t> {
                 .filter(|o| text(*o, source) == "+")
                 .map(|_| parent),
             "boolean_operator" => Some(parent),
-            // `urljoin(BASE, ...)` and `"{}/messages".format(BASE)`.
             "argument_list" => parent.parent().filter(|call| {
-                call.child_by_field_name("function").is_some_and(|f| {
-                    let callee = text(f, source);
-                    let format = f.kind() == "attribute"
-                        && f.child_by_field_name("attribute")
-                            .is_some_and(|a| text(a, source) == "format");
-                    format || callee == "urljoin" || callee.ends_with(".urljoin")
-                })
+                builds_url(*call, source)
+                    || environment_default(*call, source).is_some_and(|d| d.id() == node.id())
             }),
             "attribute" => parent
                 .child_by_field_name("attribute")

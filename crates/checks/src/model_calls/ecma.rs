@@ -980,8 +980,9 @@ fn listed_rows(module: &str) -> Vec<&'static Sdk> {
         .collect()
 }
 
-/// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const` or
-/// `var` in its body, outside the functions nested in it.
+/// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const`,
+/// `var`, loop variable, `catch` parameter, function or class in its body, outside the functions
+/// nested in it. A name a pattern binds (`{ payload }`) counts.
 pub(super) fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
     if name.contains('.') {
         return false;
@@ -989,29 +990,44 @@ pub(super) fn function_declares(function: Node<'_>, name: &str, source: &str) ->
     fn walk(node: Node<'_>, name: &str, source: &str) -> bool {
         named_children(node).into_iter().any(|child| {
             if crate::extract::ecma_walk::is_function_like(child) {
-                return false;
+                return child.kind().ends_with("function_declaration")
+                    && child
+                        .child_by_field_name("name")
+                        .is_some_and(|n| text(n, source) == name);
             }
-            (child.kind() == "variable_declarator"
-                && child
-                    .child_by_field_name("name")
-                    .is_some_and(|n| n.kind() == "identifier" && text(n, source) == name))
-                || walk(child, name, source)
+            declares(child, name, source) || walk(child, name, source)
         })
     }
     let params = function
         .child_by_field_name("parameters")
         .or_else(|| function.child_by_field_name("parameter"));
     let in_params = params.is_some_and(|p| {
-        descendants(p).into_iter().any(|n| {
-            n.kind() == "identifier"
-                && text(n, source) == name
-                && (n.id() == p.id() || crate::extract::ecma_walk::is_binding_position(n))
-        })
+        descendants(p)
+            .into_iter()
+            .any(|n| declares(n, name, source) || (n.id() == p.id() && text(n, source) == name))
     });
     in_params
         || function
             .child_by_field_name("body")
             .is_some_and(|body| walk(body, name, source))
+}
+
+/// Whether `node` is the name `name` where it is bound: in a declarator, a parameter, a pattern,
+/// a `catch` or the head of a `for (const name of ..)` loop.
+fn declares(node: Node<'_>, name: &str, source: &str) -> bool {
+    let loop_variable = || {
+        node.parent().is_some_and(|p| {
+            p.kind() == "for_in_statement"
+                && p.child_by_field_name("kind").is_some()
+                && p.child_by_field_name("left")
+                    .is_some_and(|l| l.id() == node.id())
+        })
+    };
+    matches!(
+        node.kind(),
+        "identifier" | "shorthand_property_identifier_pattern"
+    ) && text(node, source) == name
+        && (crate::extract::ecma_walk::is_binding_position(node) || loop_variable())
 }
 
 impl Imports {

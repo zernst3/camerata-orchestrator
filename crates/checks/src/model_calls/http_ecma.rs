@@ -21,7 +21,7 @@ use tree_sitter::Node;
 
 use super::ecma::{function_declares, required_module, unwrap, Imports};
 use super::ecma_values::{self as values, Names};
-use super::http::{self, Reached, Use};
+use super::http::{self, Reached, Unsettled, Use};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{self, SdkLang};
 use super::{Recognized, PLAIN_HTTP};
@@ -123,24 +123,24 @@ struct Reader<'r, 't> {
 }
 
 /// The calls the file's host literals reach, each with the hosts that reach it.
-struct Reaching<'t> {
+struct Reaching<'r, 't> {
     call: Node<'t>,
     kind: Kind,
     hosts: Vec<ProviderHost>,
-    /// A name the file writes more than once that a host reached the call through.
-    unsettled: Option<String>,
+    /// Why a host that reaches the call is not settled there.
+    unsettled: Option<Unsettled<'r>>,
 }
 
 impl<'r, 't> Reader<'r, 't> {
     fn read(&self) -> Vec<Recognized> {
-        let mut reached: BTreeMap<(usize, usize), Reaching<'t>> = BTreeMap::new();
+        let mut reached: BTreeMap<(usize, usize), Reaching<'r, 't>> = BTreeMap::new();
         let mut out = Vec::new();
         for literal in self.nodes.iter().copied() {
             let Some(host) = self.host_of(literal) else {
                 continue;
             };
             let mut uses = Vec::new();
-            self.uses_of(literal, 0, None, &mut uses);
+            let replaceable = self.uses_of(literal, 0, None, &mut uses);
             uses.retain(|u| !(u.kind == Kind::Unread && http::is_sink(&self.callee(u.call))));
             if uses.is_empty() {
                 let (operation, model) = http::not_shown(std::slice::from_ref(&host));
@@ -148,7 +148,10 @@ impl<'r, 't> Reader<'r, 't> {
                     literal,
                     self.source,
                     PLAIN_HTTP,
-                    http::provider(std::slice::from_ref(&host)),
+                    http::provider_at(
+                        std::slice::from_ref(&host),
+                        replaceable.then_some(Unsettled::Replaceable),
+                    ),
                     operation,
                     model,
                 ));
@@ -175,7 +178,7 @@ impl<'r, 't> Reader<'r, 't> {
                     entry.kind = kind;
                 }
                 entry.hosts.push(host.clone());
-                entry.unsettled = entry.unsettled.take().or(unsettled);
+                entry.unsettled = entry.unsettled.or(unsettled);
             }
         }
         out.extend(reached.into_values().map(|r| self.entry(r)));
@@ -185,13 +188,16 @@ impl<'r, 't> Reader<'r, 't> {
     /// The provider host a URL expression names: a string, a template (each substitution a part
     /// the code fills in when it runs) or a `+` of them (each operand that is not a string or a
     /// template such a part), read as a whole at its outermost `+`. A string that is a whole
-    /// statement (a directive) or an import's module names no request.
+    /// statement (a directive) or the module an import or a re-export names is no request.
     fn host_of(&self, node: Node<'_>) -> Option<ProviderHost> {
-        let parent_kind = node.parent().map(|p| p.kind());
-        if matches!(
-            parent_kind,
-            Some("expression_statement" | "import_statement" | "export_statement")
-        ) {
+        let names_no_request = node.parent().is_some_and(|parent| match parent.kind() {
+            "expression_statement" => true,
+            "import_statement" | "export_statement" => parent
+                .child_by_field_name("source")
+                .is_some_and(|s| s.id() == node.id()),
+            _ => false,
+        });
+        if names_no_request {
             return None;
         }
         let is_url_part =
@@ -212,17 +218,19 @@ impl<'r, 't> Reader<'r, 't> {
     }
 
     /// The calls a value reaches, from where it is written, through what builds a URL from it
-    /// and the constants that hold it.
+    /// and the constants that hold it. Says whether another value can take its place on the way.
     fn uses_of(
         &self,
         value: Node<'t>,
         hops: usize,
-        unsettled: Option<&str>,
-        out: &mut Vec<Use<'t, Kind>>,
-    ) {
+        unsettled: Option<Unsettled<'r>>,
+        out: &mut Vec<Use<'t, 'r, Kind>>,
+    ) -> bool {
         let top = climb(value, self.source);
+        let mut replaceable = self.replaceable(value, top);
+        let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
         let Some(parent) = top.parent() else {
-            return;
+            return replaceable;
         };
         match parent.kind() {
             "arguments" => {
@@ -231,7 +239,7 @@ impl<'r, 't> Reader<'r, 't> {
                     out.push(Use {
                         call,
                         kind: self.classify(call, Position::Arg(index)),
-                        unsettled: unsettled.map(str::to_string),
+                        unsettled,
                     });
                 }
             }
@@ -248,42 +256,113 @@ impl<'r, 't> Reader<'r, 't> {
                     URL_KEYS.iter().find(|k| **k == key),
                     parent.parent(),
                 ) {
-                    self.object_uses(object, key, hops, unsettled, out);
+                    replaceable |= self.object_uses(object, key, hops, unsettled, out);
                 }
             }
             "variable_declarator" => {
                 let (references, rewritten) = self.references(parent, top, hops);
-                let unsettled = unsettled.or(rewritten);
+                let unsettled = unsettled.or(rewritten.map(Unsettled::Rewritten));
                 for reference in references {
                     if reference.kind() == "shorthand_property_identifier" {
                         let name = text(reference, self.source);
                         if let (Some(key), Some(object)) =
                             (URL_KEYS.iter().find(|k| **k == name), reference.parent())
                         {
-                            self.object_uses(object, key, hops + 1, unsettled, out);
+                            replaceable |= self.object_uses(object, key, hops + 1, unsettled, out);
                         }
                     } else {
-                        self.uses_of(reference, hops + 1, unsettled, out);
+                        replaceable |= self.uses_of(reference, hops + 1, unsettled, out);
                     }
                 }
             }
             _ => {}
         }
+        replaceable
+    }
+
+    /// Whether another value can take the place of `from` on the way up to `top`: a `??`, a `||`
+    /// or a ternary between them has another branch that names no provider host.
+    fn replaceable(&self, from: Node<'t>, top: Node<'t>) -> bool {
+        let mut node = from;
+        while node.id() != top.id() {
+            let Some(parent) = node.parent() else {
+                return false;
+            };
+            let chooses = match parent.kind() {
+                "ternary_expression" => true,
+                "binary_expression" => !is_plus(parent, self.source),
+                _ => false,
+            };
+            if chooses
+                && branches(parent)
+                    .into_iter()
+                    .any(|b| b.id() != node.id() && !self.names_host(b, 0))
+            {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    }
+
+    /// Whether a URL expression, or an options object with a URL key, names a provider host:
+    /// itself, through what [`climb`] follows or through a `const` or `let` that holds it. A
+    /// branch of its own that names none is that branch's literal to report.
+    fn names_host(&self, node: Node<'t>, hops: usize) -> bool {
+        let any = |nodes: Vec<Node<'t>>| nodes.into_iter().any(|n| self.names_host(n, hops));
+        if provider_host_of(&url_text(node, self.source).0).is_some() {
+            return true;
+        }
+        match node.kind() {
+            "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "await_expression"
+            | "template_string"
+            | "template_substitution" => any(named_children(node)),
+            "binary_expression" | "ternary_expression" => any(branches(node)),
+            "new_expression" => node
+                .child_by_field_name("arguments")
+                .is_some_and(|a| any(named_children(a))),
+            "object" => any(named_children(node)
+                .into_iter()
+                .filter(|pair| {
+                    pair.child_by_field_name("key")
+                        .is_some_and(|k| URL_KEYS.contains(&unquote(text(k, self.source))))
+                })
+                .filter_map(|pair| pair.child_by_field_name("value"))
+                .collect()),
+            "identifier" if hops < MAX_CONSTANT_HOPS => {
+                let name = text(node, self.source);
+                self.nodes.iter().any(|d| {
+                    d.kind() == "variable_declarator"
+                        && d.child_by_field_name("name")
+                            .is_some_and(|n| text(n, self.source) == name)
+                        && self.resolves_to(node, *d, name)
+                        && d.child_by_field_name("value")
+                            .is_some_and(|v| self.names_host(v, hops + 1))
+                })
+            }
+            _ => false,
+        }
     }
 
     /// The calls an options object holding a URL under `key` reaches: the call it is passed to,
-    /// directly or through a constant.
+    /// directly or through a constant. Says whether another value can take its place on the way.
     fn object_uses(
         &self,
         object: Node<'t>,
         key: &'static str,
         hops: usize,
-        unsettled: Option<&str>,
-        out: &mut Vec<Use<'t, Kind>>,
-    ) {
+        unsettled: Option<Unsettled<'r>>,
+        out: &mut Vec<Use<'t, 'r, Kind>>,
+    ) -> bool {
         let top = climb(object, self.source);
+        let mut replaceable = self.replaceable(object, top);
+        let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
         let Some(parent) = top.parent() else {
-            return;
+            return replaceable;
         };
         match parent.kind() {
             "arguments" => {
@@ -292,21 +371,22 @@ impl<'r, 't> Reader<'r, 't> {
                     out.push(Use {
                         call,
                         kind: self.classify(call, Position::Key(index, key)),
-                        unsettled: unsettled.map(str::to_string),
+                        unsettled,
                     });
                 }
             }
             "variable_declarator" => {
                 let (references, rewritten) = self.references(parent, top, hops);
-                let unsettled = unsettled.or(rewritten);
+                let unsettled = unsettled.or(rewritten.map(Unsettled::Rewritten));
                 for reference in references {
                     if reference.kind() == "identifier" {
-                        self.object_uses(reference, key, hops + 1, unsettled, out);
+                        replaceable |= self.object_uses(reference, key, hops + 1, unsettled, out);
                     }
                 }
             }
             _ => {}
         }
+        replaceable
     }
 
     /// The places in the file that read the name a declarator binds `value` to, within the hop
@@ -434,17 +514,14 @@ impl<'r, 't> Reader<'r, 't> {
     }
 
     /// The entry at a call the file's host literals reach.
-    fn entry(&self, reaching: Reaching<'t>) -> Recognized {
+    fn entry(&self, reaching: Reaching<'r, 't>) -> Recognized {
         let Reaching {
             call,
             kind,
             hosts,
             unsettled,
         } = reaching;
-        let provider = match &unsettled {
-            Some(name) => http::provider_rewritten(name),
-            None => http::provider(&hosts),
-        };
+        let provider = http::provider_at(&hosts, unsettled);
         match kind {
             Kind::Request { library, body } => values::recognized(
                 call,
@@ -485,8 +562,12 @@ impl<'r, 't> Reader<'r, 't> {
                     return resolve::request_built_elsewhere();
                 };
                 let members = named_children(options);
+                // A spread after a key can replace its value, so only what follows the last
+                // spread is what the code shows.
+                let last_spread = members.iter().rposition(|m| m.kind() == "spread_element");
+                let shown = &members[last_spread.map_or(0, |at| at + 1)..];
                 let value = keys.iter().find_map(|key| {
-                    members.iter().rev().find_map(|member| {
+                    shown.iter().rev().find_map(|member| {
                         let is_key = member.kind() == "pair"
                             && member
                                 .child_by_field_name("key")
@@ -504,13 +585,20 @@ impl<'r, 't> Reader<'r, 't> {
                 });
                 match value {
                     Some(value) => self.body_value(value),
-                    None if members.iter().any(|m| m.kind() == "spread_element") => {
-                        resolve::request_built_elsewhere()
-                    }
+                    None if last_spread.is_some() => resolve::request_built_elsewhere(),
                     None => http::no_body(),
                 }
             }
         }
+    }
+
+    /// The value of the top-level constant `name` reads, when no function between them declares
+    /// the name again (a parameter, a local).
+    fn constant(&self, name: Node<'t>) -> Option<Node<'t>> {
+        let wanted = text(name, self.source);
+        let value = *self.consts.get(wanted)?;
+        self.resolves_to(name, value.parent()?, wanted)
+            .then(|| unwrap(value))
     }
 
     /// An options argument as the object literal it is, directly or through a top-level
@@ -519,11 +607,7 @@ impl<'r, 't> Reader<'r, 't> {
         let arg = unwrap(arg);
         match arg.kind() {
             "object" => Some(arg),
-            "identifier" => self
-                .consts
-                .get(text(arg, self.source))
-                .map(|v| unwrap(*v))
-                .filter(|v| v.kind() == "object"),
+            "identifier" => self.constant(arg).filter(|v| v.kind() == "object"),
             _ => None,
         }
     }
@@ -538,11 +622,7 @@ impl<'r, 't> Reader<'r, 't> {
                 continue;
             }
             if value.kind() == "identifier" {
-                match self
-                    .consts
-                    .get(text(value, self.source))
-                    .map(|v| unwrap(*v))
-                {
+                match self.constant(value) {
                     Some(bound) if stringified(bound, self.source).is_some() => {
                         value = bound;
                         continue;
@@ -668,6 +748,14 @@ fn climb<'t>(mut node: Node<'t>, source: &str) -> Node<'t> {
         }
     }
     node
+}
+
+/// The values a `??`, a `||`, a `+` or a ternary is made of, its condition left out.
+fn branches(node: Node<'_>) -> Vec<Node<'_>> {
+    ["left", "right", "consequence", "alternative"]
+        .iter()
+        .filter_map(|field| node.child_by_field_name(field))
+        .collect()
 }
 
 /// The index of `arg` among a call's arguments.

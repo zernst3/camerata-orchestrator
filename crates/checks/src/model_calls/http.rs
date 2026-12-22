@@ -24,7 +24,9 @@
 //! A name that holds a host is followed only where it is that name: not inside a function that
 //! declares a parameter or a local of the same name, and in Python not where the name is a
 //! keyword argument's or an attribute's. A name the file writes more than once keeps its entries,
-//! with the provider not determined ([`provider_rewritten`]).
+//! with the provider not determined, and so does a host another value can replace: a fallback or
+//! a conditional with a branch that names no provider host, or the default of an environment
+//! read ([`Unsettled`]).
 //!
 //! Recall first: a host the reader cannot follow to a request is never dropped. The kind of call
 //! is not determined on any plain HTTP entry: no reviewed table maps a provider's URL paths to
@@ -45,21 +47,41 @@ pub(super) enum Reached {
     Unread,
 }
 
-/// A call a host literal reaches, with what it is and, when the host reached it through a name
-/// the file writes more than once, that name.
-pub(super) struct Use<'t, K> {
-    pub(super) call: tree_sitter::Node<'t>,
-    pub(super) kind: K,
-    pub(super) unsettled: Option<String>,
+/// Why the host a literal names is not settled at the call it reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unsettled<'n> {
+    /// It got there through this name, which the file writes more than once.
+    Rewritten(&'n str),
+    /// Another value can take its place: a fallback or a conditional on the way has a branch
+    /// that names no provider host (`process.env.LLM_URL ?? "https://api.openai.com/v1"`).
+    Replaceable,
 }
 
-/// The provider fact of a call the host reached through `name`, a name the file writes more than
-/// once: the host at the call is not settled.
-pub(super) fn provider_rewritten(name: &str) -> Fact<String> {
-    resolve::provider_not_determined(format!(
-        "the URL is held in `{name}`, which is assigned more than once in the file, so the host \
-         at the call and with it the provider are not settled"
-    ))
+/// A call a host literal reaches, with what it is and why the host is not settled there, if it
+/// is not.
+pub(super) struct Use<'t, 'n, K> {
+    pub(super) call: tree_sitter::Node<'t>,
+    pub(super) kind: K,
+    pub(super) unsettled: Option<Unsettled<'n>>,
+}
+
+/// The provider fact of an entry `hosts` reach, not determined when the host is not settled.
+pub(super) fn provider_at(
+    hosts: &[ProviderHost],
+    unsettled: Option<Unsettled<'_>>,
+) -> Fact<String> {
+    match unsettled {
+        None => provider(hosts),
+        Some(Unsettled::Rewritten(name)) => resolve::provider_not_determined(format!(
+            "the URL is held in `{name}`, which is assigned more than once in the file, so the \
+             host at the call and with it the provider are not settled"
+        )),
+        Some(Unsettled::Replaceable) => resolve::provider_not_determined(format!(
+            "the host {} is only the default: another value the code does not show can take its \
+             place, so the provider is not determined",
+            shown(hosts)
+        )),
+    }
 }
 
 /// The objects whose methods write a log: `logger.info(..)`, `this.log.warn(..)`,
@@ -90,7 +112,7 @@ pub(super) fn is_sink(callee: &str) -> bool {
 }
 
 /// The provider fact a host gives.
-pub(super) fn provider(hosts: &[ProviderHost]) -> Fact<String> {
+fn provider(hosts: &[ProviderHost]) -> Fact<String> {
     let mut providers: Vec<Option<&str>> = hosts.iter().map(|h| h.provider).collect();
     providers.sort();
     providers.dedup();
