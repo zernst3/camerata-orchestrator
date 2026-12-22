@@ -667,6 +667,7 @@ pub(in crate::cockpit) fn ConventionsPanel(
             p { class: "kind-panel-empty", "No conventions observed in this scan." }
         };
     }
+    let write_files = writes_rule_files();
     let with_exceptions = all.iter().filter(|c| c.deviating_sites > 0).count();
     // One group per DESTINATION repo, because one commit writes one `AGENTS.md` and the gate
     // asks for one repository name. A single-repo scan renders one group.
@@ -678,7 +679,13 @@ pub(in crate::cockpit) fn ConventionsPanel(
     rsx! {
         div { class: "kind-panel",
             p { class: "kind-panel-sub",
-                "Conventions this audit derived from the client's own codebase. Adopting one writes it into that repository's AGENTS.md, where it governs how future AI agents work on the code. Adoption is OPT-OUT: every convention below is selected unless you skip it."
+                "Conventions this audit derived from the client's own codebase. "
+                if write_files {
+                    "Adopting one writes it into that repository's AGENTS.md, where it governs how future AI agents work on the code."
+                } else {
+                    "Adopting one saves it to this project's rules. Nothing is written to the repository."
+                }
+                " Adoption is OPT-OUT: every convention below is selected unless you skip it."
             }
             if with_exceptions > 0 {
                 p { class: "kind-panel-sub adopt-exceptions-note",
@@ -687,7 +694,13 @@ pub(in crate::cockpit) fn ConventionsPanel(
             }
             if only_unopened {
                 div { class: "adopt-filter-bar",
-                    span { class: "adopt-filter-label", "Showing only what this commit would write without your having opened it." }
+                    span { class: "adopt-filter-label",
+                        if write_files {
+                            "Showing only what this commit would write without your having opened it."
+                        } else {
+                            "Showing only what this would save without your having opened it."
+                        }
+                    }
                     button {
                         class: "btn-ghost adopt-filter-clear",
                         onclick: move |_| on_clear_filter.call(()),
@@ -728,7 +741,7 @@ pub(in crate::cockpit) fn ConventionsPanel(
                                                 span {
                                                     class: if adoptable && adopted { "adopt-state on" } else { "adopt-state off" },
                                                     if !adoptable {
-                                                        "Cannot write"
+                                                        if write_files { "Cannot write" } else { "Cannot save" }
                                                     } else if adopted {
                                                         "Adopt"
                                                     } else {
@@ -765,7 +778,11 @@ pub(in crate::cockpit) fn ConventionsPanel(
                                                 if opened {
                                                     div { class: "adopt-detail",
                                                         p { class: "adopt-detail-line",
-                                                            "Writes \u{201c}{c.label}\u{201d} into {c.repo}'s AGENTS.md as this project's position on {c.rule_id}."
+                                                            if write_files {
+                                                                "Writes \u{201c}{c.label}\u{201d} into {c.repo}'s AGENTS.md as this project's position on {c.rule_id}."
+                                                            } else {
+                                                                "Saves \u{201c}{c.label}\u{201d} as this project's position on {c.rule_id} for {c.repo}."
+                                                            }
                                                         }
                                                         if let Some(reason) = c.blocked_reason() {
                                                             p { class: "adopt-detail-blocked", "{reason}" }
@@ -812,6 +829,19 @@ pub(in crate::cockpit) fn ConventionsPanel(
     }
 }
 
+/// Whether adopting a rule also writes it into the repository, or only saves it to the project.
+fn writes_rule_files() -> bool {
+    crate::features::on(crate::features::Feature::EmitRulesToRepos)
+}
+
+fn counts_line(plan: &CommitPlan, write_files: bool) -> String {
+    if write_files {
+        plan.counts_line()
+    } else {
+        plan.saved_counts_line()
+    }
+}
+
 /// The footer under one destination's decision list: what a commit would write, and the button
 /// that raises the gate.
 ///
@@ -830,11 +860,12 @@ pub(in crate::cockpit) fn AdoptCommitBar(
     /// Raise the commit dialog.
     on_commit: Callback<()>,
 ) -> Element {
+    let write_files = writes_rule_files();
     let n = plan.adopted_count();
     let unopened = plan.unopened_count();
     rsx! {
         div { class: "adopt-commit-bar",
-            span { class: "adopt-commit-counts", "{plan.counts_line()}" }
+            span { class: "adopt-commit-counts", "{counts_line(&plan, write_files)}" }
             if unopened > 0 {
                 span { class: "adopt-commit-unopened", "{unopened} not opened" }
             }
@@ -842,10 +873,14 @@ pub(in crate::cockpit) fn AdoptCommitBar(
                 class: "btn-primary adopt-commit-btn",
                 disabled: n == 0 || busy,
                 onclick: move |_| on_commit.call(()),
-                if n == 0 {
+                if n == 0 && write_files {
                     "Nothing selected to write"
-                } else {
+                } else if n == 0 {
+                    "Nothing selected to save"
+                } else if write_files {
                     "Write {n} into {plan.destination_repo}\u{2026}"
+                } else {
+                    "Save {n} to this project's rules\u{2026}"
                 }
             }
         }
@@ -893,6 +928,7 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
     /// Exit 3 — write. Only ever called when [`commit_gate`] is armed; the handler re-checks.
     on_commit: Callback<()>,
 ) -> Element {
+    let write_files = writes_rule_files();
     let gate = commit_gate(&plan, &typed);
     let armed = gate.is_armed();
     let unopened = plan.unopened_count();
@@ -905,14 +941,18 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                 "aria-modal": "true",
                 onclick: move |e| e.stop_propagation(),
                 div { class: "rule-modal-head",
-                    span { class: "rule-modal-id", "Write to {destination}" }
+                    span { class: "rule-modal-id",
+                        if write_files { "Write to {destination}" } else { "Save rules for {destination}" }
+                    }
                 }
-                p { class: "adopt-dialog-headline", "{plan.headline()}" }
+                p { class: "adopt-dialog-headline",
+                    if write_files { "{plan.headline()}" } else { "{plan.saved_headline()}" }
+                }
                 p { class: "adopt-dialog-dest",
-                    "Destination repository: "
+                    if write_files { "Destination repository: " } else { "The rules apply to: " }
                     span { class: "adopt-dialog-dest-name", "{destination}" }
                 }
-                p { class: "adopt-dialog-counts", "{plan.counts_line()}" }
+                p { class: "adopt-dialog-counts", "{counts_line(&plan, write_files)}" }
                 if let Some(warning) = plan.unopened_warning() {
                     p { class: "adopt-dialog-warning", "{warning}" }
                 }
@@ -928,7 +968,11 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                     }
                 }
                 label { class: "adopt-dialog-confirm-label", r#for: "adopt-dialog-confirm",
-                    "Type {destination} to confirm the destination."
+                    if write_files {
+                        "Type {destination} to confirm the destination."
+                    } else {
+                        "Type {destination} to confirm the repository."
+                    }
                 }
                 input {
                     id: "adopt-dialog-confirm",
@@ -970,7 +1014,11 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                                 on_commit.call(());
                             }
                         },
-                        if busy { "Writing\u{2026}" } else { "Commit" }
+                        if write_files {
+                            if busy { "Writing\u{2026}" } else { "Commit" }
+                        } else {
+                            if busy { "Saving\u{2026}" } else { "Save" }
+                        }
                     }
                 }
             }

@@ -886,6 +886,7 @@ async fn req_pass2_14_commit_adoptions_reads_merges_writes_and_emits() {
             label: "URI-versioned endpoints".to_string(),
             opened: true,
         }],
+        true,
     )
     .await;
 
@@ -921,6 +922,7 @@ async fn req_pass2_14_a_failed_ruleset_read_writes_nothing() {
             label: "O".to_string(),
             opened: true,
         }],
+        true,
     )
     .await;
 
@@ -938,7 +940,7 @@ async fn req_pass2_14_an_empty_commit_makes_no_requests() {
     use wiremock::MockServer;
     let server = MockServer::start().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, msg) = super::commit_adoptions("proj-1", "me/api", &[]).await;
+    let (ok, msg) = super::commit_adoptions("proj-1", "me/api", &[], true).await;
     assert!(!ok);
     assert!(msg.contains("Nothing selected"), "{msg}");
     assert!(

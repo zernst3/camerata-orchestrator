@@ -158,7 +158,11 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                     },
                 }
             }
-            p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here." }
+            if crate::features::on(crate::features::Feature::GovernedDevelopment) {
+                p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here." }
+            } else {
+                p { class: "lede", "Manage the active project's ruleset: repo-local rules, the process (commit/PR) rules, and your custom rules. The process rules live at the project level (no repo owns them)." }
+            }
             if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
                 p { class: "lede", "Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
             }
@@ -304,7 +308,11 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
                         div { class: "rules-sections",
                             RuleCount { label: "Repo-local rules", n: p_owned.ruleset.selections.len() }
-                            RuleCount { label: "Cross-repo rules (API contracts)", n: p_owned.ruleset.cross_repo.len() }
+                            if crate::features::on(crate::features::Feature::GovernedDevelopment)
+                                || !shown_cross_repo(&p_owned).is_empty()
+                            {
+                                RuleCount { label: "Cross-repo rules (API contracts)", n: shown_cross_repo(&p_owned).len() }
+                            }
                             RuleCount { label: "Process rules (commit/PR)", n: p_owned.ruleset.process.len() }
                             RuleCount { label: "Custom rules", n: p_owned.ruleset.custom.len() }
                         }
@@ -394,7 +402,15 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         }
                         // Custom rules editor: add/edit (by name) + a grouped table.
                         p { class: "section-label", "Custom rules" }
-                        p { class: "section-hint", "Your own rules — no corpus source. They're carried into every emit and removed only when you delete them here. Adding a name that already exists edits it." }
+                        p { class: "section-hint",
+                            "Your own rules — no corpus source. "
+                            if emit_rules {
+                                "They're carried into every emit and removed only when you delete them here."
+                            } else {
+                                "They're removed only when you delete them here."
+                            }
+                            " Adding a name that already exists edits it."
+                        }
                         {
                             let pid_add = p_owned.id.clone();
                             let custom_rules = p_owned.ruleset.custom.clone();

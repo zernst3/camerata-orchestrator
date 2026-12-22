@@ -25,6 +25,7 @@ pub(in crate::cockpit) const DECISIONS_RETRY_CONTROL: &str = "decisions-retry";
 /// chorale tables with fresh rows.
 #[component]
 pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
+    let report = report.without_switched_off_proposals();
     // Phase 2 audit result (findings against the selected rules); None until the
     // architect picks rules and runs the audit.
     let mut audit = use_signal(|| Option::<ScanReportView>::None);
@@ -1127,6 +1128,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 let typed = dialog.typed.clone();
                 let commit_plan = plan.clone();
                 let project_id_commit = project_id.clone();
+                let write_files =
+                    crate::features::on(crate::features::Feature::EmitRulesToRepos);
                 rsx! {
                     ConventionCommitDialog {
                         plan,
@@ -1163,8 +1166,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             let adopted = commit_plan.adopted.clone();
                             committing.set(true);
                             spawn(async move {
-                                let (ok, msg) =
-                                    commit_adoptions(&project_id, &destination, &adopted).await;
+                                let (ok, msg) = commit_adoptions(
+                                    &project_id,
+                                    &destination,
+                                    &adopted,
+                                    write_files,
+                                )
+                                .await;
                                 committing.set(false);
                                 if ok {
                                     commit_dialog.set(None);
@@ -2570,7 +2578,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
 pub(super) fn QueueIntro() -> Element {
     rsx! {
         p { class: "scan-section-sub",
-            {format!("The Queue holds what the scan ACCUSES the codebase of — defects and deviations. Triage each into one of four tables: leave it Unresolved, Ignore it (with a reason), save it as Tech debt, or mark it a False positive (with a reason — the tool was wrong; left out of the problem lists, kept with the reason on the {} sheet, never baselined). The other three tabs are informational: they assert nothing is wrong and need no triage. When nothing is Unresolved, Process the ignored + tech-debt buckets.", camerata_api_types::RULED_OUT_SHEET)}
+            {format!("The Queue holds what the scan ACCUSES the codebase of — defects and deviations. Triage each into one of four tables: leave it Unresolved, Ignore it (with a reason), save it as Tech debt, or mark it a False positive (with a reason — the tool was wrong; left out of the problem lists, kept with the reason on the {} sheet, never baselined). The other three tabs are informational: they assert nothing is wrong and need no triage.", camerata_api_types::RULED_OUT_SHEET)}
+            if super::queue_table::processes_buckets() {
+                " When nothing is Unresolved, Process the ignored + tech-debt buckets."
+            }
         }
     }
 }

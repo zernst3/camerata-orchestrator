@@ -225,6 +225,8 @@ mod rule_index_refusal_banner_tests;
 // actually consults those functions rather than describing them.
 #[cfg(test)]
 mod convention_commit_tests;
+#[cfg(test)]
+mod switched_off_parts_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Work order B.4 — THE ORDER PRESETS, mounted

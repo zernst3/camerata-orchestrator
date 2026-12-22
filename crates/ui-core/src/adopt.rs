@@ -484,6 +484,21 @@ impl CommitPlan {
         )
     }
 
+    /// [`Self::headline`] while the app writes no rules into repositories: the commit saves them
+    /// to the project.
+    pub fn saved_headline(&self) -> String {
+        let n = self.adopted_count();
+        let noun = if n == 1 {
+            singularize(&self.noun)
+        } else {
+            self.noun.clone()
+        };
+        format!(
+            "You are saving {n} {noun} to this project's rules. Nothing is written to the \
+             repository."
+        )
+    }
+
     /// The dialog's warning — the approved copy — or `None` when every rule was opened.
     ///
     /// > "25 conventions were adopted by default and not opened. Adoption is opt-out, so these
@@ -513,6 +528,16 @@ impl CommitPlan {
     pub fn counts_line(&self) -> String {
         format!(
             "{} to write \u{b7} {} skipped \u{b7} destination {}",
+            self.adopted_count(),
+            self.skipped,
+            self.destination_repo
+        )
+    }
+
+    /// [`Self::counts_line`] while the app writes no rules into repositories.
+    pub fn saved_counts_line(&self) -> String {
+        format!(
+            "{} to save \u{b7} {} skipped \u{b7} rules for {}",
             self.adopted_count(),
             self.skipped,
             self.destination_repo

@@ -12,6 +12,22 @@
 
 use super::*;
 
+/// Why a repository that is already onboarded is not onboarded again, and where to go instead.
+pub(super) fn already_onboarded_sentence(
+    repo: &str,
+    project: &str,
+    governed_development: bool,
+) -> String {
+    let next = if governed_development {
+        "Onboarding is one-time, so add it to your workspace to work on it, instead of \
+         re-onboarding."
+    } else {
+        "To inspect it from the start again, use Reset onboarding for that project on the \
+         Projects screen."
+    };
+    format!("{repo} is already onboarded (project \u{201c}{project}\u{201d}). {next}")
+}
+
 /// The `data-control` marks of the picker's controls (dynamic, so a click test sees them).
 pub(crate) mod mark {
     pub const BROWSE: &str = "browse-repo-folder";
@@ -205,7 +221,15 @@ async fn add_folder(
             onboarded_in: Some(project),
             ..
         } => {
-            crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("{found} is already onboarded (project \u{201c}{project}\u{201d}). Onboarding is one-time, so add it to your workspace to work on it, instead of re-onboarding."));
+            crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Error,
+                already_onboarded_sentence(
+                    &found,
+                    &project,
+                    crate::features::on(crate::features::Feature::GovernedDevelopment),
+                ),
+            );
             None
         }
         RepoDetect::Found {

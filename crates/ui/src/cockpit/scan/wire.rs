@@ -163,11 +163,15 @@ pub(in crate::cockpit) async fn save_project_ruleset(
 /// ruleset, which is the one failure mode here that destroys data rather than merely not
 /// doing anything.
 ///
+/// With `write_files` false (writing rules into repositories is switched off) it ends once the
+/// project's ruleset is saved.
+///
 /// Returns `(ok, one sentence for the toast)`.
 pub(in crate::cockpit) async fn commit_adoptions(
     project_id: &str,
     destination_repo: &str,
     adopted: &[AdoptedRule],
+    write_files: bool,
 ) -> (bool, String) {
     if adopted.is_empty() {
         return (false, "Nothing selected to write.".to_string());
@@ -189,6 +193,12 @@ pub(in crate::cockpit) async fn commit_adoptions(
         );
     }
     let n = adopted.len();
+    if !write_files {
+        return (
+            true,
+            format!("Saved {n} to this project's rules for {destination_repo}."),
+        );
+    }
     let (ok, emit_msg) = super::rules::emit_project_local(project_id, false, false, false)
         .await
         .into_line();
@@ -541,6 +551,19 @@ impl AttemptView {
             out.push_str(&format!(" [stderr: {t}]"));
         }
         out
+    }
+}
+
+impl ScanReportView {
+    /// The report as this version offers it: a draft or an imported inspection saved by an engine
+    /// with every part on may still propose the integration contract of governed development.
+    pub(in crate::cockpit) fn without_switched_off_proposals(mut self) -> Self {
+        if !crate::features::on(crate::features::Feature::GovernedDevelopment) {
+            self.proposed_rules.retain(|r| {
+                !camerata_api_types::features::is_proposed_integration_contract(&r.id, &r.scope)
+            });
+        }
+        self
     }
 }
 

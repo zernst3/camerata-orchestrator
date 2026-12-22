@@ -1190,6 +1190,8 @@ fn RepoCard(
 }
 
 #[cfg(test)]
+mod branch_choice_tests;
+#[cfg(test)]
 mod link_confirm_tests;
 
 // ── GitPanel ──────────────────────────────────────────────────────────────────
@@ -1342,6 +1344,7 @@ fn GitPanel(
                                 div {
                                     key: "{br_name}",
                                     class: if is_current { "git-branch current drop-target" } else { "git-branch" },
+                                    "data-control": "branch-{br_name}",
                                     // Drop target: the server cherry-picks onto HEAD, so ONLY the current
                                     // branch chip accepts a drop. Non-current chips do not `prevent_default`
                                     // in `ondragover`, so the browser rejects the drop there entirely (a drop
@@ -1380,7 +1383,7 @@ fn GitPanel(
                                         let rp = rp_sw.clone();
                                         let br2 = br_name.clone();
                                         move |_| {
-                                            if is_current || !git_writes { return; }
+                                            if is_current { return; }
                                             if branch_working() { return; }
                                             let pid = pid.clone();
                                             let rp = rp.clone();

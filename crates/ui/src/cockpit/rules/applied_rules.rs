@@ -235,6 +235,25 @@ pub(in crate::cockpit) fn corpus_columns() -> Vec<ColumnDef<ProposedRuleView>> {
     ]
 }
 
+/// The saved cross-repo rules this version shows. The integration contract is checked by governed
+/// development, so it is left out while that part is off; it stays saved, because every save is
+/// built from the project and not from the shown rows.
+pub(super) fn shown_cross_repo(project: &ProjectView) -> Vec<&RuleSelectionView> {
+    let contract_shown = crate::features::on(crate::features::Feature::GovernedDevelopment);
+    project
+        .ruleset
+        .cross_repo
+        .iter()
+        .filter(|s| {
+            contract_shown
+                || !camerata_api_types::features::is_proposed_integration_contract(
+                    &s.rule_id,
+                    "cross-repo",
+                )
+        })
+        .collect()
+}
+
 /// Table 1 — the project's applied rules (selections + cross_repo + process).
 /// Filterable by repo; each row is clickable to open the shared `RuleDetailModal`.
 /// After an option pick in the modal the ruleset is POSTed. "Remove from repo"
@@ -284,7 +303,7 @@ pub(in crate::cockpit) fn ProjectRulesTable(
                 corpus: corpus_by_id.get(&sel.rule_id).cloned(),
             });
         }
-        for sel in &project.ruleset.cross_repo {
+        for sel in shown_cross_repo(&project) {
             out.push(AppliedRuleRow {
                 selection: sel.clone(),
                 bucket: SelectionBucket::CrossRepo,
