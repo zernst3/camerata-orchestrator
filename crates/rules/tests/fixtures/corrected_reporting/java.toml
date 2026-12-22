@@ -80,3 +80,11 @@ correct_text = "only on types that represent external system boundaries, normall
 unsafe = "Money price = mock(Money.class); when(price.amount()).thenReturn(TEN);"
 unsafe_text = "Never mock a concrete class that the class under test owns or controls."
 gone = ["concrete classes and value objects are never mocked", "explicitly warns against mocking", "only on interfaces or abstract types", "clients, Clock, SecureRandom"]
+
+[[case]]
+rule = "JAVA-TESTING-AAA-STRUCTURE-1"
+correct = "Order o = service.place(cart); assertThat(o.status()).isEqualTo(PLACED); assertThat(o.total()).isEqualTo(TEN);"
+correct_text = "Several assertions on that one outcome are fine."
+unsafe = "service.place(cart); assertThat(orders).hasSize(1); service.cancel(id); assertThat(orders).isEmpty();"
+unsafe_text = "Do not mix multiple Act invocations in one test body."
+gone = ["flags tests with too many assertions, indicating", "should be split. Tests with excessive", "will flag these"]

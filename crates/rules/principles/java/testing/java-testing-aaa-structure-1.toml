@@ -1,5 +1,5 @@
 id = "JAVA-TESTING-AAA-STRUCTURE-1"
-version = 4
+version = 5
 title = "Every test method follows Arrange-Act-Assert: set up preconditions, invoke the single behavior under test, then assert the outcome; each test covers exactly one behavior"
 domain = "java:testing"
 layer = "language"
@@ -7,13 +7,13 @@ enforcement = "mechanical"
 kind = "decision"
 inspectable = true
 default = true
-qualifies = "Partially enforced by PMD's UnitTestShouldIncludeAssert (flags test methods with no assertions) and UnitTestContainsTooManyAsserts (flags tests with too many assertions, indicating multiple behaviors under test). The structural three-phase shape is prose-reviewed. Conformance holds when each test has a visible Arrange section (field or local setup), a single Act call, and one or more assertions covering exactly that call's outcome."
+qualifies = "Partially enforced by PMD's UnitTestShouldIncludeAssert (flags test methods with no assertions) and UnitTestContainsTooManyAsserts (its property maximumAsserts is 1 by default, so raise it: several assertions on one outcome are fine). The structural three-phase shape is prose-reviewed. Conformance holds when each test has a visible Arrange section (field or local setup), a single Act call, and one or more assertions covering exactly that call's outcome."
 verification = "grounded"
 
 [decision]
 question = "How is a test method body structured so it is readable, minimal and covers exactly one behavior?"
 default = "arrange-act-assert"
-why = "Arrange-Act-Assert (AAA) is the canonical three-phase structure for unit tests: Arrange sets up all preconditions and test doubles; Act invokes exactly the one method or behavior being verified; Assert checks the outcome. Keeping these three phases visually distinct (separated by blank lines or // Arrange / // Act / // Assert comments) makes it immediately obvious what is being tested, what state is assumed and what the expected result is. Tests that contain multiple Act calls verify multiple behaviors and should be split. Tests with no assertions (PMD: UnitTestShouldIncludeAssert) provide no value. They pass even when the code is broken. Tests with excessive assertions (PMD: UnitTestContainsTooManyAsserts) indicate the test is verifying multiple independent behaviors and should be split."
+why = "Arrange-Act-Assert (AAA) is the canonical three-phase structure for unit tests: Arrange sets up all preconditions and test doubles; Act invokes exactly the one method or behavior being verified; Assert checks the outcome. Keeping these three phases visually distinct (separated by blank lines or // Arrange / // Act / // Assert comments) makes it immediately obvious what is being tested, what state is assumed and what the expected result is. Tests that contain multiple Act calls verify multiple behaviors and should be split. Tests with no assertions (PMD: UnitTestShouldIncludeAssert) provide no value. They pass even when the code is broken. Tests with excessive assertions (PMD: UnitTestContainsTooManyAsserts) can be a sign that the test is verifying multiple independent behaviors. Split it only when the assertions are about different actions."
 
 [[sources]]
 url = "https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestshouldincludeassert"
@@ -32,7 +32,7 @@ title = "JUnit 5 User Guide: Annotations (@Test, @BeforeEach, @AfterEach lifecyc
 [[option]]
 id = "arrange-act-assert"
 label = "three-phase Arrange / Act / Assert structure, one behavior per test"
-directive = "Structure every test method as three distinct phases separated by blank lines: (1) Arrange: create objects, configure mocks, set inputs; (2) Act: call exactly one method or trigger exactly one behavior; (3) Assert: assert the outcome with explicit assertions (never assume success from no-exception). Use @BeforeEach for setup shared across all tests in the class. Each @Test method covers exactly one behavior: if you need to verify two independent behaviors, write two test methods. Do not mix multiple Act invocations in one test body."
+directive = "Structure every test method as three distinct phases separated by blank lines: (1) Arrange: create objects, configure mocks, set inputs; (2) Act: call exactly one method or trigger exactly one behavior; (3) Assert: assert the outcome with explicit assertions (never assume success from no-exception). Several assertions on that one outcome are fine. Use @BeforeEach for setup shared across all tests in the class. Each @Test method covers exactly one behavior: if you need to verify two independent behaviors, write two test methods. Do not mix multiple Act invocations in one test body."
 remediation = """
 Restructure the test method into three separated phases: Arrange (set up the system under test and its mocks), Act (exactly one call that invokes the behavior under test) and Assert (explicit assertions on the outcome). Split a test that currently exercises multiple behaviors in sequence into separate test methods, one per behavior. Verify by confirming each test method has exactly one Act step and fails for exactly one reason when it fails.
 """
@@ -49,4 +49,4 @@ why = "Equivalent to AAA in structure; the naming convention differs. Acceptable
 id = "monolithic-scenario"
 label = "long multi-act test method"
 directive = "A single test method exercises multiple behaviors in sequence, asserting after each step."
-why = "A failure in the first Act masks all subsequent steps (they are skipped). The failure message names the test method, not the step that failed. Violates single-responsibility for tests; PMD's UnitTestContainsTooManyAsserts will flag these."
+why = "A failure in the first Act masks all subsequent steps (they are skipped). The failure message names the test method, not the step that failed. Violates single-responsibility for tests; PMD's UnitTestContainsTooManyAsserts can flag these."
