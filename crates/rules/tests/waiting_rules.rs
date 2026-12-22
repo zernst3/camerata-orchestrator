@@ -67,7 +67,9 @@ async fn both_rules_call_the_waiting_state_a_problem_of_medium_at_most() {
         assert_eq!(r.options.iter().filter(|o| o.violates).count(), 1, "{id}");
         for o in &r.options {
             assert!(
-                o.remediation.as_deref().is_some_and(|t| !t.trim().is_empty()),
+                o.remediation
+                    .as_deref()
+                    .is_some_and(|t| !t.trim().is_empty()),
                 "{id}: {} has a fix",
                 o.id
             );
@@ -97,7 +99,12 @@ async fn both_rules_cite_only_pages_a_client_can_open() {
     assert_says(
         SLOW,
         &urls(SLOW),
-        &["nextjs.org", "supabase.com", "cloudflare.com", "fastapi.tiangolo.com"],
+        &[
+            "nextjs.org",
+            "supabase.com",
+            "cloudflare.com",
+            "fastapi.tiangolo.com",
+        ],
     );
     assert_says(PARALLEL, &urls(PARALLEL), &["developer.mozilla.org"]);
 }
@@ -130,6 +137,7 @@ async fn the_slow_work_rule_names_what_is_reported_and_what_is_not() {
             "short and fails safely",
             "ommand line tools",
             "scheduled jobs",
+            "\"not determined\" and no fault is asserted",
             "RUBY-RAILS-BACKGROUND-JOBS-1",
         ],
     );
@@ -172,9 +180,23 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
             "two or more calls over the network or to the database",
             "needs the result of an earlier one",
             "same transaction",
-            "order",
+            "whose order matters",
+            "with a limit on how many run at once",
+            "one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1)",
+            "\"not determined\" and no fault is asserted",
         ],
     );
+    // B1 of the pairs document (#1707): the fix never turns a query per row into many at once.
+    for o in &r.options {
+        assert_says(
+            PARALLEL,
+            o.remediation.as_deref().unwrap(),
+            &[
+                "set a limit on how many calls run at once",
+                "one query for all rows",
+            ],
+        );
+    }
     let problem = r.options.iter().find(|o| o.violates).unwrap();
     assert_eq!(
         problem.id, "independent-concurrent-calls-in-any-code-path-ar",

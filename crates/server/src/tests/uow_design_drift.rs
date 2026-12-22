@@ -1376,7 +1376,10 @@ fn a_removed_option_shows_the_default_directive_beside_the_old_one() {
     assert_eq!(drift.len(), 1, "{drift:?}");
     assert_eq!(drift[0]["changed"], true);
     assert_eq!(drift[0]["applied_directive"], "the directive as baselined");
-    assert_eq!(drift[0]["corpus_directive"], "Do the thing the default way.");
+    assert_eq!(
+        drift[0]["corpus_directive"],
+        "Do the thing the default way."
+    );
 }
 
 /// The second defect: an upgrade must not report every applied rule as changed.

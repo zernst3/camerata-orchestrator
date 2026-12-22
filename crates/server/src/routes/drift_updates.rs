@@ -218,13 +218,15 @@ pub(crate) async fn updates_payload(
 
 /// The resolved directive text for a selection against a corpus rule: the chosen
 /// (or default) option's `directive`, falling back to the rule's one-paragraph
-/// `summary` when the rule has no options. This is the human-facing text the
-/// rule-drift diff renders.
+/// `summary` when the rule has no options. A chosen option the rule no longer has resolves to the
+/// default's directive, the one `resolve_project_selection_rules` emits and inspects against. This
+/// is the human-facing text the rule-drift diff renders.
 pub(crate) fn resolved_directive(
     rule: &camerata_rules::Rule,
     chosen_option: Option<&str>,
 ) -> String {
     rule.resolved_option(chosen_option)
+        .or_else(|| rule.resolved_option(None))
         .map(|o| o.directive.clone())
         .unwrap_or_else(|| rule.summary.clone())
 }

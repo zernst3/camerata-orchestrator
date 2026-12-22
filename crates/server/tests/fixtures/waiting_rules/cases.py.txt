@@ -34,11 +34,11 @@ def create_order(body: OrderIn):
     order = orders.create(body)
     render_invoice.delay(order.id)
     return {"id": order.id}
-//// app/contacts_import.py | slow | planted | bulk import | for row in csv.DictReader(io.StringIO(body)):
+//// app/contacts_import.py | slow | planted | bulk import | rows = list(csv.DictReader(io.StringIO(body)))
 @router.post("/contacts/import")
 def import_contacts(body: str = Body()):
-    for row in csv.DictReader(io.StringIO(body)):
-        contacts.upsert(row)
+    rows = list(csv.DictReader(io.StringIO(body)))
+    contacts.upsert_many(rows)
     return {"ok": True}
 //// app/contacts_import_queued.py | slow | clean | bulk import | job = import_contacts_task.delay(file_key)
 @router.post("/contacts/import", status_code=202)
@@ -88,11 +88,33 @@ async def ping():
 //// tools/export.py | slow | clean | ommand line tools | Path(sys.argv[1]).write_bytes(render_report_pdf())
 if __name__ == "__main__":
     Path(sys.argv[1]).write_bytes(render_report_pdf())
-//// jobs/nightly.py | slow | clean | scheduled jobs | mailer.send_now(digest(user))
+//// jobs/nightly.py | slow | clean | scheduled jobs | mailer.send_batch(digests)
 @scheduler.scheduled_job("cron", hour=3)
 def nightly_digest():
-    for user in users.wanting_digest():
-        mailer.send_now(digest(user))
+    digests = users.wanting_digest()
+    mailer.send_batch(digests)
+//// app/invite.py | slow | planted | Sending email or messages | await mailer.send(invitation(body.email))
+@router.post("/invite", status_code=201)
+async def invite(body: InviteIn):
+    await mailer.send(invitation(body.email))
+    await sms.send(body.phone, "You are invited")
+    return {"ok": True}
+//// app/visits.py | slow | clean | the platform's own background task | background_tasks.add_task(analytics.track, "visit", body.path)
+@router.post("/visits", status_code=204)
+async def visit(body: VisitIn, background_tasks: BackgroundTasks):
+    background_tasks.add_task(analytics.track, "visit", body.path)
+//// app/receipts.py | slow | clean | a scheduled job | await outbox.create(kind="receipt", order_id=order_id)
+@router.post("/orders/{order_id}/receipt", status_code=202)
+async def receipt(order_id: int):
+    await outbox.create(kind="receipt", order_id=order_id)
+    return {"ok": True}
+//// app/join.py | slow | clean | "not determined" | await on_join(member)
+from acme_hooks import on_join
+@router.post("/join", status_code=201)
+async def join(body: JoinIn):
+    member = await members.create(body)
+    await on_join(member)
+    return {"id": member.id}
 //// app/dashboard_page.py | parallel | planted | A page | user = await get_user(user_id)
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
@@ -132,10 +154,50 @@ async def transfer(body: TransferIn):
         await tx.debit(body.source, body.amount)
         await tx.credit(body.target, body.amount)
     return {"ok": True}
-//// app/publish.py | parallel | clean | order | await storage.put("page.html", html)
-@router.post("/publish")
-async def publish(body: PageIn):
-    html = render(body)
-    await storage.put("page.html", html)
-    await cdn.purge("page.html")
+//// app/notes.py | parallel | clean | whose order matters | await storage.put("notes/today.txt", body.text)
+@router.post("/notes")
+async def save_note(body: NoteIn):
+    await storage.put("notes/today.txt", body.text)
+    await notes.create(file="notes/today.txt")
     return {"ok": True}
+//// app/totals.py | parallel | planted | two or more calls | bookings = await calendar.count_today()
+@router.get("/totals")
+async def totals():
+    bookings = await calendar.count_today()
+    messages = await inbox.count_unread()
+    return {"bookings": bookings, "messages": messages}
+//// app/totals_started.py | parallel | clean | started first and awaited afterwards | bookings_call = asyncio.create_task(calendar.count_today())
+@router.get("/totals")
+async def totals():
+    bookings_call = asyncio.create_task(calendar.count_today())
+    messages_call = asyncio.create_task(inbox.count_unread())
+    return {"bookings": await bookings_call, "messages": await messages_call}
+//// app/prices_limited.py | parallel | clean | with a limit on how many run at once | limit = asyncio.Semaphore(5)
+@router.get("/prices")
+async def list_prices():
+    limit = asyncio.Semaphore(5)
+
+    async def price(shop):
+        async with limit:
+            return await fetch_price(shop)
+
+    return await asyncio.gather(*(price(shop) for shop in SHOPS))
+//// app/orders_with_items.py | parallel | clean | one query that fetches everything | query = select(Order).options(selectinload(Order.items)).limit(50)
+@router.get("/orders")
+async def list_orders(session: AsyncSession = Depends(get_session)):
+    query = select(Order).options(selectinload(Order.items)).limit(50)
+    return (await session.scalars(query)).all()
+//// app/orders_one_by_one.py | parallel | clean | one database query for each row | order.items = await items.for_order(order.id)
+@router.get("/orders")
+async def list_orders():
+    found = await orders.recent(limit=50)
+    for order in found:
+        order.items = await items.for_order(order.id)
+    return found
+//// app/settings.py | parallel | clean | "not determined" | theme = await read_theme()
+from acme_settings import read_language, read_theme
+@router.get("/settings")
+async def settings():
+    theme = await read_theme()
+    language = await read_language()
+    return {"theme": theme, "language": language}

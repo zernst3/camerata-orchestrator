@@ -1,0 +1,72 @@
+id = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+version = 1
+title = "Slow work the user does not need in the answer runs outside the request"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# One right state, with exceptions that belong to the single call (the user is waiting for its
+# result). The exceptions live in the directive, so the only second option is the problem.
+kind = "default_with_exceptions"
+inspectable = true
+# Low to medium (#1642). No `min_severity`: a floor of `low` does nothing.
+max_severity = "medium"
+default = true
+verification = "grounded"
+# Routing: the code files of every server language except Ruby, plus Ruby that names a web
+# framework other than Rails or an AWS Lambda handler. In Rails, RUBY-RAILS-BACKGROUND-JOBS-1
+# reports this work and this rule must stay silent, so a Rails code base is not sent this rule at
+# all. A Rails repository that also holds other server code is sent it, and the directive's last
+# sentence then hands the Rails work over.
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.go", "**/*.rs", "**/*.java", "**/*.kt", "**/*.kts", "**/*.scala", "**/*.groovy", "**/*.clj", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.fs", "**/*.vb", "**/*.php", "**/*.ex", "**/*.exs", "**/*.erl", "**/*.swift", "**/*.dart", "**/*.lua", "**/*.pl", "**/*.pm", "**/*.c", "**/*.cc", "**/*.cpp", "**/*.cxx"], contains_any = ["sinatra", "hanami", "grape::api", "padrino", "require 'roda'", "require \"roda\"", "event:, context:"] }
+qualifies = "Applies to code that answers a user over the web: a route or API handler, a server action, a page loader or a function called over HTTP. The problem is slow work done before the answer goes out although the user does not need its result there: an email or a message, image or file processing, a PDF or a report, a bulk import or a chain of calls to outside services. Not a problem: a call whose result the user is waiting for, work that is short and fails safely, a command line tool or a scheduled job. When the code does not show what a call does, the answer is \"not determined\". In Ruby on Rails the same work belongs to RUBY-RAILS-BACKGROUND-JOBS-1. There is no deterministic check for this rule: whether the user needs the result in the answer is read from the code."
+
+# Source note: names sending emails, processing uploads, calling AI models and syncing data with another service as work that should not make the user wait. Its table puts emails and data processing on a queue and keeps `after` for best effort work, because an `after` callback that fails is lost. Opened 2026-12-21 (page updated 2026-12-15).
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/background-jobs"
+title = "Next.js docs: How to run background jobs and long-running tasks"
+
+# Source note: `after` runs a callback once the response is finished, is best effort and is not retried. Opened 2026-12-21 (page updated 2026-12-01).
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/after"
+title = "Next.js docs: after"
+
+# Source note: `EdgeRuntime.waitUntil` marks a promise as a background task, so the function can answer first and keeps running until the task ends or a limit is reached. Opened 2026-12-21.
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/background-tasks"
+title = "Supabase docs: Background Tasks"
+
+# Source note: `ctx.waitUntil` lets work go on after the response, for up to 30 seconds. A call neither awaited nor passed to it can be canceled when the invocation ends. Longer work goes to a Queue. Opened 2026-12-21.
+[[sources]]
+url = "https://developers.cloudflare.com/workers/runtime-apis/context/"
+title = "Cloudflare Workers docs: Context (ctx)"
+
+# Source note: background tasks run after the response, with sending an email and processing a received file as the two examples; heavier work goes to a tool with a job queue. Opened 2026-12-21.
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/background-tasks/"
+title = "FastAPI docs: Background Tasks"
+
+[decision]
+question = "Where does slow work run when the user does not need its result in the answer?"
+default = "slow-work-runs-outside-the-request"
+why = "A request that sends an email, resizes a picture or builds a report before it answers makes the user wait for work they did not ask to see. The wait grows with the slowest service in the chain, and when that service fails the whole request fails, although the part the user asked for was already done. Work handed to a queue, a background task or a scheduled job leaves the answer fast, and a queue can also try again after a failure."
+
+[[option]]
+id = "slow-work-runs-outside-the-request"
+label = "Slow work the user does not need in the answer runs outside the request, in a queue, a background task or a scheduled job"
+directive = "An address that answers a user (a route or API handler, a server action, a page loader or a function called over the web) sends its answer without first doing slow work whose result the user does not need in that answer. Sending email or messages, processing an image or another file, making a PDF or a report, running a bulk import and making a chain of calls to outside services go to a queue, to the platform's own background task or to a scheduled job. Work stays inside the request when the user is waiting for its result (a payment, a sign in, a search or an answer from a model that is streamed) or when it is short and fails safely. Command line tools and scheduled jobs are not covered, because no user waits for them. On a serverless platform the work is handed over the way the platform documents, never just started and forgotten, because it may be cut off when the answer is sent. When the code does not show what a call does or whether the answer needs its result, the answer is \"not determined\" and no fault is asserted. In a Ruby on Rails application RUBY-RAILS-BACKGROUND-JOBS-1 covers this work and this rule does not apply."
+remediation = """
+Move the slow work at <path> out of the request, so the user gets the answer first. Use a job queue for work that must not be lost and a scheduled job for work that can wait. For small work use the platform's own background task: BackgroundTasks on FastAPI, EdgeRuntime.waitUntil on Supabase and ctx.waitUntil on Cloudflare Workers, which allows up to 30 seconds after the answer. On Next.js the after function is best effort and is not retried, so give emails and data processing to a background job. Do not start the work and forget it inside a serverless function, because it may be cut off when the answer is sent. Verify by making the slow step take ten seconds in a test: the answer still comes at once and the work still finishes.
+"""
+effort = "medium"
+why = "The user gets the answer as soon as the part they asked for is done, and a slow or failing outside service no longer slows or breaks the request."
+
+[[option]]
+id = "slow-work-runs-before-the-answer"
+violates = true
+label = "Slow work runs inside the request, before the answer is sent"
+directive = "Email, file and image processing, PDF and report making, bulk imports and chains of calls to outside services run inside the request, and the answer is sent when they are done."
+why = "The user waits for work whose result the answer does not contain. One slow outside service makes the address slow, and one failing service makes a request fail after the part the user asked for was already done, so a second try can do that part twice."
+remediation = """
+Move the slow work at <path> out of the request, so the user gets the answer first. Use a job queue for work that must not be lost and a scheduled job for work that can wait. For small work use the platform's own background task: BackgroundTasks on FastAPI, EdgeRuntime.waitUntil on Supabase and ctx.waitUntil on Cloudflare Workers, which allows up to 30 seconds after the answer. On Next.js the after function is best effort and is not retried, so give emails and data processing to a background job. Do not start the work and forget it inside a serverless function, because it may be cut off when the answer is sent. Verify by making the slow step take ten seconds in a test: the answer still comes at once and the work still finishes.
+"""
+effort = "medium"

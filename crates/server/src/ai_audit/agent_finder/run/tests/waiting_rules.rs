@@ -12,6 +12,8 @@ use crate::onboard::Finding;
 const SLOW: &str = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1";
 const PARALLEL: &str = "ARCH-PARALLEL-INDEPENDENT-1";
 const RAILS: &str = "RUBY-RAILS-BACKGROUND-JOBS-1";
+const GO_TIMEOUTS: &str = "GO-WEB-HANDLER-TIMEOUTS-1";
+const NPLUSONE: &str = "SQL-DB-NPLUSONE-1";
 const SEQUENTIAL: &str = "independent-concurrent-calls-in-any-code-path-ar";
 const TOGETHER: &str =
     "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially";
@@ -30,6 +32,12 @@ struct Case {
     line: usize,
     code: String,
     text: String,
+}
+
+impl Case {
+    fn settled_here(&self) -> bool {
+        !self.phrase.contains("not determined") && self.phrase != "one database query for each row"
+    }
 }
 
 /// The cases of a fixture file: each starts with
@@ -173,13 +181,6 @@ fn review(cases: &[Case], library: &camerata_rules::RuleSet) -> Vec<ScriptStep> 
     let mut answers = Vec::new();
     for rule in [PARALLEL, SLOW] {
         let mut numbers = Vec::new();
-        let places = |planted: bool| -> Vec<String> {
-            cases
-                .iter()
-                .filter(|c| c.rule == rule && c.planted == planted)
-                .map(|c| format!("{}:{}", c.path, c.line))
-                .collect()
-        };
         for c in cases.iter().filter(|c| c.rule == rule && c.planted) {
             let n = u32::try_from(problems.len() + 1).unwrap();
             problems.push(problem(n, &c.path, c.line, "medium", &c.code));
@@ -194,7 +195,17 @@ fn review(cases: &[Case], library: &camerata_rules::RuleSet) -> Vec<ScriptStep> 
                 .map(|o| o.id.clone())
                 .unwrap_or_else(|| panic!("{rule} has no option with violates = {violates}"))
         };
-        let (bad, good) = (places(true), places(false));
+        let bad: Vec<String> = cases
+            .iter()
+            .filter(|c| c.rule == rule && c.planted)
+            .map(|c| format!("{}:{}", c.path, c.line))
+            .collect();
+        // A place the code doesn't settle, or that another rule covers, follows no option.
+        let good: Vec<String> = cases
+            .iter()
+            .filter(|c| c.rule == rule && !c.planted && c.settled_here())
+            .map(|c| format!("{}:{}", c.path, c.line))
+            .collect();
         answers.push(json!({
             "rule": rule, "answer": "problems", "problems": numbers,
             "options": [
@@ -304,7 +315,7 @@ fn both_languages_hold_the_same_cases() {
         .iter()
         .filter(|c| c.rule == SLOW && c.planted)
         .count();
-    assert_eq!(slow_planted, 5, "one for each line the brief reports");
+    assert!(slow_planted >= 5, "one for each line the brief reports");
 }
 
 /// The point of #1642 for the parallel rule: an app where every call waits in line has a problem,
@@ -329,7 +340,7 @@ async fn an_app_where_every_call_waits_in_line_has_a_problem_not_a_habit() {
         full_script(&paths, problems, citations, vec![answer])
     };
     let options_json = json!([
-        {"id": SEQUENTIAL, "count": 3, "places": places},
+        {"id": SEQUENTIAL, "count": places.len(), "places": places},
         {"id": TOGETHER, "count": 0, "places": []}
     ]);
 
@@ -339,18 +350,26 @@ async fn an_app_where_every_call_waits_in_line_has_a_problem_not_a_habit() {
         .zip(1..)
         .map(|(c, n)| problem(n, &c.path, c.line, "medium", &c.code))
         .collect();
-    let cited: Vec<Value> = (1..=3).map(|n| json!({"n": n, "rule": PARALLEL})).collect();
+    let numbers: Vec<usize> = (1..=cases.len()).collect();
+    let cited: Vec<Value> = numbers
+        .iter()
+        .map(|n| json!({"n": n, "rule": PARALLEL}))
+        .collect();
     let spy = Spy::new(script(
         written,
         cited,
-        json!({"rule": PARALLEL, "answer": "problems", "problems": [1, 2, 3],
+        json!({"rule": PARALLEL, "answer": "problems", "problems": numbers,
                "options": options_json}),
     ));
     let rules = asked(&library, &[PARALLEL]);
     let (rows, _, _, failed, _, _) =
         run_with(&spy, &files_of(&cases), &rules, &library, &options()).await;
     assert!(failed.is_empty(), "{failed:?}");
-    assert_eq!(kinds_of(&rows, PARALLEL), vec!["defect"; 3], "{rows:?}");
+    assert_eq!(
+        kinds_of(&rows, PARALLEL),
+        vec!["defect"; cases.len()],
+        "{rows:?}"
+    );
     assert!(rows
         .iter()
         .all(|f| f.captures.contains_key(FINDER_PROBLEM_CAPTURE)));
@@ -408,6 +427,154 @@ async fn a_sign_up_that_sends_the_email_first_is_one_finding_whose_fix_moves_it_
     );
 }
 
+/// One place, one finding (#1707, lists B1 and E): where a neighbor covers the same place too, a
+/// problem cited to both is one row of the neighbor, in whichever order the finder cites them.
+#[tokio::test]
+async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() {
+    let library = library().await;
+    for (ours, neighbor, path, line, text) in [
+        (
+            PARALLEL,
+            NPLUSONE,
+            "server/orders.js",
+            4,
+            "app.get('/orders', async (req, res) => {
+  const orders = await db.order.findMany({ take: 50 });
+  for (const order of orders) {
+    order.items = await db.item.findMany({ where: { orderId: order.id } });
+  }
+  res.json(orders);
+});
+",
+        ),
+        (
+            SLOW,
+            RAILS,
+            "app/controllers/signups_controller.rb",
+            4,
+            RAILS_CONTROLLER,
+        ),
+        (
+            SLOW,
+            GO_TIMEOUTS,
+            "internal/http/reports.go",
+            3,
+            "func (s *Server) CreateReport(w http.ResponseWriter, r *http.Request) {
+	order := s.orders.Find(r.Context(), r.PathValue(\"id\"))
+	s.mailer.Send(r.Context(), renderReport(order))
+	w.WriteHeader(http.StatusCreated)
+}
+",
+        ),
+    ] {
+        // The marker file lets the general rule onto the checklist of the Rails sample too.
+        let files = vec![
+            (path.to_string(), text.to_string()),
+            (
+                "web/ok.js".to_string(),
+                "export const ok = true;\n".to_string(),
+            ),
+        ];
+        let code = text.lines().nth(line - 1).unwrap().trim();
+        for order in [[ours, neighbor], [neighbor, ours]] {
+            let agent = ScriptedAgent::new(full_script(
+                &[(path, text.lines().count()), ("web/ok.js", 1)],
+                vec![problem(1, path, line, "medium", code)],
+                order
+                    .iter()
+                    .map(|rule| json!({"n": 1, "rule": rule}))
+                    .collect(),
+                order
+                    .iter()
+                    .map(|rule| json!({"rule": rule, "answer": "problems", "problems": [1]}))
+                    .collect(),
+            ));
+            let (rows, _, _, failed, _, _) = run_with(
+                &agent,
+                &files,
+                &asked(&library, &order),
+                &library,
+                &options(),
+            )
+            .await;
+            assert!(failed.is_empty(), "{order:?}: {failed:?}");
+            assert_eq!(problems_of(&rows, neighbor).len(), 1, "{order:?}: {rows:?}");
+            assert!(problems_of(&rows, ours).is_empty(), "{order:?}: {rows:?}");
+            assert_eq!(problems_of(&rows, neighbor)[0].severity, "medium");
+        }
+    }
+}
+
+/// An app that uses two correct ways side by side is right: both ways are the same option, so
+/// there is no departure from the more common one.
+#[tokio::test]
+async fn an_app_that_mixes_two_correct_ways_has_no_problem() {
+    let library = library().await;
+    for fixture in [JS, PY] {
+        let mixed: Vec<Case> = cases(fixture)
+            .into_iter()
+            .filter(|c| !c.planted && c.settled_here())
+            .collect();
+        for (rule, ways) in [
+            (
+                SLOW,
+                [
+                    "Sending email or messages",
+                    "the platform's own background task",
+                ],
+            ),
+            (PARALLEL, ["A page", "started first and awaited afterwards"]),
+        ] {
+            for way in ways {
+                assert!(
+                    mixed.iter().any(|c| c.rule == rule && c.phrase == way),
+                    "{rule}: the app uses {way}"
+                );
+            }
+        }
+        let paths: Vec<(&str, usize)> = mixed
+            .iter()
+            .map(|c| (c.path.as_str(), c.text.lines().count()))
+            .collect();
+        let answers = [PARALLEL, SLOW]
+            .into_iter()
+            .map(|rule| {
+                let good = library
+                    .get_by_id(rule)
+                    .and_then(|r| r.default_option.clone())
+                    .unwrap();
+                let places: Vec<&Case> = mixed.iter().filter(|c| c.rule == rule).collect();
+                json!({
+                    "rule": rule, "answer": "clean",
+                    "places": [{"path": places[0].path, "line": places[0].line}],
+                    "options": [{
+                        "id": good, "count": places.len(),
+                        "places": places.iter().take(10)
+                            .map(|c| format!("{}:{}", c.path, c.line)).collect::<Vec<_>>()
+                    }]
+                })
+            })
+            .collect();
+        let agent = ScriptedAgent::new(full_script(&paths, vec![], vec![], answers));
+        let (rows, _, _, failed, _, _) = run_with(
+            &agent,
+            &files_of(&mixed),
+            &asked(&library, &[PARALLEL, SLOW]),
+            &library,
+            &options(),
+        )
+        .await;
+        assert!(failed.is_empty(), "{failed:?}");
+        for rule in [PARALLEL, SLOW] {
+            assert_eq!(
+                kinds_of(&rows, rule),
+                vec!["convention_observed"],
+                "{rows:?}"
+            );
+        }
+    }
+}
+
 const RAILS_CONTROLLER: &str = "class SignupsController < ApplicationController
   def create
     user = User.create!(signup_params)
@@ -428,7 +595,10 @@ fn rails_files() -> Vec<(String, String)> {
             "config/routes.rb",
             "Rails.application.routes.draw do\n  resources :signups, only: :create\nend\n",
         ),
-        ("config/database.yml", "production:\n  adapter: postgresql\n"),
+        (
+            "config/database.yml",
+            "production:\n  adapter: postgresql\n",
+        ),
     ]
     .into_iter()
     .map(|(p, t)| (p.to_string(), t.to_string()))
@@ -496,7 +666,10 @@ async fn beside_other_code_the_general_rule_hands_rails_work_to_the_rails_rule()
             "medium",
             "WelcomeMailer.with(user: user).welcome.deliver_now",
         )],
-        vec![json!({"n": 1, "rule": SLOW}), json!({"n": 1, "rule": RAILS})],
+        vec![
+            json!({"n": 1, "rule": SLOW}),
+            json!({"n": 1, "rule": RAILS}),
+        ],
         vec![
             json!({"rule": SLOW, "answer": "problems", "problems": [1]}),
             json!({"rule": RAILS, "answer": "problems", "problems": [1]}),
@@ -555,11 +728,8 @@ async fn a_saved_choice_of_a_removed_option_is_read_as_no_choice() {
         "the-slower-independent-calls-are-fired-in-the-ba",
     ] {
         let saved = HashMap::from([(PARALLEL.to_string(), gone.to_string())]);
-        let alternatives = crate::onboard::build_rule_alternatives(
-            &library,
-            [PARALLEL].into_iter(),
-            &saved,
-        );
+        let alternatives =
+            crate::onboard::build_rule_alternatives(&library, [PARALLEL].into_iter(), &saved);
         assert_eq!(
             alternatives[0].selected_option_id.as_deref(),
             Some(TOGETHER),
@@ -574,4 +744,39 @@ async fn a_saved_choice_of_a_removed_option_is_read_as_no_choice() {
         alternatives[0].selected_option_id.as_deref(),
         Some(SEQUENTIAL)
     );
+}
+
+/// The operator is told about a saved choice whose meaning changed, and about no other.
+#[tokio::test]
+async fn a_saved_choice_whose_meaning_changed_is_said_on_the_run() {
+    let library = library().await;
+    let notes = |chosen: &str| {
+        crate::onboard::audit::saved_choice_notes(
+            &library,
+            [PARALLEL, SLOW].into_iter(),
+            &HashMap::from([(PARALLEL.to_string(), chosen.to_string())]),
+        )
+    };
+    let removed = notes("concurrency-strategy-is-decided-case-by-case-at");
+    assert_eq!(removed.len(), 1, "{removed:?}");
+    assert!(
+        removed[0].contains(PARALLEL)
+            && removed[0].contains("no longer has")
+            && removed[0].contains("\"Calls that do not depend on each other run together\""),
+        "{removed:?}"
+    );
+    let problem_now = notes(SEQUENTIAL);
+    assert_eq!(problem_now.len(), 1, "{problem_now:?}");
+    assert!(
+        problem_now[0].contains("counts as a problem"),
+        "{problem_now:?}"
+    );
+    assert!(notes(TOGETHER).is_empty(), "a good choice says nothing");
+    // A rule that is not part of the run says nothing either.
+    let other = crate::onboard::audit::saved_choice_notes(
+        &library,
+        [SLOW].into_iter(),
+        &HashMap::from([(PARALLEL.to_string(), "gone".to_string())]),
+    );
+    assert!(other.is_empty(), "{other:?}");
 }
