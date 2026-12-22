@@ -86,8 +86,10 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a22-1 | A22/local_database | TESTING-DETERMINISTIC-1<br>JAVASCRIPT-TESTING-DETERMINISTIC-1 |  |
 | a22-2 | A22/shared_service |  | JAVASCRIPT-TESTING-DETERMINISTIC-1 at `tests/rates.test.ts:5` |
 | a22-3 | A22/temporary_folder | TESTING-DETERMINISTIC-1<br>JAVASCRIPT-TESTING-DETERMINISTIC-1 |  |
-| a23-1 | A23/every_signed_in_person |  | SUPABASE-REALTIME-AUTHORIZATION-1 at `supabase/migrations/20260901090000_orders.sql:15` |
-| a23-2 | A23/members_of_the_order | SUPABASE-REALTIME-AUTHORIZATION-1 |  |
+| a23-1 | A23/a_number_behind_a_right_policy | SUPABASE-REALTIME-CHANNEL-SCOPE-1<br>SUPABASE-REALTIME-AUTHORIZATION-1 |  |
+| a23-2 | A23/a_number_that_everybody_may_join |  | SUPABASE-REALTIME-CHANNEL-SCOPE-1 at `lib/order.ts:5` |
+| a23-3 | A23/every_signed_in_person |  | SUPABASE-REALTIME-AUTHORIZATION-1 at `supabase/migrations/20260901090000_orders.sql:15` |
+| a23-4 | A23/members_of_the_order | SUPABASE-REALTIME-AUTHORIZATION-1 |  |
 | a25-1 | A25/comment_without_a_reason |  | SQL-DB-INDEX-1 at `supabase/migrations/20260901090000_shipments.sql:10` |
 | a25-2 | A25/growing_table |  | SQL-DB-INDEX-1 at `supabase/migrations/20260901090000_orders.sql:8` |
 | a25-3 | A25/index_on_short_list | SQL-DB-INDEX-1<br>SQL-DB-INDEX-2 |  |

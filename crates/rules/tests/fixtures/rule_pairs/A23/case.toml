@@ -23,3 +23,22 @@ folder = "every_signed_in_person"
 rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
 file = "supabase/migrations/20260901090000_orders.sql"
 at = "for select to authenticated using (true)"
+
+[[says]]
+rule = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
+in = "finder"
+silent = ["A number in the topic is fine when the channel is private and its policy compares `realtime.topic()` with a record of the caller"]
+reported = ["A policy that lets in every signed in person isn't such a policy", "Where the name is the only protection, a number stays a fault"]
+gone = ["trivially enumerable by anyone authorized"]
+
+[[app]]
+folder = "a_number_behind_a_right_policy"
+silent_for = ["SUPABASE-REALTIME-CHANNEL-SCOPE-1", "SUPABASE-REALTIME-AUTHORIZATION-1"]
+
+[[app]]
+folder = "a_number_that_everybody_may_join"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
+file = "lib/order.ts"
+at = ".channel(`order:${orderId}`"
