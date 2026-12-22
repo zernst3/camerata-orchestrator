@@ -30,3 +30,29 @@ folder = "deletion_shows_an_email"
 rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
 file = "supabase/migrations/20260901090000_invitations.sql"
 at = "email text primary key"
+
+[[says]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+in = "finder"
+silent = ["A channel that carries nothing but Postgres Changes is fine without `private` when every read policy of its table limits the rows"]
+reported = ["With one `.send()`, `.track()` or Broadcast on it the channel has to be private"]
+
+[[app]]
+folder = "public_channel_for_table_changes"
+silent_for = ["SUPABASE-REALTIME-AUTHORIZATION-1"]
+
+[[app]]
+folder = "the_same_channel_also_sends"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+file = "lib/tasks.ts"
+at = "void tasks.send("
+
+[[app]]
+folder = "a_policy_that_limits_nothing"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+file = "lib/tasks.ts"
+at = ".channel(\"tasks\")"

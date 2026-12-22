@@ -25,8 +25,11 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 
 | Name | App | Silent | Has to be reported |
 |---|---|---|---|
-| a1-1 | A1/deletion_shows_a_random_id | SUPABASE-REALTIME-AUTHORIZATION-1<br>SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 |  |
-| a1-2 | A1/deletion_shows_an_email |  | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 at `supabase/migrations/20260901090000_invitations.sql:15` |
+| a1-1 | A1/a_policy_that_limits_nothing |  | SUPABASE-REALTIME-AUTHORIZATION-1 at `lib/tasks.ts:5` |
+| a1-2 | A1/deletion_shows_a_random_id | SUPABASE-REALTIME-AUTHORIZATION-1<br>SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 |  |
+| a1-3 | A1/deletion_shows_an_email |  | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 at `supabase/migrations/20260901090000_invitations.sql:15` |
+| a1-4 | A1/public_channel_for_table_changes | SUPABASE-REALTIME-AUTHORIZATION-1 |  |
+| a1-5 | A1/the_same_channel_also_sends |  | SUPABASE-REALTIME-AUTHORIZATION-1 at `lib/tasks.ts:8` |
 | a2-1 | A2/around_the_layer |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/routes/reports.ts:2`<br>ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/repositories/tasks.ts:2` |
 | a2-2 | A2/features |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/features/billing/seat-link.ts:1` |
 | a2-3 | A2/features_not_marked | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |

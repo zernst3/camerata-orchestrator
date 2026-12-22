@@ -13,7 +13,7 @@ inspectable = true
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan mirroring SUPABASE-RLS-NO-POLICY-1's shape, retargeted at the `realtime.messages` table: does the migration timeline enable RLS on `realtime.messages` and declare at least one CREATE POLICY against it, AND does client code instantiating a channel set `config: { private: true }` for channels carrying anything beyond public broadcast data. Conformance holds when every channel the client marks (or should mark) private has a corresponding realtime.messages policy scoping who may join/broadcast/receive on that topic; it fails when a channel subscribes to or broadcasts non-public data with `private` unset (defaulting to public, no authorization check at all) or set but with no matching RLS policy, which Realtime's own authorization model treats as equivalent to no access being granted. A policy that lets in every signed in person (`using (true)`) fails as well where the topic belongs to somebody."
+qualifies = "Enforced by a scan mirroring SUPABASE-RLS-NO-POLICY-1's shape, retargeted at the `realtime.messages` table: does the migration timeline enable RLS on `realtime.messages` and declare at least one CREATE POLICY against it, AND does client code instantiating a channel set `config: { private: true }` for channels carrying anything beyond public broadcast data. Conformance holds when every channel the client marks (or should mark) private has a corresponding realtime.messages policy scoping who may join/broadcast/receive on that topic; it fails when a channel subscribes to or broadcasts non-public data with `private` unset (defaulting to public, no authorization check at all; a channel with nothing but Postgres Changes on a table whose read policies all limit the rows is the exception) or set but with no matching RLS policy, which Realtime's own authorization model treats as equivalent to no access being granted. A policy that lets in every signed in person (`using (true)`) fails as well where the topic belongs to somebody."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/realtime/authorization"
@@ -51,7 +51,7 @@ id = "require-private-channel-plus-realtime-messages-policy"
 label = "Every channel carrying non-public data is private and has a matching realtime.messages policy"
 directive = """
 Realtime authorization is a separate mechanism from table RLS, living on `realtime.messages` rather
-than on the application table a channel happens to be about. Through Postgres Changes the policies of the table decide who receives an added or changed row. They say nothing about Broadcast and Presence. So every channel that broadcasts or subscribes to anything beyond genuinely public data
+than on the application table a channel happens to be about. Through Postgres Changes the policies of the table decide who receives an added or changed row. They say nothing about Broadcast and Presence. A channel that carries nothing but Postgres Changes is fine without `private` when every read policy of its table limits the rows to the people who may see them. With one `.send()`, `.track()` or Broadcast on it the channel has to be private. So every other channel that broadcasts or subscribes to anything beyond genuinely public data
 is configured with both halves in place:
 
 - the channel is instantiated with `config: { private: true }`, and 'Allow public access' is
@@ -84,6 +84,6 @@ why = "Realtime's authorization model lives entirely on a different table (realt
 [[option]]
 id = "treat-application-table-rls-as-sufficient-for-realtime-channels"
 violates = true
-label = "Realtime channels are left in public mode, with the application table's own RLS policies as the only access control"
+label = "Realtime channels are left in public mode, with the application table's own RLS policies as the only access control for Broadcast and Presence"
 directive = "Channels are instantiated with no `private` flag and no `realtime.messages` policy, on the basis that the application table's existing RLS policies already protect the data the channel carries."
 why = "Rejected: table RLS and realtime.messages RLS are evaluated by entirely separate code paths. A channel left in public mode carries Broadcast and Presence with NO authorization check regardless of how tightly the application table itself is locked down (only the rows of Postgres Changes are checked against its policies, and deletions are not): the channel is a second, independent access surface onto the same information, and Supabase's own documentation is explicit that the private flag plus a matching realtime.messages policy are both required for any check to run at all."
