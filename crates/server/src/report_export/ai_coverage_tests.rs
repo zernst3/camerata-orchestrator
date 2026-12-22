@@ -57,7 +57,7 @@ fn report_of(files: &[(&str, &str)]) -> ScanReport {
 }
 
 const READ: MapRead<'static> = MapRead {
-    deterministic: true,
+    walk_skipped: 0,
     stopped_at_limit: false,
     repo: REPO,
 };
@@ -72,6 +72,15 @@ fn recorded_report(files: &[(&str, &str)], read: MapRead<'_>) -> ScanReport {
     let mut report = report_of(files);
     let map = repo_map(&report.stacks[0], &owned(files), read).expect("the repo uses AI");
     report.ledger.record_ai_map(map);
+    report
+}
+
+/// The same repo, its record with no map and the reason.
+fn not_saved_report() -> ScanReport {
+    let mut report = report_of(&ai_app_files());
+    report
+        .ledger
+        .record_ai_map(crate::ai_inventory::tests::not_saved(REPO));
     report
 }
 
@@ -659,13 +668,7 @@ fn an_inspection_stopped_at_a_file_limit_is_never_a_whole_answer() {
 /// A map that was not built says why, in the run's own words.
 #[test]
 fn a_map_not_built_names_the_reason_the_run_recorded() {
-    let report = recorded_report(
-        &ai_app_files(),
-        MapRead {
-            deterministic: false,
-            ..READ
-        },
-    );
+    let report = not_saved_report();
     let s = one(&report);
     assert_eq!(s.state, AiCoverageState::MapNotBuilt);
     assert!(s.headline.contains("was not built"), "{}", s.headline);
@@ -673,8 +676,7 @@ fn a_map_not_built_names_the_reason_the_run_recorded() {
     assert_eq!(
         s.map_gaps,
         [format!(
-            "{REPO}: deterministic checks were off for this inspection, so the AI call map was \
-             not built."
+            "{REPO}: the AI call map could not be saved with this inspection."
         )]
     );
     assert!(s.has_gap());
@@ -943,13 +945,7 @@ fn every_string_follows_the_client_text_rules() {
         mapped,
         not_all_read,
         unread,
-        recorded_report(
-            &ai_app_files(),
-            MapRead {
-                deterministic: false,
-                ..READ
-            },
-        ),
+        not_saved_report(),
         recorded_report(
             &ai_app_files(),
             MapRead {

@@ -290,16 +290,9 @@ fn a_repo_with_an_ai_library_and_no_call_has_a_section_with_no_rows() {
 fn a_map_not_built_and_a_map_unreadable_are_both_incomplete_never_silent() {
     let mut report = crate::release_gate::tests::scan_report();
     report.repos = vec!["acme/alpha".to_string(), "acme/zeta".to_string()];
-    let off = repo_map(
-        &ai_stack("acme/alpha"),
-        &sample_files(),
-        MapRead {
-            deterministic: false,
-            ..read("acme/alpha")
-        },
-    )
-    .expect("armed");
-    report.ledger.record_ai_map(off);
+    report
+        .ledger
+        .record_ai_map(super::tests::not_saved("acme/alpha"));
     let mut newer =
         repo_map(&ai_stack("acme/zeta"), &sample_files(), read("acme/zeta")).expect("armed");
     if let Some(serde_json::Value::Object(o)) = newer.map.as_mut() {

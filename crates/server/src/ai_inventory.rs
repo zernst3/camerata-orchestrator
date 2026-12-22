@@ -6,8 +6,10 @@
 //! For each repo whose stack detection armed the `ai-app` domain (#370), the inspection builds the
 //! AI surface map ([`camerata_checks::ai_app::inventory::AiInventory`]) with the model call-site
 //! extractor's entry point ([`camerata_checks::model_calls::model_call_inventory`], #458, which
-//! keeps the files it could not read) over the same files the deterministic pass read, and saves it
-//! on the run's ledger as a [`RepoAiMap`] ([`repo_map`]). With it go the lines each call links
+//! keeps the files it could not read) over the same files the inspection read, whatever its type
+//! (#1132: building the map calls no model), and saves it on the run's ledger as a [`RepoAiMap`]
+//! ([`repo_map`]). It is the one map of the run: the map states the kinds of file it does not read
+//! ([`camerata_checks::ai_app::inventory::coverage`]). With it go the lines each call links
 //! findings by: the enclosing function, from the same resolver the finding code context uses, or
 //! the call's own line. A repo the domain was not armed on records nothing, so a run with no AI use,
 //! and a run saved before the AI layer, has no section anywhere.
@@ -21,7 +23,7 @@
 //!
 //! # Fail closed
 //!
-//! A map that was not built (deterministic scans off), a file that may hold a call and was not
+//! A map that was not built (an older run), a file that may hold a call and was not
 //! read, an inspection that stopped at a file limit and a map this build cannot read all go into
 //! the section's `incomplete` list, in plain words, so neither the package nor the lane ever
 //! presents a partial inventory as the whole one.
@@ -118,15 +120,17 @@ pub fn armed(stack: &RepoStack) -> bool {
 /// How the inspection read a repo, for what [`repo_map`] records about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapRead<'a> {
-    /// The deterministic pass ran (the map is built under it: no tokens, #369).
-    pub deterministic: bool,
     /// The inspection stopped at a file limit, so files past it were not read.
     pub stopped_at_limit: bool,
+    /// The files the walk named and did not hand over, for the map's own statement of what it
+    /// did not read (#1132). The map cannot see them.
+    pub walk_skipped: usize,
     /// The repo, as the run names it.
     pub repo: &'a str,
 }
 
-/// What the run records about the AI in one repo: `None` when the domain is not armed on it, so a
+/// What the run records about the AI in one repo, whatever the inspection's type (#1132: the map
+/// is deterministic and calls no model): `None` when the domain is not armed on it, so a
 /// repo with no AI use records nothing. The scan and the review seed both call this, over the
 /// files the inspection read.
 pub fn repo_map(
@@ -138,20 +142,9 @@ pub fn repo_map(
         return None;
     }
     let repo = read.repo;
-    if !read.deterministic {
-        return Some(RepoAiMap {
-            repo: repo.to_string(),
-            map: None,
-            unread: Vec::new(),
-            incomplete: vec![format!(
-                "{repo}: deterministic checks were off for this inspection, so the AI call map \
-                 was not built."
-            )],
-            call_lines: Vec::new(),
-        });
-    }
     let view = RepoView { spec: repo, files };
-    let built = model_call_inventory(&view, AiAppDomain::Armed)?;
+    let built =
+        model_call_inventory(&view, AiAppDomain::Armed)?.with_walk_skipped(read.walk_skipped);
     let mut incomplete = Vec::new();
     if read.stopped_at_limit {
         incomplete.push(format!(

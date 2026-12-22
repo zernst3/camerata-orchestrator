@@ -562,6 +562,18 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    meaning and it is not legal advice. A repo with no such signal
    shows no chip and no line, and a package only named like a library (`openai-notes`) does not
    count. Test files and fixtures count like any other file.
+
+   **AI call map.** Every inspection also builds, with no model call, a map of the model calls
+   in the JavaScript, TypeScript and Python code of each repo with the **AI app** chip (which
+   library, provider, operation and model id) and saves it with the inspection, also when its
+   deterministic checks are off. A repo with no chip has no map. A map states what it does not read: `.vue`, `.svelte`
+   and `.astro` files, Jupyter notebooks (`.ipynb`), test, vendored and built code, and the files
+   the inspection skipped while it walked the repo (too large, not text, past the file limit,
+   excluded, generated or build output), each with a file count. **A map with no call listed does
+   not mean the app makes no model call**: a call in one of those files is not in it. An
+   inspection saved before the map existed says the map was not built, never "no model calls".
+   The package's AI inventory and AI coverage statement read this map.
+
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
    inspected, billed or counted. A `go.mod`, the .NET project and solution files (`.csproj`, `.sln`,
@@ -582,7 +594,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the files it read" and what was not read. It gives each field of the map (provider, model id, prompt and the rest) as
    determined or not determined with the reasons, names each AI rule applied with its sources and
    each AI rule not run with why, lists every file not read for model calls and names the languages
-   and call shapes the map does not follow. When the map was not built (deterministic checks were off,
+   and call shapes the map does not follow. When the map was not built (it could not be saved,
    or the run was saved before the inspection built one), an AI app reads
    "The map of model call sites was not built in this inspection, so no call site is counted and no
    field is stated as determined." and states no figure. A map a newer version of the app saved

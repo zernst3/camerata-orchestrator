@@ -1,0 +1,163 @@
+#![allow(clippy::unwrap_used)]
+//! END-TO-END (#1132): every inspection of a repo with AI use builds the AI call map and saves it
+//! on the run's record, with a statement of the file kinds the map does not read. A made-up repo
+//! per case, in a temp folder. ZERO model calls: the AI review is off.
+
+use std::collections::HashMap;
+
+use camerata_checks::ai_app::inventory::AiInventory;
+use camerata_server::ai_inventory::RepoAiMap;
+use camerata_server::onboard::ScanReport;
+
+const SDK_CALL: &str = "import OpenAI from \"openai\";\nconst client = new OpenAI();\nexport async function ask(q) {\n  return client.chat.completions.create({ model: \"gpt-4o\", messages: [{ role: \"user\", content: q }] });\n}\n";
+const OPENAI_PACKAGE: &str = "{\"name\":\"acme-shop\",\"dependencies\":{\"openai\":\"4.0.0\"}}\n";
+
+fn write(root: &std::path::Path, rel: &str, content: &str) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, content).unwrap();
+}
+
+fn app(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+    for (rel, content) in files {
+        write(dir.path(), rel, content);
+    }
+    dir
+}
+
+async fn inspect(dir: &std::path::Path) -> ScanReport {
+    inspect_with(dir, true).await
+}
+
+/// The inspection, with its deterministic checks on or off.
+async fn inspect_with(dir: &std::path::Path, deterministic: bool) -> ScanReport {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let sources = vec![("acme/shop".to_string(), dir.to_path_buf())];
+    let (report, _manifest) = camerata_server::onboard::audit_repos_controlled(
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        &sources,
+        &[],
+        Vec::new(),
+        None,
+        None,
+        camerata_server::ai_audit::ScanMode::Parallel,
+        false,
+        None,
+        None,
+        None,
+        false,
+        true,
+        false,
+        deterministic,
+        None,
+        camerata_server::llm::BackendResolution::Api,
+        None,
+        &HashMap::new(),
+        camerata_server::cost_cap::RunControls::default(),
+    )
+    .await;
+    report
+}
+
+/// What the run recorded about the AI in the repo, through the saved shape: written and read
+/// back, as the saved inspection is.
+fn recorded(report: &ScanReport) -> Option<RepoAiMap> {
+    let saved: ScanReport = serde_json::from_value(serde_json::to_value(report).unwrap()).unwrap();
+    let maps = saved.ledger.ai_maps().to_vec();
+    assert!(maps.len() <= 1, "one map for one repo: {maps:#?}");
+    maps.into_iter().next()
+}
+
+/// The saved map of the repo.
+fn map(report: &ScanReport) -> AiInventory {
+    recorded(report)
+        .expect("the run records the repo's AI")
+        .inventory()
+        .expect("the map reads back")
+}
+
+/// How many files of `kind` the map says it did not read.
+fn not_read(map: &AiInventory, kind: &str) -> Option<usize> {
+    let coverage = map
+        .coverage()
+        .stated()
+        .expect("the statement is saved with the map");
+    let of_kind = coverage.not_read.iter().find(|k| k.kind == kind);
+    of_kind.map(|k| k.files)
+}
+
+#[tokio::test]
+async fn an_inspection_of_an_app_with_a_model_call_lists_the_call_in_its_saved_map() {
+    let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/ask.ts", SDK_CALL)]);
+    let map = map(&inspect(dir.path()).await);
+    let sites = map.call_sites();
+    assert_eq!(sites.len(), 1, "{sites:#?}");
+    assert_eq!(sites[0].location().file.as_str(), "src/ask.ts");
+    assert_eq!(not_read(&map, ".vue"), Some(0));
+}
+
+/// The map calls no model, so an inspection with its deterministic checks off builds it too.
+#[tokio::test]
+async fn an_inspection_with_its_deterministic_checks_off_builds_the_map_too() {
+    let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/ask.ts", SDK_CALL)]);
+    let map = map(&inspect_with(dir.path(), false).await);
+    assert_eq!(map.call_sites().len(), 1);
+}
+
+#[tokio::test]
+async fn an_app_whose_only_model_call_is_in_a_vue_file_gets_a_map_that_names_vue_as_not_read() {
+    let vue = format!("<template><div/></template>\n<script>\n{SDK_CALL}</script>\n");
+    let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/Chat.vue", &vue)]);
+    let map = map(&inspect(dir.path()).await);
+    assert!(map.call_sites().is_empty(), "the map does not read .vue");
+    assert_eq!(not_read(&map, ".vue"), Some(1));
+    assert!(map.coverage().statement().contains(".vue (1 file)"));
+}
+
+#[tokio::test]
+async fn files_the_walk_skipped_are_counted_in_the_saved_statement() {
+    // A file over the size limit is named by the walk and never handed to the map.
+    let big = "x".repeat(1_100_000);
+    let dir = app(&[
+        ("package.json", OPENAI_PACKAGE),
+        ("src/ask.ts", SDK_CALL),
+        ("src/huge.ts", &big),
+    ]);
+    let map = map(&inspect(dir.path()).await);
+    let coverage = map.coverage().stated().expect("stated");
+    assert!(coverage.walk_skipped_files >= 1, "{coverage:?}");
+    assert!(map.coverage().statement().contains("skipped"));
+}
+
+/// A repo with no AI use has no map. Its stack says the AI signals were looked for, which an
+/// older run's does not, so the two never read the same.
+#[tokio::test]
+async fn an_app_with_no_ai_use_records_no_map_and_says_what_was_looked_for() {
+    let dir = app(&[
+        (
+            "package.json",
+            "{\"name\":\"acme-docs\",\"dependencies\":{}}\n",
+        ),
+        ("src/index.ts", "export const x = 1;\n"),
+    ]);
+    let report = inspect(dir.path()).await;
+    assert!(recorded(&report).is_none());
+    assert!(!report.stacks[0].frameworks.iter().any(|f| f == "AI app"));
+    assert!(!report.stacks[0].ai_signals_checked.is_empty());
+}
+
+/// An inspection saved before the map has none: its AI repo has no record, which the coverage
+/// statement reads as "not built", never as "no model calls".
+#[tokio::test]
+async fn an_older_saved_inspection_loads_with_no_map() {
+    let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/ask.ts", SDK_CALL)]);
+    let report = inspect(dir.path()).await;
+    let mut saved = serde_json::to_value(&report).unwrap();
+    let ledger = saved["ledger"].as_object_mut().unwrap();
+    assert!(ledger.remove("ai_maps").is_some(), "the map is saved");
+    let older: ScanReport = serde_json::from_value(saved).unwrap();
+    assert!(older.ledger.ai_maps().is_empty());
+    assert!(older.stacks[0].frameworks.iter().any(|f| f == "AI app"));
+}

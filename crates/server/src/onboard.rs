@@ -2911,6 +2911,17 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
             )) => {
+                // #1132: the files the walk named and did not hand over, for the AI call map's
+                // coverage statement. Counted here, before any of the lists is consumed.
+                let walk_skipped_for_map = skipped_oversize.len()
+                    + skipped_beyond_cap.len()
+                    + skipped_unreadable.len()
+                    + skipped_long_line.len()
+                    + skipped_too_deep.len()
+                    + too_deep_on_disk.len()
+                    + excluded_by_agreement.len()
+                    + generated.len()
+                    + excluded_noise;
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
@@ -3248,12 +3259,13 @@ pub async fn audit_repos_with_llm_controlled(
                 let repo_stack = stack_of_repo(spec, &files, ai_manifests);
                 stacks.push(repo_stack.clone());
                 // The AI call map of a repo whose stack armed the `ai-app` domain (#463), built
-                // from the files read here under the deterministic pass and kept on the run.
+                // from the files read here, whatever the inspection's type (#1132: it calls no
+                // model), and kept on the run.
                 if let Some(ai_map) = crate::ai_inventory::repo_map(
                     &repo_stack,
                     &files,
                     crate::ai_inventory::MapRead {
-                        deterministic: run_deterministic,
+                        walk_skipped: walk_skipped_for_map,
                         stopped_at_limit: scan_incomplete,
                         repo: spec,
                     },

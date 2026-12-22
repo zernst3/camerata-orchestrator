@@ -42,7 +42,7 @@ pub(crate) fn sample_files() -> Vec<(String, String)> {
 
 pub(crate) fn read(repo: &str) -> MapRead<'_> {
     MapRead {
-        deterministic: true,
+        walk_skipped: 0,
         stopped_at_limit: false,
         repo,
     }
@@ -111,26 +111,40 @@ fn a_call_inside_a_function_links_by_the_whole_function() {
     assert!(lines.start_line < site.location().line, "{lines:?}");
 }
 
+/// A record with no map, as a run leaves it when the map could not be saved.
+pub(crate) fn not_saved(repo: &str) -> RepoAiMap {
+    RepoAiMap {
+        repo: repo.to_string(),
+        incomplete: vec![format!(
+            "{repo}: the AI call map could not be saved with this inspection."
+        )],
+        ..RepoAiMap::default()
+    }
+}
+
 #[test]
-fn deterministic_scans_off_records_the_map_as_not_built() {
+fn a_record_with_no_map_reads_as_not_built() {
+    let m = not_saved(AI_REPO);
+    let why = m.inventory().expect_err("there is no map to read");
+    assert!(why.contains("was not built"), "{why}");
+    assert_eq!(m.gaps(), m.incomplete);
+}
+
+/// The map says how many files the inspection's walk left out (#1132): it cannot see them.
+#[test]
+fn the_saved_map_states_what_the_walk_left_out() {
     let m = repo_map(
         &ai_stack(AI_REPO),
         &sample_files(),
         MapRead {
-            deterministic: false,
+            walk_skipped: 3,
             ..read(AI_REPO)
         },
     )
     .expect("armed");
-    assert!(m.map.is_none());
-    assert_eq!(
-        m.incomplete,
-        vec![format!(
-            "{AI_REPO}: deterministic checks were off for this inspection, so the AI call map was \
-             not built."
-        )]
-    );
-    assert!(m.inventory().is_err());
+    let map = m.inventory().expect("the map reads back");
+    let coverage = map.coverage().stated().expect("the statement is saved");
+    assert_eq!(coverage.walk_skipped_files, 3);
 }
 
 #[test]

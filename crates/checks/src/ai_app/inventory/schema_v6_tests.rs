@@ -7,8 +7,9 @@ use super::*;
 /// The version moved with the change of `PromptRef::kind` (a field's type changed), after
 /// version 5.
 #[test]
-fn the_schema_version_is_six_for_the_prompt_kind_fact() {
-    assert_eq!(SCHEMA_VERSION, 6);
+fn the_schema_version_is_past_five_for_the_prompt_kind_fact() {
+    // Version 7 (#1132) followed; `stores_status_tests.rs` pins the version itself.
+    assert_eq!(SCHEMA_VERSION, 7);
 }
 
 /// A version 5 map loads: no map before version 6 held a prompt.

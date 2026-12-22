@@ -848,7 +848,7 @@ impl Seeding {
             &stack,
             &files,
             crate::ai_inventory::MapRead {
-                deterministic: true,
+                walk_skipped: 0,
                 stopped_at_limit: false,
                 repo,
             },
