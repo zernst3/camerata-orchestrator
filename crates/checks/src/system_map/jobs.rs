@@ -5,7 +5,6 @@ use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind};
 
 use super::build::{Builder, Found, Gap};
 use super::services::Services;
-use super::sql::Argument;
 use crate::extract::resolver::without_jsonc;
 
 pub(super) fn read(files: &[(String, String)], services: &Services, map: &mut Builder) {
@@ -25,9 +24,36 @@ pub(super) fn read(files: &[(String, String)], services: &Services, map: &mut Bu
                 let settings = serde_json::from_str(&without_jsonc(text)).ok();
                 cloudflare(settings, path, text, services, map);
             }
+            _ if is_workflow(path) => workflow(path, text, services, map),
             _ => {}
         }
     }
+}
+
+fn is_workflow(path: &str) -> bool {
+    path.starts_with(".github/workflows/") && (path.ends_with(".yml") || path.ends_with(".yaml"))
+}
+
+/// `on: schedule: - cron: "0 3 * * *"` of GitHub Actions. The workflow is the job, whatever the
+/// number of its times.
+fn workflow(path: &str, text: &str, services: &Services, map: &mut Builder) {
+    let code = |line: &&str| !line.trim_start().starts_with('#');
+    let schedule = text.lines().filter(code).any(|l| l.trim() == "schedule:");
+    if !schedule {
+        return;
+    }
+    let named = text.lines().find_map(|l| l.strip_prefix("name:"));
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let name = named.map(|n| n.trim().trim_matches(['"', '\'']));
+    let name = name.filter(|n| !n.is_empty()).unwrap_or(stem);
+    let is_time = |l: &str| {
+        let line = l.trim_start().trim_start_matches("- ").trim_start();
+        code(&l) && line.starts_with("cron:")
+    };
+    let line = text.lines().position(is_time);
+    let line = line.map_or(1, |i| u32::try_from(i + 1).unwrap_or(u32::MAX));
+    job(name, "GitHub Actions", path, line, services, map);
 }
 
 /// `{ "crons": [{ "path": "/api/cron/remind", "schedule": "0 9 * * *" }] }`
@@ -63,27 +89,28 @@ fn cloudflare(
     let Some(settings) = settings else {
         return not_read(path, services, map);
     };
-    let crons = settings
-        .get("triggers")
-        .and_then(|t| t.get("crons"))
-        .and_then(|c| c.as_array());
-    for time in crons.into_iter().flatten().filter_map(|c| c.as_str()) {
+    let environments = settings.get("env").and_then(|e| e.as_object());
+    let all = std::iter::once(&settings).chain(environments.into_iter().flat_map(|e| e.values()));
+    let crons = all
+        .filter_map(|s| s.get("triggers")?.get("crons")?.as_array())
+        .flatten();
+    for time in crons.filter_map(|c| c.as_str()) {
         let line = line_with(text, time);
         job(time, "Cloudflare Cron Triggers", path, line, services, map);
     }
 }
 
-/// `select cron.schedule('nightly', '0 3 * * *', $$ ... $$)`, or with no name.
+/// `select cron.schedule('nightly', '0 3 * * *', $$ ... $$)`, or with a name that is not shown.
 pub(super) fn postgres(
-    arguments: &[Argument],
+    name: Option<&str>,
     path: &str,
     line: u32,
     services: &Services,
     map: &mut Builder,
 ) {
-    match arguments.first() {
-        Some(Argument::Text(name)) => job(name, "Postgres cron", path, line, services, map),
-        _ => map.gap(Gap {
+    match name {
+        Some(name) => job(name, "Postgres cron", path, line, services, map),
+        None => map.gap(Gap {
             service: services.of(path),
             part_kind: Some(PartKind::Job),
             subject: Some("Postgres cron"),
@@ -99,6 +126,7 @@ fn job(name: &str, system: &str, path: &str, line: u32, services: &Services, map
         name,
         home: services.folder_of(path),
         system: Some(system),
+        apart: Some(system),
         at: CodeSpot::new(path, line),
         made: true,
         seen_in: services.of(path),

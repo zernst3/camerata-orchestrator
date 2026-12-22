@@ -89,6 +89,7 @@ fn tables_come_from_the_end_of_the_migrations_at_the_line_that_makes_them() {
             "alter table orders enable row level security;\ndrop table carts;\n\
              alter table old_items rename to items;\n",
         ),
+        // Supabase runs every file forward, whatever its name.
         ("supabase/migrations/003_undo.sql", "drop table orders;"),
         (
             "supabase/migrations/004_slow_down_mail.sql",
@@ -101,7 +102,6 @@ fn tables_come_from_the_end_of_the_migrations_at_the_line_that_makes_them() {
             "billing.invoices @ supabase/migrations/001_init.sql:3",
             "items @ supabase/migrations/001_init.sql:4",
             "mails @ supabase/migrations/004_slow_down_mail.sql:1",
-            "orders @ supabase/migrations/001_init.sql:1",
         ]
     );
     assert!(map

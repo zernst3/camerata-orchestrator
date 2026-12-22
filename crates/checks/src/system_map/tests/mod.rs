@@ -1,8 +1,10 @@
 //! Planted apps for the system map. Every app and name is made up.
 
+mod history;
 mod ids;
 mod parts;
 mod services;
+mod silent;
 mod whole;
 
 use camerata_api_types::system_map::{

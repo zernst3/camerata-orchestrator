@@ -2651,29 +2651,43 @@ not call it before they are there.
 | Part | Read from |
 |---|---|
 | Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
-| Screens | The Next.js app and pages routers |
-| Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas |
+| Screens | The Next.js app and pages routers, also of several apps below one package file |
+| Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas with their `@@schema` |
 | Buckets | `insert into storage.buckets` and `supabase/config.toml` |
-| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) and `cron.schedule` in SQL |
-| Outside services | The libraries a file imports, through the one table in `outside.rs` |
+| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) with each environment, the `schedule` of a GitHub workflow and `cron.schedule` in SQL |
+| Outside services | The libraries a file imports and the addresses in its requests, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
 
 - **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
   together while the app runs and everything past a limit is one `not_determined` entry with its
   reason, first place and count. A framework is found by its package, so an app built with one that
   is not read never looks like an app with no screens.
+- **Parts that are named in code** (`libraries.rs`): tables of an ORM, queues and timers, file stores
+  and the schedules of other platforms are not read. Each library is said once for each service with
+  its kind, from the package file or, when none names it, from the first import. Add a row there for
+  one more and take the row out when a reader for it is there. A client of a database, such as
+  Prisma, is said only when no file names its tables.
+- **What of a SQL file is run** (`history.rs`): a file in a migrations or schema folder is run whole,
+  but for its half after a down mark. Any other script makes tables and removes none, and what it
+  would remove is said. A file that takes another one back is left out and counted, but never one in
+  `supabase/migrations`, where every file goes forward. The quotes of MySQL and SQL Server are read.
+- **A module of the app is no company.** `import square` is Square only when no file of that name
+  stands where the import would find it, or when a package file names the library. When both could be
+  meant it says `more_than_one_fits`.
 - **`build::Builder` is the only way in.** It keeps a secret out of every name (the part stays and
   a `secret_left_out` entry says so), cuts a long name and joins a second sighting of one part.
 - **What goes into an id** is the folder of the nearest package file (`Services::folder_of`), the
   system and the name. The service comes from who uses the part and is worked out last.
   `databases.rs` says which database the tables of a folder live in: migrations, a Prisma schema
   and the Supabase folder of one package are one database, so a table that two of them name is one
-  part with both places. ClickHouse beside them is another database.
+  part with both places. ClickHouse beside them is another database. The system goes into the id only
+  when it is not the main one of its folder, so one more file changes the id of no table.
 - **What nobody looks for yet is said.** `looked_for()` in `mod.rs` lists the kinds this module
   reads. Add a kind there together with its reader.
 - **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
   counted in steps, and a test holds the steps for 20,000 files.
-- **To name one more outside service**, add a row to `COMPANIES`. A library that is not in the table
-  is not named, because the code does not say that it talks to a company.
+- **To name one more outside service**, add a row to `COMPANIES` with its packages and its hosts. A
+  library that is not in the table is not named, because the code does not say that it talks to a
+  company.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 

@@ -26,11 +26,15 @@
 //! and not faster.
 
 mod build;
+mod code_text;
 mod databases;
+mod history;
 mod jobs;
+mod libraries;
 pub mod limits;
 mod outside;
 mod prisma;
+mod requests;
 mod screens;
 mod services;
 mod sql;
@@ -76,7 +80,8 @@ fn counted(repositories: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault>
         sql::read(repository.spec, files, &databases, &of, &mut map);
         sql::declared_buckets(files, &of, &databases, &mut map);
         jobs::read(files, &of, &mut map);
-        outside::read(&readable, &of, &mut map);
+        let named = libraries::read(files, &of, &mut map);
+        outside::read(&readable, files, &of, &named, &mut map);
         let found = map.finish();
         services.extend(of.into_list());
         parts.extend(found.parts);

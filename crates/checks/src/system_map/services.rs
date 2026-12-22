@@ -78,7 +78,7 @@ pub(super) struct Manifest {
     has_start: bool,
     /// It only holds the packages of a workspace together.
     is_workspace: bool,
-    python: bool,
+    pub python: bool,
     /// It could not be read, so what it says is not known.
     damaged: bool,
 }
@@ -209,10 +209,12 @@ impl Services {
             .unwrap_or("")
     }
 
-    /// The nearest folder above `path` with a `package.json`, and that file. The packages a
-    /// workspace declares at its root are not looked at: they do not say which folder uses them.
-    pub(super) fn js_package_of(&self, path: &str) -> Option<(&str, &Manifest)> {
-        folders_above(path).find_map(|folder| {
+    /// The folders above `path` with a `package.json`, each with that file. The nearest comes first.
+    pub(super) fn js_packages_of<'s>(
+        &'s self,
+        path: &'s str,
+    ) -> impl Iterator<Item = (&'s str, &'s Manifest)> {
+        folders_above(path).filter_map(|folder| {
             let (key, all) = self.manifests.get_key_value(folder)?;
             let manifest = all.iter().find(|m| !m.python)?;
             Some((key.as_str(), manifest))
@@ -241,7 +243,7 @@ impl Services {
 }
 
 /// The folders that hold `path`, the nearest first and the root (`""`) last.
-fn folders_above(path: &str) -> impl Iterator<Item = &str> {
+pub(super) fn folders_above(path: &str) -> impl Iterator<Item = &str> {
     let first = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     std::iter::successors(Some(first), |folder| {
         (!folder.is_empty()).then(|| folder.rsplit_once('/').map_or("", |(above, _)| above))
@@ -283,9 +285,10 @@ fn package_json(text: &str) -> Manifest {
             depends_on.insert(name.0.to_lowercase(), 0);
         }
     }
+    // `"dependencies": { "next": "15" }` may stand on one line.
     lines_of(text, &mut depends_on, |line| {
-        let (name, _) = line.trim_start().strip_prefix('"')?.split_once('"')?;
-        Some(name.to_lowercase())
+        let quoted = line.split('"').skip(1).step_by(2);
+        quoted.map(str::to_lowercase).collect()
     });
     let start = json.get("scripts").and_then(|s| s.get("start"));
     Manifest {
@@ -333,9 +336,9 @@ fn python_toml(text: &str) -> Manifest {
         }
     }
     lines_of(text, &mut out.depends_on, |line| {
-        Some(python_name(
-            line.trim_start().trim_start_matches(['"', '\'']),
-        ))
+        // `dependencies = ["django", "celery"]` as well as `django = "5"`.
+        let parts = line.split(['"', '\'']).map(str::trim);
+        parts.map(python_name).collect()
     });
     out
 }
@@ -348,7 +351,7 @@ fn requirements(text: &str) -> Manifest {
             depends_on.insert(python_name(line), 0);
         }
     }
-    lines_of(text, &mut depends_on, |line| Some(python_name(line.trim())));
+    lines_of(text, &mut depends_on, |line| vec![python_name(line.trim())]);
     Manifest {
         depends_on,
         python: true,
@@ -368,15 +371,15 @@ fn python_name(text: &str) -> String {
         .collect()
 }
 
-/// Fill in the first line that names each package. One that no line starts with keeps line 1.
+/// Fill in the first line that names each package. One that no line names gets line 1.
 fn lines_of(
     text: &str,
     packages: &mut BTreeMap<String, u32>,
-    name_on: impl Fn(&str) -> Option<String>,
+    names_on: impl Fn(&str) -> Vec<String>,
 ) {
     for (i, line) in text.lines().enumerate() {
-        if let Some(at) = name_on(line).and_then(|name| packages.get_mut(&name)) {
-            if *at == 0 {
+        for name in names_on(line) {
+            if let Some(at) = packages.get_mut(&name).filter(|at| **at == 0) {
                 *at = u32::try_from(i + 1).unwrap_or(u32::MAX);
             }
         }
