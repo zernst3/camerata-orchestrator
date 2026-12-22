@@ -1013,7 +1013,7 @@ passes it to the agent as `AGENT_COMMIT_TRAILER` and in the first line of the pr
 
 | Provider | Commit trailer (last line of every commit) |
 |---|---|
-| anthropic | `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>` (`Claude Sonnet 5.5` for a run on the 5.5 id) |
+| anthropic | `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>` (`Claude Sonnet 5.5` or `Claude Haiku 5.5` for a run on that id) |
 | openrouter | `Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter` |
 
 A run on another provider gets no `Co-Authored-By` line and no email address at all, because an
@@ -1243,15 +1243,15 @@ the warm run now saves the image it built the tree in and the agent job loads th
 
 ## Models: 5.6 and going back to 5.5
 
-The builder, the critic and the reviews run on Claude Sonnet 5.6 and Claude Opus 5.6 (Claude Code
-2.1.354 knows them; the same prices as 5.5). Both start at medium effort, so every `claude` call
+The builder, the critic and the reviews run on Claude Sonnet 5.6 and Claude Opus 5.6, which
+Claude Code knows from 2.1.354 on. Both start at medium effort, so every `claude` call
 here passes `--effort high` explicitly. Opus 5.6 needs 30-day data retention on the Anthropic
 account; a run on it fails at the first model call without it.
 
 To go back to 5.5 no code changes: dispatch the build with `model=claude-sonnet-5-5` and
 `critic_model=claude-sonnet-5-5` or `claude-opus-5-5`; the gate and the workflow still accept those ids.
 The review's `opus` and `sonnet` choices map to 5.6 in `model_id` (`scripts/agent-review-gate.sh`); to
-review on 5.5, change those two lines back. The inspection app (`crates/`) stays on 5.5.
+review on 5.5, change those two lines back and the ids that `scripts/test-agent-review.sh` expects. The inspection app (`crates/`) stays on 5.5.
 
 ## Tests
 

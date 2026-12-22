@@ -242,7 +242,6 @@ awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /r
 # The gate step checks every input, critic_model included.
 gs="$(awk '/- name: Check the issue and the actor/{f=1;next} f&&/- name:/{exit} f' "$W")"
 printf '%s\n' "$gs" | grep -q 'CRITIC_MODEL: \${{ inputs.critic_model }}' || fail "the gate step does not get CRITIC_MODEL"
-echo "OK: agent-build workflow text tests passed"
 
 # Models and the Claude Code pin (2026-12-21): 5.6 is the default, the 5.5 ids stay selectable, one pin in both workflows.
 BWF="$here/../.github/workflows/agent-build.yml"; RWF="$here/../.github/workflows/agent-review.yml"
@@ -255,4 +254,6 @@ grep -qF 'MODEL_NAME="Claude Sonnet 5.6"' "$BWF" || fail "the inline name map la
 grep -qF 'MODEL_NAME="Claude Sonnet 5.5"' "$BWF" || fail "the inline name map lost Claude Sonnet 5.5"
 for f in "$BWF" "$RWF"; do grep -q '^  CLAUDE_CODE_VERSION: "2.1.354"$' "$f" || fail "$f does not pin Claude Code 2.1.354"; done
 grep -q 'claude-opus-5-6' "$RWF" && grep -q 'claude-sonnet-5-6' "$RWF" || fail "the review workflow's model description does not name the 5.6 ids"
+grep -q 'npm "stable" dist-tag' "$BWF" && fail "the pin comment names a dist-tag; the pin is an exact version"
 echo "ok models and pin"
+echo "OK: agent-build workflow text tests passed"

@@ -83,7 +83,7 @@ on:
 permissions: {}
 
 env:
-  # The Claude Code version the agent runs: the npm "stable" dist-tag. Bump it on purpose: see docs/AGENT_BUILDS.md.
+  # The Claude Code version the agent runs: an exact npm version, never a dist-tag. The bump rule is in docs/AGENT_BUILDS.md.
   CLAUDE_CODE_VERSION: "2.1.354"
   CARGO_TERM_COLOR: always
 
@@ -343,7 +343,8 @@ jobs:
             case "$MODEL" in
               claude-haiku-5-5) MODEL_NAME="Claude Haiku 5.5" ;;
               claude-sonnet-5-5) MODEL_NAME="Claude Sonnet 5.5" ;;
-              *) MODEL_NAME="Claude Sonnet 5.6" ;;
+              claude-sonnet-5-6) MODEL_NAME="Claude Sonnet 5.6" ;;
+              *) echo "::error::no name for the model"; exit 1 ;;
             esac
             MODEL_TEXT="${MODEL_NAME} (${MODEL})"
             CLAUDE_MODEL="$MODEL"
