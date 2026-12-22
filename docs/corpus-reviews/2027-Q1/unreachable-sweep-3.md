@@ -1,6 +1,6 @@
 # Addresses that sweep 3 could not reach, Q1 2027
 
-From the third sweep of issue #1221 on 2026-12-22: 160 addresses on 41 hosts. **None of them is called dead.** The
+From the third sweep of issue #1221 on 2026-12-22: 192 addresses on 50 hosts. **None of them is called dead.** The
 session's network settings refuse the host, so nothing is known about the page itself. For most rules a
 released package of the same publisher was read instead and is named in the rule's record.
 
@@ -12,23 +12,27 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 |---|---|---|
 | docs.rs | 25 | 23 |
 | doc.rust-lang.org | 17 | 13 |
-| github.com | 11 | 7 |
+| go.dev | 15 | 18 |
+| github.com | 12 | 8 |
 | guides.rubyonrails.org | 11 | 12 |
 | dioxuslabs.com | 9 | 8 |
 | docs.spring.io | 7 | 9 |
+| martinfowler.com | 7 | 7 |
 | www.sea-ql.org | 7 | 11 |
-| martinfowler.com | 6 | 6 |
 | pmd.github.io | 6 | 6 |
 | rust-lang.github.io | 6 | 7 |
+| gorm.io | 5 | 5 |
 | brakemanscanner.org | 4 | 3 |
 | spotbugs.readthedocs.io | 4 | 3 |
 | tokio.rs | 4 | 4 |
 | www.rubydoc.info | 4 | 3 |
 | checkstyle.org | 3 | 2 |
 | find-sec-bugs.github.io | 3 | 2 |
+| grpc.io | 3 | 4 |
 | maven.apache.org | 3 | 2 |
 | docs.junit.org | 2 | 4 |
 | docs.rubocop.org | 2 | 4 |
+| gin-gonic.com | 2 | 2 |
 | nexte.st | 2 | 1 |
 | rspec.info | 2 | 3 |
 | rubystyle.guide | 2 | 2 |
@@ -40,17 +44,22 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 | errorprone.info | 1 | 1 |
 | evilmartians.com | 1 | 1 |
 | github.blog | 1 | 1 |
-| go.dev | 1 | 1 |
+| go-proverbs.github.io | 1 | 1 |
+| golangci-lint.run | 1 | 5 |
 | google.github.io | 1 | 1 |
+| grafana.com | 1 | 1 |
 | guide.elm-lang.org | 1 | 1 |
 | javadoc.io | 1 | 1 |
 | lexi-lambda.github.io | 1 | 1 |
 | owasp.org | 1 | 1 |
 | rspec.rubystyle.guide | 1 | 2 |
+| securego.io | 1 | 2 |
 | site.mockito.org | 1 | 1 |
 | tanstack.com | 1 | 1 |
 | www.betterspecs.org | 1 | 4 |
 | www.codewithjason.com | 1 | 1 |
+| www.gobeyond.dev | 1 | 1 |
+| www.rfc-editor.org | 1 | 1 |
 
 ## Addresses and the rules that cite them
 
@@ -132,10 +141,13 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_KEY>: JAVA-NO-HARDCODED-SECRETS-1
 - <https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_PASSWORD>: JAVA-NO-HARDCODED-SECRETS-1
 - <https://find-sec-bugs.github.io/bugs.htm#SQL_INJECTION_JDBC>: JAVA-SQL-PARAMETERIZED-1
+- <https://gin-gonic.com/en/docs/binding/binding-and-validation/>: GO-WEB-REQUEST-BINDING-VALIDATION-1
+- <https://gin-gonic.com/en/docs/middleware/using-middleware/>: GO-WEB-MIDDLEWARE-CROSS-CUTTING-1
 - <https://github.blog/engineering/architecture-optimization/delivering-octicons-with-svg/>: RUST-DIOXUS-12
 - <https://github.com/anthropics/anthropic-sdk-typescript>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 - <https://github.com/flyerhzm/bullet>: RUBY-RAILS-EAGER-LOAD-1
 - <https://github.com/gitleaks/gitleaks>: RUBY-RAILS-NO-SECRETS-IN-CODE-1
+- <https://github.com/go-playground/validator>: GO-WEB-REQUEST-BINDING-VALIDATION-1
 - <https://github.com/google-gemini/deprecated-generative-ai-js/blob/main/src/gen-ai.ts>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 - <https://github.com/googleapis/js-genai>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 - <https://github.com/launchbadge/sqlx/blob/main/README.md>: RUST-SQLX-COMPILE-CHECKED-QUERIES-1
@@ -144,8 +156,33 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/style/frozen_string_literal_comment.rb>: RUBY-FROZEN-STRING-LITERAL-1
 - <https://github.com/thoughtbot/factory_bot>: RUBY-TESTING-FACTORIES-OVER-FIXTURES-1
 - <https://github.com/thoughtbot/factory_bot/blob/main/GETTING_STARTED.md>: RUBY-TESTING-FACTORIES-OVER-FIXTURES-1
-- <https://go.dev/doc/articles/race_detector>: PROC-PR-CONCURRENCY-1
+- <https://go-proverbs.github.io/>: GO-SMALL-INTERFACES-1
+- <https://go.dev/blog/go1.13-errors>: GO-ERROR-WRAPPING-WITH-FMT-W-1
+- <https://go.dev/blog/slog>: GO-LOGGING-STRUCTURED-1
+- <https://go.dev/doc/articles/race_detector>: GO-NO-GOROUTINE-GLOBALS-1, PROC-PR-CONCURRENCY-1
+- <https://go.dev/doc/code#Testing>: GO-TESTING-COLOCATED-TEST-FILES-1
+- <https://go.dev/doc/effective_go#defer>: GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1
+- <https://go.dev/doc/effective_go#goroutines>: GO-NO-GOROUTINE-GLOBALS-1
+- <https://go.dev/doc/effective_go#interfaces_and_types>: GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1, GO-SMALL-INTERFACES-1, GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1
+- <https://go.dev/doc/effective_go#names>: GO-PACKAGE-BOUNDARIES-CLEAR-1
+- <https://go.dev/doc/go1.4#internalpackages>: GO-PACKAGE-BOUNDARIES-CLEAR-1
+- <https://go.dev/wiki/CodeReviewComments#contexts>: GO-CONTEXT-PROPAGATION-1, GO-GORM-CONTEXT-QUERIES-1, GO-GRPC-CONTEXT-DEADLINES-1, GO-WEB-HANDLER-TIMEOUTS-1
+- <https://go.dev/wiki/CodeReviewComments#goroutine-lifetimes>: GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1, GO-GRPC-STREAMING-CLEANUP-1
+- <https://go.dev/wiki/CodeReviewComments#handle-errors>: GO-ERRORS-MUST-BE-CHECKED-1
+- <https://go.dev/wiki/CodeReviewComments#interfaces>: GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1, GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1
+- <https://go.dev/wiki/TableDrivenTests>: GO-TESTING-TABLE-DRIVEN-T-RUN-1
+- <https://go.dev/wiki/TestComments>: GO-TESTING-HELPER-T-HELPER-1, GO-TESTING-TABLE-DRIVEN-T-RUN-1
+- <https://golangci-lint.run/docs/linters/>: GO-CONTEXT-PROPAGATION-1, GO-ERRORS-MUST-BE-CHECKED-1, GO-TESTING-BLACK-BOX-PKG-TEST-1, GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1, GO-TESTING-HELPER-T-HELPER-1
 - <https://google.github.io/styleguide/javaguide.html#s6.2-caught-exceptions>: JAVA-EXCEPTION-HANDLING-1
+- <https://gorm.io/docs/context.html>: GO-GORM-CONTEXT-QUERIES-1
+- <https://gorm.io/docs/migration.html>: GO-GORM-MIGRATIONS-MANAGED-1
+- <https://gorm.io/docs/preload.html>: GO-GORM-NO-N-PLUS-ONE-1
+- <https://gorm.io/docs/sql_builder.html>: GO-GORM-PARAMETERIZED-QUERIES-1
+- <https://gorm.io/docs/transactions.html>: GO-GORM-TRANSACTIONS-MULTI-WRITE-1
+- <https://grafana.com/blog/2024/02/09/how-i-write-http-services-in-go-after-13-years/>: GO-HANDLER-SERVICE-REPOSITORY-1
+- <https://grpc.io/docs/guides/deadlines/>: GO-GRPC-CONTEXT-DEADLINES-1
+- <https://grpc.io/docs/guides/status-codes/>: GO-GRPC-STATUS-CODES-CORRECT-1
+- <https://grpc.io/docs/languages/go/basics/>: GO-GRPC-PROTO-GENERATED-IMMUTABLE-1, GO-GRPC-STREAMING-CLEANUP-1
 - <https://guide.elm-lang.org/architecture/>: RUST-PURE-STATE-TRANSITIONS-1
 - <https://guides.rubyonrails.org/action_controller_overview.html>: RUBY-RAILS-SKINNY-CONTROLLERS-1
 - <https://guides.rubyonrails.org/action_controller_overview.html#strong-parameters>: RUBY-RAILS-MODEL-VALIDATIONS-1, RUBY-RAILS-STRONG-PARAMS-1
@@ -164,6 +201,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://martinfowler.com/articles/nonDeterminism.html>: JAVA-TESTING-DETERMINISTIC-1
 - <https://martinfowler.com/bliki/MonolithFirst.html>: ARCH-MONOLITH-FIRST-1
 - <https://martinfowler.com/eaaCatalog/dataMapper.html>: RUST-MAPPER-1
+- <https://martinfowler.com/eaaCatalog/repository.html>: GO-HANDLER-SERVICE-REPOSITORY-1
 - <https://martinfowler.com/eaaCatalog/unitOfWork.html>: RUST-DOMAIN-7
 - <https://martinfowler.com/eaaDev/PresentationModel.html>: RUST-HEADLESS-CORE-1
 - <https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html>: JAVA-TESTING-UNIT-TEST-LOCATION-1
@@ -189,6 +227,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://rust-lang.github.io/api-guidelines/type-safety.html>: RUST-DIOXUS-13, RUST-DOMAIN-2, RUST-DOMAIN-3
 - <https://rust-lang.github.io/rust-clippy/master/index.html#tests_outside_test_module>: RUST-TESTING-3
 - <https://rust-lang.github.io/rust-clippy/master/index.html#unwrap_used>: RUST-NO-UNWRAP-1
+- <https://securego.io/docs/rules/g201-g202.html>: GO-GORM-PARAMETERIZED-QUERIES-1, GO-SQL-PARAMETERIZED-1
 - <https://site.mockito.org/javadoc/current/org/mockito/Mockito.html>: JAVA-TESTING-MOCK-BOUNDARIES-1
 - <https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#de-method-might-ignore-exception-de-might-ignore>: JAVA-EXCEPTION-HANDLING-1
 - <https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#iju-assert-method-invoked-from-run-method>: JAVA-TESTING-DETERMINISTIC-1
@@ -203,6 +242,8 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://www.codewithjason.com/difference-system-specs-feature-specs/>: RUBY-TESTING-INTEGRATION-LOCATION-1
 - <https://www.fastruby.io/blog/rspec/debug/how-to-debug-non-deterministic-specs.html>: RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1
 - <https://www.fastruby.io/blog/testing/the-aaa-pattern-writing-robust-tests-for-any-project-with-confidence.html>: RUBY-TESTING-AAA-STRUCTURE-1
+- <https://www.gobeyond.dev/standard-package-layout/>: GO-HANDLER-SERVICE-REPOSITORY-1
+- <https://www.rfc-editor.org/rfc/rfc9457.html>: GO-WEB-STRUCTURED-ERROR-RESPONSES-1
 - <https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/ContextWording>: RUBY-TESTING-DESCRIBE-NAMING-1
 - <https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/DescribeClass>: RUBY-TESTING-DESCRIBE-NAMING-1
 - <https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/SpecFilePathFormat>: RUBY-TESTING-UNIT-FILE-LOCATION-1

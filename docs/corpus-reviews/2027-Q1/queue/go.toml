@@ -1,0 +1,1262 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: go.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
+#
+# Counts: 33 rules. CURRENT 0, SHIFTED 26, UNCERTAIN 7.
+#
+# SHIFTED (26); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - GO-ERRORS-MUST-BE-CHECKED-1 [Fact, high, changes what is reported]
+#   Accept. It also ends the clash with GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1, which tells the reader to
+#   write `defer f.Close()`.
+# - GO-GORM-CONTEXT-QUERIES-1 [Fact, high, changes what is reported]
+#   Accept. Without it every use of the generics API is a false finding.
+# - GO-GORM-PARAMETERIZED-QUERIES-1 [Fact, high, changes what is reported]
+#   Accept. A client who follows the text today can ship an injection through a sort parameter.
+# - GO-GRPC-STATUS-CODES-CORRECT-1 [Fact, high, changes what is reported]
+#   Accept. A client who follows the text today may retry a payment or report a correct DeadlineExceeded
+#   as a defect.
+# - GO-NO-GOROUTINE-GLOBALS-1 [Fact, high, changes what is reported]
+#   Accept. A guarded global may stay a matter of taste, but it is not a race and must not be reported as
+#   one.
+# - GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1 [Fact, high, changes what is reported]
+#   Accept and add https://pkg.go.dev/testing/synctest as a source.
+# - GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 [Fact, high, changes what is reported]
+#   Accept. The same line of code cannot be right under one rule and a fault under the other.
+# - GO-WEB-REQUEST-BINDING-VALIDATION-1 [Fact, high, changes what is reported]
+#   Accept. A Gin client who follows the text today ships handlers that validate nothing.
+# - GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1 [Fact, medium, changes what is reported]
+#   Accept the exception. The wiki page still has to be opened from a session that can reach it.
+# - GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1 [Fact, medium, changes what is reported]
+#   Accept. The cited page documents the hook and not a duty, so also consider the kind
+#   `default_with_exceptions` that GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 has.
+# - GO-GRPC-STREAMING-CLEANUP-1 [Fact, medium, changes what is reported]
+#   Accept.
+# - GO-PACKAGE-BOUNDARIES-CLEAR-1 [Fact, medium, changes what is reported]
+#   Accept both parts. A small module without internal/ follows the official guide and is not a defect.
+# - GO-SQL-PARAMETERIZED-1 [Fact, medium]
+#   Accept. A client whose build runs gosec would otherwise believe that ORM calls are covered.
+# - GO-TESTING-COLOCATED-TEST-FILES-1 [Fact, medium, changes what is reported]
+#   Accept. Otherwise a source file without a test file of the same name is reported although its package
+#   is tested.
+# - GO-TESTING-HELPER-T-HELPER-1 [Fact, medium, changes what is reported]
+#   Accept.
+# - GO-WEB-GRACEFUL-SHUTDOWN-1 [Fact, medium]
+#   Accept.
+# - GO-ERROR-WRAPPING-WITH-FMT-W-1 [Choice, medium, changes what is reported]
+#   Accept. A deliberate %v at a package boundary is what the cited post itself shows.
+# - GO-GORM-MIGRATIONS-MANAGED-1 [Wording or source, medium]
+#   Accept. The corrected text makes the case for versioned migrations stronger.
+# - GO-GORM-NO-N-PLUS-ONE-1 [Wording or source, medium]
+#   Accept. The remediation as written does not compile.
+# - GO-GRPC-PROTO-GENERATED-IMMUTABLE-1 [Wording or source, medium]
+#   Accept.
+# - GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1 [Wording or source, low]
+#   Accept. Also say that work which must outlive the request follows the narrow exception in
+#   GO-CONTEXT-PROPAGATION-1, because this rule reads as if there were none.
+# - GO-LOGGING-STRUCTURED-1 [Wording or source, low]
+#   Accept.
+# - GO-TESTING-BLACK-BOX-PKG-TEST-1 [Wording or source, low]
+#   Accept.
+# - GO-TESTING-TABLE-DRIVEN-T-RUN-1 [Wording or source, low]
+#   Accept. The two wiki pages still have to be opened, because the note on the second one repeats the
+#   same claim.
+# - GO-WEB-HANDLER-TIMEOUTS-1 [Wording or source, low]
+#   Accept.
+# - GO-WEB-STRUCTURED-ERROR-RESPONSES-1 [Wording or source, low]
+#   Accept the first edit. Open the RFC before the second one.
+#
+# UNCERTAIN (2); facts first, then choices, then wording; the question for the owner is in recommend:
+# - GO-HANDLER-SERVICE-REPOSITORY-1 [Choice, low]
+#   Question: do the cited pieces by Ben Johnson and Mat Ryer argue for packages by business domain, as
+#   the third option claims? Suggested: open all three, take a name out of that option if its page says
+#   something else and keep the rule, which is already marked as policy.
+# - GO-TESTING-INTEGRATION-BUILD-TAGS-1 [Choice, low]
+#   Question: may the rule call the build tag "the idiomatic Go mechanism" when the pages document only
+#   how it works? Suggested: write "a mechanism of the go tool" instead, keep the tag as our own default
+#   and cite the Skipping section of package testing for the third option.
+#
+# UNCERTAIN only because the cited page is on a blocked host (5). The publisher's released copy of the
+# same text or code supports each rule. Nothing to decide: open the page, then CURRENT if it matches.
+#   GO-CONTEXT-PROPAGATION-1, GO-GORM-TRANSACTIONS-MULTI-WRITE-1, GO-GRPC-CONTEXT-DEADLINES-1,
+#   GO-SMALL-INTERFACES-1, GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1
+#
+# Across this domain:
+# - The Go project's own pages were read from its website archive of 2026-12-21 or on pkg.go.dev. The Go
+#   wiki pages have no released copy, so quotes from them are unchecked.
+# - GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 reports a deadline that GO-WEB-HANDLER-TIMEOUTS-1 asks for.
+# - GO-CONTEXT-PROPAGATION-1 allows detached background work. GO-GORM-CONTEXT-QUERIES-1 and
+#   GO-GRPC-CONTEXT-DEADLINES-1 report it. GO-SQL-PARAMETERIZED-1 shows calls without a context, which
+#   GO-CONTEXT-PROPAGATION-1 reports.
+# - GO-ERRORS-MUST-BE-CHECKED-1 reports the `defer f.Close()` that GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1
+#   asks for.
+# - GO-GRPC-STATUS-CODES-CORRECT-1 maps a timeout to Unavailable and GO-GRPC-CONTEXT-DEADLINES-1 expects
+#   DeadlineExceeded. GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1 reports the shared error helper that the status
+#   code rule recommends.
+
+[[entry]]
+rule = "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The default holds, but Effective Go, which the rule cites, names a case where a constructor should return an interface: a type that exists only to implement it. The rule gives no exception, so code written the way the standard library writes `crc32.NewIEEE` would be reported."
+since = "unknown"
+should_say = "In the directive of the option `accept-interfaces-return-structs` replace \"so the caller has full capability. Interfaces are defined\" with \"so the caller has full capability. A constructor returns the interface when the type exists only to implement it and exports no other method. Errors are returned as `error`. Interfaces are defined\"."
+seriousness = "medium"
+recommend = "Fact. Accept the exception. The wiki page still has to be opened from a session that can reach it."
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, section Generality"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go website, released copy: Go Blog, Keeping Your Modules Compatible"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#interfaces"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/effective_go#interfaces_and_types"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-CONTEXT-PROPAGATION-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: the context package asks every call on the path to pass the Context on, net/http cancels a request's context when the client's connection closes and contextcheck reports calls that start from a fresh context. The wiki page has no released copy."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match."
+
+[[entry.sources]]
+title = "pkg.go.dev: package context"
+address = "https://pkg.go.dev/context"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pkg.go.dev: net/http, Request.Context"
+address = "https://pkg.go.dev/net/http"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go website, released copy: Canceling in-progress database operations"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go module github.com/golangci/golangci-lint/v2: list of linters, contextcheck"
+address = "https://proxy.golang.org/github.com/golangci/golangci-lint/v2/@v/v2.16.0.zip"
+version = "2.16.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go module github.com/kkHAIKE/contextcheck: README"
+address = "https://proxy.golang.org/github.com/kk!h!a!i!k!e/contextcheck/@v/v1.1.6.zip"
+version = "1.1.6"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://golangci-lint.run/docs/linters/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-ERROR-WRAPPING-WITH-FMT-W-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The cited post gives no blanket rule: it says there is no single answer, that wrapping makes the inner error part of your API and that an error which exposes an implementation detail should not be wrapped. The rule says to use %w whenever context is added and that wrapping costs nothing."
+since = "Go 1.13, 2019-10-17"
+should_say = "In the title replace \"Errors are wrapped with %w;\" with \"Errors that callers may need to inspect are wrapped with %w;\". In the directive of the option `wrap-with-fmt-w` replace \"Whenever an error from a lower layer is augmented with context, fmt.Errorf is used with the %w directive:\" with \"When callers may need to tell causes apart, an error from a lower layer is given context with fmt.Errorf and the %w directive:\". In `why` replace \"Wrapping is the standard Go idiom and has zero cost.\" with \"Wrapping makes the inner error part of what the function promises to its callers, so an error that only exposes an implementation detail is formatted with %v on purpose.\"."
+seriousness = "medium"
+recommend = "Choice. Accept. A deliberate %v at a package boundary is what the cited post itself shows."
+
+[[entry.sources]]
+title = "Go website, released copy: Go Blog, Working with Errors in Go 1.13"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pkg.go.dev: package errors"
+address = "https://pkg.go.dev/errors"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/blog/go1.13-errors"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-ERRORS-MUST-BE-CHECKED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. A naked return is a `return` without arguments in a function with named results and has nothing to do with dropped errors, so the title bans correct code. The rule also reports an unchecked Close on any file, although Effective Go closes a file that is only read that way. errcheck does not report `_` unless `check-blank` is on."
+since = "unknown"
+should_say = "In the title replace \"no naked return statements or silently ignored errors\" with \"no silently ignored errors\". In `qualifies` replace \"flags unhandled error returns and naked assignments that discard errors\" with \"flags unhandled error returns and, with `check-blank: true`, errors assigned to `_`\". In `why` replace \"Naked returns that discard errors happen when\" with \"Discarded errors happen when\". In the directive of the option `check-every-error` replace \"Naked return statements do not discard error returns.\" with \"A deferred Close on a file that was only read needs no check.\". In the directive of the option `ignore-low-consequence-errors` replace \"closing a file handle, flushing a buffer or calling Fprintf to log\" with \"closing a file that was written to or flushing a buffer\"."
+seriousness = "high"
+recommend = "Fact. Accept. It also ends the clash with GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1, which tells the reader to write `defer f.Close()`."
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, section Defer"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go website, released copy: A Tour of Go, Naked returns"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go module github.com/kisielk/errcheck: README and list of excluded functions"
+address = "https://proxy.golang.org/github.com/kisielk/errcheck/@v/v1.30.0.zip"
+version = "1.30.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module github.com/golangci/golangci-lint/v2: reference configuration, errcheck"
+address = "https://proxy.golang.org/github.com/golangci/golangci-lint/v2/@v/v2.16.0.zip"
+version = "2.16.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#handle-errors"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://golangci-lint.run/docs/linters/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GORM-CONTEXT-QUERIES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. GORM has a second API now: with `gorm.G[User](db)` the context is an argument of the finishing call and `WithContext` is not used, so correct new code would be reported. A `tx` from `db.WithContext(ctx).Transaction` already carries the context and is reported too."
+since = "gorm 1.30.0, 2025-05-25"
+should_say = "In `why` replace \"GORM accepts a context as the first argument to queries: db.WithContext(ctx).Find(&users).\" with \"GORM takes the context from db.WithContext(ctx).Find(&users) or, in the generics API, as the first argument of the finishing call: gorm.G[User](db).Find(ctx).\". In `why` replace \"which has no deadline and runs to completion\" with \"which has no deadline unless `DefaultContextTimeout` is set in gorm.Config and runs to completion\". In the directive of the option `context-all-queries` replace \"is preceded by WithContext: db.WithContext(ctx).Find(&users)\" with \"carries a context, in the classic API with WithContext: db.WithContext(ctx).Find(&users)\". In the directive of the option `context-all-queries` replace \"The context is passed through the entire call stack\" with \"In the generics API ctx goes to the finishing call, gorm.G[User](db).Find(ctx), and no WithContext is needed. Inside db.WithContext(ctx).Transaction the tx already carries the context. The context is passed through the entire call stack\". In the directive of the option `no-context-in-queries` replace \"or with context.Background().\" with \"or, while serving a request, with context.Background(). Startup code and the background work that GO-CONTEXT-PROPAGATION-1 allows may use it with a timeout of their own.\"."
+seriousness = "high"
+recommend = "Fact. Accept. Without it every use of the generics API is a false finding."
+
+[[entry.sources]]
+title = "Go module gorm.io/gorm: generics.go, gorm.go, callbacks.go and finisher_api.go"
+address = "https://proxy.golang.org/gorm.io/gorm/@v/v1.31.2.zip"
+version = "1.31.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://gorm.io/docs/context.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GORM-MIGRATIONS-MANAGED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Versioned migrations remain sound advice. The description of AutoMigrate is wrong: the released migrator also alters existing columns when type, size, precision, default or comment differ from the struct, so it does more to a live schema than the rule says."
+since = "unknown"
+should_say = "In `why` replace \"but it never drops or alters columns destructively\" with \"and it alters existing columns whose type, size, precision, default or comment differs from the struct. It never drops a column\". In the directive of the option `migrations-all-changes` replace \"since it only adds columns/tables/indexes, never drops or alters destructively and produces no version history\" with \"since it also alters existing columns to match the structs, never drops unused ones and produces no version history\". In the directive of the option `autoversion-only` replace \"derived from and additively synced to\" with \"derived from and synced to\". In the `why` of the option `autoversion-only` replace \"AutoMigrate only adds columns and indexes, so dropping or renaming a column silently does nothing and the old column stays\" with \"AutoMigrate alters existing columns at startup without a review and never drops one, so a field that is removed or renamed leaves its old column\"."
+seriousness = "medium"
+recommend = "Wording or source. Accept. The corrected text makes the case for versioned migrations stronger."
+
+[[entry.sources]]
+title = "Go module gorm.io/gorm: migrator/migrator.go"
+address = "https://proxy.golang.org/gorm.io/gorm/@v/v1.31.2.zip"
+version = "1.31.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://gorm.io/docs/migration.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GORM-NO-N-PLUS-ONE-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The advice against a query per parent holds. The method is called `Joins` and there is no `Join` on `*gorm.DB`. `Preload` sends an extra query per association, so the title and the option are wrong to ask for a single query."
+since = "unknown"
+should_say = "In the title replace \"with Preload or Join in a single query\" with \"with Preload or Joins in a fixed number of queries\". In `why` replace \"and Join() which generates\" with \"and Joins() which generates\". In `why` replace \"preloaded in a single efficient query\" with \"preloaded in a fixed number of queries\". In the label of the option `preload-join-one-query` replace \"in a single query using Preload or Join\" with \"in a fixed number of queries using Preload or Joins\". In the directive of the option `preload-join-one-query` replace \"loads them in a single query using\" with \"loads them in a fixed number of queries using\". In the directive of the option `preload-join-one-query` replace \"or Join() for a single JOIN query\" with \"or Joins() for a single JOIN query\". In the `why` of the option `preload-join-one-query` replace \"GORM's Preload and Join are optimized\" with \"GORM's Preload and Joins are optimized\". In the remediation of the option `preload-join-one-query` replace \"with a single query using GORM's Preload() or Join()\" with \"with GORM's Preload() or Joins()\"."
+seriousness = "medium"
+recommend = "Wording or source. Accept. The remediation as written does not compile."
+
+[[entry.sources]]
+title = "Go module gorm.io/gorm: chainable_api.go, callbacks/preload.go and README"
+address = "https://proxy.golang.org/gorm.io/gorm/@v/v1.31.2.zip"
+version = "1.31.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://gorm.io/docs/preload.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GORM-PARAMETERIZED-QUERIES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says that `db.Order(...)` parameterizes and escapes. In the released source a string given to `Order` is marked raw and written into the SQL as it is, so a sort order taken from a request is an injection that the rule calls safe. The cited gosec rules look only at database/sql calls and see nothing of GORM."
+since = "unknown"
+should_say = "In `why` replace \"GORM's query builder (db.Where(...), db.Order(...)) automatically parameterizes arguments and escapes strings.\" with \"GORM's query builder binds the arguments that stand for a ? in db.Where(...). It does not escape the query string itself and it writes a string given to db.Order(...) into the SQL unchanged.\". In `why` replace \"is vulnerable if userID is attacker-controlled\" with \"is the wrong habit: it becomes an injection as soon as the value is a string\". In the directive of the option `parameterized-queries` replace \"never interpolated into the SQL string.\" with \"never interpolated into the SQL string. A column name or sort direction that comes from a request is picked from a fixed list before it reaches db.Order or any other call that takes raw SQL.\". In the directive of the option `parameterized-queries` replace \"A linting rule or code review practice flags fmt.Sprintf in query contexts as a violation.\" with \"A review or a project's own check flags fmt.Sprintf and concatenation in GORM calls, because gosec G201 and G202 look only at database/sql calls.\". In the `why` of the option `builder-no-raw-sql` replace \"Strongest safety guarantee; trades\" with \"Removes hand-written statements but not the raw string that db.Order accepts; trades\"."
+seriousness = "high"
+recommend = "Fact. Accept. A client who follows the text today can ship an injection through a sort parameter."
+
+[[entry.sources]]
+title = "Go module gorm.io/gorm: chainable_api.go and statement.go"
+address = "https://proxy.golang.org/gorm.io/gorm/@v/v1.31.2.zip"
+version = "1.31.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go module github.com/securego/gosec/v2: rules/sql.go"
+address = "https://proxy.golang.org/github.com/securego/gosec/v2/@v/v2.31.0.zip"
+version = "2.31.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://securego.io/docs/rules/g201-g202.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://gorm.io/docs/sql_builder.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GORM-TRANSACTIONS-MULTI-WRITE-1"
+rule_version = 2
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: `Transaction` commits when the function returns nil and rolls back on an error or a panic, and a single create, update or delete runs in its own transaction by default."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches."
+
+[[entry.sources]]
+title = "Go module gorm.io/gorm: finisher_api.go and gorm.go"
+address = "https://proxy.golang.org/gorm.io/gorm/@v/v1.31.2.zip"
+version = "1.31.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://gorm.io/docs/transactions.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Effective Go still teaches the deferred cleanup next to the acquire. One name is wrong: the standard library has no `file.Open`, the function is `os.Open`."
+since = "unknown"
+should_say = "In `qualifies` replace \"file.Open\" with \"os.Open\"."
+seriousness = "low"
+recommend = "Wording or source. Accept. Also say that work which must outlive the request follows the narrow exception in GO-CONTEXT-PROPAGATION-1, because this rule reads as if there were none."
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, section Defer"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go website, released copy: Executing transactions"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/effective_go#defer"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#goroutine-lifetimes"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GRPC-CONTEXT-DEADLINES-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: the deadline example passes the handler's own ctx to the downstream call and the codes package says the framework answers DeadlineExceeded when the deadline passes."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match. Then also allow the narrow exception of GO-CONTEXT-PROPAGATION-1 for work that must outlive the call, because this rule reports it."
+
+[[entry.sources]]
+title = "Go module google.golang.org/grpc/examples: features/deadline"
+address = "https://proxy.golang.org/google.golang.org/grpc/examples/@v/v0.0.0-20261217174503-80aaccd1c867.zip"
+version = "0.0.0-20261217174503-80aaccd1c867"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go module google.golang.org/grpc: codes/codes.go"
+address = "https://proxy.golang.org/google.golang.org/grpc/@v/v1.86.0.zip"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://grpc.io/docs/guides/deadlines/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Interceptors are still the hook for authentication and logging. Tracing has moved: OpenTelemetry's released package offers only stats handlers and no interceptor. The third option also reports error mapping in a handler or a shared helper, which GO-GRPC-STATUS-CODES-CORRECT-1 recommends. One sentence says that interceptors are harder to test and means the opposite."
+since = "unknown, seen in otelgrpc 0.73.0"
+should_say = "In `why` replace \"Interceptors are also harder to test. Each test would need\" with \"Handlers written that way are also harder to test. Each test would need\". In the directive of the option `interceptors-cross-cutting` replace \"rate limiting, tracing and other concerns that apply across all or many RPCs are implemented as interceptors registered on the gRPC server.\" with \"rate limiting and other concerns that apply across all or many RPCs are implemented as interceptors registered on the gRPC server. Tracing is registered as a stats handler.\". In the directive of the option `hybrid-interceptor-handler` replace \"Logging and tracing use interceptors; authentication and error handling are implemented in individual handlers or a shared helper called from each handler.\" with \"Logging uses an interceptor; authentication or panic recovery is implemented in individual handlers. Turning a domain error into a status code in the handler or in a shared helper is not a fault.\"."
+seriousness = "medium"
+recommend = "Fact. Accept. The cited page documents the hook and not a duty, so also consider the kind `default_with_exceptions` that GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 has."
+
+[[entry.sources]]
+title = "pkg.go.dev: google.golang.org/grpc"
+address = "https://pkg.go.dev/google.golang.org/grpc#UnaryServerInterceptor"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module google.golang.org/grpc: Documentation/rpc-errors.md and grpc-auth-support.md"
+address = "https://proxy.golang.org/google.golang.org/grpc/@v/v1.86.0.zip"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc: package documentation"
+address = "https://proxy.golang.org/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/@v/v0.73.0.zip"
+version = "0.73.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-GRPC-PROTO-GENERATED-IMMUTABLE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule holds: generated files carry a DO NOT EDIT header. The remediation cannot be followed: a .proto file describes fields and rpc methods and has no place for a Go helper method."
+since = "unknown"
+should_say = "In the remediation of the option `proto-generated-immutable` replace \"Move the hand-added helper method or field change out of the generated .pb.go file and into the .proto definition, then regenerate the code with protoc.\" with \"Make a hand-edited field change in the .proto definition instead, move a hand-added helper method into a separate hand-written .go file of the same package, then regenerate the code with protoc.\"."
+seriousness = "medium"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "Go module google.golang.org/protobuf: protoc-gen-go and descriptorpb"
+address = "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip"
+version = "1.36.12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pkg.go.dev: cmd/go, generated files"
+address = "https://pkg.go.dev/cmd/go"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://grpc.io/docs/languages/go/basics/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GRPC-STATUS-CODES-CORRECT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The codes package contradicts four points: PermissionDenied must not be used for a caller who is not identified, an expired deadline is DeadlineExceeded, an exhausted resource is ResourceExhausted and Unavailable is not always safe to retry. The upper case names after `codes.` do not exist in Go."
+since = "unknown"
+should_say = "In the title replace \"PERMISSION_DENIED for auth\" with \"UNAUTHENTICATED for missing or invalid credentials, PERMISSION_DENIED for a known caller without the right\". In `why` replace \"codes.INVALID_ARGUMENT, codes.NOT_FOUND, codes.PERMISSION_DENIED, codes.INTERNAL, codes.UNAVAILABLE\" with \"codes.InvalidArgument, codes.NotFound, codes.PermissionDenied, codes.Internal, codes.Unavailable\". In `why` replace \"transient/overloaded-service failures are UNAVAILABLE (safe to retry)\" with \"a service that is down for the moment is UNAVAILABLE (retry with backoff if the call is idempotent), an exhausted quota or resource is RESOURCE_EXHAUSTED, an expired deadline is DEADLINE_EXCEEDED\". In the directive of the option `status-codes-semantically-correct` replace \"transient/overloaded-dependency failures (the service is temporarily down, out of capacity or the request timed out waiting on it) are codes.Unavailable\" with \"a dependency that is temporarily down is codes.Unavailable, an exhausted quota or resource is codes.ResourceExhausted, an expired deadline is codes.DeadlineExceeded\". In the `why` of the option `status-codes-semantically-correct` replace \"signals a transient condition that is safe to retry, often with backoff\" with \"signals a transient condition that may be retried with backoff when the call is idempotent\"."
+seriousness = "high"
+recommend = "Fact. Accept. A client who follows the text today may retry a payment or report a correct DeadlineExceeded as a defect."
+
+[[entry.sources]]
+title = "Go module google.golang.org/grpc: codes/codes.go"
+address = "https://proxy.golang.org/google.golang.org/grpc/@v/v1.86.0.zip"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "pkg.go.dev: google.golang.org/grpc/codes"
+address = "https://pkg.go.dev/google.golang.org/grpc/codes"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://grpc.io/docs/guides/status-codes/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-GRPC-STREAMING-CLEANUP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. In grpc-go `Recv` returns a status error with codes.Canceled or codes.DeadlineExceeded and not the errors of package context, so a comparison written from this text never matches. The example treats the normal end of the stream like a failure and the second option reports a loop that relies on the error from `Recv`, which the default option allows."
+since = "unknown"
+should_say = "In `why` replace \"or context.DeadlineExceeded / Canceled when the deadline is reached\" with \"or a status error with codes.DeadlineExceeded or codes.Canceled when the deadline passes or the client goes away\". In the directive of the option `streaming-context-cleanup` replace \"if err != nil { return } ... }.\" with \"if err == io.EOF { return nil }; if err != nil { return err } ... }. A client stream answers io.EOF with SendAndClose instead.\". In the directive of the option `streaming-ignore-context` replace \"Handlers read from the stream without checking context.Done(); goroutines may continue\" with \"Handlers go on after Recv or Send returned an error or start goroutines that ignore the stream's context; goroutines may continue\"."
+seriousness = "medium"
+recommend = "Fact. Accept."
+
+[[entry.sources]]
+title = "pkg.go.dev: google.golang.org/grpc"
+address = "https://pkg.go.dev/google.golang.org/grpc"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module google.golang.org/grpc: internal/transport/transport.go and rpc_util.go"
+address = "https://proxy.golang.org/google.golang.org/grpc/@v/v1.86.0.zip"
+version = "1.86.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go module google.golang.org/grpc/examples: route_guide server"
+address = "https://proxy.golang.org/google.golang.org/grpc/examples/@v/v0.0.0-20261217174503-80aaccd1c867.zip"
+version = "0.0.0-20261217174503-80aaccd1c867"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://grpc.io/docs/languages/go/basics/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#goroutine-lifetimes"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-HANDLER-SERVICE-REPOSITORY-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here. None of the three cited pages could be read. The Go project's own layout guide says that server projects vary very widely in structure and names no handler, service or repository layer, so it neither confirms nor contradicts the rule."
+seriousness = "low"
+recommend = "Choice. Question: do the cited pieces by Ben Johnson and Mat Ryer argue for packages by business domain, as the third option claims? Suggested: open all three, take a name out of that option if its page says something else and keep the rule, which is already marked as policy."
+
+[[entry.sources]]
+title = "Go website, released copy: Organizing a Go module"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://grafana.com/blog/2024/02/09/how-i-write-http-services-in-go-after-13-years/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.gobeyond.dev/standard-package-layout/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/repository.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-LOGGING-STRUCTURED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The advice holds. The example does not compile for one of the two loggers it names: `Info` on `*zap.Logger` takes typed fields and loose key and value pairs belong to `Infow` on `*zap.SugaredLogger`. Both loggers are structs, so \"logger interface\" is wrong too."
+since = "unknown"
+should_say = "In the title replace \"using a logger interface (slog, zap)\" with \"with a structured logger (slog, zap)\". In the label of the option `structured-logging` replace \"with a logger interface\" with \"with a structured logger\". In the directive of the option `structured-logging` replace \"(e.g., *slog.Logger, *zap.Logger) and used with structured methods:\" with \"(e.g., *slog.Logger, *zap.Logger with typed fields, *zap.SugaredLogger with Infow) and used with structured methods, in slog:\"."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "pkg.go.dev: log/slog"
+address = "https://pkg.go.dev/log/slog"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pkg.go.dev: go.uber.org/zap"
+address = "https://pkg.go.dev/go.uber.org/zap"
+version = "1.28.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go website, released copy: Go Blog, Structured Logging with slog"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/blog/slog"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-NO-GOROUTINE-GLOBALS-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The cited race detector article repairs a package-level map by adding a mutex next to it. The rule's own title and remediation allow that, yet its option `sync-globals-minimally` reports it as a defect. Go also has no thread-local state."
+since = "unknown"
+should_say = "In the title replace \"mutable state is thread-local or guarded by locks\" with \"mutable state is confined to one goroutine or guarded by a lock, a channel or atomic operations\". In `qualifies` replace \"the rule is to avoid the situation entirely by keeping\" with \"the preferred shape avoids the situation by keeping\". In the directive of the option `no-goroutine-unsafe-globals` replace \"Mutable state is never stored in package-level variables.\" with \"Mutable state is not stored in package-level variables without synchronization.\". In the directive of the option `no-goroutine-unsafe-globals` replace \"guarded by atomic operations or channels\" with \"guarded by a mutex, atomic operations or channels\". Remove `violates = true` from the option `sync-globals-minimally`."
+seriousness = "high"
+recommend = "Fact. Accept. A guarded global may stay a matter of taste, but it is not a race and must not be reported as one."
+
+[[entry.sources]]
+title = "Go website, released copy: Data Race Detector"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, section Goroutines"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/articles/race_detector"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/effective_go#goroutines"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-PACKAGE-BOUNDARIES-CLEAR-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The compiler part holds. The rest claims too much: every package outside internal/ can be imported and not only the one at the root, the Go layout guide shows modules without internal/ and only recommends it. Import cycles never depend on developer discipline because the go command always refuses them."
+since = "unknown"
+should_say = "In `qualifies` replace \"only the public API (exported at the package root) is importable\" with \"only packages outside internal/ are importable\". In `why` replace \"circular dependencies creep in and the codebase becomes tangled\" with \"the codebase becomes tangled\". In the directive of the option `clear-boundaries-internal-packages` replace \"Public APIs are exported at the package root (package main, package http, package service).\" with \"Public APIs are the exported names of the packages outside internal/.\". In the directive of the option `minimal-boundary-enforcement` replace \"Circular imports are avoided only by developer discipline.\" with \"Implementation packages that other modules should not use are importable by them.\". In the `why` of the option `minimal-boundary-enforcement` replace \"circular imports and tangled dependencies are easier to introduce\" with \"tangled dependencies are easier to introduce\". Change `kind` from `defect` to `default_with_exceptions`."
+seriousness = "medium"
+recommend = "Fact. Accept both parts. A small module without internal/ follows the official guide and is not a defect."
+
+[[entry.sources]]
+title = "Go website, released copy: Go 1.4 release notes, Internal packages"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go website, released copy: Organizing a Go module"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, Package names"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pkg.go.dev: cmd/go"
+address = "https://pkg.go.dev/cmd/go"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/go1.4#internalpackages"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/effective_go#names"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-SMALL-INTERFACES-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: Effective Go says interfaces with only one or two methods are common and shows a larger one built by embedding. The range of one to three methods is the rule's own number and the Go Proverbs page has no released copy."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match."
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, Interfaces and Embedding"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/effective_go#interfaces_and_types"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go-proverbs.github.io/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-SQL-PARAMETERIZED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Bound parameters are still the documented way. The gate is described wrongly: gosec looks only at query calls on database/sql types, so it does not cover ORM calls, and `rows.Scan` reads results and takes no query. The code examples also use the calls without a context, which GO-CONTEXT-PROPAGATION-1 reports."
+since = "unknown"
+should_say = "In `qualifies` replace \"(Bandit-equivalent or sqlc-integration)\" with \"(gosec rules G201, G202 and G701 or an sqlc integration)\". In `qualifies` replace \"rows.Scan(...) or ORM method calls\" with \"db.QueryRow(...) or their Context variants. gosec does not look at ORM method calls, so those need a review\". In the directive of the option `bind-parameters-or-query-builder` replace \"(database/sql).Query(..., args...), (database/sql).Stmt.Query(args...)\" with \"db.QueryContext(ctx, query, args...), stmt.QueryContext(ctx, args...)\"."
+seriousness = "medium"
+recommend = "Fact. Accept. A client whose build runs gosec would otherwise believe that ORM calls are covered."
+
+[[entry.sources]]
+title = "Go module github.com/securego/gosec/v2: RULES.md and rules/sql.go"
+address = "https://proxy.golang.org/github.com/securego/gosec/v2/@v/v2.31.0.zip"
+version = "2.31.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go website, released copy: Avoiding SQL injection risk"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://securego.io/docs/rules/g201-g202.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-TESTING-BLACK-BOX-PKG-TEST-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The two package forms are documented as the rule says. The exception does not work as described: testpackage does not read an ordinary comment, it skips files named *_internal_test.go, so a white-box file with only an explanation still fails the linter. The words quoted from cmd/go are also not the page's own words."
+since = "unknown"
+should_say = "In `why` replace \"and require explicit justification for white-box tests\" with \"and skips files named *_internal_test.go\". In the directive of the option `black-box-by-default` replace \"it uses package foo with a comment explaining why\" with \"it uses package foo in a file named *_internal_test.go with a comment explaining why\". In the remediation of the option `black-box-by-default` replace \"keep it as package foo with a comment explaining why\" with \"keep it as package foo in a file named *_internal_test.go with a comment explaining why\". In the `relevance` of the source replace \"cmd/go documents: 'Files declaring package name_test are compiled as a separate package, then linked and run with the main test binary.'\" with \"cmd/go documents that test files whose package name ends in _test are compiled as a separate package.\"."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "pkg.go.dev: testing"
+address = "https://pkg.go.dev/testing"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pkg.go.dev: cmd/go, Test packages"
+address = "https://pkg.go.dev/cmd/go#hdr-Test_packages"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go module github.com/maratori/testpackage: README"
+address = "https://proxy.golang.org/github.com/maratori/testpackage/@v/v1.1.2.zip"
+version = "1.1.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module github.com/golangci/golangci-lint/v2: reference configuration, testpackage"
+address = "https://proxy.golang.org/github.com/golangci/golangci-lint/v2/@v/v2.16.0.zip"
+version = "2.16.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://golangci-lint.run/docs/linters/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-TESTING-COLOCATED-TEST-FILES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The go tool needs the `_test.go` suffix and nothing more. No opened page asks for a foo_test.go beside every foo.go and the standard library itself has test files that match no source file. The note on cmd/go also misreads the page, which ignores only names that begin with `_` or a dot."
+since = "unknown"
+should_say = "In `qualifies` replace \"Every Go source file foo.go has its unit tests in foo_test.go in the same directory.\" with \"The unit tests of a package live in its directory in files that end in _test.go. Naming them after a source file is a habit and not a requirement.\". In `why` replace \"is the universal Go convention enforced by the go tool itself\" with \"is the usual Go convention. The go tool enforces the suffix and not the place\". In the directive of the option `colocated` replace \"Every Go source file foo.go has its tests in foo_test.go in the same directory. The file name matches the source file name with the _test.go suffix appended.\" with \"The tests of a package live in its directory in files that end in _test.go, usually named after the source file they test.\". In the `why` of the option `colocated` replace \"Required by the go tool for automatic test discovery.\" with \"The go tool needs the suffix, and a test of unexported names needs the same directory.\". In the remediation of the option `colocated` replace \"renamed to match the source file with a _test.go suffix\" with \"with a name that ends in _test.go\". In the `relevance` of the source replace \"'Files whose names begin with _ or . (including _test.go) are ignored by the go tool.'\" with \"files whose names begin with _ or a dot are ignored.\"."
+seriousness = "medium"
+recommend = "Fact. Accept. Otherwise a source file without a test file of the same name is reported although its package is tested."
+
+[[entry.sources]]
+title = "pkg.go.dev: testing"
+address = "https://pkg.go.dev/testing"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pkg.go.dev: cmd/go, Test packages"
+address = "https://pkg.go.dev/cmd/go#hdr-Test_packages"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go website, released copy: How to Write Go Code, Testing"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/code#Testing"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Since Go 1.25 the standard library has `testing/synctest`, which gives a test a fake clock: inside its bubble time.Sleep and time.Now are deterministic and are the documented way to write such tests. The rule reports them as a defect. The title also bans random seeds while the directive asks for fixed ones and tparallel is described wrongly."
+since = "Go 1.25, 2025-08"
+should_say = "In the title replace \"no time.Sleep, no real clocks, no random seeds;\" with \"no time.Sleep on the real clock, no real clocks, fixed random seeds;\". In `qualifies` replace \"A Go test that calls time.Sleep is a flaky test\" with \"A Go test that calls time.Sleep on the real clock is a flaky test\". In `why` replace \"The correct approach is to either inject a clock interface\" with \"The correct approach is to run the test in a testing/synctest bubble, to inject a clock interface\". In the directive of the option `deterministic-with-testing-helpers` replace \"Tests never call time.Sleep or time.Now directly. Code under test accepts\" with \"Tests never wait on or read the real clock. Inside a testing/synctest bubble (Go 1.25) time.Sleep and time.Now use a fake clock and are fine. Elsewhere code under test accepts\". In the remediation of the option `deterministic-with-testing-helpers` replace \"with either an injected clock the test controls\" with \"with a testing/synctest bubble, an injected clock the test controls\". In the directive of the option `sleep-based-timing` replace \"Tests call time.Sleep with\" with \"Outside a testing/synctest bubble tests call time.Sleep with\". In the `relevance` of the source replace \"detects inappropriate usage of t.Parallel() that can cause data races when tests mutate shared state\" with \"detects tests that call t.Parallel() only at the top level or only in the subtests\"."
+seriousness = "high"
+recommend = "Fact. Accept and add https://pkg.go.dev/testing/synctest as a source."
+
+[[entry.sources]]
+title = "pkg.go.dev: testing, T.TempDir"
+address = "https://pkg.go.dev/testing#T.TempDir"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pkg.go.dev: testing, T.Setenv"
+address = "https://pkg.go.dev/testing#T.Setenv"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pkg.go.dev: testing, T.Cleanup"
+address = "https://pkg.go.dev/testing#T.Cleanup"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "pkg.go.dev: testing/synctest"
+address = "https://pkg.go.dev/testing/synctest"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go website, released copy: Go 1.25 release notes"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go website, released copy: Go Blog, Testing Time"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go module github.com/moricho/tparallel: README"
+address = "https://proxy.golang.org/github.com/moricho/tparallel/@v/v0.3.2.zip"
+version = "0.3.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://golangci-lint.run/docs/linters/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-TESTING-HELPER-T-HELPER-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The method works as described. Read literally the rule also reports every Test function and every closure given to t.Run, because both take *testing.T, while thelper lets subtests off. TB is an interface, so the type is testing.TB and not `*testing.TB`, a pointer without methods."
+since = "unknown"
+should_say = "In `qualifies` replace \"A test helper is any function that takes *testing.T and may call\" with \"A test helper is any function, other than a Test function or a closure given to t.Run, that takes *testing.T and may call\". In the directive of the option `t-helper-always` replace \"Any function that accepts *testing.T (or *testing.TB) and may call\" with \"Any function, other than a Test function or a closure given to t.Run, that accepts *testing.T (or testing.TB) and may call\"."
+seriousness = "medium"
+recommend = "Fact. Accept."
+
+[[entry.sources]]
+title = "pkg.go.dev: testing, T.Helper"
+address = "https://pkg.go.dev/testing#T.Helper"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go module github.com/kulti/thelper: README"
+address = "https://proxy.golang.org/github.com/kulti/thelper/@v/v0.7.1.zip"
+version = "0.7.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module github.com/golangci/golangci-lint/v2: reference configuration, thelper"
+address = "https://proxy.golang.org/github.com/golangci/golangci-lint/v2/@v/v2.16.0.zip"
+version = "2.16.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/TestComments"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://golangci-lint.run/docs/linters/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-TESTING-INTEGRATION-BUILD-TAGS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "inconclusive"
+reason = "Both cited pages open and confirm the mechanism: a file with a build constraint is compiled only when its tag is given. Neither says that tags are the idiomatic way to separate integration tests or names the *_integration_test.go pattern, and the testing package documents testing.Short for skipping long tests."
+seriousness = "low"
+recommend = "Choice. Question: may the rule call the build tag \"the idiomatic Go mechanism\" when the pages document only how it works? Suggested: write \"a mechanism of the go tool\" instead, keep the tag as our own default and cite the Skipping section of package testing for the third option."
+
+[[entry.sources]]
+title = "pkg.go.dev: cmd/go, Build constraints"
+address = "https://pkg.go.dev/cmd/go#hdr-Build_constraints"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pkg.go.dev: cmd/go, Test packages"
+address = "https://pkg.go.dev/cmd/go#hdr-Test_packages"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "pkg.go.dev: testing, Skipping"
+address = "https://pkg.go.dev/testing"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: Effective Go says a type satisfies an interface by having its methods. The testify page was opened and shows mock.Mock embedded in a struct, Called and AssertExpectations. The wiki page has no released copy."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match."
+
+[[entry.sources]]
+title = "pkg.go.dev: testify/mock"
+address = "https://pkg.go.dev/github.com/stretchr/testify/mock"
+version = "1.12.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go website, released copy: Effective Go, Interfaces"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go module go.uber.org/mock: README, the maintained fork of golang/mock"
+address = "https://proxy.golang.org/go.uber.org/mock/@v/v0.6.0.zip"
+version = "0.6.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/effective_go#interfaces_and_types"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#interfaces"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-TESTING-TABLE-DRIVEN-T-RUN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Tables with t.Run are still the documented form. One reason given is wrong: inside t.Run a t.Fatal ends only its own subtest and the other cases still run, so t.Error is not needed for that."
+since = "unknown"
+should_say = "In the directive of the option `table-driven-with-t-run` replace \"t.Fatal is reserved for setup failures; t.Error is used for assertion failures so all cases run.\" with \"Inside t.Run a t.Fatal ends only its own subtest, so all cases run with either. t.Error is used when later checks of the same case still tell something.\"."
+seriousness = "low"
+recommend = "Wording or source. Accept. The two wiki pages still have to be opened, because the note on the second one repeats the same claim."
+
+[[entry.sources]]
+title = "pkg.go.dev: testing, Subtests and Sub-benchmarks"
+address = "https://pkg.go.dev/testing#hdr-Subtests_and_Sub_benchmarks"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go website, released copy: Go Blog, Using Subtests and Sub-benchmarks"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/TableDrivenTests"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/TestComments"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-WEB-GRACEFUL-SHUTDOWN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Shutdown with a deadline is right. Two details are wrong: the listeners are closed first and not last, and when the deadline passes Shutdown only returns the error. It does not close the open connections, so the force-close the rule promises needs a call to server.Close."
+since = "unknown"
+should_say = "In `why` replace \"which stops accepting new connections and waits for in-flight requests to complete before closing listeners\" with \"which closes the listeners first and the idle connections next and then waits for the active ones to finish\". In the directive of the option `graceful-shutdown-with-timeout` replace \"if err := server.Shutdown(ctx); err != nil { /* handle err */ }\" with \"if err := server.Shutdown(ctx); err != nil { server.Close() }\". In the directive of the option `graceful-shutdown-with-timeout` replace \"Shutdown returns an error and the server is closed forcefully.\" with \"Shutdown returns the context's error and leaves the open connections alone, so server.Close() is called to end them. Shutdown does not wait for hijacked connections such as WebSockets.\"."
+seriousness = "medium"
+recommend = "Fact. Accept."
+
+[[entry.sources]]
+title = "pkg.go.dev: net/http, Server.Shutdown"
+address = "https://pkg.go.dev/net/http#Server.Shutdown"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-WEB-HANDLER-TIMEOUTS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Deadlines per handler are still right. net/http has no goroutine pool to exhaust, it starts a goroutine for each connection. A timeout wrapper also does not stop the handler: TimeoutHandler answers 503 and the handler runs on until it notices its context."
+since = "unknown"
+should_say = "In `why` replace \"blocking the handler goroutine and exhausting the server's goroutine pool. Long enough hangs starve the server of capacity to handle new requests.\" with \"holding its goroutine, its connection and whatever it has open downstream. net/http has no goroutine pool, so hung handlers pile up until some resource runs out.\". In the directive of the option `per-route-timeout-explicit-context` replace \"or the handler explicitly sets a context deadline with context.WithTimeout.\" with \"or the handler explicitly sets a context deadline with context.WithTimeout. Either works only if the handler passes that context on: http.TimeoutHandler answers 503 but does not stop the handler. It does not support Flusher, so it does not fit streaming routes.\"."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "pkg.go.dev: net/http, Server and TimeoutHandler"
+address = "https://pkg.go.dev/net/http#Server"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-WEB-MIDDLEWARE-CROSS-CUTTING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The option that is a violation includes a handler that sets a deadline with context.WithTimeout. GO-WEB-HANDLER-TIMEOUTS-1 names exactly that as a correct default and the Go blog's own server example does it. net/http also has no middleware chain, only handlers that wrap handlers."
+since = "unknown"
+should_say = "In `why` replace \"Go web frameworks (Gin, Echo, net/http) provide middleware chains\" with \"Gin and Echo provide middleware chains and net/http composes handlers that wrap other handlers\". In the directive of the option `per-handler-inline` replace \"perform logging themselves, recover from panics themselves and manage timeouts themselves via context.WithTimeout.\" with \"perform logging themselves and recover from panics themselves. A deadline that a handler sets for its own work with context.WithTimeout is not a fault.\"."
+seriousness = "high"
+recommend = "Fact. Accept. The same line of code cannot be right under one rule and a fault under the other."
+
+[[entry.sources]]
+title = "pkg.go.dev: net/http, Handler"
+address = "https://pkg.go.dev/net/http#Handler"
+version = "go1.27.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go module github.com/gin-gonic/gin: docs/doc.md, Using middleware"
+address = "https://proxy.golang.org/github.com/gin-gonic/gin/@v/v1.12.0.zip"
+version = "1.12.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go website, released copy: Go Blog, Go Concurrency Patterns: Context"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://gin-gonic.com/en/docs/middleware/using-middleware/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "GO-WEB-REQUEST-BINDING-VALIDATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. In Gin the constraints go in the `binding` tag: Gin renames the validator's tag, so a `validate` tag is silently ignored and nothing is checked. Echo's Bind never validates: the handler has to call c.Validate and a Validator has to be registered. Echo also reads query parameters only for some methods."
+since = "unknown"
+should_say = "In `why` replace \"the binding tag specifies the source (json, form, query, uri)\" with \"the source tag is json, form or uri in Gin and json, form, query or param in Echo\". In `why` replace \"the validate tag (via the validator library in Gin, Echo's built-in Validator interface or custom logic) specifies constraints\" with \"the constraints go in the `binding` tag in Gin and in the `validate` tag in Echo, where they are checked only by c.Validate with a registered Validator\". In `why` replace \"aborts with a 400 automatically on failure\" with \"aborts with a 400 (413 for a body over the limit) automatically on failure\". In the directive of the option `typed-struct-with-validation` replace \"Echo's c.Bind which binds body, query and path params together using json/query/param struct tags\" with \"Echo's c.Bind followed by c.Validate, where Bind reads path params, the body and only for GET, DELETE and HEAD (v5 also QUERY) the query params\". In the directive of the option `typed-struct-with-validation` replace \"a validate tag (required/min/max/email/etc. via the validator library or framework built-ins) specifying its constraints\" with \"a constraint tag (required/min/max/email/etc.) specifying its constraints: `binding` in Gin, which ignores `validate`, and `validate` in Echo or with the validator library itself\"."
+seriousness = "high"
+recommend = "Fact. Accept. A Gin client who follows the text today ships handlers that validate nothing."
+
+[[entry.sources]]
+title = "Go module github.com/gin-gonic/gin: binding/default_validator.go and docs/doc.md"
+address = "https://proxy.golang.org/github.com/gin-gonic/gin/@v/v1.12.0.zip"
+version = "1.12.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go module github.com/labstack/echo/v5: bind.go and context.go"
+address = "https://proxy.golang.org/github.com/labstack/echo/v5/@v/v5.5.0.zip"
+version = "5.5.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go module github.com/labstack/echo/v4: bind.go and context.go"
+address = "https://proxy.golang.org/github.com/labstack/echo/v4/@v/v4.16.6.zip"
+version = "4.16.6"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "pkg.go.dev: go-playground/validator v10"
+address = "https://pkg.go.dev/github.com/go-playground/validator/v10"
+version = "10.30.6"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://gin-gonic.com/en/docs/binding/binding-and-validation/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/go-playground/validator"
+why = "HTTP 403: GitHub access is limited in this session"
+
+[[entry]]
+rule = "GO-WEB-STRUCTURED-ERROR-RESPONSES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The advice holds, but the RFC itself could not be opened. Echo has shipped an error handler for RFC 9457 since 5.4.0, so it is no longer true that Go frameworks have no opinion. The members are not all required either: two implementations say that a missing `type` means about:blank."
+since = "echo 5.4.0, 2026-09-27"
+should_say = "In the `why` of the option `go-rfc9457-problem-details` replace \"Go's standard library and most Go web frameworks have no opinion on error body shape\" with \"Go's standard library and Gin have no opinion on error body shape and Echo ships a handler for this format since 5.4.0\". In the directive of the option `go-rfc9457-problem-details` replace \"alongside the required RFC 9457 members\" with \"alongside the standard RFC 9457 members\"."
+seriousness = "low"
+recommend = "Wording or source. Accept the first edit. Open the RFC before the second one."
+
+[[entry.sources]]
+title = "Go module github.com/labstack/echo/v5: rfc9457.go"
+address = "https://proxy.golang.org/github.com/labstack/echo/v5/@v/v5.5.0.zip"
+version = "5.5.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ProblemDetails Class (Microsoft.AspNetCore.Mvc)"
+address = "https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.problemdetails?view=aspnetcore-11.0"
+version = "2026-04-15"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.rfc-editor.org/rfc/rfc9457.html"
+why = "host not allowed by the session's network settings"
