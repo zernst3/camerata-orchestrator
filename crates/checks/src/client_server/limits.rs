@@ -20,8 +20,9 @@ pub(crate) const MAX_VALUE_STEPS: usize = 2_000;
 pub(crate) const MAX_SCOPES: usize = 400;
 /// Uses of one name followed when the fields of an answer are read.
 pub(crate) const MAX_USES: usize = 2_000;
-/// Functions looked into to see whether an object handed to them is changed there.
-pub(crate) const MAX_HANDED_ON: usize = 64;
+/// Steps taken to find every use of one request client. Past it the client may be changed in
+/// everything.
+pub(crate) const MAX_CLIENT_USES: usize = 50_000;
 /// Field names kept in one list. The list then says it may hold more.
 pub const MAX_FIELDS: usize = 40;
 

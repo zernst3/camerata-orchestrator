@@ -7,7 +7,7 @@ use super::kept::kept;
 use super::library::{Answer, Form, Joins, Library};
 use super::slot::{slot, Slot};
 use crate::client_server::fields::Fields;
-use crate::client_server::limits::MAX_VARIANTS;
+use crate::client_server::limits::{MAX_FOLLOW, MAX_VARIANTS};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Outside, Program, Value};
 use crate::client_server::text::{origin_of, ParamRef, Piece, Reader, Text};
@@ -31,6 +31,11 @@ pub(crate) struct Request<'s> {
     pub(crate) client_query: Fields,
     /// What the call gives back, or `None` when the client changes it on the way.
     pub(crate) answer: Option<Answer>,
+    /// Options a caller may give that change something on the way.
+    pub(crate) on_the_way: Vec<(&'static str, Slot<'s>)>,
+    /// Something on the way may change the address. It is still followed through the wrappers,
+    /// so that each of their calls is counted.
+    pub(crate) moved: bool,
 }
 
 /// The method of a request.
@@ -120,7 +125,8 @@ pub(super) fn client_behind(
     }
 }
 
-fn is_fetch(value: &Value<'_>) -> bool {
+/// Whether a value is the `fetch` of the page or of a package that gives the same function.
+pub(super) fn is_fetch(value: &Value<'_>) -> bool {
     match value {
         Value::Global(path) => matches!(
             path.as_slice(),
@@ -173,9 +179,9 @@ fn client<'s>(program: &Program<'s>, call: At) -> Option<Client<'s>> {
     })
 }
 
-/// Whether a call is a request.
-pub(super) fn is_request(program: &Program<'_>, call: At) -> bool {
-    client(program, call).is_some_and(|c| c.library.form(c.member).is_some())
+/// Whether a call goes to a request library or one of its clients: a request, `axios.create`.
+pub(super) fn is_library_call(program: &Program<'_>, call: At) -> bool {
+    client(program, call).is_some()
 }
 
 /// The request a call makes, or `None` when the call is no request.
@@ -185,7 +191,7 @@ pub(crate) fn request<'s>(
     call: At,
     seen: &mut Vec<At>,
 ) -> Option<Request<'s>> {
-    let client = client(program, call)?;
+    let client = client(program, call).or_else(|| settings.taken_at(call))?;
     let mut form = client.library.form(client.member)?;
     let module = program.module(call.file)?;
     let mut arguments: Vec<At> = module
@@ -197,9 +203,15 @@ pub(crate) fn request<'s>(
         })
         .collect();
     let first = *arguments.first()?;
+    // The options of a `new Request(url, options)`, which those of the call replace.
+    let mut below: Vec<At> = Vec::new();
     if client.library == Library::Fetch {
-        if let Some(inner) = request_object(program, first) {
-            arguments = inner;
+        for _ in 0..MAX_FOLLOW {
+            let Some(inner) = arguments.first().and_then(|a| request_object(program, *a)) else {
+                break;
+            };
+            below.extend(inner.get(1));
+            *arguments.first_mut()? = *inner.first()?;
         }
     } else if client.member.is_none() && client.library == Library::Axios {
         // `axios({ url, method, data })`.
@@ -217,9 +229,13 @@ pub(crate) fn request<'s>(
     }
     let reader = Reader::new(program);
     let options = arguments.get(form.options).copied();
-    let option = |key: &'static str| match options {
-        Some(at) => settled(program, slot(program, at, key)),
-        None => Slot::Absent,
+    let option = |key: &'static str| {
+        options
+            .iter()
+            .chain(&below)
+            .fold(Slot::Absent, |found: Slot<'s>, at| {
+                found.or(settled(program, slot(program, *at, key)))
+            })
     };
     let first_of = |keys: &'static [&'static str]| {
         keys.iter()
@@ -239,22 +255,23 @@ pub(crate) fn request<'s>(
             .collect();
     }
     let mut bases = Vec::new();
-    let mut client_base = None;
-    let (mut changes, client_query) = settings.of_client(program, client.library, client.made);
-    if let Some(at) = options {
-        changes = changes.and(hooks::in_options(program, client.library, at));
-    }
-    if changes.address {
-        address = vec![vec![Piece::Changed]];
-    } else {
-        for (key, joins) in client.library.bases() {
-            match option(key) {
-                Slot::Absent => {}
-                slot => bases.push((slot, *joins)),
-            }
+    let (mut changes, client_query) =
+        settings.of_client(program, call.file, client.library, client.made);
+    let mut on_the_way = Vec::new();
+    for key in hooks::option_keys(client.library) {
+        let given = option(key);
+        changes = changes.and(hooks::by_option(program, client.library, key, &given));
+        if matches!(given, Slot::Param(..)) {
+            on_the_way.push((*key, given));
         }
-        client_base = settings.base_of(program, client.library, client.made, &reader);
     }
+    for (key, joins) in client.library.bases() {
+        match option(key) {
+            Slot::Absent => {}
+            slot => bases.push((slot, *joins)),
+        }
+    }
+    let client_base = settings.base_of(program, call.file, client.library, client.made, &reader);
     let method = match form.method {
         Some(fixed) => Method::Option(Slot::Fixed(fixed)),
         None => {
@@ -297,6 +314,8 @@ pub(crate) fn request<'s>(
         query,
         client_query,
         answer,
+        on_the_way,
+        moved: changes.address,
     })
 }
 
@@ -349,6 +368,24 @@ pub(crate) fn slot_text<'s>(reader: &Reader<'_, 's>, slot: &Slot<'s>) -> Vec<Tex
 }
 
 impl<'s> Request<'s> {
+    /// The parts that `changes` may change on the way are not shown.
+    pub(crate) fn change(&mut self, changes: hooks::Changes) {
+        self.moved |= changes.address;
+        if changes.method {
+            self.method = Method::Option(Slot::Unknown);
+        }
+        if changes.body {
+            self.body = Slot::Unknown;
+        }
+        if changes.query {
+            self.query = Slot::Unknown;
+        }
+        self.answer = match changes.answer {
+            AnswerChange::None => self.answer,
+            AnswerChange::Unwrapped | AnswerChange::Changed => None,
+        };
+    }
+
     /// The parameter a base address still waits for.
     pub(crate) fn base_waits_for(&self) -> Option<&ParamRef<'s>> {
         self.bases.iter().find_map(|(slot, _)| slot.waits_for())
@@ -356,6 +393,9 @@ impl<'s> Request<'s> {
 
     /// The addresses with the base in front: the call's own when it gives one, else the client's.
     pub(crate) fn whole(&self, reader: &Reader<'_, 's>) -> Vec<Text<'s>> {
+        if self.moved {
+            return vec![vec![Piece::Changed]];
+        }
         let own = self
             .bases
             .iter()

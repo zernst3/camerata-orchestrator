@@ -25,11 +25,7 @@ pub(crate) fn slot<'s>(program: &Program<'s>, options: At, key: &'s str) -> Slot
 }
 
 fn slot_in<'s>(program: &Program<'s>, options: At, key: &'s str, steps: &mut usize) -> Slot<'s> {
-    let Some(module) = program.module(options.file) else {
-        return Slot::Unknown;
-    };
-    let bare = module.bare(options.node);
-    if module.tree.is(bare, "identifier") && is_changed(program, options, Some(key)) {
+    if is_changed(program, options, Some(key)) {
         return Slot::Unknown;
     }
     match program.value(options) {
@@ -87,7 +83,8 @@ fn in_object<'s>(program: &Program<'s>, object: At, key: &'s str, steps: &mut us
                     .child(member, "name")
                     .is_some_and(|n| tree.text(n) == key) =>
             {
-                return Slot::Unknown;
+                found = Slot::Code(here(member));
+                break;
             }
             "spread_element" => {
                 let Some(from) = tree.children(member).next() else {

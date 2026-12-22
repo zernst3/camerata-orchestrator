@@ -4,6 +4,7 @@
 mod bounds;
 mod clients;
 mod fields;
+mod on_the_way;
 mod shapes;
 mod undetermined;
 mod wrappers;

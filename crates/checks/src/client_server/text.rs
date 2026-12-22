@@ -293,7 +293,12 @@ impl<'p, 's> Reader<'p, 's> {
             Value::Code(target) if self.is_query(target) => {
                 vec![vec![super::app::fields::query(self.program, at)]]
             }
-            Value::Code(target) if target != at => self.read_in(target, left),
+            Value::Code(target) if target != at => {
+                match super::app::kept::changed_address(self.program, at, target) {
+                    None => self.read_in(target, left),
+                    Some(piece) => vec![vec![piece]],
+                }
+            }
             Value::Param(file, param) => {
                 vec![vec![Piece::Param(ParamRef::new(file, &param))]]
             }

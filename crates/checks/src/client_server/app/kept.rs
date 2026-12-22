@@ -1,57 +1,227 @@
-//! Whether an object still holds what its code shows: an object handed to a function may have
-//! been changed there.
+//! Whether an object still holds what its code shows by the time it is used.
 
-use std::collections::HashSet;
+use std::sync::Arc;
 
-use super::request::{is_request, settled};
+use super::flow::{self, Act, Found, Reach, Start, ANY};
+use super::request::settled;
 use super::slot::Slot;
-use crate::client_server::limits::{MAX_FOLLOW, MAX_HANDED_ON, MAX_USES};
-use crate::client_server::syntax::module::Module;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::limits::{MAX_SCOPES, MAX_USES};
+use crate::client_server::syntax::module::{Module, Scoped};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
+use crate::client_server::text::Piece;
 
-/// Functions of the language that leave what they get as it is.
-pub(super) fn is_harmless(called: &str) -> bool {
-    called.starts_with("console.")
-        || called.starts_with("JSON.")
-        || matches!(
-            called,
-            "Object.keys"
-                | "Object.values"
-                | "Object.entries"
-                | "Object.freeze"
-                | "Array.isArray"
-                | "structuredClone"
-                | "String"
-                | "Boolean"
-                | "Number"
-        )
+const REACH: Reach = Reach {
+    everywhere: false,
+    copies: false,
+    steps: MAX_USES,
+};
+
+/// Methods that leave the value they are called on as it is.
+pub(super) fn only_reads(method: &str) -> bool {
+    matches!(
+        method,
+        "get"
+            | "getAll"
+            | "has"
+            | "keys"
+            | "values"
+            | "entries"
+            | "toString"
+            | "toJSON"
+            | "valueOf"
+            | "hasOwnProperty"
+            | "includes"
+            | "indexOf"
+            | "startsWith"
+            | "endsWith"
+            | "slice"
+            | "concat"
+            | "join"
+            | "at"
+            | "replace"
+            | "replaceAll"
+            | "split"
+            | "trim"
+            | "match"
+            | "test"
+            | "toLowerCase"
+            | "toUpperCase"
+            | "clone"
+            | "json"
+            | "text"
+            | "formData"
+            | "blob"
+            | "arrayBuffer"
+    )
 }
 
-/// Whether the call at `call` may change the object it gets as its argument `index`.
-pub(super) fn may_change(program: &Program<'_>, call: At, index: usize) -> bool {
-    Look::new(program, None).call_changes(call, index, MAX_FOLLOW)
+/// What is done with the object made at `made`.
+pub(crate) fn uses_of_made<'s>(program: &Program<'s>, made: At) -> Arc<Found<'s>> {
+    program.walked_once(made, "", || {
+        flow::uses(program, &[Start::Made(made)], REACH)
+    })
 }
 
-/// Whether `key` of what the name at `at` holds may have been changed: written to, or handed to
-/// a function that may write to it. With no `key`: whether anything of it may have. False for
-/// anything that is no name.
+/// What is done with what a name holds.
+pub(crate) fn uses_of_name<'s>(
+    program: &Program<'s>,
+    file: FileId,
+    name: Scoped<'s>,
+) -> Arc<Found<'s>> {
+    let scope = At { file, node: name.0 };
+    program.walked_once(scope, name.1, || {
+        flow::uses(program, &[Start::Name(file, name)], REACH)
+    })
+}
+
+/// Whether `key` of what the expression at `at` holds may have been changed after it was made.
+/// With no `key`: whether any key of it may have been, or one more added.
 pub(crate) fn is_changed<'s>(program: &Program<'s>, at: At, key: Option<&'s str>) -> bool {
     let Some(module) = program.module(at.file) else {
         return true;
     };
-    let name = module.bare(at.node);
-    if !matches!(
-        module.tree.kind(name),
-        "identifier" | "shorthand_property_identifier"
-    ) {
-        return false;
+    let node = module.bare(at.node);
+    if let Value::Code(made) = program.value(At { node, ..at }) {
+        if matches!(program.kind(made), "object" | "array" | "new_expression") {
+            return is_made_changed(program, made, key);
+        }
     }
-    let Some(declared) = module.key_of(module.tree.text(name), name) else {
+    // What a parameter brings: every use of its name in the function, and of the keys behind it.
+    let Some((root, keys)) = chain(module, node) else {
         return false;
     };
-    program.changed_once((at.file, declared, key), || {
-        Look::new(program, key).name_changes(module, At { node: name, ..at }, MAX_FOLLOW)
+    let Some(name) = module.key_of(module.tree.text(root), root) else {
+        return false;
+    };
+    let found = uses_of_name(program, at.file, name);
+    changes(program, &found, None, &keys, key)
+}
+
+/// [`is_changed`] for the object made at `made`.
+pub(crate) fn is_made_changed<'s>(program: &Program<'s>, made: At, key: Option<&'s str>) -> bool {
+    if is_constant(program, made) {
+        return false;
+    }
+    changes(program, &uses_of_made(program, made), Some(made), &[], key)
+}
+
+/// What the expression at `at` holds when what it is made from (`made`) may have been given
+/// another address since: a `URL` that is written to, a key of an object that is.
+pub(crate) fn changed_address<'s>(program: &Program<'s>, at: At, made: At) -> Option<Piece<'s>> {
+    let module = program.module(made.file)?;
+    let tree = &module.tree;
+    if tree.is(made.node, "new_expression") {
+        let is_url = tree
+            .child(made.node, "constructor")
+            .is_some_and(|c| tree.text(c) == "URL");
+        // The names in its query are never said to be all of them.
+        let moves = ["pathname", "href", "host", "hostname", "port", "protocol"];
+        let changed = is_url && moves.iter().any(|key| is_changed(program, at, Some(key)));
+        return changed.then_some(Piece::Changed);
+    }
+    let pair = tree.parent(made.node);
+    let object = tree.parent(pair);
+    if !tree.is(pair, "pair") || !tree.is(object, "object") {
+        return None;
+    }
+    let key = plain_key(tree.text(tree.child(pair, "key")?));
+    let object = At {
+        file: made.file,
+        node: object,
+    };
+    is_made_changed(program, object, Some(key)).then_some(Piece::Open)
+}
+
+/// `{ ... } as const`: the compiler forbids to change it.
+fn is_constant(program: &Program<'_>, made: At) -> bool {
+    program.module(made.file).is_some_and(|module| {
+        let around = module.tree.parent(made.node);
+        module.tree.is(around, "as_expression")
+            && module
+                .tree
+                .text(around)
+                .split_whitespace()
+                .rev()
+                .take(2)
+                .eq(["const", "as"])
     })
+}
+
+/// Whether one of the uses changes `key` of what the keys `inside` lead to.
+fn changes<'s>(
+    program: &Program<'s>,
+    found: &Found<'s>,
+    made: Option<At>,
+    inside: &[&'s str],
+    key: Option<&'s str>,
+) -> bool {
+    let same = |a: &str, b: &str| a == b || a == ANY || b == ANY;
+    found.uses.iter().any(|one| {
+        let path = one.path.as_slice();
+        // A method changes what it is called on.
+        let (path, method) = match one.act {
+            Act::Copied | Act::Replaced(_) => return false,
+            Act::Called(_) => match path.split_last() {
+                Some((method, on)) => (on, Some(*method)),
+                None => return false,
+            },
+            _ => (path, None),
+        };
+        if method.is_some_and(only_reads) {
+            return false;
+        }
+        if !path.iter().zip(inside).all(|(a, b)| same(a, b)) {
+            return false;
+        }
+        let written = matches!(one.act, Act::Written(_));
+        let Some((first, below)) = path.get(inside.len()..).and_then(<[_]>::split_first) else {
+            // It is used whole, or what holds it is.
+            let own = method.filter(|_| path.len() == inside.len());
+            return !own.is_some_and(|m| is_own_method(program, made, m));
+        };
+        match key {
+            // A key more, a key less or another value for one.
+            None => written,
+            Some(key) => {
+                same(first, key)
+                    && (written || (below.is_empty() && !is_plain(program, made, first)))
+            }
+        }
+    })
+}
+
+/// Whether `method` is a function written in the object that does not touch the object.
+fn is_own_method<'s>(program: &Program<'s>, made: Option<At>, method: &'s str) -> bool {
+    let Some(Value::Code(function)) = made.map(|m| program.member_of(Value::Code(m), method))
+    else {
+        return false;
+    };
+    program.module(function.file).is_some_and(|module| {
+        !module
+            .tree
+            .subtree(function.node)
+            .any(|n| module.tree.is(n, "this"))
+    })
+}
+
+/// Whether the object holds a text or a number under `key`, which nobody can change in its place.
+fn is_plain<'s>(program: &Program<'s>, made: Option<At>, key: &'s str) -> bool {
+    match made.map(|m| program.member_of(Value::Code(m), key)) {
+        Some(Value::Code(at)) => matches!(
+            program.kind(at),
+            "string"
+                | "template_string"
+                | "number"
+                | "true"
+                | "false"
+                | "null"
+                | "undefined"
+                | "binary_expression"
+        ),
+        Some(Value::Global(_) | Value::Param(..)) => true,
+        _ => false,
+    }
 }
 
 /// The slot, or that it is not shown when it is a parameter the function around it changes.
@@ -64,144 +234,26 @@ pub(super) fn kept<'s>(program: &Program<'s>, slot: Slot<'s>) -> Slot<'s> {
     settled(program, slot)
 }
 
-/// One search for a change. It looks into [`MAX_HANDED_ON`] functions, each once, and then says
-/// "changed".
-struct Look<'p, 's, 'k> {
-    program: &'p Program<'s>,
-    key: Option<&'k str>,
-    /// The functions looked into, with the position the object was handed in at.
-    seen: HashSet<(At, usize)>,
-}
-
-impl<'p, 's, 'k> Look<'p, 's, 'k> {
-    fn new(program: &'p Program<'s>, key: Option<&'k str>) -> Self {
-        Look {
-            program,
-            key,
-            seen: HashSet::new(),
-        }
-    }
-
-    fn call_changes(&mut self, call: At, index: usize, left: usize) -> bool {
-        let Some(module) = self.program.module(call.file) else {
-            return true;
-        };
-        let tree = &module.tree;
-        if tree.is(call.node, "new_expression") {
-            return !tree.child(call.node, "constructor").is_some_and(|c| {
-                matches!(
-                    tree.text(c),
-                    "URLSearchParams" | "Request" | "Headers" | "Map" | "Set" | "Error"
-                )
-            });
-        }
-        let name = tree
-            .child(call.node, "function")
-            .map_or("", |f| tree.text(f));
-        if is_harmless(name)
-            || (name == "Object.assign" && index > 0)
-            || is_request(self.program, call)
-        {
-            return false;
-        }
-        let Some(function) = self.program.callee(call) else {
-            return true;
-        };
-        if !self.seen.insert((function, index)) {
-            return false;
-        }
-        let (Some(left), true) = (left.checked_sub(1), self.seen.len() <= MAX_HANDED_ON) else {
-            return true;
-        };
-        let Some(module) = self.program.module(function.file) else {
-            return true;
-        };
-        let tree = &module.tree;
-        let parameter = tree.child(function.node, "parameters").map_or_else(
-            || {
-                tree.child(function.node, "parameter")
-                    .filter(|_| index == 0)
+/// The name a chain of members starts with and its keys: `c.data.id` is `c` with `data` and `id`.
+pub(super) fn chain<'s>(module: &Module<'s>, node: NodeId) -> Option<(NodeId, Vec<&'s str>)> {
+    let tree = &module.tree;
+    let mut node = module.bare(node);
+    let mut keys = Vec::new();
+    for _ in 0..MAX_SCOPES {
+        let key = match tree.kind(node) {
+            "member_expression" => tree.text(tree.child(node, "property")?),
+            "subscript_expression" => match tree.child(node, "index")? {
+                index if tree.is(index, "string") => plain_key(tree.text(index)),
+                _ => ANY,
             },
-            |list| tree.children(list).nth(index),
-        );
-        let Some(parameter) = parameter else {
-            // It takes fewer arguments, unless `...rest` or `arguments` holds this one.
-            return tree.subtree(function.node).any(|n| {
-                tree.is(n, "rest_pattern")
-                    || (tree.is(n, "identifier") && tree.text(n) == "arguments")
-            });
+            "identifier" | "shorthand_property_identifier" => {
+                keys.reverse();
+                return Some((node, keys));
+            }
+            _ => return None,
         };
-        let mut pattern = tree.child(parameter, "pattern").unwrap_or(parameter);
-        if tree.is(pattern, "assignment_pattern") {
-            pattern = tree.child(pattern, "left").unwrap_or(pattern);
-        }
-        match tree.kind(pattern) {
-            "identifier" => self.name_changes(
-                module,
-                At {
-                    file: function.file,
-                    node: pattern,
-                },
-                left,
-            ),
-            // Its keys are taken out into names of their own.
-            "object_pattern" => false,
-            _ => true,
-        }
+        keys.push(key);
+        node = module.bare(tree.child(node, "object")?);
     }
-
-    /// Whether the object behind the name at `name` may be changed after it is made.
-    fn name_changes(&mut self, module: &Module<'s>, name: At, left: usize) -> bool {
-        if module.is_changed(name.node, self.key) {
-            return true;
-        }
-        let tree = &module.tree;
-        let (uses, all) = module.uses_of(tree.text(name.node), name.node, MAX_USES);
-        self.program.work.add(uses.len() as u64);
-        !all || uses
-            .into_iter()
-            .any(|used| self.use_changes(module, At { node: used, ..name }, left))
-    }
-
-    fn use_changes(&mut self, module: &Module<'s>, used: At, left: usize) -> bool {
-        let tree = &module.tree;
-        let mut node = used.node;
-        let mut up = tree.parent(node);
-        while module.bare(up) == used.node && up != node {
-            node = up;
-            up = tree.parent(node);
-        }
-        if tree.is(up, "variable_declarator") && tree.child(up, "value") == Some(node) {
-            // `const again = data;` is a second name for the same object.
-            let again = tree.child(up, "name").filter(|n| tree.is(*n, "identifier"));
-            let Some(left) = left.checked_sub(1) else {
-                return true;
-            };
-            return again.is_some_and(|name| {
-                self.name_changes(
-                    module,
-                    At {
-                        file: used.file,
-                        node: name,
-                    },
-                    left,
-                )
-            });
-        }
-        if !tree.is(up, "arguments") {
-            return false;
-        }
-        let call = tree.parent(up);
-        let index = module.arguments(call).iter().position(|a| *a == node);
-        index.is_none_or(|index| {
-            self.call_changes(
-                At {
-                    file: used.file,
-                    node: call,
-                },
-                index,
-                left,
-            )
-        })
-    }
+    None
 }
