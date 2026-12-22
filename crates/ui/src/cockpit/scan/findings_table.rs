@@ -1345,6 +1345,26 @@ pub(in crate::cockpit) fn FindingsTable(
             // is not logged as reviewed.
             let written: std::collections::HashSet<String> =
                 entry.decided_keys().map(str::to_string).collect();
+            // A held row given the answer it already has: nothing changes on the screen, so
+            // nothing would be stored and the hold would stand (#559: only a decision made after
+            // the hold releases it). Say so, rather than "Confirmed" over a hold that stands.
+            let held_same = held_ctx.filter(|_| state.is_decided()).map_or(0, |h| {
+                let before = dispositions.peek();
+                camerata_ui_core::tree::export::held_keys(&h.gate.peek())
+                    .iter()
+                    .filter(|k| {
+                        written.contains(*k) && before.get(*k) == model.dispositions.get(*k)
+                    })
+                    .count()
+            });
+            if held_same > 0 {
+                crate::toast::push_toast(
+                    toasts,
+                    crate::toast::ToastKind::Warning,
+                    camerata_ui_core::triage::held_same_answer_message(state, held_same),
+                );
+                return false;
+            }
             let rows: Vec<FindingView> = rows
                 .into_iter()
                 .filter(|f| written.contains(&finding_key(f)))

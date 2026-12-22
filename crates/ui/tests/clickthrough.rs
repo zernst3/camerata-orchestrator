@@ -26,6 +26,10 @@ mod held_tree;
 #[path = "clickthrough/major_held.rs"]
 mod major_held;
 
+/// #559: a client export holds a decided row whose quoted code is not in the inspected commit.
+#[path = "clickthrough/recheck_hold.rs"]
+mod recheck_hold;
+
 /// #785: delivery controls refuse on a client engagement.
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;

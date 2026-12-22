@@ -5770,6 +5770,13 @@ a precondition, never a skip: a repository with no recorded commit, whose inspec
 uncommitted changes at scan time, with no local clone or whose clone is at another commit refuses
 the export with a named reason. An internal export (the operator's own review) is not re-checked.
 
+An untracked file the inspection did not read does not count as an uncommitted change: once the
+inspection has read its files, `settle_dirty` (`onboard.rs`) records the tree as clean when no tracked
+file has changes and no untracked file is among the files read. The report, the workbook and "Rescan
+changes" read that flag, so none of them says "(dirty)" for such a file. When git cannot answer, the
+tree stays marked as having changes. A finding that cites such a file is held by the re-check, because
+the commit does not hold the file.
+
 A row whose cited file (or an absorbed place's file) is not a regular file at the commit is held:
 it gets the same `evidence_unverified` mark the scan gives, so the gate refuses the export until a
 reviewer decides the row. A finding that is itself about a missing file is held too, with a reason
@@ -5793,7 +5800,11 @@ exclusion see it without a clone. A hold is released only by a reviewer decision
 by name after that time: an older decision was made without knowing the evidence is not in the code,
 and a request's own dispositions, a migrated decision with no kept time and a place-wide answer
 never release it. An export attempt that records a new hold refuses, so the reviewer sees it,
-decides the row and exports again. The command line's `camerata inspect` client export runs the
+decides the row and exports again. A refused export has the release gate read again, so the panel, the
+table and Review show the new hold at once. Confirming a held row again in Review records a new
+decision. The Queue table stores only what changed on the screen, so the answer a held row already has
+would store nothing: the table refuses it and says to move the row to Unresolved, then decide it again
+(`held_same_answer_message`). The command line's `camerata inspect` client export runs the
 same re-check, and the export a `--recheck-saved` recheck produces runs it like any other client
 export; the re-check of a saved inspection itself stays zero-call and uses every saved model
 result as is.

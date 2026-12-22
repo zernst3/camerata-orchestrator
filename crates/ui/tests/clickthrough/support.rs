@@ -648,6 +648,11 @@ impl Stack {
         Self::open_with(seed, None, |_| {}, Mount::Review)
     }
 
+    /// [`Self::open`], with `prepare` run over the seeded data folder before the server starts.
+    pub fn open_prepared(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(seed, None, prepare, Mount::Review)
+    }
+
     /// Seed `seed` into a fresh folder, start the server in this process with the zero-token
     /// judgments in scope and the liveview build of the whole app, and open the page in a new
     /// Chrome. Waits until the Projects home has drawn and its first reads have landed.
