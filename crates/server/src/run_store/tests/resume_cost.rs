@@ -709,3 +709,68 @@ fn a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free() {
         "{text}"
     );
 }
+
+/// #926: the batch gate on an agent finder resume counts the finder's pieces still to run at the
+/// cost of the stored ones, not the joints estimate or the later stages' pre-flight figures. The
+/// full-size rehearsal's resume under a limit just above what is spent keeps its fix batches and
+/// pauses at the group review's own stage check.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_batch_hint_on_an_agent_finder_resume_counts_only_the_pieces_still_to_run() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    let model = priced_model();
+    store_finder_line(&store, "piece-a", &model, Some(0.25));
+    store_finder_line(&store, "piece-b", &model, Some(0.25));
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_to_run, Some(3.0));
+    assert!(
+        (estimate.usd - (0.75 + 0.10 + 0.80)).abs() < 1e-9,
+        "the shown estimate still prices the joints and the later stages: {estimate:?}"
+    );
+    let hint = store
+        .resume_batch_hint(Some(5.0), true)
+        .unwrap()
+        .expect("a saved estimate gives a hint");
+    // Stored 0.50 plus 3 pieces at 0.25 each: no joints and no later stages.
+    assert!((hint - 1.25).abs() < 1e-9, "{hint}");
+}
+
+/// #926: with no stored piece the finder's pieces still to run are priced at the plan's
+/// per-piece figure.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_batch_hint_on_an_agent_finder_resume_with_no_stored_piece_uses_the_plan() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_to_run, Some(5.0));
+    assert!(
+        (estimate.usd - (2.0 + 0.10 + 0.80)).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    let hint = store
+        .resume_batch_hint(Some(5.0), true)
+        .unwrap()
+        .expect("a saved estimate gives a hint");
+    assert!((hint - 2.0).abs() < 1e-9, "{hint}");
+}
+
+/// #926: once the finder is done, no finder piece remains for the gate to count, so the later
+/// stages' batches are left to their own stage checks.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_batch_hint_on_an_agent_finder_resume_with_the_finder_done_counts_no_piece() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    store.set_part("acme/api", PartKind::Fix, PartStatus::Failed, None);
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_to_run, Some(0.0));
+    assert!((estimate.usd - 0.80).abs() < 1e-9, "{estimate:?}");
+    let hint = store
+        .resume_batch_hint(Some(5.0), true)
+        .unwrap()
+        .expect("a saved estimate gives a hint");
+    assert!(hint.abs() < 1e-9, "{hint}");
+}
