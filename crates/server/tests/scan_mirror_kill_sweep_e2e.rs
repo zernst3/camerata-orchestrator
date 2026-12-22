@@ -118,10 +118,14 @@ fn start_scan(w: &World) -> Child {
     camerata_test_env::offline_command(std::env::current_exe().unwrap())
         .args(["--exact", VICTIM_TEST, "--nocapture", "--test-threads=1"])
         .env("CAMERATA_STATE_DIR", &w.state)
+        .env("CAMERATA_DATA_DIR", w.state.with_file_name("data"))
         .env(VICTIM_ENV, "1")
         .env(VICTIM_REPO_ENV, &w.repo)
         .env(VICTIM_TOOLING_ENV, &w.tooling)
         .env_remove(camerata_server::dep_audit::DISABLE_ENV_VAR)
+        // An offline run never starts osv-scanner (#986). This scan's scanner and its tool source
+        // are fakes that reach no network, and the test needs the scanner to begin.
+        .env_remove(camerata_test_env::OFFLINE_ENV)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -132,6 +136,7 @@ fn start_scan(w: &World) -> Child {
 fn start_server(w: &World) -> (Child, Receiver<String>) {
     let mut child = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata-server"))
         .env("CAMERATA_STATE_DIR", &w.state)
+        .env("CAMERATA_DATA_DIR", w.state.with_file_name("data"))
         .env("CAMERATA_TOOLING_DIR", &w.tooling)
         .env("CAMERATA_SERVER_ADDR", "127.0.0.1:0")
         .stdout(Stdio::piped())

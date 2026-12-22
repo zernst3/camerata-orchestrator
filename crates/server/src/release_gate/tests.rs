@@ -131,8 +131,18 @@ pub(super) fn package_of(
     corpus: Option<&camerata_rules::RuleSet>,
     options: &ReportOptions,
 ) -> ProductPackage {
+    package_of_decided(report, corpus, options, &HashMap::new())
+}
+
+/// [`package_of`] with the reviewer's decisions applied, as an export after a review has them.
+pub(super) fn package_of_decided(
+    report: ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    options: &ReportOptions,
+    dispositions: &HashMap<String, crate::report_export::DispositionWire>,
+) -> ProductPackage {
     let sealed = report.seal();
-    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, dispositions);
     let json = build_report_json(&reviewed, corpus, options);
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(

@@ -10,8 +10,10 @@ use super::framework_claims::{
     csv_problems, owned_names, owned_names_of, pdf_problems_of, text_problems, xlsx_problems,
     ClaimContext, OWNED_KEYS,
 };
+use super::needs_decision_tests::decided;
 use super::tests::{
-    client_options, package, package_of, plant, rewrite_xlsx_part, rezip, scan_report, Surface,
+    client_options, package, package_of, package_of_decided, plant, rewrite_xlsx_part, rezip,
+    scan_report, Surface,
 };
 use super::text_style::PdfText;
 use super::*;
@@ -661,13 +663,27 @@ fn finding_in_a(rule: &str) -> crate::onboard::Finding {
     }
 }
 
+/// The package of `report` with every finding confirmed by the reviewer: a high severity row is
+/// exported only with a decision (#1133), and these tests are about the wording check.
+fn confirmed_package_of(
+    report: crate::onboard::ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> ProductPackage {
+    let decisions = report
+        .findings
+        .iter()
+        .flat_map(|f| decided(f, "Confirmed"))
+        .collect();
+    package_of_decided(report, corpus, &client_options(), &decisions)
+}
+
 /// The Patterns across services cell of a rule judged not a problem in one repo says why it is
 /// not reviewed; the package carrying it is released.
 #[test]
 fn a_patterns_row_with_a_judged_not_a_problem_cell_is_released() {
     let report = three_repo_report(vec![finding_in_a("SEC-NO-RAW-SQL-CONCAT-1")]);
     assert_eq!(report.patterns_across_services.rows.len(), 1);
-    let released = match release(package_of(report, None, &client_options())) {
+    let released = match release(confirmed_package_of(report, None)) {
         Ok(released) => released,
         Err(ReleaseError::Blocked(failure)) => {
             panic!(
@@ -707,7 +723,7 @@ async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
         })
         .collect();
     report.provenance.audited_rule_ids = rules.iter().map(ToString::to_string).collect();
-    let released = match release(package_of(report, Some(&corpus), &client_options())) {
+    let released = match release(confirmed_package_of(report, Some(&corpus))) {
         Ok(released) => released,
         Err(ReleaseError::Blocked(failure)) => {
             panic!("refused: {:?}", claim_problems(&failure.report))
