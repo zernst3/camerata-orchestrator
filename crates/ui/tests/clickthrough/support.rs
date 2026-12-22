@@ -251,7 +251,14 @@ struct Proxy {
 
 /// A read the proxy holds back before it reaches the server (and the log): the path it ends with
 /// and how long to hold it. A test uses it to make a boot read land late on purpose.
+///
+/// With the delay [`FAIL_ONCE`] the proxy does not hold the read: it answers the first one whose
+/// target contains the text with a 503 and never sends it up (a read that fails once, so a test
+/// can show the app says so and retries it).
 type Hold = Option<(String, Duration)>;
+
+/// The `Hold` delay that means "fail the first matching read once" (see [`Hold`]).
+const FAIL_ONCE: Duration = Duration::MAX;
 
 /// The reads the app repeats on a timer while it is open (the usage meter, the connection and
 /// notification watchers). They are logged like any other, but the proxy does not count them in
@@ -276,6 +283,7 @@ impl Proxy {
         let stop_flag = stop.clone();
         let inflight = Arc::new(AtomicUsize::new(0));
         let inflight_all = inflight.clone();
+        let failed_already = Arc::new(AtomicBool::new(false));
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -291,13 +299,22 @@ impl Proxy {
                 };
                 let log = log.clone();
                 let hold = hold.clone();
+                let failed_already = failed_already.clone();
                 // One request is in flight per connection at a time (no pipelining): `waiting`
                 // is set when its head goes up and cleared by the first response bytes.
                 let waiting = Arc::new(AtomicBool::new(false));
                 let (waiting_up, inflight_up) = (waiting.clone(), inflight_all.clone());
                 let inflight_down = inflight_all.clone();
                 std::thread::spawn(move || {
-                    pump_requests(client_up, upstream, &log, &hold, &waiting_up, &inflight_up);
+                    pump_requests(
+                        client_up,
+                        upstream,
+                        &log,
+                        &hold,
+                        &waiting_up,
+                        &inflight_up,
+                        &failed_already,
+                    );
                 });
                 std::thread::spawn(move || {
                     let (mut from, mut to) = (upstream_down, client);
@@ -345,6 +362,7 @@ fn pump_requests(
     hold: &Hold,
     waiting: &AtomicBool,
     inflight: &AtomicUsize,
+    failed_already: &AtomicBool,
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
@@ -385,13 +403,29 @@ fn pump_requests(
                 .unwrap_or(0);
             heads.push(Req { method, target });
         }
+        // A read told to fail once is answered here and never reaches the server.
+        if let Some((needle, delay)) = hold {
+            if *delay == FAIL_ONCE
+                && heads.len() == 1
+                && heads[0].target.contains(needle.as_str())
+                && !failed_already.swap(true, Ordering::SeqCst)
+            {
+                log.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend(heads);
+                let _ = client.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: keep-alive\r\n\r\n",
+                );
+                continue;
+            }
+        }
         // A background poll is not waited on: its response clears nothing it did not set.
         let waited_on = heads.iter().any(|r| !is_background_poll(r));
         if waited_on && !waiting.swap(true, Ordering::SeqCst) {
             inflight.fetch_add(1, Ordering::SeqCst);
         }
         if let Some((ends_with, delay)) = hold {
-            if heads.iter().any(|r| r.path().ends_with(ends_with.as_str())) {
+            if *delay != FAIL_ONCE && heads.iter().any(|r| r.path().ends_with(ends_with.as_str())) {
                 std::thread::sleep(*delay);
             }
         }
@@ -580,6 +614,9 @@ pub const PROJECTS_HOME: Screen = Screen {
 enum Mount {
     /// The review lanes of the seeded project (`--project`).
     Review,
+    /// The same, for an inspection so big that the Tree reads for a long time: the page is not
+    /// waited on to go quiet.
+    ReviewStreaming,
     /// The whole app, from the Projects home (`--app`).
     App,
 }
@@ -675,6 +712,23 @@ impl Stack {
         )
     }
 
+    /// The same as [`Self::open`], for a seed whose Tree reads for a long time (see
+    /// [`Mount::ReviewStreaming`]).
+    pub fn open_streaming(seed: Seed) -> Self {
+        Self::open_with(seed, None, |_| {}, Mount::ReviewStreaming)
+    }
+
+    /// The same as [`Self::open`], with the first read whose target contains `needle` failing
+    /// with a 503 once (and every later one answered as normal).
+    pub fn open_failing_once(seed: Seed, needle: &str) -> Self {
+        Self::open_with(
+            seed,
+            Some((needle.to_string(), FAIL_ONCE)),
+            |_| {},
+            Mount::Review,
+        )
+    }
+
     /// The same, with the seeded project's inspections recording no commit: the inspection read
     /// a folder with no git history, so the app reads the working tree of whatever clone is
     /// linked. (With a commit recorded it reads that commit, and a changed file shows nothing.)
@@ -761,7 +815,7 @@ impl Stack {
         prepare(&data_dir);
 
         let (server_guard, server_port) = match mount {
-            Mount::Review => {
+            Mount::Review | Mount::ReviewStreaming => {
                 let (child, port) =
                     start_server_process(server_bin, &data, &state_dir, &work, &logs);
                 (Server::Process(child), port)
@@ -802,7 +856,7 @@ impl Stack {
         let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
         let mut liveview = camerata_test_env::offline_command(liveview_binary());
         match mount {
-            Mount::Review => {
+            Mount::Review | Mount::ReviewStreaming => {
                 liveview.args(["liveview", "--project", &project, "--port", "0"]);
             }
             Mount::App => {
@@ -925,6 +979,11 @@ impl Stack {
             Mount::Review => {
                 self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
                 self.settle(before, &["/review/tree"]);
+            }
+            // The Tree keeps reading sites for as long as the inspection is big: it never goes
+            // quiet, so the test waits on what it expects instead.
+            Mount::ReviewStreaming => {
+                self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
             }
             Mount::App => {
                 self.wait_for_screen(&PROJECTS_HOME);

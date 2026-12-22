@@ -1114,6 +1114,8 @@ pub fn build(p: &Params) -> ReviewDataSet {
         rows[i].merged_into = Some(MergedIntoView {
             key: rows[normal[0]].site_key.clone(),
             label: target,
+            rule_id: rows[normal[0]].rule_id.clone(),
+            group_id: rows[normal[0]].group_path[2].clone(),
         });
     }
     // Edits (applied and stale).
@@ -1187,6 +1189,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
             rule_id: other.rule_id.clone(),
             path: other.path.clone(),
             line: other.line,
+            group_id: String::new(),
         };
         rows[i].possible_duplicate_of = Some(dup);
     }
@@ -1387,13 +1390,17 @@ pub fn build(p: &Params) -> ReviewDataSet {
             site_states[made % site_states.len()].clone()
         };
         if wants_merge {
-            let label = rows
-                .iter()
-                .find(|r| r.site_key == merge_target)
-                .map_or_else(String::new, |r| format!("{}:{}", r.path, r.line));
+            let target_row = rows.iter().find(|r| r.site_key == merge_target);
+            let label = target_row.map_or_else(String::new, |r| format!("{}:{}", r.path, r.line));
+            let rule_id = target_row.map_or_else(String::new, |r| r.rule_id.clone());
+            let group_id = target_row
+                .and_then(|r| r.group_path.get(2).cloned())
+                .unwrap_or_default();
             rows[i].merged_into = Some(MergedIntoView {
                 key: merge_target,
                 label,
+                rule_id,
+                group_id,
             });
         }
         let acked = state == DecisionState::Ignored && made % 2 == 0;

@@ -71,6 +71,9 @@ pub struct BatchPlan {
     /// decided on the row itself). The ruling is then written on that row by name, as a site
     /// decision, which is the ruling its hold needs; a place record would write nothing.
     pub by_name: Option<String>,
+    /// How many of the rows it writes the reviewer's view (tab, chip or search) hides. The
+    /// decision covers them anyway, and the sentence says so (#1137).
+    pub hidden_by_view: usize,
     /// A place decision on a held head that also writes other rules (#1200, #1207): the head's
     /// site key and rule, ruled on by name in a second record beside the place record, so the row
     /// the reviewer pressed the button on does not stay held.
@@ -210,6 +213,7 @@ pub fn batch_plan(
         covers_needing_decision: 0,
         decided_alone: Vec::new(),
         by_name: None,
+        hidden_by_view: 0,
         head_by_name: None,
         seen: rows.iter().map(|r| r.site_key.clone()).collect(),
     };
@@ -260,6 +264,16 @@ fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
     }
 }
 
+/// Count the rows the plan writes that `view` hides, and set the plan's `hidden_by_view`. A batch
+/// decides every site of the node, not only the rows the table shows (#1137).
+pub fn note_hidden_by_view(plan: &mut BatchPlan, rows: &[SiteRow], view: &super::views::ViewState) {
+    let keys: BTreeSet<&String> = plan.keys.iter().collect();
+    plan.hidden_by_view = rows
+        .iter()
+        .filter(|r| keys.contains(&r.site_key) && !super::views::visible_in(view, r))
+        .count();
+}
+
 /// The sentence the prompt shows: `This writes 12 site records. 2 outliers are excluded unless
 /// you tick them. 1 held row is excluded. 1 merged row is excluded.` Clauses with nothing to say are left out.
 pub fn plan_sentence(plan: &BatchPlan) -> String {
@@ -268,10 +282,18 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
     }
     let n = plan.keys.len();
     let mut s = format!(
-        "This writes {} site {}.",
+        "This writes {} site {}",
         thousands(n),
         plural(n, "record", "records")
     );
+    if plan.hidden_by_view > 0 {
+        s.push_str(&format!(
+            ", including {} the view hides.",
+            thousands(plan.hidden_by_view)
+        ));
+    } else {
+        s.push('.');
+    }
     let o = plan.excluded_outliers.len();
     if o > 0 {
         s.push_str(&format!(
@@ -732,6 +754,46 @@ mod tests {
     use camerata_api_types::review_view::{DecisionView, HoldReason, Marker};
 
     /// A plain row, copied from the fixture and given a distinct key.
+    #[test]
+    fn a_batch_under_a_view_says_how_many_of_its_rows_the_view_hides() {
+        use super::super::views::{StateTab, ViewState};
+        let mut rows: Vec<SiteRow> = (0..5).map(plain).collect();
+        // Two of the five are already confirmed, so the Unresolved tab hides them.
+        for r in rows.iter_mut().take(2) {
+            r.decision = Some(data().rows.iter().find_map(|x| x.decision.clone()).unwrap());
+        }
+        let mut plan = batch_plan("n", &DecisionState::Confirmed, &rows, &BTreeSet::new());
+        let view = ViewState {
+            tab: StateTab::Unresolved,
+            ..ViewState::default()
+        };
+        note_hidden_by_view(&mut plan, &rows, &view);
+        assert_eq!(
+            plan.hidden_by_view,
+            plan.keys
+                .iter()
+                .filter(|k| rows
+                    .iter()
+                    .any(|r| &&r.site_key == k && r.decision.is_some()))
+                .count()
+        );
+        assert!(
+            plan.hidden_by_view > 0,
+            "the tab hides decided rows the batch writes"
+        );
+        assert!(
+            plan_sentence(&plan).contains(", including "),
+            "{}",
+            plan_sentence(&plan)
+        );
+        assert!(plan_sentence(&plan).contains(" the view hides."));
+        // No view, nothing hidden, the old sentence.
+        note_hidden_by_view(&mut plan, &rows, &ViewState::default());
+        assert_eq!(plan.hidden_by_view, 0);
+        assert!(plan_sentence(&plan).starts_with(&format!("This writes {} site", plan.keys.len())));
+        assert!(!plan_sentence(&plan).contains("the view hides"));
+    }
+
     fn plain(n: usize) -> SiteRow {
         let mut r = data()
             .rows
