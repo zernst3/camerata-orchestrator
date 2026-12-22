@@ -141,33 +141,66 @@ impl ContextTarget {
     /// finding with nothing to ask for (no repo, no path, no line): nothing is requested, and
     /// the pane keeps its snippet.
     pub fn for_finding(finding: &FindingView, sha: Option<&str>) -> Option<Self> {
-        if finding.repo.is_empty() || finding.path.is_empty() || finding.line == 0 {
+        Self::build(
+            &finding.repo,
+            &finding.path,
+            finding.line,
+            &finding.snippet,
+            finding_key(finding),
+            sha,
+        )
+    }
+
+    /// The request for a row of the one table (#1588), keyed by its site key, read at `sha` when
+    /// the report recorded one. The same rules as [`Self::for_finding`]: nothing is asked for a
+    /// row with no repo, no path or no line.
+    pub fn for_site(
+        row: &camerata_api_types::review_view::SiteRow,
+        sha: Option<&str>,
+    ) -> Option<Self> {
+        Self::build(
+            &row.repo,
+            &row.path,
+            row.line,
+            &row.snippet,
+            row.site_key.clone(),
+            sha,
+        )
+    }
+
+    fn build(
+        repo: &str,
+        path: &str,
+        line: usize,
+        snippet: &str,
+        key: String,
+        sha: Option<&str>,
+    ) -> Option<Self> {
+        if repo.is_empty() || path.is_empty() || line == 0 {
             return None;
         }
         let sha = sha.filter(|s| !s.is_empty());
-        let expect = finding
-            .snippet
+        let expect = snippet
             .lines()
             .next()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let key = finding_key(finding);
         Some(Self {
             finding_key: key.clone(),
             item: BatchItem {
-                repo: finding.repo.clone(),
-                path: finding.path.clone(),
-                line: finding.line,
+                repo: repo.to_string(),
+                path: path.to_string(),
+                line,
                 sha: sha.map(str::to_string),
                 expect,
                 key,
             },
             cache: ContextKey {
-                repo: finding.repo.clone(),
+                repo: repo.to_string(),
                 sha: sha.unwrap_or_default().to_string(),
-                path: finding.path.clone(),
-                line: finding.line,
+                path: path.to_string(),
+                line,
             },
         })
     }
@@ -678,5 +711,40 @@ mod tests {
             MAX_CONTEXT_LINES,
             2 * camerata_api_types::snippet::CONTEXT_RADIUS + 1
         );
+    }
+
+    /// #1588: a row of the one table asks for its window the way a Queue finding did, keyed by
+    /// its site key, so the side pane can draw the lines around it.
+    #[test]
+    fn a_site_row_asks_for_its_window_keyed_by_its_site_key() {
+        let ds = crate::test_support::review_fixtures::dataset_base();
+        let row = ds
+            .rows
+            .iter()
+            .find(|r| {
+                !r.repo.is_empty() && !r.path.is_empty() && r.line > 0 && !r.snippet.is_empty()
+            })
+            .expect("a row with a place")
+            .clone();
+        let t = ContextTarget::for_site(&row, Some("abc123")).expect("a request");
+        assert_eq!(t.finding_key, row.site_key);
+        assert_eq!(t.item.key, row.site_key);
+        assert_eq!(
+            (t.item.repo.as_str(), t.item.path.as_str(), t.item.line),
+            (row.repo.as_str(), row.path.as_str(), row.line)
+        );
+        assert_eq!(t.item.sha.as_deref(), Some("abc123"));
+        assert_eq!(t.cache.sha, "abc123");
+        assert_eq!(
+            t.item.expect.as_deref(),
+            row.snippet.lines().next().map(str::trim)
+        );
+        // No commit recorded: asked at the default, kept by no cache.
+        let t = ContextTarget::for_site(&row, Some("")).expect("a request");
+        assert_eq!((t.item.sha, t.cache.sha.as_str()), (None, ""));
+        // Nothing to ask for.
+        let mut placeless = row.clone();
+        placeless.line = 0;
+        assert!(ContextTarget::for_site(&placeless, None).is_none());
     }
 }

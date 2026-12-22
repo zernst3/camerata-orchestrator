@@ -165,17 +165,23 @@ cases yet.**
 |---|---|---|---|---|
 | ARCH-EXACT-DECIMALS-1 | `exact_decimals_right.ts` | silent | `exact_decimals_unsafe.ts` | reported: money is a binary fraction in the code and `double precision` in the table, so an order of 0.10 and 0.20 that got 0.30 counts as unpaid |
 | ARCH-IDEMPOTENCY-KEYS-1 | `idempotency_right.ts` | silent | `idempotency_unsafe.ts` | reported: a POST that charges and a PUT that sends an email, both without a key |
-| ARCH-STRUCTURED-ERRORS-1 | `structured_errors_right.ts` | silent | `structured_errors_unsafe.ts` | reported: one route answers with a plain string and another with a shape of its own |
+| ARCH-STRUCTURED-ERRORS-1 | `structured_errors_right.ts` | silent | `structured_errors_other.ts` | silent under the corrected text of December 2026 |
+| ARCH-STRUCTURED-ERRORS-1 | `error_shapes_right.ts` | silent | `error_shapes_unsafe.ts` | reported: the shared client reads only one of the two error shapes |
 | ARCH-NO-LEAKY-ERROR-DETAILS-1 | `error_details_right.cs` | silent | `error_details_unsafe.cs` | reported: the message and the stack trace go into every error response |
 | SQL-DB-INDEX-1 | `fk_index_right.sql` | silent | `fk_index_unsafe.sql` | reported: two foreign keys and no index or key that starts with either |
-| UI-UTC-DATES-1 | `dates_right.tsx` | silent | `dates_unsafe.tsx` | reported: dates formatted in the component with no time zone |
-| ARCH-UTC-TIMESTAMPS-1 | `timestamps_right.py` | silent | `timestamps_unsafe.py` | reported: `datetime.now()` without a zone for a moment that has happened |
+| UI-UTC-DATES-1 | `dates_right.tsx` | silent | `dates_other.tsx` | silent under the corrected text of December 2026 |
+| UI-UTC-DATES-1 | `receipt_time_right.ts` | silent | `receipt_time_unsafe.ts` | reported: an email formats the time on the server with no zone |
+| ARCH-UTC-TIMESTAMPS-1 | `timestamps_right.py` | silent | `timestamps_other.py` | silent under the corrected text of December 2026 |
+| ARCH-UTC-TIMESTAMPS-1 | `meeting_time_right.tsx` | silent | `meeting_time_unsafe.tsx` | reported: the server reads the text of a `datetime-local` field in its own zone |
 | ARCH-BOUNDARY-VALIDATION-1 | `boundary_validation_right.ts` | silent | `boundary_validation_unsafe.ts` | reported: the body is cast to a type and nothing checks it |
-| UI-QUERY-LIBRARY-1 | `query_library_right.tsx` | silent | `query_library_unsafe.tsx` | reported: the browser fetches in an effect and stores the answer by hand |
+| UI-QUERY-LIBRARY-1 | `query_library_right.tsx` | silent | `query_library_other.tsx` | silent under the corrected text of December 2026 |
+| UI-QUERY-LIBRARY-1 | `mixed_loading_right.tsx` | silent | `mixed_loading_unsafe.tsx` | reported: one of three components loads the same list by hand |
 | ARCH-NO-STORE-SENSITIVE-RESPONSES-1 | `no_store_right.ts` | silent | `no_store_unsafe.ts` | reported: the token response says `private, no-cache, max-age=0` and not `no-store` |
 | SEC-NO-UNSAFE-DESERIALIZATION-1 | `yaml_loader_right.py` | silent | `yaml_loader_unsafe.py` | reported: `yaml.load` with `FullLoader` on a request body, and the project pins PyYAML 5.3.1 |
-| ARCH-REPO-RETURNS-DOMAIN-1 | `repo_returns_right.cs` | silent | `repo_returns_unsafe.cs` | reported: the repository hands out a `DataRow` |
-| ARCH-SERVICE-DI-1 | `service_di_right.ts` | silent | `service_di_unsafe.ts` | reported: the service builds its own repository and its own connection pool |
+| ARCH-REPO-RETURNS-DOMAIN-1 | `repo_returns_right.cs` | silent | `repo_returns_other.cs` | silent under the corrected text of December 2026 |
+| ARCH-REPO-RETURNS-DOMAIN-1 | `closed_session_right.py` | silent | `closed_session_unsafe.py` | reported: a relation is read after the session has closed |
+| ARCH-SERVICE-DI-1 | `service_di_right.ts` | silent | `service_di_other.ts` | silent under the corrected text of December 2026 |
+| ARCH-SERVICE-DI-1 | `second_pool_right.ts` | silent | `second_pool_unsafe.ts` | reported: a service opens a second pool on the same database |
 
 ## Choices for the owner
 

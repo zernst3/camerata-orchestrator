@@ -67,3 +67,47 @@ async fn the_tree_lane_after_a_decision_on_8500_findings_reads_within_its_budget
         "one report, sealed once"
     );
 }
+
+/// The budget of the review shell after a decision on the made-up saved inspection, in reference
+/// units of the work meter. It costs about 2,500 to 3,000 units on a 4 core Linux machine (about
+/// 10 s of wall time in a debug build, most of it the redaction of every row's text, and about 1 s
+/// in a release build). Before #683 it cost about 8,500.
+const SHELL_BUDGET_UNITS: u64 = 5_000;
+
+/// The shell counts the Fixes and the Tasks over the whole report after every decision, so what it
+/// costs may not grow with the square of the Fixes (#683).
+#[tokio::test]
+async fn the_shell_after_a_decision_on_8500_findings_reads_within_its_budget() {
+    let saved = Saved::new();
+    let rows = saved.rows();
+    assert_eq!(rows.len(), FINDINGS);
+    let latest = saved.state.inspections.latest(&saved.project_id);
+    let inspection = latest.expect("saved").id;
+    let shell = || {
+        crate::kept_review::review(&saved.state, &saved.project_id, &inspection)
+            .expect("a review")
+            .compose(|c| c.shell())
+    };
+    shell();
+    let mut cheapest = u64::MAX;
+    for (done, row) in rows.iter().take(3).enumerate() {
+        let decision =
+            json!({ "scope": "site", "key": row.site_key, "state": "confirmed", "reason": "" });
+        saved.send("decisions", decision).await;
+        let read = metered(shell);
+        assert_eq!(read.value.counts.confirmed, done + 1);
+        assert!(read.value.fixes.to_do > 5_000, "{:?}", read.value.fixes);
+        assert!(read.value.tasks.total > 0, "{:?}", read.value.tasks);
+        eprintln!(
+            "{FINDINGS} findings: the shell after a decision cost {} reference units of a budget \
+             of {SHELL_BUDGET_UNITS} ({:?} wall, not asserted), {:?}",
+            read.units, read.elapsed, read.value.fixes
+        );
+        cheapest = cheapest.min(read.units);
+    }
+    assert!(
+        cheapest <= SHELL_BUDGET_UNITS,
+        "the cheapest of three shells cost {cheapest} reference units, over the budget of \
+         {SHELL_BUDGET_UNITS}"
+    );
+}

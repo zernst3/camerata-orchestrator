@@ -67,12 +67,15 @@ async fn a_put_or_delete_that_repeats_safely_needs_no_idempotency_key() {
     check(&[Case {
         rule: "ARCH-IDEMPOTENCY-KEYS-1",
         correct_code: &[
-            "a PUT or a DELETE that leaves the same state", "A missing header is no fault by itself",
-            "a unique constraint that lets one order or invoice have one payment", "a contact form, a password reset, a login code or another message that a person asks for",
+            "a PUT or a DELETE that leaves the same state",
+            "A missing header is no fault by itself",
+            "a unique constraint that lets one order or invoice have one payment",
+            "a contact form, a password reset, a login code or another message that a person asks for",
         ],
         still_a_fault: &[
             "an endpoint with such an effect where nothing on the server recognizes the repeat, so the customer pays twice",
-            "Neither does a key that the server makes anew for each request", "an `Idempotency-Key` header, or a key in the body or in a form field, that the server saves under a unique constraint",
+            "Neither does a key that the server makes anew for each request",
+            "an `Idempotency-Key` header, or a key in the body or in a form field, that the server saves under a unique constraint",
             "when the code itself repeats a charge, an order or an email after a failure without a key, at low for an email",
         ],
         gone: &["POST, PUT, PATCH and DELETE", "Non-GET"],
@@ -86,7 +89,8 @@ async fn money_as_a_whole_number_of_cents_is_exact() {
         Case {
         rule: "ARCH-EXACT-DECIMALS-1",
         correct_code: &[
-            "money as a whole number of the currency's minor unit, also in a JavaScript `Number`, which is exact for whole numbers up to 2^53 - 1", "How many decimals each currency has belongs to ARCH-CURRENCY-CONSISTENCY-1",
+            "money as a whole number of the currency's minor unit, also in a JavaScript `Number`, which is exact for whole numbers up to 2^53 - 1",
+            "How many decimals each currency has belongs to ARCH-CURRENCY-CONSISTENCY-1",
             "a whole number of cents multiplied by a rate and rounded to whole cents at once",
         ],
         still_a_fault: &[
@@ -103,8 +107,12 @@ async fn money_as_a_whole_number_of_cents_is_exact() {
         // The minor unit isn't a hundredth in every currency: 500 yen is 500.
         Case {
             rule: "ARCH-CURRENCY-CONSISTENCY-1",
-            correct_code: &["a factor of 100 where every currency that the code allows has two decimals"],
-            still_a_fault: &["an amount multiplied or divided by 100 for a currency without decimals (JPY, KRW) or with three (KWD)"],
+            correct_code: &[
+                "a factor of 100 where every currency that the code allows has two decimals",
+            ],
+            still_a_fault: &[
+                "an amount multiplied or divided by 100 for a currency without decimals (JPY, KRW) or with three (KWD)",
+            ],
             gone: &[],
         },
     ])
@@ -141,8 +149,14 @@ async fn a_framework_error_page_limited_to_development_is_no_leak() {
 async fn data_loaded_on_the_server_needs_no_query_library() {
     check(&[Case {
         rule: "UI-QUERY-LIBRARY-1",
-        correct_code: &["data loaded on the server, such as in a Server Component or a route loader", "These are correct and outside of this", "loads its data by hand in one consistent way has chosen another way and has no fault"],
-        still_a_fault: &["the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others"],
+        correct_code: &[
+            "data loaded on the server, such as in a Server Component or a route loader",
+            "These are correct and outside of this",
+            "loads its data by hand in one consistent way has chosen another way and has no fault",
+        ],
+        still_a_fault: &[
+            "the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others",
+        ],
         gone: &["All UI data fetches"],
     }])
     .await;
@@ -153,9 +167,14 @@ async fn an_appointment_keeps_its_local_time_and_zone_name() {
     check(&[
         Case {
             rule: "UI-UTC-DATES-1",
-            correct_code: &["a future appointment that is stored as its local time with the name of its zone", "a time that belongs to a place, such as a departure or opening hours, shown on the clock of that place with the zone named"],
+            correct_code: &[
+                "a future appointment that is stored as its local time with the name of its zone",
+                "a time that belongs to a place, such as a departure or opening hours, shown on the clock of that place with the zone named",
+            ],
             still_a_fault: &[
-                "is sent with its zone, in UTC or with an offset", "A time is sent or read without its zone", "A plain date is moved by a time zone",
+                "is sent with its zone, in UTC or with an offset",
+                "A time is sent or read without its zone",
+                "A plain date is moved by a time zone",
                 "The same kind of time formatted differently on several screens is low severity",
                 "Text is formatted on the server with no time zone given, so people see the server's clock",
             ],
@@ -163,8 +182,13 @@ async fn an_appointment_keeps_its_local_time_and_zone_name() {
         },
         Case {
             rule: "ARCH-UTC-TIMESTAMPS-1",
-            correct_code: &["a local time kept with its zone name for an appointment or opening hours", "a time with another offset than UTC, because it names the same moment"],
-            still_a_fault: &["a time without a zone that one part writes in one zone and another part reads in another"],
+            correct_code: &[
+                "a local time kept with its zone name for an appointment or opening hours",
+                "a time with another offset than UTC, because it names the same moment",
+            ],
+            still_a_fault: &[
+                "a time without a zone that one part writes in one zone and another part reads in another",
+            ],
             gone: &[],
         },
     ])
@@ -196,8 +220,15 @@ async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
 async fn an_rfc_9457_problem_body_is_a_structured_error() {
     check(&[Case {
         rule: "ARCH-STRUCTURED-ERRORS-1",
-        correct_code: &["problem details as in RFC 9457", "an app whose endpoints answer `{ error: 'Not found' }` or another plain message with a fitting status", "These are correct and not a fault"],
-        still_a_fault: &["a caller decides by the wording of an error message from the project's own API", "endpoints of one API put the error in different places and the code that reads it expects only one of them"],
+        correct_code: &[
+            "problem details as in RFC 9457",
+            "an app whose endpoints answer `{ error: 'Not found' }` or another plain message with a fitting status",
+            "These are correct and not a fault",
+        ],
+        still_a_fault: &[
+            "a caller decides by the wording of an error message from the project's own API",
+            "endpoints of one API put the error in different places and the code that reads it expects only one of them",
+        ],
         gone: &[],
     }])
     .await;
@@ -266,7 +297,10 @@ async fn a_composite_key_that_starts_with_the_foreign_key_is_its_index() {
 async fn only_no_store_keeps_a_token_out_of_a_cache() {
     check(&[Case {
         rule: "ARCH-NO-STORE-SENSITIVE-RESPONSES-1",
-        correct_code: &["`no-store` set anywhere on the way, in the route, in shared middleware", "ordinary account data such as a name, an email address or settings sent with `private`, with `no-cache`"],
+        correct_code: &[
+            "`no-store` set anywhere on the way, in the route, in shared middleware",
+            "ordinary account data such as a name, an email address or settings sent with `private`, with `no-cache`",
+        ],
         still_a_fault: &[
             "one with a secret is kept by no cache",
             "a GET response with a secret, or with especially sensitive data such as health, bank or identity document data, that the browser may keep because nothing marks it `no-store`",
@@ -310,13 +344,18 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
         Case {
             rule: "UI-SHARED-PRIMITIVE-1",
             correct_code: &["a few repeated lines, such as one useState call"],
-            still_a_fault: &["the same mechanism with the same behavior written out again in two or more components"],
+            still_a_fault: &[
+                "the same mechanism with the same behavior written out again in two or more components",
+            ],
             gone: &[],
         },
         Case {
             rule: "SEC-NO-VENDOR-TOKEN-1",
             correct_code: &["Firebase web configuration"],
-            still_a_fault: &["a Google key used on a server, such as one for Gemini", "never stands in a committed file"],
+            still_a_fault: &[
+                "a Google key used on a server, such as one for Gemini",
+                "never stands in a committed file",
+            ],
             gone: &[],
         },
         Case {
@@ -350,26 +389,51 @@ async fn an_app_without_a_layer_for_its_database_breaks_no_layer_rule() {
     check(&[
         Case {
  rule: LAYER_RULES[0],
- correct_code: &["an app that calls the database directly from its pages and handlers everywhere, because it has no layer", "an app organized by feature, where each feature's folder holds its own handler, logic and database calls", "pages, handlers and actions that call one data module or a query function directly, with no services between", "a service or a handler that opens the transaction or receives the session and only hands it to the layer"],
- still_a_fault: &["at least two thirds of its database calls go through it", "a page, a route handler, a controller, a server action, a job or other code of such an app that reads or writes the app's tables directly, past the layer", "are one problem, not one each", "Whether the caller may see or change the data is a separate question"],
+ correct_code: &[
+     "an app that calls the database directly from its pages and handlers everywhere, because it has no layer",
+     "an app organized by feature, where each feature's folder holds its own handler, logic and database calls",
+     "pages, handlers and actions that call one data module or a query function directly, with no services between",
+     "a service or a handler that opens the transaction or receives the session and only hands it to the layer",
+ ],
+ still_a_fault: &[
+     "at least two thirds of its database calls go through it",
+     "a page, a route handler, a controller, a server action, a job or other code of such an app that reads or writes the app's tables directly, past the layer",
+     "are one problem, not one each",
+     "Whether the caller may see or change the data is a separate question",
+ ],
  gone: &["Strict layering: services orchestrate", "Handlers never touch the database directly"],
  },
         Case {
  rule: LAYER_RULES[1],
- correct_code: &["An app that calls the database directly has no repositories and breaks nothing here", "one shared data module for the whole app"],
- still_a_fault: &["the same query with its conditions, or the same write, written out in two or more repositories", "A call that goes around the repositories is covered by the convention on an app's database layer"],
+ correct_code: &[
+     "An app that calls the database directly has no repositories and breaks nothing here",
+     "one shared data module for the whole app",
+ ],
+ still_a_fault: &[
+     "the same query with its conditions, or the same write, written out in two or more repositories",
+     "A call that goes around the repositories is covered by the convention on an app's database layer",
+ ],
  gone: &[],
  },
         Case {
  rule: LAYER_RULES[2],
- correct_code: &["an ORM class, with or without a base class of the library", "An app without repositories breaks nothing here"],
+ correct_code: &[
+     "an ORM class, with or without a base class of the library",
+     "An app without repositories breaks nothing here",
+ ],
  still_a_fault: &["a result that still needs a session or a connection that is already closed"],
  gone: &[],
  },
         Case {
  rule: LAYER_RULES[3],
- correct_code: &["they import one shared client or repository module", "a service that depends on a class or a module and not on an interface"],
- still_a_fault: &["opens a connection pool, an engine or another long-lived connection of its own", "to the same database for which the app already has one"],
+ correct_code: &[
+     "they import one shared client or repository module",
+     "a service that depends on a class or a module and not on an interface",
+ ],
+ still_a_fault: &[
+     "opens a connection pool, an engine or another long-lived connection of its own",
+     "to the same database for which the app already has one",
+ ],
  gone: &[],
  },
     ])
@@ -440,7 +504,7 @@ async fn the_option_without_a_layer_still_asks_for_the_access_check() {
     }
 }
 
-/// The label is what the conventions part prints as what the code does, so one rule of the five
+/// The label is what the conventions part prints as what the code does, so one of these rules
 /// carries the owner's sentence, and only one.
 #[tokio::test]
 async fn one_rule_describes_the_small_app_in_the_owners_words() {
@@ -497,14 +561,20 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
             still_a_fault: &[
                 "`enable_refresh_token_rotation = false`",
                 "is a fault, because the refresh token then never expires; where SUPABASE-AUTH-SESSION-LIFETIME-1 is selected too",
-                "when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it", "an access token for a person's login that lives for days or longer and that the server accepts by its signature alone",
+                "when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it",
+                "an access token for a person's login that lives for days or longer and that the server accepts by its signature alone",
             ],
             gone: &["not hours or days"],
         },
         Case {
             rule: "SEC-CSRF-SERVER-RENDERED-FORMS-1",
-            correct_code: &["a comparison of the Origin or Referer header with the app's own origin", "an anti-forgery token that the server verifies"],
-            still_a_fault: &["a handler that changes data, identifies the user by a cookie and has none of the protections below"],
+            correct_code: &[
+                "a comparison of the Origin or Referer header with the app's own origin",
+                "an anti-forgery token that the server verifies",
+            ],
+            still_a_fault: &[
+                "a handler that changes data, identifies the user by a cookie and has none of the protections below",
+            ],
             gone: &[],
         },
     ])

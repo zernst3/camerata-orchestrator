@@ -28,6 +28,10 @@ fn text(rule: &Rule) -> String {
     joined.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[tokio::test]
 async fn the_cascade_rule_names_the_table_that_holds_the_foreign_key() {
     let rule = rule(CASCADE).await;
@@ -72,12 +76,16 @@ async fn the_webhook_rule_saves_the_event_id_together_with_its_effect() {
     let rule = rule(WEBHOOK).await;
     let text = text(&rule);
     for said in [
-        "in the same transaction as the side effect; a duplicate delivery is a no-op 2xx",
-        "in the same database transaction as the event's side effect, so both are saved or neither is",
-        "first stores the id as in progress and marks it completed afterwards",
-        "Then stop the handler between the two steps and confirm that the next delivery still applies the effect.",
-        "The id must not be saved on its own before the effect.",
-        "a stale entry is retried or checked",
+        "the event's id saved under a unique constraint in one transaction with the effect",
+        "Saving the event's id in one transaction with the effect closes it, because the database refuses the second copy and a stop in between leaves neither",
+        "A refused id means that the work is done: answer with a 2xx and do nothing more",
+        "save the id as in progress first",
+        "and mark the entry as done afterwards",
+        "Then stop the handler between the two steps and confirm that the work is finished later",
+        "It is also a fault when the handler saves the id before the effect in a step of its own and nothing finishes the work after a stop in between",
+        "an id saved as in progress first, when a later delivery or a job looks at entries that stay open",
+        "asks the service first whether it did",
+        "when the handler first looks for the event's id and saves it later in a separate step with no unique constraint",
     ] {
         assert!(text.contains(said), "missing: {said}\n{text}");
     }
@@ -103,33 +111,16 @@ async fn the_webhook_rule_saves_the_event_id_together_with_its_effect() {
 #[tokio::test]
 async fn a_delivery_is_acknowledged_only_when_the_effect_of_its_event_is_complete() {
     let rule = rule(WEBHOOK).await;
-    let qualifies = rule.qualifies().unwrap_or_default().to_string();
-    let default = &rule.options[0];
-    let fix = default.remediation.clone().unwrap_or_default();
-    let fix = fix.split_whitespace().collect::<Vec<_>>().join(" ");
+    let qualifies = one_line(rule.qualifies().unwrap_or_default());
+    let directive = one_line(&rule.options[0].directive);
+    let fix = one_line(rule.options[0].remediation.as_deref().unwrap_or_default());
     for (part, said) in [
-        // Reported: 2xx while the first attempt is still in progress.
-        (
-            &qualifies,
-            "or when a delivery is answered with a 2xx while the effect of its event is still in progress and only another delivery would complete it",
-        ),
-        // The correct twin: not acknowledged, so the provider sends the event again.
-        (
-            &qualifies,
-            "Only an event whose effect is complete counts as a duplicate, which gets a 2xx without re-applying the effect. A delivery that finds its entry still in progress gets no 2xx, so that the provider sends the event again.",
-        ),
-        (
-            &default.directive,
-            "(this event id has already been recorded and its effect is complete)",
-        ),
-        (
-            &default.directive,
-            "An entry that is still in progress is not acknowledged as done: the handler answers with a status outside 2xx, so that the provider sends the event again.",
-        ),
-        (
-            &fix,
-            "answer a delivery that finds its entry in progress with a status outside 2xx, so that the provider sends it again",
-        ),
+        // Reported: a repeat is answered as done although the first attempt never finished.
+        (&qualifies, "an id that is saved before the effect while nothing finishes the work after a stop"),
+        (&directive, "the next delivery then looks like a repeat and the customer never gets what they paid for"),
+        // The correct twin: only finished work is acknowledged, so the provider sends the event again.
+        (&fix, "A refused id means that the work is done"),
+        (&fix, "A delivery that finds the entry in progress gets an answer outside 2xx, so that the provider sends it again"),
     ] {
         assert!(part.contains(said), "missing: {said}\n{part}");
     }
@@ -145,41 +136,32 @@ async fn a_delivery_is_acknowledged_only_when_the_effect_of_its_event_is_complet
     }
 }
 
-/// Stripe's own advice is to store the event, answer at once and let a queue do the work. The app
-/// holds the whole event there, so no delivery is needed again. The neighbor that stores the id
-/// alone and has no worker loses the event.
+/// An app may store the whole event, answer at once and let its own worker do the work, because it
+/// needs no other delivery. The neighbor that stores the id alone and has no worker loses the event.
 #[tokio::test]
 async fn an_early_acknowledgment_is_right_when_the_apps_own_worker_finishes_the_event() {
     let rule = rule(WEBHOOK).await;
-    let qualifies = rule.qualifies().unwrap_or_default().to_string();
-    let why = rule.decision_why.clone().unwrap_or_default();
-    let default = &rule.options[0];
-    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let fix = one_line(&default.remediation.clone().unwrap_or_default());
-    let why = one_line(&why);
-    let worker = "A handler that stores the whole event for its own worker, which applies the effect once and retries it until it is complete, may answer with a 2xx as soon as the event is stored.";
+    let qualifies = one_line(rule.qualifies().unwrap_or_default());
+    let directive = one_line(&rule.options[0].directive);
+    let fix = one_line(rule.options[0].remediation.as_deref().unwrap_or_default());
     for (part, said) in [
-        (&qualifies, worker),
-        (&default.directive, worker),
-        (
-            &fix,
-            "unless the app stores the whole event and its own worker retries the effect until it is complete",
-        ),
-        (
-            &why,
-            "Only an app that stores the whole event and lets its own worker retry the effect until it is complete can answer at once, because it needs no other delivery.",
-        ),
-        (
-            &qualifies,
-            "A handler that stores only the id, answers with a 2xx and has no worker fails.",
-        ),
+        (&qualifies, "a stored event that the app's own worker finishes"),
+        (&directive, "a handler that stores the whole event under its id, answers 2xx and lets its own worker do the work until it is complete"),
+        (&fix, "unless the app stores the whole event and its own worker finishes the work"),
+        (&directive, "saves the id before the effect in a step of its own and nothing finishes the work after a stop in between"),
     ] {
         assert!(part.contains(said), "missing: {said}\n{part}");
     }
+}
+
+/// The early answer rests on Stripe's own advice, so a source of the rule names it.
+#[tokio::test]
+async fn the_webhook_rule_cites_the_advice_to_answer_first_and_let_a_queue_do_the_work() {
+    let rule = rule(WEBHOOK).await;
     assert!(
-        rule.sources.iter().any(|s| s.title.contains(
-            "Configure your handler to process incoming events with an asynchronous queue"
-        )),
+        rule.sources
+            .iter()
+            .any(|s| s.url.contains("docs.stripe.com/webhooks") && s.title.contains("queue")),
         "{:?}",
         rule.sources
     );
@@ -195,12 +177,14 @@ async fn the_webhook_sources_say_what_their_pages_say() {
     };
     let stripe = title("docs.stripe.com");
     assert!(
-        stripe.contains("You can guard against duplicated event receipts by logging the event IDs you've processed, and then not processing already-logged events."),
+        stripe.contains("the same event can arrive more than once"),
         "{stripe}"
     );
     let paypal = title("developer.paypal.com");
     assert!(
-        paypal.contains("PayPal will retry each delivery up to 25 times over 3 days"),
+        paypal.contains(
+            "without a 2xx answer PayPal retries each delivery up to 25 times over 3 days"
+        ),
         "{paypal}"
     );
     let all = format!("{} {stripe} {paypal}", text(&rule));
@@ -217,14 +201,14 @@ async fn the_webhook_fix_closes_the_database_function_it_can_lead_to() {
     let fix = rule.options[0].remediation.clone().unwrap_or_default();
     let fix = fix.split_whitespace().collect::<Vec<_>>().join(" ");
     for said in [
-        "When the app has only a client that can't hold a transaction over two calls, such as the Supabase client, that transaction is a database function that only the server calls.",
-        "Take the right to call it from `public`, `anon` and `authenticated` and set its `search_path`.",
+        "The Supabase client can't hold a transaction over two calls, so put both steps into one database function that only the server calls",
+        "Take the right to call it from `public`, `anon` and `authenticated`, set its `search_path`",
         "grant it to the server's own role, such as `service_role`",
-        "An app that opens the transaction in its own code needs no such function.",
+        "confirm that a call with the public key is refused",
     ] {
         assert!(fix.contains(said), "missing: {said}\n{fix}");
     }
-    let condition = fix.find("When the app has only a client");
+    let condition = fix.find("The Supabase client can't hold a transaction");
     assert!(condition < fix.find("Take the right to call it"), "{fix}");
     assert!(
         rule.sources
