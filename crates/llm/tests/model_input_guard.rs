@@ -271,6 +271,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
+    (
+        "crates/ai-detect/src/tests/providers.rs",
+        "AI-app detection tests (#723): URLs that name model API hosts, read for their provider; \
+         the crate has no HTTP dependency",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
     // The model call-site extractor (#458): names model SDKs, their client classes and their
     // methods as DATA, to recognize calls in a client's code. It reads syntax trees and opens no
     // connection or process.
@@ -334,6 +340,27 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "the model call-site extractor's tests (#872): read client-source fixture files that call \
          model SDKs, as text",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call model API hosts with fetch, axios, requests and httpx, read as text (`.post(` \
+         appears only inside fixture strings; the checks crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http_shapes.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call model API hosts with fetch, axios, ky, got, requests and httpx, read as text \
+         (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http_cloud.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call the customer's own cloud deployment hosts and a model API host with fetch, \
+         requests and httpx, read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
         "crates/checks/src/model_calls/tests/endpoint_kinds.rs",

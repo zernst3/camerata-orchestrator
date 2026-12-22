@@ -683,3 +683,15 @@ fn visible_range(node: Node<'_>, key: &str, source: &str) -> std::ops::Range<usi
     }
     EVERYWHERE
 }
+
+impl Imports {
+    /// The imports among `nodes`, read the way [`calls`] reads them. The plain HTTP reader (#723)
+    /// uses it to tell an SDK construction and an HTTP client import.
+    pub(super) fn of_nodes(nodes: &[Node<'_>], source: &str) -> Self {
+        let mut imports = Imports::default();
+        for node in nodes {
+            imports.add(*node, source);
+        }
+        imports
+    }
+}
