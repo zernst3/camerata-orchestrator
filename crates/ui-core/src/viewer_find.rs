@@ -563,6 +563,15 @@ impl Authority {
         }
     }
 
+    /// The tier as the finding's detail window says it.
+    pub fn in_words(self) -> &'static str {
+        match self {
+            Authority::Enforced => "enforced \u{b7} deterministic (stable id)",
+            Authority::Preview => "preview \u{b7} deterministic, not enforced until wired",
+            Authority::Advisory => "AI \u{b7} advisory (id may vary run-to-run)",
+        }
+    }
+
     /// The same words the Authority column's badge uses.
     pub fn label(self) -> &'static str {
         match self {
@@ -1314,6 +1323,11 @@ mod tests {
     fn a_check_that_calls_no_model_is_never_shown_as_ai() {
         let check = finding(&serde_json::json!({"captures": {"produced_tier": "deterministic"}}));
         let model = finding(&serde_json::json!({"captures": {"produced_tier": "semantic"}}));
+        let linter = finding(&serde_json::json!({"preview": true}));
+        for calls_no_model in [&check, &linter] {
+            let tier = Authority::of(calls_no_model, false);
+            assert!(!tier.label().contains("AI") && !tier.in_words().contains("AI"));
+        }
         assert_eq!(Authority::of(&check, false), Authority::Enforced);
         assert_eq!(Authority::of(&model, true), Authority::Advisory);
     }

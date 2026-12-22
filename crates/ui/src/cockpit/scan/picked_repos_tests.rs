@@ -8,6 +8,17 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::click_harness::{pick_next, Mounted};
 
+/// `id` is the project the server has open.
+async fn open_project(server: &MockServer, id: &str) -> wiremock::MockGuard {
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": id, "name": id, "client_name": ""
+        })))
+        .mount_as_scoped(server)
+        .await
+}
+
 const SWITCH: &str = "switch-screen";
 
 /// The open project with its Inspection screen, and a way to another screen and back.
@@ -17,7 +28,7 @@ fn project() -> Element {
     use_context_provider(|| Signal::new(CockpitView::Onboard));
     use_context_provider(|| Signal::new(None::<String>));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
-    let picked = use_signal(String::new);
+    let picked = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked));
     let mut elsewhere = use_signal(|| false);
     rsx! {
@@ -32,8 +43,9 @@ fn project() -> Element {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn the_picked_repositories_are_still_there_after_a_visit_to_another_screen() {
+async fn the_picked_repositories_stay_with_the_project_they_were_picked_for() {
     let server = MockServer::start().await;
+    let first = open_project(&server, "p1").await;
     for (at, body) in [
         (
             "/api/git/detect-repo",
@@ -66,4 +78,20 @@ async fn the_picked_repositories_are_still_there_after_a_visit_to_another_screen
     screen
         .until("the repository still picked", |html| html.contains(chip))
         .await;
+
+    // The Rules screen can open another project: the first one's list is not offered there.
+    screen.click(SWITCH);
+    screen
+        .until("the other screen", |html| html.contains("Another screen"))
+        .await;
+    drop(first);
+    let _second = open_project(&server, "p2").await;
+    screen.click(SWITCH);
+    let html = screen
+        .until("the other project's Inspection screen", |html| {
+            html.contains("No repos yet")
+        })
+        .await;
+    screen.pump(300).await;
+    assert!(!html.contains(chip) && !dioxus_ssr::render(&screen.vdom).contains(chip));
 }

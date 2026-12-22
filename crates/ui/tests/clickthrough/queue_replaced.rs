@@ -24,7 +24,8 @@ const STALE_REASON: &str = "the status comes straight from the query string";
 /// opens.
 const MOVED_QUEUE: Seed = Seed::Moved.then(save_the_latest_inspection);
 
-fn save_the_latest_inspection(project: &SeededProject) {
+/// The report of the seeded project's latest inspection.
+pub fn latest_inspection(project: &SeededProject) -> Value {
     let dir = project.data.join("seed/camerata/inspections");
     let file = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()))
@@ -34,11 +35,15 @@ fn save_the_latest_inspection(project: &SeededProject) {
         .unwrap_or_else(|| panic!("no inspection file in {}", dir.display()));
     let text = std::fs::read_to_string(&file).expect("the inspection file");
     let stored: Value = serde_json::from_str(&text).expect("the inspection file is JSON");
-    let report = stored["entries"]
+    stored["entries"]
         .as_array()
         .and_then(|e| e.last())
         .map(|e| e["report"].clone())
-        .expect("the latest inspection");
+        .expect("the latest inspection")
+}
+
+fn save_the_latest_inspection(project: &SeededProject) {
+    let report = latest_inspection(project);
     project.post(
         "/api/onboard/draft",
         &json!({ "scan": report, "audit": report }),

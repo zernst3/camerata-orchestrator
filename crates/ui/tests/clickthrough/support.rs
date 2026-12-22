@@ -247,6 +247,8 @@ struct Proxy {
     /// Requests sent up whose response has not started to come back. Zero means the liveview
     /// build is not waiting on the server for anything.
     inflight: Arc<AtomicUsize>,
+    /// While set, every request is cut off before it reaches the server, as when it is gone.
+    away: Arc<AtomicBool>,
 }
 
 /// A read the proxy holds back before it reaches the server (and the log): the path it ends with
@@ -276,6 +278,8 @@ impl Proxy {
         let stop_flag = stop.clone();
         let inflight = Arc::new(AtomicUsize::new(0));
         let inflight_all = inflight.clone();
+        let away = Arc::new(AtomicBool::new(false));
+        let away_all = away.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -296,8 +300,10 @@ impl Proxy {
                 let waiting = Arc::new(AtomicBool::new(false));
                 let (waiting_up, inflight_up) = (waiting.clone(), inflight_all.clone());
                 let inflight_down = inflight_all.clone();
+                let away = away_all.clone();
                 std::thread::spawn(move || {
-                    pump_requests(client_up, upstream, &log, &hold, &waiting_up, &inflight_up);
+                    let wire = (client_up, upstream);
+                    pump_requests(wire, &log, &hold, &away, &waiting_up, &inflight_up);
                 });
                 std::thread::spawn(move || {
                     let (mut from, mut to) = (upstream_down, client);
@@ -325,6 +331,7 @@ impl Proxy {
             port,
             stop,
             inflight,
+            away,
         }
     }
 }
@@ -339,10 +346,10 @@ impl Drop for Proxy {
 
 /// Copy client bytes to the server, logging each request head as it passes.
 fn pump_requests(
-    mut client: TcpStream,
-    mut upstream: TcpStream,
+    (mut client, mut upstream): (TcpStream, TcpStream),
     log: &Log,
     hold: &Hold,
+    away: &AtomicBool,
     waiting: &AtomicBool,
     inflight: &AtomicUsize,
 ) {
@@ -354,6 +361,9 @@ fn pump_requests(
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
+        if away.load(Ordering::SeqCst) {
+            break;
+        }
         buf.extend_from_slice(&chunk[..n]);
         // Heads parsed out of this chunk: logged (and the chunk sent up) only after any hold.
         let mut heads: Vec<Req> = Vec::new();
@@ -1330,6 +1340,12 @@ impl Stack {
             &truth, expected,
             "the server's counts disagree with the strip"
         );
+    }
+
+    /// Take the server away from the app, or bring it back. The test's own reads still reach it.
+    #[allow(dead_code)]
+    pub fn server_away(&self, away: bool) {
+        self._proxy.away.store(away, Ordering::SeqCst);
     }
 
     /// Every request the liveview build made of the server so far.

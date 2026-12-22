@@ -13,6 +13,7 @@ pub mod chat_router;
 pub mod convention_view;
 pub mod csv_cell;
 pub mod decision_memory;
+pub mod decision_queue;
 pub mod decision_sync;
 pub mod decisions;
 pub mod designs;

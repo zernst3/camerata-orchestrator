@@ -543,52 +543,60 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // overwriting the draft with initial (un-rehydrated) state before the restore runs.
     let mut audit_w = audit;
     let mut repo_selection_w = repo_selection;
-    let dispositions_w = dispositions;
     let mut chosen_w = chosen;
     let mut custom_rules_w = custom_rules;
     let mut order_preset_w = order_preset;
     let mut draft_loaded = use_signal(|| false);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
     let mut draft_unreadable = use_signal(|| false);
-    // The write-through bridge to the server's decision store. `bridge_ready` is set once the
-    // store has been read (and the old draft's dispositions migrated); until then, and whenever
-    // the store could not be reached, the draft carries every disposition itself so nothing is
-    // lost. Once ready, the draft carries only the changes the store does not hold yet.
-    let decision_bridge = use_hook(|| {
-        std::rc::Rc::new(std::cell::RefCell::new(
-            camerata_ui_core::decisions::DecisionBridge::default(),
-        ))
-    });
+    // The project's queue of decisions on their way to the store ([`DecisionDesk`]). It outlives
+    // this screen. The draft carries only what the store does not hold yet.
+    let desk = use_signal(|| Option::<DecisionDesk>::None);
+    use_context_provider(|| DeskOnScreen(desk));
     // `None` while the store is still being read: the Queue waits for it.
     let decision_availability =
         use_signal(|| Option::<camerata_ui_core::decisions::Availability>::None);
     let decision_banner = use_signal(|| Option::<&'static str>::None);
-    let bridge_pid = use_signal(String::new);
-    let mut bridge_tick = use_signal(|| 0u32);
+    let bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
-    let mut sync_errors = use_signal(Vec::<String>::new);
+    let sync_errors = use_signal(Vec::<String>::new);
     // Decisions the store could not be asked to keep: they are on this screen and nowhere else.
-    let mut unsent = use_signal(|| false);
-    let mut retry_waits = use_signal(|| false);
+    let unsent = use_signal(|| false);
+    // Decisions that gave way to a newer one made elsewhere, in words.
+    let gave_way = use_signal(Vec::<String>::new);
     // The sites whose stored decision replaced a stale one, for the Queue table's undo bar (#1007).
     let replaced_keys =
         use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
     // The sites in words (`path:line`), for those errors.
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
-    use_context_provider(|| DecisionSync {
-        bridge: decision_bridge.clone(),
-        project_id: bridge_pid,
+    let desk_screen = DeskScreen {
+        dispositions,
+        availability: decision_availability,
+        banner: decision_banner,
+        unsent,
+        refused: sync_errors,
+        gave_way,
         sites: site_labels,
+        replaced: replaced_keys,
+        stored: bridge_tick,
+        refresh: review_refresh,
+        toasts,
+    };
+    use_drop(move || {
+        if let Some(desk) = desk.peek().as_ref() {
+            desk.close(desk_screen);
+        }
     });
     use_context_provider(|| draft_loaded);
     {
         let report_repos = report.repos.clone();
         let review_restore = review.clone();
-        let decision_bridge_load = decision_bridge.clone();
+        let desks = try_use_context::<DecisionDesks>();
+        let mut desk = desk;
         use_future(move || {
             let report_repos = report_repos.clone();
             let review_restore = review_restore.clone();
-            let decision_bridge_load = decision_bridge_load.clone();
+            let desks = desks.clone();
             async move {
                 let draft = match load_onboarding_draft().await {
                     Ok(draft) => draft,
@@ -655,52 +663,31 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // The decisions live on the server. Read them (migrating an old draft's once),
                 // show them with the draft's not-yet-stored changes over them, and set the
                 // banner if the store cannot be read.
-                apply_decision_load(
-                    draft_queue,
-                    decision_bridge_load.clone(),
-                    dispositions_w,
-                    decision_availability,
-                    decision_banner,
-                    bridge_pid,
-                )
-                .await;
+                let opened = DecisionDesk::open(desks, desk_screen).await;
+                desk.set(Some(opened.clone()));
+                opened.read(&draft_queue).await;
                 draft_loaded.set(true);
             }
         });
     }
     // Review writes to the store itself, so the Queue's copy is behind once Review has been open.
-    let queue_behind = {
-        let bridge = decision_bridge.clone();
-        super::queue_reread::use_behind_after_review(review_open, draft_loaded, move || {
-            let bridge = bridge.clone();
-            async move {
-                // What this screen has not stored yet goes first, then the store is read.
-                let sync = DecisionSync {
-                    bridge: bridge.clone(),
-                    project_id: bridge_pid,
-                    sites: site_labels,
-                };
-                sync.flush(dispositions).await;
-                let queue = bridge.borrow().draft_queue(&dispositions.peek());
-                apply_decision_load(
-                    queue,
-                    bridge,
-                    dispositions,
-                    decision_availability,
-                    decision_banner,
-                    bridge_pid,
-                )
-                .await;
-                // The export line reads the same store: a decision made in another window counts.
-                review_refresh += 1;
+    let queue_behind = super::queue_reread::use_behind_after_review(
+        review_open,
+        draft_loaded,
+        move || async move {
+            let opened = desk.peek().clone();
+            if let Some(opened) = opened {
+                opened.read(&Default::default()).await;
+                opened.store_what_waits();
             }
-        })
-    };
+            // The export line reads the same store: a decision made in another window counts.
+            review_refresh += 1;
+        },
+    );
     {
         let report = report.clone();
         let review_save = review.clone();
         let save_queue = save_queue.clone();
-        let decision_bridge_save = decision_bridge.clone();
         use_effect(move || {
             // Track every persisted slice so the effect re-runs on any change.
             let audit_v = audit.read().clone();
@@ -753,17 +740,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             // Stamp every new change with the run it is made on and the moment, then take what
             // the draft keeps of the queue. While the decision state is unknown that is the
             // queue exactly as it was loaded.
-            let queue_state = {
-                let mut bridge = decision_bridge_save.borrow_mut();
-                if availability
-                    .is_some_and(|a| a != camerata_ui_core::decisions::Availability::Unknown)
-                {
-                    let run = bridge.run_id().to_string();
-                    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-                    bridge.observe(&disp, &run, &now);
-                }
-                bridge.draft_queue(&disp)
+            let Some(desk) = desk() else {
+                return;
             };
+            if availability.is_some_and(|a| a != camerata_ui_core::decisions::Availability::Unknown)
+            {
+                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                desk.queue.want(&disp, &now);
+            }
+            let queue_state = desk.queue.draft(&disp);
             let draft = OnboardingDraft {
                 scan: report.clone(),
                 audit: audit_v,
@@ -794,58 +779,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 });
             }
             // Write the screen's decisions through to the store as they happen.
-            if availability == Some(camerata_ui_core::decisions::Availability::Live) {
-                let sync = DecisionSync {
-                    bridge: decision_bridge_save.clone(),
-                    project_id: bridge_pid,
-                    sites: site_labels,
-                };
-                spawn(async move {
-                    let out = sync.flush(dispositions).await;
-                    replaced_keys.note(&out.posted);
-                    if let Some(e) = &out.unreachable {
-                        eprintln!("[camerata-ui] could not reach the decision store: {e}");
-                        if !*unsent.peek() {
-                            unsent.set(true);
-                            crate::toast::push_toast(
-                                toasts,
-                                crate::toast::ToastKind::Error,
-                                UNSENT_DECISIONS,
-                            );
-                        }
-                    } else if *unsent.peek() && sync.nothing_to_send(dispositions) {
-                        unsent.set(false);
-                    }
-                    // A refused change is shown, naming the site and the reason, until it is
-                    // stored. Each new refusal is also toasted once.
-                    let texts: Vec<String> = out.refused.iter().map(|r| r.text()).collect();
-                    for t in &texts {
-                        if !sync_errors.peek().contains(t) {
-                            crate::toast::push_toast(
-                                toasts,
-                                crate::toast::ToastKind::Error,
-                                t.clone(),
-                            );
-                        }
-                    }
-                    if *sync_errors.peek() != texts {
-                        sync_errors.set(texts);
-                    }
-                    if out.stored_any {
-                        // Re-save the draft now that those changes are stored.
-                        bridge_tick += 1;
-                        // The release gate reads the store: read it again, so the export line
-                        // and the table's red marks follow a decision made in the table.
-                        review_refresh += 1;
-                    }
-                    // One retry waits at a time, however many decisions are made meanwhile.
-                    if out.unreachable.is_some() && !*retry_waits.peek() {
-                        retry_waits.set(true);
-                        tokio::time::sleep(DECISION_RETRY).await;
-                        retry_waits.set(false);
-                        bridge_tick += 1;
-                    }
-                });
+            if availability.is_some_and(|a| a != camerata_ui_core::decisions::Availability::Unknown)
+            {
+                desk.store_what_waits();
             }
         });
     }
@@ -941,27 +877,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             }
         }
         // The decision store could not be read: say so, never draw a decision as Unresolved.
-        if let Some(text) = decision_banner() {
+        if let Some(text) = decision_banner().filter(|_| !unsent()) {
             div { class: "decisions-banner", role: "alert",
                 span { "{text}" }
                 button {
                     class: "btn-run",
                     "data-control": DECISIONS_RETRY_CONTROL,
                     onclick: {
-                        let bridge = decision_bridge.clone();
                         move |_| {
-                            let bridge = bridge.clone();
+                            let desk = desk.peek().clone();
                             spawn(async move {
-                                let queue = bridge.borrow().draft_queue(&dispositions.peek());
-                                apply_decision_load(
-                                    queue,
-                                    bridge,
-                                    dispositions,
-                                    decision_availability,
-                                    decision_banner,
-                                    bridge_pid,
-                                )
-                                .await;
+                                if let Some(desk) = desk {
+                                    desk.read(&Default::default()).await;
+                                }
                             });
                         }
                     },
@@ -971,6 +899,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         }
         if unsent() {
             div { class: "decisions-banner", role: "alert", span { "{UNSENT_DECISIONS}" } }
+        }
+        for text in gave_way() {
+            div { class: "decisions-error", role: "alert", "{text}" }
         }
         // Changes the store refused. They stay in the saved review and are not exported.
         for text in sync_errors() {
@@ -1198,10 +1129,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 span { class: "rule-modal-tag", "{f.status}" }
                                 // Authority: deterministic floor (stable, gateable) vs AI-advisory
                                 // (model-inferred, id/severity may vary run-to-run).
-                                if Authority::of(&f, is_enforced_floor(&f.rule_id)) == Authority::Enforced {
-                                    span { class: "rule-modal-tag", "enforced · deterministic (stable id)" }
-                                } else {
-                                    span { class: "rule-modal-tag", "AI · advisory (id may vary run-to-run)" }
+                                span { class: "rule-modal-tag",
+                                    "{Authority::of(&f, is_enforced_floor(&f.rule_id)).in_words()}"
                                 }
                             }
                             if let Some(d) = directive {

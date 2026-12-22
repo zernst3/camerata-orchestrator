@@ -11,6 +11,7 @@
 //!   Both carry a banner. Changes made meanwhile, undos included, are queued in the draft.
 //! - The old draft's dispositions are migrated only when the server accepts them; a refusal
 //!   (no scan rows yet, or the server down) leaves the draft as it was.
+//! - One queue for each project ([`crate::decision_queue`]) holds what is not stored yet.
 //! - The sync loop is per key. A change the store refuses is remembered and shown, and the next
 //!   key goes on. Only an unreachable store ends the pass.
 
@@ -48,6 +49,9 @@ pub enum OpError {
     /// the old decisions back (`409 no_rows`). The store is reachable and correct; it is not an
     /// outage, and the draft's queue stays as it is until rows exist.
     NoRows(String),
+    /// The row was decided again since this screen read it (`409 decision_changed`). The newer
+    /// decision stands.
+    Changed,
 }
 
 /// The store, as the UI reaches it.
@@ -184,6 +188,8 @@ pub struct SyncOutcome {
     pub unreachable: Option<String>,
     /// Changes the store has refused that the screen still asks for, one per key.
     pub refused: Vec<Refusal>,
+    /// Decisions that were dropped because the row was decided again elsewhere, by key.
+    pub changed: Vec<String>,
     /// Every site decision the store recorded in this run, by key, in order, with whether it
     /// replaced a stale decision (#1007). A key decided twice is here twice.
     pub posted: Vec<(String, bool)>,
@@ -192,37 +198,75 @@ pub struct SyncOutcome {
 /// Make the requests the bridge plans until the store equals the screen, re-reading the screen
 /// after every pass. `site_of` names a key in words for an error. The borrow of `bridge` is never
 /// held across a request.
+///
+/// Each request is made in its `turn`, and only if it is still what the screen asks for and the
+/// store lacks by then. So two runs, or a run and a read of the store, never overlap, and a change
+/// is sent once however many runs are out.
 pub async fn sync_decisions<T, D, S>(
     bridge: &RefCell<DecisionBridge>,
+    turn: &tokio::sync::Mutex<()>,
     t: &T,
     desired: D,
     site_of: S,
 ) -> SyncOutcome
 where
     T: DecisionTransport,
-    D: Fn() -> HashMap<String, Disposition>,
+    D: Desired,
     S: Fn(&str) -> String,
 {
     let mut out = SyncOutcome::default();
-    if !bridge.borrow_mut().begin() {
-        return out;
-    }
     'passes: loop {
-        let want = desired();
-        let ops = bridge.borrow().next_ops(&want);
+        if bridge.borrow().availability() != Availability::Live {
+            break;
+        }
+        let ops = desired.with(|want| bridge.borrow().next_ops(want));
         if ops.is_empty() {
             break;
         }
         for op in ops {
-            let result = match &op {
-                BridgeOp::Post { request, .. } => t.post(request.as_ref()).await.map(Some),
-                BridgeOp::Revoke { decision_ids, .. } => {
-                    let mut last = Ok(None);
+            let _turn = turn.lock().await;
+            if bridge.borrow().availability() != Availability::Live {
+                break 'passes;
+            }
+            if !desired.with(|want| bridge.borrow().still_planned(&op, want)) {
+                continue;
+            }
+            match &op {
+                BridgeOp::Post {
+                    key,
+                    request,
+                    disposition,
+                } => match t.post(request.as_ref()).await {
+                    Ok(stored) => {
+                        bridge
+                            .borrow_mut()
+                            .ack_post(key, disposition.clone(), stored.id);
+                        out.posted.push((key.clone(), stored.replaced));
+                        out.stored_any = true;
+                    }
+                    Err(OpError::Changed) => {
+                        bridge.borrow_mut().give_up(key, disposition);
+                        out.changed.push(key.clone());
+                    }
+                    Err(OpError::Refused { message, .. } | OpError::NoRows(message)) => {
+                        bridge.borrow_mut().nack(&op, &site_of(key), &message);
+                    }
+                    Err(OpError::Unreachable(e)) => {
+                        out.unreachable = Some(e);
+                        break 'passes;
+                    }
+                },
+                BridgeOp::Revoke { key, .. } if bridge.borrow().undo_is_late(key) => {
+                    bridge.borrow_mut().give_up(key, &Disposition::default());
+                    out.changed.push(key.clone());
+                }
+                BridgeOp::Revoke { key, decision_ids } => {
+                    let mut last = Ok(());
                     for id in decision_ids {
                         match t.revoke(id).await {
-                            Ok(()) => {}
                             // Already gone, or already revoked: as good as revoked.
-                            Err(OpError::Refused {
+                            Ok(())
+                            | Err(OpError::Refused {
                                 status: 404 | 409, ..
                             }) => {}
                             Err(e) => {
@@ -231,44 +275,42 @@ where
                             }
                         }
                     }
-                    last
-                }
-            };
-            match (result, &op) {
-                (
-                    Ok(Some(stored)),
-                    BridgeOp::Post {
-                        key, disposition, ..
-                    },
-                ) => {
-                    bridge
-                        .borrow_mut()
-                        .ack_post(key, disposition.clone(), stored.id);
-                    out.posted.push((key.clone(), stored.replaced));
-                    out.stored_any = true;
-                }
-                (Ok(_), BridgeOp::Revoke { key, .. }) => {
-                    bridge.borrow_mut().ack_revoke(key);
-                    out.stored_any = true;
-                }
-                (Ok(None), BridgeOp::Post { .. }) => {}
-                (Err(OpError::Refused { message, .. } | OpError::NoRows(message)), op) => {
-                    let key = match op {
-                        BridgeOp::Post { key, .. } | BridgeOp::Revoke { key, .. } => key,
-                    };
-                    bridge.borrow_mut().nack(op, &site_of(key), &message);
-                }
-                (Err(OpError::Unreachable(e)), _) => {
-                    out.unreachable = Some(e);
-                    break 'passes;
+                    match last {
+                        Ok(()) | Err(OpError::Changed) => {
+                            bridge.borrow_mut().ack_revoke(key);
+                            out.stored_any = true;
+                        }
+                        Err(OpError::Refused { message, .. } | OpError::NoRows(message)) => {
+                            bridge.borrow_mut().nack(&op, &site_of(key), &message);
+                        }
+                        Err(OpError::Unreachable(e)) => {
+                            out.unreachable = Some(e);
+                            break 'passes;
+                        }
+                    }
                 }
             }
         }
     }
-    let mut b = bridge.borrow_mut();
-    b.finish();
-    out.refused = b.refusals(&desired());
+    out.refused = desired.with(|want| bridge.borrow().refusals(want));
     out
+}
+
+/// What the screen shows of the decisions, looked at again before every request.
+pub trait Desired {
+    fn with<R>(&self, look: impl FnOnce(&HashMap<String, Disposition>) -> R) -> R;
+}
+
+impl<F: Fn() -> HashMap<String, Disposition>> Desired for F {
+    fn with<R>(&self, look: impl FnOnce(&HashMap<String, Disposition>) -> R) -> R {
+        look(&self())
+    }
+}
+
+impl Desired for &RefCell<HashMap<String, Disposition>> {
+    fn with<R>(&self, look: impl FnOnce(&HashMap<String, Disposition>) -> R) -> R {
+        look(&self.borrow())
+    }
 }
 
 #[cfg(test)]

@@ -105,6 +105,7 @@ pub(super) use camerata_ui_core::adopt::{
 mod audit_calls;
 mod banners_panels;
 mod cost_panel;
+mod decision_desk;
 mod detected_stacks;
 mod exports;
 mod findings_table;
@@ -123,6 +124,7 @@ mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
 pub use cost_panel::*;
+pub(in crate::cockpit) use decision_desk::*;
 pub(crate) use detected_stacks::*;
 pub use exports::*;
 pub use findings_table::*;

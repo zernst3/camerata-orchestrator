@@ -1,190 +1,460 @@
-//! The Queue and the decision store agree: after Review has written to the store, and while the
-//! store does not answer.
+//! The Queue and the decision store agree: after Review or another window has written to the
+//! store, while a batch is on its way and while the server is away.
 //!
-//! Review writes its decisions straight to the store. The Queue keeps a copy it read when the
-//! results opened, so without a second read a row decided in Review was offered as Unresolved and
-//! a group action wrote a second decision over the first. The real screen (`ScanResults`) runs
-//! here over a stub server whose store changes while Review is open.
+//! The real screen (`ScanResults`) runs over a stub server that keeps the decisions it takes and
+//! refuses one made over another decision, as the real one does. A test holds its answers back or
+//! takes it away, so nothing here depends on how long anything takes.
+
+use std::sync::{Arc, Mutex};
+
+use axum07::extract::State;
+use axum07::http::StatusCode;
+use axum07::routing::{get, post};
+use axum07::{Json, Router};
+use camerata_api_types::decisions::{
+    latest_on_row, Decision, DecisionError, DecisionRecorded, DecisionState, NewDecisionReq,
+    PostDecisionsReq, Scope, DECISION_CHANGED_CODE, DECISION_CHANGED_MESSAGE,
+};
+use serde_json::{json, Value};
+use tokio::sync::watch;
 
 use super::*;
 use crate::click_harness::Mounted;
-use camerata_api_types::decisions::{Decision, DecisionState, Scope};
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const DECISIONS: &str = "/api/projects/p1/decisions";
+const RULE: &str = "R-A";
+const FIRST: usize = 3;
+const SECOND: usize = 7;
 
 fn key_of(line: usize) -> String {
     format!("acme/api\0src/a.rs\0{line:016x}\x000")
 }
 
-fn row(line: usize) -> serde_json::Value {
-    serde_json::json!({
-        "repo": "acme/api", "path": "src/a.rs", "line": line, "rule_id": "R-A",
-        "severity": "medium", "snippet": format!("code at {line}"), "detail": "d",
-        "status": "active", "kind": "defect", "site_key": key_of(line),
-    })
-}
-
-fn scan_with(findings: &[serde_json::Value]) -> serde_json::Value {
-    serde_json::json!({
-        "repos": ["acme/api"], "files_scanned": 1, "findings": findings,
+fn scan_with(lines: &[usize]) -> Value {
+    let rows: Vec<Value> = lines
+        .iter()
+        .map(|line| {
+            json!({
+                "repo": "acme/api", "path": "src/a.rs", "line": line, "rule_id": RULE,
+                "severity": "medium", "snippet": format!("code at {line}"), "detail": "d",
+                "status": "active", "kind": "deviation", "deviating_sites": lines.len(),
+                "assessed_sites": 40, "convention_label": "URI versioning",
+                "site_key": key_of(*line),
+            })
+        })
+        .collect();
+    json!({
+        "repos": ["acme/api"], "files_scanned": 1, "findings": rows,
         "proposed_rules": [], "gated": false
     })
 }
 
-fn results() -> Element {
+#[derive(Default)]
+struct Held {
+    records: Vec<Decision>,
+    /// The row of every decision that arrived, refused ones too.
+    arrived: Vec<String>,
+    active: String,
+    draft: Value,
+    gone: bool,
+}
+
+/// The server. `answers` is false while it holds back the answer to a decision.
+#[derive(Clone)]
+struct Server {
+    held: Arc<Mutex<Held>>,
+    answers: Arc<watch::Sender<bool>>,
+}
+
+impl Server {
+    /// Serve a project whose saved draft holds `waiting` on top of the inspection of `lines`.
+    async fn start(lines: &[usize], waiting: &[usize]) -> (Self, camerata_test_env::EnvGuard) {
+        let confirmed = Disposition {
+            state: TriageState::Confirmed,
+            ..Disposition::default()
+        };
+        let pending: std::collections::HashMap<String, Disposition> = waiting
+            .iter()
+            .map(|line| (key_of(*line), confirmed.clone()))
+            .collect();
+        let stamps: std::collections::HashMap<String, Value> = waiting
+            .iter()
+            .map(|line| {
+                let stamp = json!({ "run_id": "insp-1", "at": "2026-12-22T09:00:00Z", "seen": "" });
+                (key_of(*line), stamp)
+            })
+            .collect();
+        let server = Self {
+            held: Arc::new(Mutex::new(Held {
+                active: "p1".to_string(),
+                draft: json!({
+                    "scan": scan_with(&[]), "audit": scan_with(lines),
+                    "dispositions": pending, "pending_stamps": stamps,
+                }),
+                ..Held::default()
+            })),
+            answers: Arc::new(watch::channel(true).0),
+        };
+        let app = Router::new()
+            .route("/api/onboard/draft", get(draft).post(|| async { "{}" }))
+            .route("/api/projects/active", get(active))
+            .route("/api/projects/:id/decisions", post(decide).get(decisions))
+            .route(
+                "/api/projects/:id/review/export-gate",
+                get(|| async { Json(camerata_api_types::review_view::ExportGateView::default()) }),
+            )
+            .with_state(server.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let at = format!("http://{}", listener.local_addr().expect("an address"));
+        tokio::spawn(async move { axum07::serve(listener, app).await });
+        (
+            server,
+            camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", at),
+        )
+    }
+
+    fn with<R>(&self, look: impl FnOnce(&mut Held) -> R) -> R {
+        look(&mut self.held.lock().expect("the server"))
+    }
+
+    fn go_away(&self, gone: bool) {
+        self.with(|held| held.gone = gone);
+    }
+
+    /// Review, or another window, decides the row.
+    fn decide_elsewhere(&self, line: usize, state: DecisionState, reason: &str) {
+        self.with(|held| held.record(&key_of(line), state, reason));
+    }
+
+    fn arrived(&self) -> usize {
+        self.with(|held| held.arrived.len())
+    }
+
+    /// The live decision on the row, and how many records it has.
+    fn holds(&self, line: usize) -> (Option<DecisionState>, usize) {
+        let key = key_of(line);
+        self.with(|held| {
+            (
+                latest_on_row(&held.records, &key).map(|d| d.state.clone()),
+                held.records.iter().filter(|d| d.key == key).count(),
+            )
+        })
+    }
+}
+
+impl Held {
+    fn record(&mut self, key: &str, state: DecisionState, reason: &str) -> Decision {
+        let decision = Decision {
+            ruling_scope: None,
+            id: format!("dec-{}", self.records.len() + 1),
+            key: key.to_string(),
+            state,
+            reason: reason.to_string(),
+            scope: Scope::Site,
+            applies_to: Vec::new(),
+            except: Vec::new(),
+            inherited_from: None,
+            decided_by: "reviewer".to_string(),
+            decided_at: "2026-12-22T10:00:00Z".to_string(),
+            run_id: "insp-1".to_string(),
+            engine_version: "test".to_string(),
+            needed_me: None,
+            sample_verdict: None,
+            confirmed_by_client: None,
+            kept_own: Vec::new(),
+            replaces: None,
+            revoked_at: None,
+        };
+        self.records.push(decision.clone());
+        decision
+    }
+}
+
+type Answer = Result<Json<Value>, StatusCode>;
+
+async fn draft(State(server): State<Server>) -> Json<Value> {
+    Json(server.with(|held| held.draft.clone()))
+}
+
+async fn active(State(server): State<Server>) -> Answer {
+    server.with(|held| match held.gone {
+        true => Err(StatusCode::BAD_GATEWAY),
+        false => Ok(Json(
+            json!({ "id": held.active, "name": "Acme", "client_name": "" }),
+        )),
+    })
+}
+
+async fn decisions(
+    State(server): State<Server>,
+    axum07::extract::Path(id): axum07::extract::Path<String>,
+) -> Answer {
+    server.with(|held| match held.gone {
+        true => Err(StatusCode::BAD_GATEWAY),
+        false => Ok(Json(json!({
+            "decisions": if id == "p1" { held.records.clone() } else { Vec::new() },
+            "standings": [], "migrated_from_draft": true, "latest_run_id": "insp-1"
+        }))),
+    })
+}
+
+async fn decide(
+    State(server): State<Server>,
+    Json(req): Json<PostDecisionsReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let PostDecisionsReq::Decide(req) = req else {
+        return Err((StatusCode::BAD_REQUEST, Json(Value::Null)));
+    };
+    let NewDecisionReq {
+        key,
+        state,
+        reason,
+        seen_decision,
+        ..
+    } = *req;
+    let gone = server.with(|held| {
+        if !held.gone {
+            held.arrived.push(key.clone());
+        }
+        held.gone
+    });
+    if gone {
+        return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
+    }
+    let mut answers = server.answers.subscribe();
+    let _ = answers.wait_for(|answers| *answers).await;
+    server.with(|held| {
+        if held.gone {
+            return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
+        }
+        let live = latest_on_row(&held.records, &key).map(|d| d.id.clone());
+        if seen_decision.is_some_and(|seen| seen != live.unwrap_or_default()) {
+            let refusal = DecisionError {
+                ok: false,
+                code: DECISION_CHANGED_CODE.to_string(),
+                message: DECISION_CHANGED_MESSAGE.to_string(),
+            };
+            return Err((StatusCode::CONFLICT, Json(json!(refusal))));
+        }
+        Ok(Json(json!(DecisionRecorded {
+            decision: held.record(&key, state, &reason),
+            replaced: 0,
+            inherited_count: 0,
+        })))
+    })
+}
+
+const LEAVE: &str = "leave-the-results";
+
+/// The open project: its results and a way out of them and back.
+fn project() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
     use_context_provider(|| Signal::new(None::<String>));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    use_context_provider(DecisionDesks::default);
+    let mut left = use_signal(|| false);
     let report: ScanReportView =
         serde_json::from_value(scan_with(&[])).expect("the scan the draft belongs to");
-    rsx! { ScanResults { report } }
-}
-
-fn false_positive(line: usize) -> Decision {
-    Decision {
-        ruling_scope: None,
-        id: "dec-000001".to_string(),
-        key: key_of(line),
-        state: DecisionState::FalsePositive,
-        reason: "not a token, a test id".to_string(),
-        scope: Scope::Site,
-        applies_to: Vec::new(),
-        except: Vec::new(),
-        inherited_from: None,
-        decided_by: "reviewer".to_string(),
-        decided_at: "2026-12-11T00:00:00Z".to_string(),
-        run_id: "insp-1".to_string(),
-        engine_version: "test".to_string(),
-        needed_me: None,
-        sample_verdict: None,
-        confirmed_by_client: None,
-        kept_own: Vec::new(),
-        replaces: None,
-        revoked_at: None,
+    rsx! {
+        button { "data-control": LEAVE, onclick: move |_| left.toggle(), "Leave" }
+        if left() {
+            p { "Another screen" }
+        } else {
+            ScanResults { report }
+        }
     }
 }
 
-async fn store_holds(server: &MockServer, decisions: &[Decision]) -> wiremock::MockGuard {
-    Mock::given(method("GET"))
-        .and(path(DECISIONS))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "decisions": decisions, "standings": [], "migrated_from_draft": true,
-            "latest_run_id": "insp-1"
-        })))
-        .mount_as_scoped(server)
+async fn queue_reads(screen: &mut Mounted, counts: &str) -> String {
+    let counts = counts.to_string();
+    screen
+        .until(&counts.clone(), move |html| html.contains(&counts))
         .await
 }
 
-/// What every test's screen reads besides the decision store. `pending` is what the saved draft
-/// says the store does not hold yet.
-async fn stub(pending: serde_json::Value) -> MockServer {
-    let server = MockServer::start().await;
-    answer(
-        &server,
-        "GET",
-        "/api/onboard/draft",
-        serde_json::json!({
-            "scan": scan_with(&[]), "audit": scan_with(&[row(3), row(7)]), "dispositions": pending
-        }),
-    )
-    .await;
-    answer(
-        &server,
-        "POST",
-        "/api/onboard/draft",
-        serde_json::json!({ "ok": true }),
-    )
-    .await;
-    answer(
-        &server,
-        "GET",
-        "/api/projects/active",
-        serde_json::json!({ "id": "p1", "name": "Acme", "client_name": "" }),
-    )
-    .await;
-    server
+/// Open Review and wait until the Queue is gone.
+async fn open_review(screen: &mut Mounted) {
+    screen.click("review-open");
+    screen
+        .until("Review", |html| !html.contains("Undecided"))
+        .await;
 }
 
-async fn answer(server: &MockServer, verb: &str, at: &str, body: serde_json::Value) {
-    Mock::given(method(verb))
-        .and(path(at))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
-        .mount(server)
-        .await;
+/// Pump until the server is where the test wants it.
+async fn until_server(screen: &mut Mounted, what: &str, ready: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if ready() {
+            return;
+        }
+        screen.pump(20).await;
+    }
+    panic!("the server never got there: {what}");
+}
+
+fn not_stored(html: &str) -> bool {
+    html.contains(&UNSENT_DECISIONS[..40])
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_decision_made_in_review_is_decided_in_the_queue_too() {
-    let server = stub(serde_json::json!({})).await;
-    let nothing_decided = store_holds(&server, &[]).await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    queue_reads(&mut screen, "Undecided 2 of 2").await;
 
-    let mut screen = Mounted::mount_app(results);
-    screen
-        .until("the Queue with two undecided rows", |html| {
-            html.contains("Undecided 2 of 2")
-        })
-        .await;
-
-    // Review is open, and one row is decided there: the store holds it.
-    screen.click("review-open");
-    screen
-        .until("Review", |html| !html.contains("Undecided 2 of 2"))
-        .await;
-    drop(nothing_decided);
-    let _one_decided = store_holds(&server, &[false_positive(3)]).await;
-
+    open_review(&mut screen).await;
+    server.decide_elsewhere(FIRST, DecisionState::FalsePositive, "a test id");
     screen.click("kind-tab-Queue");
-    let html = screen
-        .until("the Queue counts the decision made in Review", |html| {
-            html.contains("Undecided 1 of 2")
-        })
-        .await;
+    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
     assert!(html.contains("FP 1"), "{html}");
+
+    // A group action takes what the Queue shows as undecided and leaves Review's decision alone.
+    screen.click(super::queue_table::CONFIRM_ALL_CONTROL);
+    until_server(&mut screen, "the group's decision", || {
+        server.holds(SECOND).0.is_some()
+    })
+    .await;
+    queue_reads(&mut screen, "Undecided 0 of 2").await;
+    assert_eq!(server.holds(SECOND), (Some(DecisionState::Confirmed), 1));
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::FalsePositive), 1));
 }
 
-/// The server is gone while the reviewer decides: the screen says the decision is not stored, and
-/// sends it again until the store takes it.
+/// The server goes away with a decision waiting. The screen says so, also after a visit to Review
+/// that finds it still away, and the decision is stored once it is back.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn a_decision_the_store_does_not_answer_is_said_and_sent_again() {
-    let confirmed = Disposition {
-        state: TriageState::Confirmed,
-        ..Disposition::default()
-    };
-    let server = stub(serde_json::json!({ key_of(3): confirmed })).await;
-    let _store = store_holds(&server, &[]).await;
-    let out = Mock::given(method("POST"))
-        .and(path(DECISIONS))
-        .respond_with(ResponseTemplate::new(502))
-        .mount_as_scoped(&server)
-        .await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+async fn a_decision_waits_for_the_server_through_a_visit_to_review() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    until_server(&mut screen, "the first try", || server.arrived() == 1).await;
+    // The first try is lost with the server.
+    server.go_away(true);
+    server.answers.send_replace(true);
+    screen.until("the line", not_stored).await;
 
-    let mut screen = Mounted::mount_app(results);
-    let not_stored = &UNSENT_DECISIONS[..40];
-    screen
-        .until("the unsent banner", |html| html.contains(not_stored))
-        .await;
+    open_review(&mut screen).await;
+    screen.click("kind-tab-Queue");
+    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    assert!(not_stored(&html), "still said: {html}");
+    assert!(
+        !html.contains("Decisions not loaded"),
+        "one line, not two that disagree: {html}"
+    );
 
-    drop(out);
-    let taken = serde_json::json!({
-        "decision": false_positive(3), "replaced": 0, "inherited_count": 0
-    });
-    answer(&server, "POST", DECISIONS, taken).await;
+    server.go_away(false);
     screen
-        .until("the banner leaves once the store took it", |html| {
-            !html.contains(not_stored)
+        .until("the line leaves", |html| !not_stored(html))
+        .await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// A decision waited while the same row was decided in Review: the newer one stands with its
+/// reason, and the screen names the row.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_waiting_decision_never_replaces_a_newer_one() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.decide_elsewhere(FIRST, DecisionState::FalsePositive, "called by reflection");
+    let mut screen = Mounted::mount_app(project);
+    let html = screen
+        .until("what gave way", |html| {
+            html.contains("was decided again elsewhere")
         })
         .await;
-    let posts = server.received_requests().await.unwrap_or_default();
-    let posts = posts
-        .iter()
-        .filter(|r| r.method.as_str() == "POST" && r.url.path() == DECISIONS);
-    assert!(posts.count() >= 2, "sent again after the first was lost");
+    assert!(
+        html.contains("src/a.rs:3 was decided again elsewhere and is False positive now"),
+        "{html}"
+    );
+    queue_reads(&mut screen, "FP 1").await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::FalsePositive), 1));
+}
+
+/// Review is opened and closed while a batch is being stored: every decision arrives once.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_visit_to_review_during_a_batch_stores_nothing_twice() {
+    let lines: Vec<usize> = (1..=12).collect();
+    let (server, _env) = Server::start(&lines, &lines).await;
+    server.answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    until_server(&mut screen, "the first decision", || server.arrived() == 1).await;
+
+    open_review(&mut screen).await;
+    screen.click("kind-tab-Queue");
+    screen.pump(100).await;
+    assert_eq!(server.arrived(), 1, "one request is out at a time");
+    server.answers.send_replace(true);
+    until_server(&mut screen, "the whole batch", || {
+        lines.iter().all(|line| server.holds(*line).0.is_some())
+    })
+    .await;
+    queue_reads(&mut screen, "Confirmed 12").await;
+    screen.pump(300).await;
+    assert_eq!(server.arrived(), 12);
+}
+
+/// The server is away when the results open: what the saved draft holds is kept, and **Retry**
+/// finds the project and stores it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn results_opened_without_the_server_keep_the_decision_that_waited() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.go_away(true);
+    let mut screen = Mounted::mount_app(project);
+    screen
+        .until("the line with Retry", |html| {
+            html.contains("Decisions not loaded")
+        })
+        .await;
+    server.go_away(false);
+    screen.click(DECISIONS_RETRY_CONTROL);
+    queue_reads(&mut screen, "Undecided 1 of 2").await;
+    until_server(&mut screen, "the decision", || {
+        server.holds(FIRST).0.is_some()
+    })
+    .await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// Another window opens another project on the same server: this one keeps its own decisions.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_results_keep_their_project_when_another_window_opens_one() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    server.decide_elsewhere(FIRST, DecisionState::Confirmed, "");
+    let mut screen = Mounted::mount_app(project);
+    queue_reads(&mut screen, "Undecided 1 of 2").await;
+
+    server.with(|held| held.active = "p2".to_string());
+    open_review(&mut screen).await;
+    server.decide_elsewhere(SECOND, DecisionState::Confirmed, "");
+    screen.click("kind-tab-Queue");
+    queue_reads(&mut screen, "Undecided 0 of 2").await;
+}
+
+/// The reviewer leaves the results with a decision on its way: it is stored all the same, and the
+/// results show it when they are opened again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn leaving_the_results_leaves_no_decision_behind() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST, SECOND]).await;
+    server.answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    until_server(&mut screen, "the first decision", || server.arrived() == 1).await;
+    screen.click(LEAVE);
+    screen
+        .until("another screen", |html| html.contains("Another screen"))
+        .await;
+    server.answers.send_replace(true);
+    until_server(&mut screen, "both decisions", || {
+        server.holds(FIRST).0.is_some() && server.holds(SECOND).0.is_some()
+    })
+    .await;
+    screen.click(LEAVE);
+    queue_reads(&mut screen, "Undecided 0 of 2").await;
+    assert_eq!(server.arrived(), 2);
 }

@@ -112,6 +112,11 @@ mod anthropic_key;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// The Queue and Review over one decision store: a visit to Review, a server that goes away, a
+/// restart with a decision waiting.
+#[path = "clickthrough/queue_store.rs"]
+mod queue_store;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

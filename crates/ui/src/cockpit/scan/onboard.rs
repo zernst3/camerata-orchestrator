@@ -181,10 +181,18 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
         .ok()
 }
 
-/// The repositories picked on the Inspection screen, one name on each line. The open project holds
-/// them, not the screen, so a visit to Settings to save the API key does not lose the list.
+/// The repositories picked on the Inspection screen, kept while the operator is on another screen
+/// (Settings, to save the API key) and given back only to the project they were picked for: the
+/// Rules screen can open another project without rebuilding anything around this.
 #[derive(Clone, Copy)]
-pub(in crate::cockpit) struct PickedRepos(pub Signal<String>);
+pub(in crate::cockpit) struct PickedRepos(pub Signal<PickedList>);
+
+#[derive(Clone, Default, PartialEq)]
+pub(in crate::cockpit) struct PickedList {
+    project: String,
+    /// One name on each line, as the screen holds them.
+    names: String,
+}
 
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
@@ -195,8 +203,16 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut path = use_signal(|| OnboardPath::Brownfield);
     // The Schedule health view (#505, #794): shown under the heading while its button is on.
     let mut show_schedule_health = use_signal(|| false);
-    let own = use_signal(String::new);
-    let mut repo = try_use_context::<PickedRepos>().map_or(own, |picked| picked.0);
+    let mut repo = use_signal(String::new);
+    let picked = try_use_context::<PickedRepos>();
+    // What the shell keeps from the last visit is shown once the open project is known.
+    let mut project_known = use_signal(|| picked.is_none());
+    use_effect(move || {
+        let names = repo();
+        if let Some(mut picked) = picked.filter(|_| project_known()) {
+            picked.0.write().names = names;
+        }
+    });
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
     let mut scan = use_context::<Signal<Option<ScanReportView>>>();
@@ -325,6 +341,24 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // they left off — no re-scan. ScanResults then rehydrates its own selection/dispositions/
     // audit from the same draft.
     use_future(move || async move {
+        if let Some(mut picked) = picked {
+            // With no answer everything stays as it was.
+            if let Some(project) = fetch_active_project().await.map(|p| p.id) {
+                let kept = picked.0.peek().clone();
+                if kept.project == project {
+                    repo.set(kept.names);
+                } else {
+                    if !kept.project.is_empty() {
+                        scan.set(None);
+                    }
+                    picked.0.set(PickedList {
+                        project,
+                        names: String::new(),
+                    });
+                }
+            }
+            project_known.set(true);
+        }
         if scan.peek().is_none() {
             let loaded = match load_onboarding_draft().await {
                 Ok(draft) => draft,
@@ -549,7 +583,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             // Brownfield-only: scan results + flow steps.
             if path() == OnboardPath::Brownfield {
                 // Scan results: the audit findings + proposed-rules tables (chorale).
-                if let Some(report) = scan() {
+                if let Some(report) = scan().filter(|_| project_known()) {
                     {
                         // Prefer the explicit server-set `blocked` flag; the shape heuristic is
                         // kept only as a back-compat fallback for any report serialized before the

@@ -372,7 +372,8 @@ pub fn CockpitApp() -> Element {
     // poll, re-show the scan) when the user returns to Onboard instead of losing it.
     let onboard_scan = use_signal(|| Option::<ScanReportView>::None);
     use_context_provider(|| onboard_scan);
-    let picked_repos = use_signal(String::new);
+    use_context_provider(DecisionDesks::default);
+    let picked_repos = use_signal(PickedList::default);
     use_context_provider(|| PickedRepos(picked_repos));
     let active_audit_job = use_signal(|| Option::<String>::None);
     use_context_provider(|| active_audit_job);
