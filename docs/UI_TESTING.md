@@ -377,6 +377,33 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   Escalations queue and off the Engine Check card at six window widths (`Stack::resize`) and requires
   the key hint to be as tall as it was. The Review tree's own case is `pane_holds_still`.
 
+- **Inspection ready: the steps that work today (#1193, epic #1190).** One file per step in
+  `crates/ui/tests/clickthrough/inspection_ready/`, each walked as the operator does in the whole
+  app, with the recorded judgments (no model is called), asserting the text, the counts and the
+  buttons the operator sees. Navigation they share lives in `support.rs` (`Stack::create_project`,
+  `propose_rules`, `press_inspect`, `open_preflight`, `inspect_with_limit`, `set_spend_limit`,
+  `start_and_finish`, `watch_toasts`, `wait_for_toast`), not copied into the tests. The export
+  check needs Typst on the path, as the other export tests do (`scripts/ci-install-typst.sh`).
+
+  | Step | Test | What it proves |
+  |---|---|---|
+  | A2 | `create_project` | A new project is made from the Projects home, opens on the brownfield inspection, with client engagement on and its blank client name said to be required before export. |
+  | A5 | `settings` | Every inspection setting (models, where it runs, client engagement, exclusions, client name, checks, run mode, spend limit) saves, says so (the "Client name saved." toast), and is still there after a reload. No field promises a later story. |
+  | A6 | `preflight` | The estimate shows before Start; the pre-flight shows its figures and the Spend limit line, and every refusal (a limit under the projection, no limit on a client inspection, an exclusion that matches no file) shows before Start with Start switched off. |
+  | A7 (part) | `stop_resume` | A run stopped by its spend limit shows what was left; Run what remains pressed at once shows the plan, with its limit field and Confirm, and never says the run is being worked on. A crash is #1188. |
+  | A8 (part) | `triage` | After a real inspection: keep, ignore, tech debt, false positive and merge a duplicate each show on the site's detail, move the strip's counts by exactly one, and are on file with their reason; the palette filter narrows its lines and writes nothing. |
+  | A9 (part) | `export` | The nav meter, Actual cost and Spent are the same dollars once the meter has heard of every call; the gate says how many rows it holds; the export package is saved at the path the operator chose, as a zip with the workbook and the data, listing the findings. |
+  | A9 (part) | `export_after_run` | Every row the gate holds after a run can be decided in the tree so the export clears. A held row at a shared place opens the place question, which names the held rule and commits with a typed reason, and Held falls by one each time. |
+  | A8 and A9 (support) | `detail_settle` | The press on a decision waits for the page to have followed the cursor to its row: the tree scrolls the focused row into view after the pane is drawn, which on a slow machine moved the pane under the pointer. The test runs that scroll 1.5 seconds late and checks `Stack::open_site_detail` does not return before it. |
+  | A8 (bug #1550) | `pane_holds_still` | The key hint under the tree is taller while the tree holds the focus than once a press on the pane takes it away, so the sticky pane slides under the press. Fails until #1550 is fixed; every other test here opens its row with `Stack::open_site_detail`, which takes the focus off the tree first. |
+
+  ```bash
+  scripts/clickthrough.sh inspection_ready::
+  ```
+
+  The click-through for the spend limit the pre-flight suggests (A6) is not in this group yet: the
+  app refuses its own suggestion today, so that test lands with the fix, in the same change.
+
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
 its own process group kills them if the test process itself is killed before its drop can run (a

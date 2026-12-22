@@ -124,6 +124,10 @@ mod queue_replaced;
 #[path = "clickthrough/propose_retry.rs"]
 mod propose_retry;
 
+/// #1193: the Inspection ready click-throughs, steps A2 to A9 (epic #1190).
+#[path = "clickthrough/inspection_ready.rs"]
+mod inspection_ready;
+
 /// #1550: the key hint under Escalations and Engine Check keeps one height, armed or off.
 #[path = "clickthrough/key_hint_height.rs"]
 mod key_hint_height;
