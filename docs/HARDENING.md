@@ -13,7 +13,9 @@ these are permitted", so it does not depend on knowing every tool a CLI version 
 denylist (`--disallowedTools`) stays as a second fence. Checked against CLI 2.1.354 with no
 network: the session's own tool list held `Read`, `Glob`, `Grep` and the gateway's MCP tools,
 nothing else. The tests `the_built_in_tools_are_a_closed_list_in_every_mode` (governed agents) and
-`the_tools_of_the_call_are_a_closed_read_only_list` (the two planning calls) hold the argument.
+`the_tools_of_the_call_are_a_closed_read_only_list` (the two planning calls) and
+`the_tools_of_the_call_are_a_closed_list_in_every_shape` (every other model call) hold the argument.
+A clean room call also has `Write` and `Edit`, for its own output folder.
 
 What follows is the record of the denylist it replaced as the first fence.
 

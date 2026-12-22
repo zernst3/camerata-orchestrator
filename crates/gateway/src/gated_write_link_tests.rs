@@ -47,8 +47,16 @@ async fn a_link_to_a_file_that_does_not_exist_yet_is_refused() {
     symlink(&outside, at.worktree.join("notes.txt")).unwrap();
     symlink("notes.txt", at.worktree.join("second.txt")).unwrap();
     symlink(at.beside.join("no-folder"), at.worktree.join("docs")).unwrap();
+    symlink("loop-b", at.worktree.join("loop-a")).unwrap();
+    symlink("loop-a", at.worktree.join("loop-b")).unwrap();
 
-    for path in ["notes.txt", "second.txt", "docs/a.txt"] {
+    for path in [
+        "notes.txt",
+        "second.txt",
+        "docs/a.txt",
+        "loop-a",
+        "loop-a/x.txt",
+    ] {
         let out = write(path).await;
         assert!(out.starts_with("DENIED [JAIL"), "{path}: {out}");
     }
