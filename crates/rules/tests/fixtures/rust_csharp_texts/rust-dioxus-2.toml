@@ -1,0 +1,12 @@
+rule = "RUST-DIOXUS-2"
+gone = [
+    "low-severity",
+]
+
+[[silent]]
+code = "#[component] fn Card(title: String, price: u32, sold: bool, on_buy: EventHandler<()>) -> Element"
+because = "never flag its absence, because arguments are the form the component macro's own docs recommend for most components"
+
+[[reported]]
+code = "fn card(props: HashMap<String, Value>) -> Element"
+because = "untyped value bags as props are forbidden"
