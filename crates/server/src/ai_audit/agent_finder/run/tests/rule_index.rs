@@ -175,6 +175,18 @@ async fn with_the_index_off_no_rule_index_figures_are_recorded() {
 struct RoomSpy {
     inner: ScriptedAgent,
     seen: std::sync::Mutex<Vec<(Vec<String>, String)>>,
+    /// The room's lines over the read limit, for each run (see [`Room::long_lines`]).
+    long_lines: std::sync::Mutex<Vec<std::collections::BTreeMap<String, Vec<usize>>>>,
+}
+
+impl RoomSpy {
+    fn new(inner: ScriptedAgent) -> Self {
+        Self {
+            inner,
+            seen: std::sync::Mutex::new(Vec::new()),
+            long_lines: std::sync::Mutex::new(Vec::new()),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -193,6 +205,7 @@ impl PieceAgent for RoomSpy {
             .lock()
             .unwrap()
             .push((room.rule_files().to_vec(), checklist));
+        self.long_lines.lock().unwrap().push(room.long_lines());
         self.inner.run(room, brief, limits).await
     }
 
@@ -214,10 +227,7 @@ impl PieceAgent for RoomSpy {
 #[tokio::test]
 async fn the_room_holds_the_index_and_one_file_per_rule_only_with_the_setting_on() {
     for on in [false, true] {
-        let spy = RoomSpy {
-            inner: ScriptedAgent::new(good_script(vec![], vec![])),
-            seen: std::sync::Mutex::new(Vec::new()),
-        };
+        let spy = RoomSpy::new(ScriptedAgent::new(good_script(vec![], vec![])));
         let opts = FinderOptions {
             rule_index: on,
             ..options()
@@ -334,5 +344,148 @@ async fn a_client_engagement_refuses_the_rule_index_on_the_audit_job() {
             &controls,
         ),
         None
+    );
+}
+
+/// The brief's two fail-closed rules (#787) through the runner. The agent asks for the text of a
+/// rule that is not in the inspection's rules (`OTHER-9`, a file the room does not hold): the
+/// piece's notes name the part and the file, so it is reported, never passed over. And the
+/// problem the agent then labels and cites with that rule is kept, but no finding cites it: a
+/// finding only ever names a rule of the run's own rules.
+#[tokio::test]
+async fn a_rule_file_the_agent_asks_for_and_cannot_get_is_reported_and_no_finding_cites_it() {
+    let mut steps = vec![
+        read_all("_camerata/checklist.md", 400),
+        read_all("_camerata/rules/OTHER-9.md", 50),
+        read_all("_camerata/rules/ARCH-ONE-1.md", 50),
+        read_all("_camerata/rules/SEC-TWO-1.md", 50),
+    ];
+    let mut labelled = problem(1, "src/a.rs", 2, "high", "fn item_2() { run(2); }");
+    labelled["label"] = json!("OTHER-9");
+    steps.extend(good_script(
+        vec![labelled],
+        vec![json!({"n": 1, "rule": "OTHER-9"})],
+    ));
+    let agent = ScriptedAgent::new(steps);
+    let (findings, _, _, failed, _, extras) =
+        run_with(&agent, &repo_files(), &rules(), &corpus(), &indexed()).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    let reported: Vec<&String> = extras
+        .notes
+        .iter()
+        .filter(|n| n.contains("_camerata/rules/OTHER-9.md"))
+        .collect();
+    assert_eq!(reported.len(), 1, "{:?}", extras.notes);
+    assert!(
+        reported[0].starts_with(REPO),
+        "names the part: {}",
+        reported[0]
+    );
+    assert!(
+        !reported[0].contains("ARCH-ONE-1") && !reported[0].contains("SEC-TWO-1"),
+        "the files it did get are not named: {}",
+        reported[0]
+    );
+    assert!(!findings.is_empty(), "the problem is kept");
+    let snapshot = ["ARCH-ONE-1", "SEC-TWO-1"];
+    for f in &findings {
+        assert!(
+            !f.rule_id.eq_ignore_ascii_case("OTHER-9"),
+            "a finding cites a rule outside the run's rules: {f:?}"
+        );
+        assert!(
+            snapshot.contains(&f.rule_id.as_str()) || f.rule_id.starts_with("AI-"),
+            "{}",
+            f.rule_id
+        );
+        assert!(
+            !f.also_matches
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case("OTHER-9")),
+            "{f:?}"
+        );
+    }
+}
+
+/// With every rule file read there is nothing to report: no note names a rule file.
+#[tokio::test]
+async fn with_every_rule_file_read_no_rule_file_is_reported() {
+    let mut steps = vec![
+        read_all("_camerata/checklist.md", 400),
+        read_all("_camerata/rules/ARCH-ONE-1.md", 50),
+        read_all("_camerata/rules/SEC-TWO-1.md", 50),
+    ];
+    steps.extend(good_script(vec![], vec![]));
+    let agent = ScriptedAgent::new(steps);
+    let (_, _, _, failed, _, extras) =
+        run_with(&agent, &repo_files(), &rules(), &corpus(), &indexed()).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(
+        !extras.notes.iter().any(|n| n.contains("_camerata/rules/")),
+        "{:?}",
+        extras.notes
+    );
+}
+
+/// Round 2, must-fix 2: a rule whose directive is one line longer than the command line Read
+/// shows whole (a project's own rule can be). The directive is wrapped onto lines one read shows
+/// whole, so the room holds no line of its own files that a read would cut, the rule index stays
+/// on and the agent, reading the way the command line transport does, reads every rule file
+/// whole: its answers stand on text it saw. No answer is ever accepted against a cut line.
+#[tokio::test]
+async fn a_directive_longer_than_one_read_line_is_wrapped_and_read_whole_with_the_index_on() {
+    let long = format!("Check the caller. {}", "Then check it again. ".repeat(120));
+    assert!(long.len() > super::super::super::room::MAX_READ_LINE_CHARS);
+    let rules = vec![
+        AuditRule::new("ARCH-ONE-1", "Keep one thing in one place."),
+        AuditRule::new("SEC-TWO-1", long.clone()),
+    ];
+    let mut steps = vec![
+        read_all("_camerata/checklist.md", 400),
+        read_all("_camerata/rules/ARCH-ONE-1.md", 50),
+        read_all("_camerata/rules/SEC-TWO-1.md", 50),
+    ];
+    steps.extend(good_script(vec![], vec![]));
+    let spy = RoomSpy::new(ScriptedAgent::new(steps).cutting_long_lines());
+    let meter = crate::ai_audit::UsageMeter::with_controls(RunControls::default());
+    let (_, _, _, failed, _, extras) = find_repo(
+        &spy,
+        REPO,
+        &repo_files(),
+        &rules,
+        &corpus(),
+        &RunControls::default(),
+        &indexed(),
+        Some(&meter),
+    )
+    .await
+    .expect("the finder returns a result");
+    let long_lines = spy.long_lines.lock().unwrap().clone();
+    assert_eq!(long_lines.len(), 1, "one piece");
+    assert!(
+        !long_lines[0].keys().any(|p| p.starts_with("_camerata/")),
+        "a room file holds a line one read would cut: {:?}",
+        long_lines[0]
+    );
+    let seen = spy.seen.lock().unwrap().clone();
+    let (rule_files, _) = &seen[0];
+    assert!(
+        rule_files.contains(&"_camerata/rules/SEC-TWO-1.md".to_string()),
+        "the rule index stays on: {rule_files:?}"
+    );
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(
+        extras.partial_rules.is_empty(),
+        "every answer stands on a rule file read whole: {:?}",
+        extras.partial_rules
+    );
+    assert!(
+        spy.inner.messages().is_empty(),
+        "no rule is asked for again"
+    );
+    let notes = meter.notes();
+    assert!(
+        !notes.iter().any(|n| n.contains("whole checklist")),
+        "{notes:?}"
     );
 }
