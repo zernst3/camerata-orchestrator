@@ -279,8 +279,21 @@ pub fn build_timeline_from_globs(
         .collect();
     migration_files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut schema_files: Vec<&(String, String)> = repo
-        .files
+    fold(migration_files, repo.files, schema_globs)
+}
+
+/// [`build_timeline_from_globs`] for files that the caller has brought in the order in which they
+/// ran: a tool that counts runs `10_drop.sql` after `2_orders.sql`.
+pub fn build_timeline_in_order(files: &[(String, String)], schema_globs: &[&str]) -> Timeline {
+    fold(files.iter().collect(), files, schema_globs)
+}
+
+fn fold(
+    migration_files: Vec<&(String, String)>,
+    files: &[(String, String)],
+    schema_globs: &[&str],
+) -> Timeline {
+    let mut schema_files: Vec<&(String, String)> = files
         .iter()
         .filter(|(path, _)| crate::arch_checker::matches_any_glob(schema_globs, path))
         .collect();

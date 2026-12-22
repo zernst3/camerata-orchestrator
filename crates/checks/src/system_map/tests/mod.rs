@@ -8,6 +8,7 @@ mod parts;
 mod services;
 mod silent;
 mod stores;
+mod tools;
 mod whole;
 
 use camerata_api_types::system_map::{

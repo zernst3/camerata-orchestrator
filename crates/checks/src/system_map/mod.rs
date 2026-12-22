@@ -43,6 +43,7 @@ mod screens;
 mod services;
 mod sql;
 mod sql_text;
+mod tools;
 mod unread;
 
 #[cfg(test)]
@@ -122,7 +123,8 @@ fn read(repository: &RepoView<'_>, left_out: &[String], walk_steps: u64) -> Coll
     let screens = screens::read(files, &of, &mut map);
     let databases = Databases::read(files, &of);
     let models = prisma::read(files, &databases, &mut map);
-    sql::read(repository.spec, files, &databases, &of, &mut map);
+    sql::read(files, &databases, &of, &mut map);
+    tools::code(files, &of, &mut map);
     sql::declared_buckets(files, &of, &databases, &mut map);
     jobs::read(files, &of, &mut map);
     let named = libraries::read(files, &of, &mut map);

@@ -47,7 +47,7 @@ const METHODS: &[&str] = &[
     "delete", "get", "head", "patch", "post", "put", "request", "stream", "urlopen",
 ];
 /// The words that may stand before the address: `requests.request("GET", url)`.
-const VERBS: &[&str] = &["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"];
+const VERBS: &[&str] = &["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"];
 /// What makes a client that later requests go through, with the field for the address.
 const CLIENTS: &[(&str, &str)] = &[
     ("axios.create", "baseURL"),
@@ -78,10 +78,18 @@ pub(super) fn read(
     for open in code.find("(", false) {
         map.work.add(1);
         let name = callee(code, open);
+        // `links` follows the calls of JavaScript, but no `xhr.open`.
+        let is_xhr = name.ends_with(".open");
         let client = CLIENTS.iter().find(|(client, _)| *client == name);
         let address = if let Some((_, field)) = client {
             base_address(code, open, field)
         } else if is_request(&name) {
+            requested(code, open)
+        } else if is_xhr {
+            // `xhr.open("GET", url)` asks for something, `window.open(url)` shows a page.
+            if verb(code, code.next(open + 1)).is_none() {
+                continue;
+            }
             requested(code, open)
         } else if is_on_a_client(&name) {
             // `client.get(id)` may be anything, so only a whole address tells of a request.
@@ -94,6 +102,15 @@ pub(super) fn read(
         };
         let at = CodeSpot::new(path, code.line(open));
         let shown = match address {
+            Address::Own if is_xhr && !python => {
+                map.gap(Gap {
+                    service: services.of(path),
+                    part_kind: Some(PartKind::Endpoint),
+                    at: Some(at),
+                    ..Gap::new(NotDeterminedReason::ActionNotShown)
+                });
+                continue;
+            }
             Address::Own => continue,
             Address::Host(host) => outside::named_by(&host),
             Address::NotShown => None,
@@ -104,7 +121,7 @@ pub(super) fn read(
             } else {
                 map.hosts.push((name, at));
             }
-        } else if python {
+        } else if python || is_xhr {
             map.gap(Gap {
                 service: services.of(path),
                 part_kind: Some(PartKind::OutsideService),
@@ -126,10 +143,10 @@ fn is_request(name: &str) -> bool {
         })
 }
 
-/// A method of requests on something of any name: `session.get(`, `xhr.open(`.
+/// A method of requests on something of any name: `session.get(`.
 fn is_on_a_client(name: &str) -> bool {
     let method = name.rsplit_once('.').map(|(_, method)| method);
-    method.is_some_and(|m| METHODS.contains(&m) || m == "open")
+    method.is_some_and(|m| METHODS.contains(&m))
 }
 
 /// The address in the arguments that open at `open`: the first one, the one after the verb or the
@@ -139,17 +156,22 @@ fn requested(code: &CodeText, open: usize) -> Address {
     if code.chars.get(at) == Some(&'{') {
         return base_address(code, open, "url");
     }
-    let is_verb = |verb: &&&str| {
-        let mut signs = code.chars.iter().skip(at + 1);
-        verb.chars().all(|c| signs.next() == Some(&c)) && matches!(signs.next(), Some('"' | '\''))
-    };
-    if code.quoted.get(at) == Some(&true) {
-        if let Some(verb) = VERBS.iter().find(is_verb) {
-            let comma = code.next(at + verb.len() + 2);
-            return address(code, code.next(comma + 1));
-        }
+    if let Some(verb) = verb(code, at) {
+        let comma = code.next(at + verb.len() + 2);
+        return address(code, code.next(comma + 1));
     }
     address(code, at)
+}
+
+/// The verb in quotes at `at`, in capitals or not.
+fn verb(code: &CodeText, at: usize) -> Option<&'static str> {
+    let is_it = |verb: &&&str| {
+        let mut signs = code.chars.iter().skip(at + 1);
+        let same = |c: char| signs.next().is_some_and(|s| s.eq_ignore_ascii_case(&c));
+        verb.chars().all(same) && matches!(signs.next(), Some('"' | '\'' | '`'))
+    };
+    let is_text = code.quoted.get(at) == Some(&true);
+    VERBS.iter().find(is_it).copied().filter(|_| is_text)
 }
 
 /// The name before the bracket at `open`: `axios.get` in `axios.get<Order>(`.
