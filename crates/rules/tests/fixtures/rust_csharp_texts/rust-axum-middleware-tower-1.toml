@@ -1,0 +1,9 @@
+rule = "RUST-AXUM-MIDDLEWARE-TOWER-1"
+
+[[silent]]
+code = "async fn orders(user: CurrentUser, State(db): State<Db>) -> Json<Vec<Order>> // CurrentUser rejects with 401"
+because = "An extractor in the handler's signature that rejects the request also satisfies the rule"
+
+[[reported]]
+code = "async fn orders(headers: HeaderMap) -> Response { if !token_ok(&headers) { return StatusCode::UNAUTHORIZED.into_response(); } ... }"
+because = "directly in the handler body or by calling helper functions from the handler"
