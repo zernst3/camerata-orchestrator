@@ -277,7 +277,8 @@ fn may_be_a_condition(text: &str) -> bool {
     if column > 0 && text[column..].starts_with(&format!(".{VALUE}")) {
         return true;
     }
-    let lower = text.to_ascii_lowercase();
+    // `a:contains(..)` is a selector
+    let lower = text.to_ascii_lowercase().replace(":contains(", "");
     !text.contains('[')
         && (text.contains(['=', '<', '>'])
             || CONDITION_WORDS.iter().any(|word| lower.contains(word)))

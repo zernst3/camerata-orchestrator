@@ -60,14 +60,15 @@
 //! # How the text is put together (#1741)
 //!
 //! JavaScript has template texts and `+`. Python, Ruby and Java have more ways, and the
-//! `text_forms` module reads them and names the ones it doesn't. There a value that can't come
-//! from outside (a number, a constant, the time now) is no finding: see `known_value`.
+//! `text_forms` module reads them and names the ones it doesn't. There a fixed value is no
+//! finding, one that visibly comes from outside is a defect, and everything else is held for a
+//! person ([`ViolationGrade::Review`]): see `value`.
 //!
 //! # What this deliberately does NOT do
 //!
 //! No string-literal awareness beyond simple quote-toggling, no cross-file identifier
-//! tracking, and no attempt to prove the concatenated/interpolated variable is ACTUALLY
-//! request-derived — ANY non-literal operand flowing into a query grammar string is flagged,
+//! tracking, and in JavaScript, Go and C# no attempt to prove the concatenated/interpolated
+//! variable is ACTUALLY request-derived — ANY non-literal operand flowing into a query grammar string is flagged,
 //! because the defect is the GRAMMAR being built from an expression at all, not the specific
 //! provenance of that expression (a variable that looks internal today can become
 //! request-derived after the next refactor, and the fix — bind, don't concatenate — is the
@@ -75,16 +76,19 @@
 //! negative on multi-line call arguments or cross-file expressions is explicitly preferred over
 //! a false positive from a more aggressive parser.
 
-use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
+use crate::arch_checker::{
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
+};
 
-mod known_value;
+mod code_lines;
 mod origin;
 mod receiver;
 mod text_forms;
+mod value;
 
-use known_value::Place;
 use receiver::FileSigns;
 use text_forms::Language;
+use value::{Origin, Place};
 
 pub const RULE_QUERY_GRAMMAR_INJECTION: &str = "SEC-NO-QUERY-GRAMMAR-INJECTION-1";
 
@@ -355,6 +359,8 @@ struct BuiltText {
     /// The fixed parts of the text, or `None` when no part is written out.
     fixed: Option<String>,
     mechanism: &'static str,
+    /// Nothing in the code shows that a value comes from outside, so a person decides.
+    held: bool,
 }
 
 /// The text that `expr` puts together from a value, and how: `None` for a callback, a
@@ -367,7 +373,8 @@ fn built_text(expr: &str, place: Place) -> Option<BuiltText> {
     receiver::alternatives(expr)
         .into_iter()
         .filter(|part| !receiver::is_comparison(part))
-        .find_map(|part| built_part(&part, place))
+        .filter_map(|part| built_part(&part, place))
+        .min_by_key(|text| text.held)
 }
 
 fn built_part(part: &str, place: Place) -> Option<BuiltText> {
@@ -382,13 +389,16 @@ fn built_part(part: &str, place: Place) -> Option<BuiltText> {
             fixed: receiver::fixed_parts(&segments),
             segments,
             mechanism: mechanism_for(shape),
+            held: false,
         });
     }
     let text = text_forms::read(part, place.language)?;
-    if text.values.iter().all(|value| place.is_known(value)) {
+    let origins: Vec<Origin> = text.values.iter().map(|v| place.origin(v)).collect();
+    if origins.iter().all(|origin| *origin == Origin::Fixed) {
         return None;
     }
     Some(BuiltText {
+        held: !origins.contains(&Origin::Outside),
         segments,
         fixed: text.written.then_some(text.fixed),
         mechanism: text.how,
@@ -514,6 +524,8 @@ struct Hit {
     expr: String,
     /// How the expression was built — feeds the message's mechanism clause.
     mechanism: &'static str,
+    /// See [`BuiltText::held`].
+    held: bool,
 }
 
 fn mechanism_for(shape: ExprShape) -> &'static str {
@@ -532,8 +544,12 @@ fn postgrest_violation(place: Place, file: FileSigns) -> Option<Hit> {
     let Place { lines, line, .. } = place;
     let code = &lines[line];
     let mut search_from = 0usize;
+    // a defect further on in the line goes before a call that is held
+    let mut held = None;
     loop {
-        let (needle, pos) = find_first_needle(code, POSTGREST_NEEDLES, search_from)?;
+        let Some((needle, pos)) = find_first_needle(code, POSTGREST_NEEDLES, search_from) else {
+            return held;
+        };
         // A callback can hold a query of its own, so the search goes on inside the call.
         search_from = pos + needle.len();
         let Some((inner, _)) = extract_call_inner(code, search_from - 1) else {
@@ -555,11 +571,16 @@ fn postgrest_violation(place: Place, file: FileSigns) -> Option<Hit> {
         };
         let chain = origin::full_chain(lines, line, pos);
         if receiver::is_client_filter(is_or, &text.segments, text.fixed.as_deref(), &chain, file) {
-            return Some(Hit {
+            let hit = Hit {
                 api: needle,
                 expr: arg.clone(),
                 mechanism: text.mechanism,
-            });
+                held: text.held,
+            };
+            if !hit.held {
+                return Some(hit);
+            }
+            held.get_or_insert(hit);
         }
     }
 }
@@ -583,8 +604,11 @@ fn raw_sql_violation(place: Place) -> Option<Hit> {
     let Place { lines, line, .. } = place;
     let code = &lines[line];
     let mut search_from = 0usize;
+    let mut held = None;
     loop {
-        let (needle, pos) = find_first_needle(code, RAW_QUERY_NEEDLES, search_from)?;
+        let Some((needle, pos)) = find_first_needle(code, RAW_QUERY_NEEDLES, search_from) else {
+            return held;
+        };
         let open_idx = pos + needle.len() - 1;
         match extract_call_inner(code, open_idx) {
             Some((inner, close_idx)) => {
@@ -601,11 +625,16 @@ fn raw_sql_violation(place: Place) -> Option<Hit> {
                     };
                     let text = built_part(first, place).filter(|text| is_sql(&written(text)));
                     if let Some(text) = text {
-                        return Some(Hit {
+                        let hit = Hit {
                             api: needle,
                             expr: first.clone(),
                             mechanism: text.mechanism,
-                        });
+                            held: text.held,
+                        };
+                        if !hit.held {
+                            return Some(hit);
+                        }
+                        held.get_or_insert(hit);
                     }
                 }
                 search_from = close_idx + 1;
@@ -664,6 +693,7 @@ fn mongo_where_violation(place: Place) -> Option<Hit> {
         api: "$where",
         expr: value,
         mechanism: text.mechanism,
+        held: text.held,
     })
 }
 
@@ -694,11 +724,25 @@ fn ldap_filter_violation(place: Place) -> Option<Hit> {
         api: "filter",
         expr: value,
         mechanism: text.mechanism,
+        held: text.held,
     })
 }
 
 fn message_for(hit: &Hit) -> String {
     let api = hit.api.trim_end_matches('(');
+    if hit.held {
+        return format!(
+            "`{api}` puts a value into the text of a query via {mechanism}. The code around it \
+             doesn't show where the value comes from. If somebody outside can choose it, they can \
+             change what the query asks for, and Row Level Security doesn't prevent that. If it \
+             only ever holds a text that the code itself sets, such as the name of a table, a \
+             number or a value that was checked against a fixed list, nothing is wrong here. \
+             Follow the value to where it is set. When it comes from outside, pass it as a bound \
+             argument (e.g. `.eq(column, value)` or a parameterized query). Expression: `{}`.",
+            hit.expr,
+            mechanism = hit.mechanism,
+        );
+    }
     format!(
         "`{api}` is built via {mechanism} rather than a bound argument, so user-controlled data \
          can inject additional clauses into the query/filter GRAMMAR itself — an extra comma or \
@@ -750,12 +794,20 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         ];
         for hit in hits.into_iter().flatten() {
             violations.push(ArchViolation {
-                grade: ViolationGrade::Defect,
+                grade: if hit.held {
+                    ViolationGrade::Review
+                } else {
+                    ViolationGrade::Defect
+                },
                 rule_id: RULE_QUERY_GRAMMAR_INJECTION.to_string(),
                 file: path.to_string(),
                 line: idx + 1,
                 object: Some(hit.expr.clone()),
-                severity: SEVERITY_HIGH,
+                severity: if hit.held {
+                    SEVERITY_MEDIUM
+                } else {
+                    SEVERITY_HIGH
+                },
                 message: message_for(&hit),
             });
         }
@@ -811,7 +863,7 @@ mod tests {
     fn flags_python_or_underscore_with_concatenation_as_high() {
         let f = files(vec![(
             "app/orders.py",
-            "query = query.or_('status.eq.active,user_id.eq.' + user_id)\n",
+            "query = query.or_('status.eq.active,user_id.eq.' + request.args['user_id'])\n",
         )]);
         let hits = QueryGrammarInjectionChecker.check(&view(&f));
         let vs = rule_hits(&hits);
