@@ -483,7 +483,11 @@ async fn a_half_saved_order_in_seaorm_is_reported_by_the_new_rule() {
 
 /// What the repository's own checkers, the ones that need no model, say about `files`.
 pub(super) fn checked_by_code(files: &Files) -> Vec<String> {
-    let view = camerata_checks::arch_checker::RepoView { spec: REPO, files };
+    let view = camerata_checks::arch_checker::RepoView {
+        spec: REPO,
+        files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+    };
     camerata_checks::arch_checker::all_checkers()
         .iter()
         .flat_map(|c| c.check(&view))

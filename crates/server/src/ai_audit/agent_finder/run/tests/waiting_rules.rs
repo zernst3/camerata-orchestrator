@@ -338,7 +338,12 @@ fn no_correct_case_is_reported_by_any_deterministic_check() {
         seen += 1;
         let file = vec![(c.path.clone(), c.text.clone())];
         let mut rows = crate::onboard::audit_files(REPO, &file);
-        rows.extend(crate::onboard::audit_architectural(REPO, &file, &armed));
+        rows.extend(crate::onboard::audit_architectural(
+            REPO,
+            &file,
+            &armed,
+            camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+        ));
         // One file alone is imported by nothing: that says nothing about a whole app.
         rows.retain(|f| f.rule_id != "ARCH-DEAD-CODE-1");
         reported.extend(

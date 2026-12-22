@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
-version = 4
+version = 5
 title = "Props flow down; events flow up; avoid direct parent-to-child method calls and shared mutable state"
 domain = "javascript:vue"
 layer = "framework"
