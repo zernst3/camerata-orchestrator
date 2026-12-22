@@ -1,0 +1,9 @@
+rule = "RUST-ENTITIES-4"
+
+[[silent]]
+code = "#[sea_orm(belongs_to = \"super::user::Entity\", from = \"Column::CreatedBy\", to = \"super::user::Column::Id\")] CreatedBy, // no has_many on user"
+because = "Two exceptions: audit foreign keys (RUST-ENTITIES-10) and self references (RUST-ENTITIES-9)"
+
+[[reported]]
+code = "order_item.rs has belongs_to order; order.rs has no has_many for it"
+because = "belongs_to on the child plus has_one or has_many on the parent"
