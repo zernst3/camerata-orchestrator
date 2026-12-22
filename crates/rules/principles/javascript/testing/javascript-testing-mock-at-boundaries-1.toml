@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"
-version = 5
+version = 6
 title = "Mocks replace external system boundaries (network, DB, clock); own domain logic is tested through real implementations"
 domain = "javascript:testing"
 layer = "language"
@@ -26,12 +26,12 @@ linter = "jest: prefer-spy-on"
 [decision]
 question = "What do tests replace with mocks, and what is exercised through its real implementation?"
 default = "mocks-replace-external-boundaries-not-own-domain-logic"
-why = "Mocking is appropriate where real execution is either impossible (a third-party API in a unit test), too slow (a database query that requires infra), or non-deterministic (a payment SDK, an analytics event). When a developer mocks their own domain functions (for example, replacing a real service method with jest.fn() in a unit test of a controller), they have written a test that asserts wiring ('the controller called the service') rather than correctness ('the system produces the right output'). Such tests are fragile: they break on safe internal refactors and pass even when the mocked dependency is wrong. Jest's own documentation demonstrates this principle with the axiosmock example: the external HTTP client is mocked so the test does not hit the real API; the in-process business logic is exercised through its real implementation. Testing Library codifies the same idea as its primary guiding principle: tests that resemble real software usage produce confidence; tests that enumerate internal calls produce noise."
+why = "Mocking is appropriate where real execution is either impossible (a third-party API in a unit test), too slow (a database query that requires infra), or non-deterministic (a payment SDK, an analytics event). When a developer mocks their own domain functions (for example, replacing a real service method with jest.fn() in a unit test of a controller), they have written a test that asserts wiring ('the controller called the service') rather than correctness ('the system produces the right output'). Such tests are fragile: they break on safe internal refactors and pass even when the mocked dependency is wrong. Jest's own documentation mocks an HTTP client for this reason, so that the test does not hit the real API. Testing Library's guiding principle is that tests that resemble the way the software is used give more confidence. Neither source says that own code must not be mocked: that part is this library's own reading of them."
 
 [[option]]
 id = "mocks-replace-external-boundaries-not-own-domain-logic"
 label = "Mocks replace external system boundaries (network, DB, clock); own domain logic is tested through real implementations"
-directive = "jest.mock() or jest.fn() is used to replace modules and functions that represent an external boundary the test cannot own: network clients (axios, fetch, node:http), database drivers (Prisma client, pg, knex), file system operations (node:fs when I/O is not the SUT), message queues and time (jest.useFakeTimers for Date / setTimeout). Own domain code (services, repositories, utilities, validators) is exercised through real call chains so the test validates actual behavior. A mock of a domain function is a code smell and requires an explicit justification in a comment."
+directive = "jest.mock() or jest.fn() (vi.mock() or vi.fn() in Vitest) is used to replace modules and functions that represent an external boundary the test cannot own: network clients (axios, fetch, node:http), database drivers (Prisma client, pg, knex), file system operations (node:fs when I/O is not the SUT), message queues and time (jest.useFakeTimers for Date / setTimeout). Own domain code (services, repositories, utilities, validators) is exercised through real call chains so the test validates actual behavior. A mock of a domain function is a code smell and requires an explicit justification in a comment."
 remediation = """
 Remove the mock on the own-domain dependency and let the test exercise the real implementation, reserving jest.mock()/jest.fn() for genuine external boundaries (network clients, database drivers, the clock). Verify by confirming the test still passes when only the true I/O boundary is mocked and the rest of the call chain runs for real.
 """

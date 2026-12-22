@@ -2684,6 +2684,8 @@ pub async fn audit_repos_with_llm_controlled(
     // Git reads of a repository that is there but could not be read (#587): (repo, what failed
     // and why), each a coverage note on the report, never a silent gap.
     let mut git_read_notes: Vec<(String, String)> = Vec::new();
+    // #1639: the coverage lines for a setting whose default could not be determined.
+    let mut version_default_notes: Vec<CoverageNote> = Vec::new();
     // When the deep tier is on, the WHOLE file set per repo is captured here (the deep lenses
     // read the full repo, not just the incrementally-changed files) and run after the standard
     // audit completes. Empty / unused when `deep` is false.
@@ -4161,6 +4163,16 @@ pub async fn audit_repos_with_llm_controlled(
                         );
                     }
                 }
+                // #1639: a row that says a line is missing where the project's own version has the
+                // setting on by default, or may have. Needs no corpus, only the checkout.
+                repo_findings = crate::version_defaults::settle(
+                    repo_findings,
+                    spec,
+                    &repo_root_for_history,
+                    &mut pipeline_ledger,
+                    &mut all_discarded,
+                    &mut version_default_notes,
+                );
                 // Bug 3, now without absorption: the COMBINED floor + arch + AI set is first
                 // collapsed on mechanical identity only (the same rule family, the same file, the
                 // same place; every collapsed source stays on the survivor in `flagged_by`), then
@@ -4340,6 +4352,7 @@ pub async fn audit_repos_with_llm_controlled(
             message,
         });
     }
+    report.coverage_notes.extend(version_default_notes);
     report.tree = Some(crate::review_tree::ReviewTree {
         nodes: tree_sub_nodes,
         ..crate::review_tree::ReviewTree::default()

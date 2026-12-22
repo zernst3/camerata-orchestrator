@@ -629,16 +629,22 @@ fn eslint_config_is_current(workspace: &Path) -> bool {
 /// finding on a freshly-provisioned machine. The W30 fix pinned caret MAJORS, which stopped
 /// that drift but still let minors and patches (and every transitive dependency) move between
 /// machines and between days; the graded accuracy tests need repeatable tool behavior, so the
-/// pins are now exact and `assets/eslint/package-lock.json` pins the whole tree. eslint 9 +
-/// react-hooks 5 (verified to produce the finding) and their eslint-9-line companions are the
-/// correct line. Bump these deliberately, in lockstep with the bundled config, the committed
+/// pins are now exact and `assets/eslint/package-lock.json` pins the whole tree. eslint 9 and
+/// its eslint-9-line companions are the correct line. Bump these deliberately, in lockstep with the bundled config, the committed
 /// `assets/eslint/package.json` and the lockfile (a test holds the three together), never by
 /// letting `npm` choose.
+///
+/// #1639: react-hooks is at 7.1.1, no longer at 5.2.0, because 5.2.0 does not know
+/// `useEffectEvent` (React 19.2) and reports a correct Effect Event as a missing dependency.
+/// 7.1.1 registers in the bundled config under eslint 9 like 5.2.0 did. It also brings many more
+/// rules (those of the React Compiler): they stay off, because the config turns no plugin rule on
+/// and the scan pass names each rule it runs with `--rule`. Only `rules-of-hooks` and
+/// `exhaustive-deps` have an owner in the corpus.
 pub(crate) const ESLINT_NPM_PACKAGES: &[&str] = &[
     "eslint@9.39.5",
     "@typescript-eslint/parser@8.72.0",
     "@typescript-eslint/eslint-plugin@8.72.0",
-    "eslint-plugin-react-hooks@5.2.0",
+    "eslint-plugin-react-hooks@7.1.1",
     "eslint-plugin-jest@28.14.0",
 ];
 

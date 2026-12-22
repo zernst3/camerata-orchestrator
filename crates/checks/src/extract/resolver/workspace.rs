@@ -136,6 +136,15 @@ pub(super) fn json_unread_reason(text: &str) -> &'static str {
     }
 }
 
+/// `text` read as JSON, or as JSON with comments and trailing commas (what `tsc` reads a
+/// `tsconfig.json` as). `None` when it is neither.
+pub fn parse_json_with_comments(text: &str) -> Option<serde_json::Value> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    serde_json::from_str(text)
+        .or_else(|_| serde_json::from_str(&without_jsonc(text)))
+        .ok()
+}
+
 /// `text` without its `//` and `/* */` comments and the commas that close a list or an object,
 /// strings left as written.
 fn without_jsonc(text: &str) -> String {
