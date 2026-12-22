@@ -335,18 +335,15 @@ async fn plan_only_says_a_client_run_would_not_start_when_a_tool_cannot_be_provi
     assert!(internal.is_ok(), "{internal:?}");
 }
 
-/// The real `camerata` binary, offline (`CAMERATA_OFFLINE=1`) and pointed at a tooling folder
-/// seeded with fake tools under the real pins (`CAMERATA_TOOLING_DIR`), lists every tool as ready:
-/// the setup every test that starts the binary uses, so none of them can download.
-#[test]
-fn the_binary_offline_over_a_seeded_tooling_folder_lists_every_tool_ready() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = root.path().join("api");
+/// Run the real `camerata inspect --plan-only`, offline (`CAMERATA_OFFLINE=1`), with fake tools
+/// under the real pins seeded in `tooling` and the folder switch `switch` (a variable and its
+/// value), and check it lists every tool as ready from that folder.
+fn plan_lists_every_tool_ready(root: &Path, tooling: &Path, switch: (&str, &Path)) {
+    let repo = root.join("api");
     std::fs::create_dir_all(&repo).unwrap();
     stage_python_repo(&repo);
-    let tooling = root.path().join("tooling");
     {
-        let tooling = tooling.clone();
+        let tooling = tooling.to_path_buf();
         std::thread::spawn(move || {
             tokio::runtime::Runtime::new().unwrap().block_on(
                 camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(&tooling),
@@ -368,11 +365,13 @@ fn the_binary_offline_over_a_seeded_tooling_folder_lists_every_tool_ready() {
         ])
         .arg(&repo)
         .arg("--export")
-        .arg(root.path().join("inspect.zip"))
-        .env("CAMERATA_STATE_DIR", root.path().join("state"))
+        .arg(root.join("inspect.zip"))
+        .env("CAMERATA_STATE_DIR", root.join("state"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_OFFLINE", "1")
-        .env("CAMERATA_TOOLING_DIR", &tooling)
+        .env_remove("CAMERATA_DATA_DIR")
+        .env_remove("CAMERATA_TOOLING_DIR")
+        .env(switch.0, switch.1)
         .env("ANTHROPIC_API_KEY", "dummy-key-not-a-real-credential")
         .output()
         .unwrap();
@@ -382,15 +381,34 @@ fn the_binary_offline_over_a_seeded_tooling_folder_lists_every_tool_ready() {
         "{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(
+        stdout.contains(&format!("tooling folder: {}", tooling.display())),
+        "{stdout}"
+    );
     assert!(stdout.contains("ruff 0.17.5 (for ruff): ready"), "{stdout}");
     assert!(
         stdout.contains("osv-scanner v1.9.2 (for osv-scanner): ready"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains(&format!("tooling folder: {}", tooling.display())),
-        "{stdout}"
-    );
+}
+
+/// Pointed at a seeded tooling folder (`CAMERATA_TOOLING_DIR`): the setup every test that starts
+/// the binary uses, so none of them can download.
+#[test]
+fn the_binary_offline_over_a_seeded_tooling_folder_lists_every_tool_ready() {
+    let root = tempfile::tempdir().unwrap();
+    let tooling = root.path().join("tooling");
+    plan_lists_every_tool_ready(root.path(), &tooling, ("CAMERATA_TOOLING_DIR", &tooling));
+}
+
+/// #1068: a binary given only a data folder (`CAMERATA_DATA_DIR`) reads its tools under that
+/// folder, never under this machine's own data folder.
+#[test]
+fn a_binary_given_only_a_data_folder_reads_its_tools_there() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let tooling = data.join("camerata").join("tooling");
+    plan_lists_every_tool_ready(root.path(), &tooling, ("CAMERATA_DATA_DIR", &data));
 }
 
 /// The owner's ruling: Intel Macs are not supported. On one, a run (client or internal) and a

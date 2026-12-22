@@ -9,7 +9,9 @@
 //!
 //! # Cache-dir convention
 //!
-//! `dirs::data_dir()` → `<data_dir>/camerata/tooling/`:
+//! `<data_dir>/camerata/tooling/`, by the data folder rule every store shares
+//! ([`crate::app_dirs::data_dir`]: `CAMERATA_DATA_DIR` moves it), unless `CAMERATA_TOOLING_DIR`
+//! names another folder ([`tooling_dir`]):
 //!
 //! ```text
 //! <data_dir>/camerata/tooling/
@@ -134,17 +136,18 @@ pub enum ProvisionError {
 // ─── root tooling dir ────────────────────────────────────────────────────────
 
 /// The root of the Camerata-managed tool environment: [`TOOLING_DIR_ENV`] when it is set, else
-/// `<data_dir>/camerata/tooling/`. Returns `None` when neither resolves (unusual; same condition
-/// under which the other stores fall back to in-memory).
+/// `tooling/` in the app's data folder ([`crate::app_dirs::camerata_dir`], #1068). Returns `None`
+/// when neither resolves (unusual; same condition under which the other stores fall back to
+/// in-memory).
 pub fn tooling_dir() -> Option<PathBuf> {
     match std::env::var_os(TOOLING_DIR_ENV) {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => default_tooling_dir(),
+        _ => crate::app_dirs::camerata_dir().map(|d| d.join("tooling")),
     }
 }
 
-/// The per-user tooling folder, ignoring [`TOOLING_DIR_ENV`]: the shared tree the test-process
-/// guard protects ([`refuse_real_tooling_in_test_process`]).
+/// This machine's own tooling folder, whatever [`TOOLING_DIR_ENV`] and the data folder switch
+/// say: the shared tree the test-process guard protects ([`refuse_real_tooling_in_test_process`]).
 pub fn default_tooling_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("camerata").join("tooling"))
 }

@@ -889,6 +889,30 @@ fn a_cargo_test_binary_is_recognised_by_its_location() {
     );
 }
 
+/// #1068: the tooling folder follows the app's data folder rule, so a process given its own data
+/// folder reads no tool from the machine's.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_tooling_folder_follows_the_data_folder_switch() {
+    let data = TempDir::new().unwrap();
+    let _data = camerata_test_env::EnvGuard::set(crate::app_dirs::DATA_DIR_ENV, data.path());
+    let _tooling = camerata_test_env::EnvGuard::remove(TOOLING_DIR_ENV);
+    let expected = data.path().join("camerata").join("tooling");
+    assert_eq!(tooling_dir(), Some(expected.clone()));
+    // Set but empty is not set.
+    let _blank = camerata_test_env::EnvGuard::set(TOOLING_DIR_ENV, "");
+    assert_eq!(tooling_dir(), Some(expected));
+    // The tooling folder's own switch still wins.
+    let own = TempDir::new().unwrap();
+    let _own = camerata_test_env::EnvGuard::set(TOOLING_DIR_ENV, own.path());
+    assert_eq!(tooling_dir().as_deref(), Some(own.path()));
+    // What the test-process guard protects is the machine's own folder, whatever is set.
+    assert_eq!(
+        default_tooling_dir(),
+        dirs::data_dir().map(|d| d.join("camerata").join("tooling"))
+    );
+}
+
 #[test]
 fn a_test_process_may_write_a_temp_tooling_dir_but_never_the_real_one() {
     let real = Path::new("/home/u/.local/share/camerata/tooling");
