@@ -198,6 +198,32 @@ fn a_repository_is_added_by_its_address_and_cloned_with_the_token_saved_in_setti
     stack.assert_no_model_calls();
 }
 
+/// The first clone fails after **Use this folder** (no token is saved yet). The operator saves the
+/// token as the sentence says and presses **Clone from GitHub** again: that press clones.
+#[test]
+fn the_press_after_a_failed_first_clone_clones_into_the_accepted_folder() {
+    let token = made_up_secret(&["ghp"]);
+    let remote = TestRemote::start(Access::Token(token.clone()));
+    remote.add_repo("acme", "widgets", &files());
+    let home = tempfile::tempdir().unwrap();
+    let stack = open_app(&remote, home.path());
+    let suggested = home.path().join("Camerata").join("repos");
+
+    clone_from(&stack, "https://github.com/acme/widgets");
+    reads(&stack, OFFER, "No workspace folder is set yet");
+    stack.click(USE_SUGGESTED, "");
+    reads(&stack, CLONE_ERROR, "no GitHub token is saved");
+    save_token_in_settings(&stack, &token);
+
+    clone_from(&stack, "https://github.com/acme/widgets");
+    stack.wait_text(".onboard-repo-chip-name", "acme/widgets");
+    assert_eq!(
+        std::fs::read_to_string(suggested.join("acme/widgets/README.md")).unwrap(),
+        "# Widgets\n"
+    );
+    stack.assert_no_model_calls();
+}
+
 #[test]
 fn each_way_the_clone_can_fail_says_so_and_leaves_nothing_behind() {
     let good = made_up_secret(&["ghp"]);

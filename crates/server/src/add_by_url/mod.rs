@@ -29,4 +29,6 @@ mod clone_tests;
 #[cfg(test)]
 mod jobs_tests;
 #[cfg(test)]
+mod other_host_tests;
+#[cfg(test)]
 mod routes_tests;

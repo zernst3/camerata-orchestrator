@@ -35,6 +35,8 @@ pub enum Fault {
     None,
     /// The pack request (the second one) gets no answer: the connection is closed.
     DropThePackRequest,
+    /// Every request is answered with a redirect to the same path on this port of the machine.
+    RedirectTo(u16),
 }
 
 /// One request the remote received.
@@ -194,6 +196,11 @@ impl TestRemote {
         format!("http://{}/{owner}/{name}.git", self.addr)
     }
 
+    /// The port this remote listens on.
+    pub fn port(&self) -> u16 {
+        self.addr.port()
+    }
+
     pub fn set_fault(&self, fault: Fault) {
         *self.inner.fault.lock().expect("fault lock") = fault;
     }
@@ -349,6 +356,12 @@ fn serve(inner: &Inner, mut stream: TcpStream) -> std::io::Result<()> {
             .collect::<Vec<_>>()
             .join("\n"),
     });
+    let fault = *inner.fault.lock().expect("fault lock");
+    if let Fault::RedirectTo(port) = fault {
+        let there = format!("http://127.0.0.1:{port}{target}");
+        respond(&mut stream, "302 Found", &[("Location".into(), there)], b"");
+        return Ok(());
+    }
     if !authorized(&inner.access, authorization.as_deref()) {
         respond(
             &mut stream,
@@ -374,7 +387,7 @@ fn serve(inner: &Inner, mut stream: TcpStream) -> std::io::Result<()> {
         respond(&mut stream, "404 Not Found", &[], b"Repository not found.");
         return Ok(());
     }
-    if *inner.fault.lock().expect("fault lock") == Fault::DropThePackRequest && method == "POST" {
+    if fault == Fault::DropThePackRequest && method == "POST" {
         let _ = stream.shutdown(Shutdown::Both);
         return Ok(());
     }

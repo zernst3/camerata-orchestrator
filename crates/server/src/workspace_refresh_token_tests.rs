@@ -129,3 +129,48 @@ async fn a_refresh_that_fails_says_not_updated_and_the_token_is_nowhere() {
         );
     }
 }
+
+/// A linked folder brings its own git settings. They do not decide where the update goes.
+#[tokio::test]
+async fn a_linked_folders_own_git_settings_do_not_send_the_update_elsewhere() {
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = nothing_else_leaves(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let clone = linked_clone(root.path(), &secret).await;
+    let other = remote_with_portal(Access::Token(made_up_token()));
+    let aimed_at = format!("url.{}.insteadOf", other.url("acme", "portal"));
+    crate::test_git::git(
+        &clone,
+        &["config", &aimed_at, &remote.url("acme", "portal")],
+    );
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let refreshed = refresh_resolved(&clone, REPO, &secret).await;
+
+    assert_eq!(other.requests().len(), 0, "{}", refreshed.detail);
+    assert_eq!(refreshed.detail, "on main · clean");
+    assert!(clone.join("NEXT.md").exists());
+}
+
+/// The update moves the branch forward and starts no program the folder brings.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_update_runs_no_hook_of_the_linked_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let secret = made_up_token();
+    let remote = remote_with_portal(Access::Token(secret.clone()));
+    let _github = nothing_else_leaves(&remote);
+    let root = tempfile::tempdir().unwrap();
+    let clone = linked_clone(root.path(), &secret).await;
+    let hook = clone.join(".git/hooks/post-merge");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\ntouch ran-the-hook\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    remote.add_commit("acme", "portal", "NEXT.md", "next\n");
+
+    let refreshed = refresh_resolved(&clone, REPO, &secret).await;
+
+    assert!(clone.join("NEXT.md").exists(), "{}", refreshed.detail);
+    assert!(!clone.join("ran-the-hook").exists(), "the hook ran");
+}

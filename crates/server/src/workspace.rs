@@ -536,6 +536,7 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
         parent: root.to_path_buf(),
         // The workspace folder is the operator's own setting; its owner folders are made here.
         create_parent: true,
+        keep_parent: true,
     };
     match clone_repo(job, CloneProgress::new()).await {
         Ok(_) => checkout_status(root, repo).await,
@@ -622,7 +623,18 @@ async fn fast_forward_current_branch(dir: &Path, fetched: &FetchedBranches) -> F
         return FastForwardOutcome::NotUpdated(format!("origin has no branch {branch}"));
     }
     let remote_ref = format!("refs/remotes/origin/{branch}");
-    let merged = git(Some(dir), &["merge", "--ff-only", &remote_ref]).await;
+    let merged = git(
+        Some(dir),
+        &[
+            // A linked folder brings its own hooks. The update runs none of them.
+            "-c",
+            "core.hooksPath=/dev/null",
+            "merge",
+            "--ff-only",
+            &remote_ref,
+        ],
+    )
+    .await;
     // A branch that cannot fast-forward (a dirty tree, a diverged branch) is left as it is: the
     // status line says it was not updated and why. The reason is logged too.
     match merged {

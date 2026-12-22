@@ -2465,7 +2465,9 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
   one is refused before any request and never touched), clones the full history into a hidden
   `.camerata-clone-*` folder inside the parent, then renames it into place, so a failure leaves no
   folder. A parent folder is made only when the job says the operator accepted it (`create_parent`)
-  and is removed again (`remove_dir`, empty folders only) if the clone fails. `CloneError` has one
+  and is removed again (`remove_dir`, empty folders only) if the clone fails. The saved workspace
+  folder is made when it is missing and is never removed (`keep_parent`): the setting still names it,
+  so the next press clones into it. `CloneError` has one
   fixed sentence per case (`message`) and a stable `code`.
 - `update.rs` (#1197): `fetch_all_branches` brings an existing clone up to date the same way the clone
   is made: in process, against the plain address, every branch into `refs/remotes/origin/*`, the
@@ -2503,6 +2505,14 @@ https (`token_may_travel`) and, in tests, to a loopback remote (the `test-suppor
 `gix-transport`'s `http-client-insecure-credentials`). Every message passes through `scrub`, a panic or
 join failure message too, and after the clone the `.git` folder (except `objects`) is searched for the
 token: a clone that holds it is discarded.
+
+**The token is for one server.** `credentials_from(token, remote_url)` is the one place that answers a
+credential request. It answers only the scheme, host and port of `remote_url` (`same_server`) and gives
+any other server nothing, however the request got there; the log says so. The clone, the update and the
+three steps of a re-fetch (`client_source/remote.rs`: clone, probe and commit fetch) all use it. The
+steps that work in a clone that is already there also leave out that clone's own network settings
+(`update::leave_out_own_network_settings`), and the fast-forward runs none of its hooks. The operator's
+own git settings still apply.
 
 `workspace::clone_or_pull` (the readiness gate's clone, and the one behind Clone / update all repos
 and the apply step) uses this module since #1197: a repository that is not on disk goes through
@@ -2545,9 +2555,10 @@ first line, each return of `fast_forward_failure_reason`, an old clone whose `.g
 token and a repository the remote answers 404 for; `workspace_refresh_token_tests.rs` searches the same
 places after `refresh_resolved` updates a linked clone, is refused the token and finds the host
 unreachable, with every other https address sent to a closed local port),
-`add_by_url/*_tests.rs` (engine, store, routes), the component tests in
+`add_by_url/*_tests.rs` (engine, store, routes, and `other_host_tests.rs`: no step gives the token to
+another server and each still signs in to its own), the component tests in
 `repo_address_tests.rs` and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
-a local test remote, then each error, each checked for a left-behind folder and for the made-up token in
+a local test remote, a second press after a failed first clone, then each error, each checked for a left-behind folder and for the made-up token in
 files, page text and request addresses).
 
 ### Gitignore-aware file walking
@@ -11733,9 +11744,9 @@ the workspace's 0.12) with `rustls-no-provider`, and `remote.rs` installs rustls
 once (`ensure_tls_provider`), the provider the 0.12 client already compiles. No aws-lc and no
 system TLS library come in. Certificates are checked against the operating system's trust store
 (`rustls-platform-verifier`), and proxies follow the usual `HTTPS_PROXY` variables. A step never
-prompts and never runs a credential helper: every credential request is answered with none
-(`no_credentials`), so the token travels in the URL or not at all. gitoxide refuses to send URL
-credentials over plain HTTP, which is why the token can only ever reach an HTTPS remote. A blocking
+prompts and never runs a credential helper: the address holds no token, and a credential request is
+answered from memory for the address's own server over HTTPS only (`credentials_from`, see "Adding a
+repository by GitHub address"). A blocking
 gitoxide step runs on `spawn_blocking` with a stop flag set when the calling future is dropped
 (`StopOnDrop` in `remote.rs`, `client_source::git::blocking_until_dropped` for the reads of an
 inspected repository: the counterpart of `kill_on_drop`). Every failure message is the full gitoxide

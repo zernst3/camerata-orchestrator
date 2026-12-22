@@ -47,8 +47,12 @@ pub struct CloneJob {
     /// layout every workspace folder already uses.
     pub parent: PathBuf,
     /// Make `parent` (and any folder above it that is missing) first. Set only after the
-    /// operator accepted the folder. Whatever this made is removed again if the clone fails.
+    /// operator accepted the folder. Whatever this made is removed again if the clone fails,
+    /// unless `keep_parent` says otherwise.
     pub create_parent: bool,
+    /// `parent` is the saved workspace folder: a clone that fails leaves it, because the setting
+    /// still names it and the next clone goes there.
+    pub keep_parent: bool,
 }
 
 /// A finished clone.
@@ -163,7 +167,7 @@ pub fn destination(parent: &Path, repo: &GithubRepo) -> PathBuf {
 /// Whether the token may be offered to `url`: an `https` address always; a loopback `http` one
 /// only in a build with the test remote, because gitoxide itself refuses a password over http
 /// unless that build says otherwise.
-pub(super) fn token_may_travel(url: &str) -> bool {
+pub(crate) fn token_may_travel(url: &str) -> bool {
     if url.starts_with("https://") {
         return true;
     }
@@ -190,7 +194,8 @@ impl Drop for StopOnDrop {
 }
 
 /// Clone `job` and report on `progress`. On any error nothing is left behind: not the clone, not
-/// the hidden working folder, and not a folder this call made for the destination.
+/// the hidden working folder, and not a folder this call made for the destination (the saved
+/// workspace folder is the one exception: see [`CloneJob::keep_parent`]).
 pub async fn clone_repo(job: CloneJob, progress: CloneProgress) -> Result<Cloned, CloneError> {
     // The address the clone runs against carries no credentials, by construction: a remote with
     // a user name or password in it is refused before anything is made.
@@ -211,8 +216,9 @@ pub async fn clone_repo(job: CloneJob, progress: CloneProgress) -> Result<Cloned
         }
         made = make_folders(&job.parent).map_err(|e| local(&e, job.token.as_ref()))?;
     }
+    let keep_parent = job.keep_parent;
     let result = clone_in(job, progress).await;
-    if result.is_err() {
+    if result.is_err() && !keep_parent {
         for folder in made.iter().rev() {
             // `remove_dir` only removes an empty folder: never anything the operator put there.
             let _ = std::fs::remove_dir(folder);
@@ -373,26 +379,50 @@ fn text(e: impl std::fmt::Debug) -> Failure {
     Failure::Text(format!("{e:?}"))
 }
 
+/// Whether two addresses name one server: the same scheme, host and port. An address that cannot
+/// be read is no server's.
+fn same_server(a: &str, b: &str) -> bool {
+    let server = |url: &str| {
+        let url = gix::url::parse(gix::bstr::BStr::new(url)).ok()?;
+        let host = url.host()?.to_ascii_lowercase();
+        Some((url.scheme.clone(), host, url.port_or_default()))
+    };
+    server(a).is_some_and(|a| server(b) == Some(a))
+}
+
 /// The credentials GitHub asks for, from memory: the token as the password of
-/// `x-access-token`. Asked to store or erase what it was given, it does nothing, so no helper
+/// `x-access-token`. It answers the server of `remote_url` and no other, whatever sent the
+/// request there: a rule in any git settings (`url.<base>.insteadOf`) or a redirect. Asked to store or erase what it was given, it does nothing, so no helper
 /// and no file ever holds it.
-pub(super) fn credentials_from(
+pub(crate) fn credentials_from(
     token: Option<Token>,
+    remote_url: &str,
 ) -> impl FnMut(
     gix::credentials::helper::Action,
 ) -> gix::Result<Option<gix::credentials::protocol::Outcome>> {
+    let remote_url = remote_url.to_string();
     move |action| match action {
         gix::credentials::helper::Action::Get(context) => {
-            Ok(token
-                .as_ref()
-                .map(|token| gix::credentials::protocol::Outcome {
+            let asked_by = context.url.as_ref().map(ToString::to_string);
+            let may_have_it = asked_by.as_deref().is_some_and(|asked_by| {
+                token_may_travel(asked_by) && same_server(asked_by, &remote_url)
+            });
+            if token.is_some() && !may_have_it {
+                tracing::warn!(
+                    "another server than the repository's asked for credentials: the token was \
+                     not given to it"
+                );
+            }
+            Ok(token.as_ref().filter(|_| may_have_it).map(|token| {
+                gix::credentials::protocol::Outcome {
                     credentials: gix::sec::identity::Credentials::UsernamePassword {
                         username: "x-access-token".to_string(),
                         password: token.expose().to_string(),
                         oauth_refresh_token: None,
                     },
                     next: context.into(),
-                }))
+                }
+            }))
         }
         gix::credentials::helper::Action::Store(_) | gix::credentials::helper::Action::Erase(_) => {
             Ok(None)
@@ -409,6 +439,7 @@ fn clone_blocking(
     stop: &AtomicBool,
 ) -> Result<String, Failure> {
     let dir = camerata_checks::repo_path::absolute_for_gix(dir).map_err(Failure::Text)?;
+    let asked_for = url.to_string();
     let mut prepare = gix::clone::PrepareFetch::new(
         url,
         &dir,
@@ -419,7 +450,7 @@ fn clone_blocking(
     .map_err(text)?
     .with_shallow(gix::remote::fetch::Shallow::NoChange)
     .configure_connection(move |connection| {
-        connection.set_credentials(credentials_from(token.clone()));
+        connection.set_credentials(credentials_from(token.clone(), &asked_for));
         Ok(())
     });
     let (mut checkout, _) = prepare

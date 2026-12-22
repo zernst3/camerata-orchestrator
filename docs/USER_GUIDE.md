@@ -500,7 +500,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      folder is set and offers one, `<your home folder>/Camerata/repos` by default. **Use this folder**
      saves it as the workspace folder and starts the clone; **Choose another folder…** opens the picker
      instead. Nothing is made or saved until you accept.
-   - **A clone that fails leaves nothing behind**, and each failure says what to do:
+   - **A clone that fails leaves nothing of itself behind**, and each failure says what to do. The
+     workspace folder you accepted stays, so when the reason is fixed press **Clone from GitHub** again:
      a wrong address ("Only https addresses can be added…", or a repository on another host, or an
      address that does not name one repository); no token saved for a private repository ("no GitHub
      token is saved…"); a token GitHub did not accept ("Replace it in

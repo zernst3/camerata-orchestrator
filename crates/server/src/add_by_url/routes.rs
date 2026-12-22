@@ -75,13 +75,16 @@ pub(crate) async fn start_clone(
             ),
         );
     }
-    let chosen = req
+    let picked = req
         .folder
         .as_deref()
         .map(str::trim)
         .filter(|f| !f.is_empty())
-        .map(str::to_string)
-        .or_else(|| state.settings.workspace_root());
+        .map(str::to_string);
+    // The saved folder was accepted when it was saved, so it is made when it is missing, and a
+    // failed clone leaves it: the setting still names it.
+    let from_setting = picked.is_none();
+    let chosen = picked.or_else(|| state.settings.workspace_root());
     let Some(folder) = chosen else {
         let suggested = suggested_workspace_folder().map(|p| p.to_string_lossy().into_owned());
         return (
@@ -112,7 +115,8 @@ pub(crate) async fn start_clone(
         repo,
         token,
         parent: PathBuf::from(folder),
-        create_parent: req.create_folder,
+        create_parent: req.create_folder || from_setting,
+        keep_parent: from_setting,
     };
     let progress = CloneProgress::new();
     let Some(id) = state.clone_jobs.start(&full_name, progress.clone()) else {

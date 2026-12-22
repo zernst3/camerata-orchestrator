@@ -240,6 +240,44 @@ async fn an_accepted_folder_is_made_only_when_the_request_says_so() {
     assert!(folder.join("acme/portal/README.md").is_file());
 }
 
+/// The screen's own steps on a first run (#1186): the suggested folder is accepted and saved, the
+/// first clone fails, the reason is fixed and **Clone from GitHub** is pressed again. The saved
+/// folder is still there after the failure, and one that went missing is made again.
+#[tokio::test]
+async fn a_failed_first_clone_leaves_the_saved_folder_usable_for_the_next_press() {
+    let token = made_up_token();
+    let remote = TestRemote::start(Access::Token(token.clone()));
+    remote.add_repo("acme", "portal", &FILES);
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("Camerata").join("repos");
+    let rig = rig(&remote, None, Some(&folder));
+    let url = "https://github.com/acme/portal";
+    let accepted = json!({ "url": url, "create_folder": true });
+    let pressed = json!({ "url": url, "create_folder": false });
+
+    let (_, started, _) = call(&rig.state, "POST", "/api/git/clone", Some(accepted)).await;
+    let failed = until_ended(&rig.state, started["id"].as_str().unwrap(), &mut Vec::new()).await;
+    assert_eq!(failed["code"], "no_token", "{failed}");
+    assert!(folder.is_dir(), "the saved folder was taken away");
+    assert_eq!(
+        std::fs::read_dir(&folder).unwrap().count(),
+        0,
+        "the failed clone left something in it"
+    );
+
+    // The operator, or a tidy-up, removes the empty folder before the next press.
+    std::fs::remove_dir(&folder).unwrap();
+    rig.state
+        .credential_store
+        .set(crate::credentials::GITHUB_TOKEN, &token)
+        .unwrap();
+    let (status, started, _) = call(&rig.state, "POST", "/api/git/clone", Some(pressed)).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let done = until_ended(&rig.state, started["id"].as_str().unwrap(), &mut Vec::new()).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(folder.join("acme/portal/README.md").is_file());
+}
+
 #[tokio::test]
 async fn a_relative_folder_is_refused() {
     let remote = TestRemote::start(Access::Public);

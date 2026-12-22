@@ -46,6 +46,7 @@ fn job(
         token: token.and_then(Token::new),
         parent: parent.to_path_buf(),
         create_parent: false,
+        keep_parent: false,
     }
 }
 
@@ -597,6 +598,7 @@ async fn a_remote_address_with_a_user_part_is_never_used() {
         token: None,
         parent: parent.path().to_path_buf(),
         create_parent: false,
+        keep_parent: false,
     };
     let error = clone_repo(job, CloneProgress::new())
         .await
@@ -613,6 +615,7 @@ async fn a_remote_address_with_a_user_part_is_never_used() {
         token: None,
         parent: parent.path().to_path_buf(),
         create_parent: false,
+        keep_parent: false,
     };
     assert_eq!(
         destination(&job.parent, &job.repo),

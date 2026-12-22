@@ -26,6 +26,7 @@ async fn an_update_works_on_a_machine_with_no_git_identity_and_writes_none_to_th
             token: None,
             parent: parent.path().to_path_buf(),
             create_parent: false,
+            keep_parent: false,
         },
         CloneProgress::new(),
     )
