@@ -1213,6 +1213,34 @@ impl Stack {
         self.load_page();
     }
 
+    /// Draw the page in a window of `width` by `height` from now on, as a person who resizes the
+    /// app's window would see it (#1550). Returns once the page has that width.
+    #[allow(dead_code)]
+    pub fn resize(&self, width: u32, height: u32) {
+        self.tab
+            .call_method(Emulation::SetDeviceMetricsOverride {
+                width,
+                height,
+                device_scale_factor: 1.0,
+                mobile: false,
+                scale: None,
+                screen_width: None,
+                screen_height: None,
+                position_x: None,
+                position_y: None,
+                dont_set_visible_size: None,
+                screen_orientation: None,
+                viewport: None,
+                display_feature: None,
+                device_posture: None,
+            })
+            .expect("Chrome resizes the page");
+        self.wait_for(
+            &format!("the page to be {width} wide"),
+            &format!("window.innerWidth === {width}"),
+        );
+    }
+
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
     /// read from the server again.
     pub fn reload(&self) {

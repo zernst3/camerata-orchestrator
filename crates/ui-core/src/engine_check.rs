@@ -1267,6 +1267,20 @@ pub fn keys_hint(armed: bool, phase: KeyPhase) -> &'static str {
     }
 }
 
+/// Every text [`keys_hint`] can show, each with whether it is drawn armed (#1550, see
+/// [`crate::tree::keys::keys_hint_texts`]).
+pub fn keys_hint_texts() -> Vec<(bool, &'static str)> {
+    [KeyPhase::Viewing, KeyPhase::Picking, KeyPhase::Correcting]
+        .into_iter()
+        .flat_map(|phase| {
+            [
+                (true, keys_hint(true, phase)),
+                (false, keys_hint(false, phase)),
+            ]
+        })
+        .collect()
+}
+
 // ── The key in the address ────────────────────────────────────────────────────────────────
 
 /// A site key as one URL path segment. A key holds NUL bytes and slashes (`repo NUL path NUL ...`),

@@ -1395,7 +1395,7 @@ html, body {
    C produce a command" — so a pane that looks armed while the handler refuses is not
    reachable. The two states are deliberately different colours: a curator about to press C
    should be able to tell at a glance whether it will land. */
-.pane-keys {
+.pane-keys, .keys-hint-room {
   flex: 1 1 100%; font-size: 10px; letter-spacing: 0.03em;
 }
 .pane-keys.armed { color: #2e7d32; font-weight: 700; }
@@ -7271,6 +7271,13 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 @keyframes tree-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .tree-keys { margin-top: 8px; }
+/* The hint keeps the height of the tallest text it can show (#1550): every text shares one grid
+   cell, unseen, so nothing below moves when a press takes the focus and the text changes. */
+.keys-hint { display: grid; flex: 1 1 100%; min-width: 0; }
+.keys-hint > span { grid-area: 1 / 1; min-width: 0; }
+.keys-hint-room { visibility: hidden; pointer-events: none; }
+.keys-hint-room.armed { font-weight: 700; }
+.keys-hint-room::before { content: attr(data-text); }
 
 /* ── The escalation queue (review UI spec section 6) ───────────────────────────────────────── */
 .review-queue-lane { display: flex; align-items: flex-start; gap: 12px; width: 100%; }

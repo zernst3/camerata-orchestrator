@@ -131,6 +131,16 @@ pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     }
 }
 
+/// Every text [`keys_hint`] can show, each with whether it is drawn armed. The lane keeps room for
+/// the tallest of them, so the hint has one height whatever it says (#1550).
+pub fn keys_hint_texts() -> Vec<(bool, &'static str)> {
+    vec![
+        (true, keys_hint(true, false)),
+        (false, keys_hint(false, true)),
+        (false, keys_hint(false, false)),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +354,16 @@ mod tests {
         // Closed, the hint does not offer them.
         assert!(!keys_hint(false, false).contains("O code"));
         assert!(!keys_hint(false, true).contains("O code"));
+    }
+
+    #[test]
+    fn the_hint_keeps_room_for_every_text_it_can_show() {
+        let texts = keys_hint_texts();
+        for armed in [true, false] {
+            for prompt_open in [true, false] {
+                assert!(texts.contains(&(armed, keys_hint(armed, prompt_open))));
+            }
+        }
     }
 
     #[test]

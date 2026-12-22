@@ -5585,7 +5585,8 @@ Rules that hold everywhere:
 - **Keys fire only while the region they belong to has the keyboard** (the tree, the queue, the detail
   pane, a card). Each region shows an indicator: "Keys: ..." when armed, "Keys are off. Click the tree
   (or Tab into it) to arm them." when not, and "Keys are off while you type. Enter commits, Esc
-  cancels." while a reason field is open.
+  cancels." while a reason field is open. The indicator keeps one height whatever it says, so nothing
+  below it or beside it moves when you press a button and the region loses the keyboard.
 - **While any text field has the keyboard, every key is text.** A letter typed in a reason box is
   never read as a decision.
 - **Keys that hold Ctrl, Alt or Cmd are left alone** (so Cmd-C copies), except the ones listed with

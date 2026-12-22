@@ -373,6 +373,10 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   On Linux, point `CAMERATA_CHROME` at the Chrome binary first (`/usr/bin/google-chrome`); on a Mac
   the script finds Chrome in `/Applications`.
 
+- **The key hint keeps its height (#1550).** `clickthrough/key_hint_height.rs` takes the focus off the
+  Escalations queue and off the Engine Check card at six window widths (`Stack::resize`) and requires
+  the key hint to be as tall as it was. The Review tree's own case is `pane_holds_still`.
+
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
 its own process group kills them if the test process itself is killed before its drop can run (a

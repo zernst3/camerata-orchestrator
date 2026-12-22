@@ -124,6 +124,10 @@ mod queue_replaced;
 #[path = "clickthrough/propose_retry.rs"]
 mod propose_retry;
 
+/// #1550: the key hint under Escalations and Engine Check keeps one height, armed or off.
+#[path = "clickthrough/key_hint_height.rs"]
+mod key_hint_height;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

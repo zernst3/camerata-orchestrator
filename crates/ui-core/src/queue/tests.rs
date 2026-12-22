@@ -1121,3 +1121,13 @@ fn a_queue_with_no_doubt_row_draws_no_doubt_heading() {
         .iter()
         .any(|e| matches!(e, Entry::DoubtHeading(_))));
 }
+
+#[test]
+fn the_key_hint_keeps_room_for_every_text_it_can_show() {
+    let texts = keys_hint_texts();
+    for armed in [true, false] {
+        for prompt_open in [true, false] {
+            assert!(texts.contains(&(armed, keys_hint(armed, prompt_open))));
+        }
+    }
+}
