@@ -95,9 +95,12 @@ layer kept (silent) and a layer gone around (that one place). On the old check t
 findings. `a_small_app_without_a_layer_is_described_once_and_not_faulted` takes the shipped rule
 through the convention step and gets one information row with the owner's sentence and no problem.
 
-**One test was changed and not only added to.**
+**Two tests were changed and not only added to.**
 `configured_repo_fires_both_rule_ids_on_both_language_handlers` asked for two rows at one place, which
-the owner's answer forbids. It now asks for one row that names the other rule as its source. Six older
+the owner's answer forbids. It now asks for one row that names the other rule as its source.
+`overlapping_corpus_rules_at_one_location_are_separate_linked_rows` used two of the five rules at one
+place. It keeps its three rows with a rule from outside the five, and a new test beside it covers the
+owner's case. Six older
 tests of the check planted a single handler and no layer. They keep what they assert, and their app got
 a repository file.
 

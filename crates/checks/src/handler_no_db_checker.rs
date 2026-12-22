@@ -234,7 +234,7 @@ impl DatabaseLayer {
     fn sentence(&self) -> String {
         match self {
             Self::Measured { through, total } => format!(
-                "{through} of the {total} database calls found in this repository go through a \
+                "{through} of the {total} database calls found in this repo go through a \
                  separate layer, and this one goes around it"
             ),
             Self::Declared | Self::None => {
