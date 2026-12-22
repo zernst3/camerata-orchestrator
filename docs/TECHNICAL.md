@@ -5249,11 +5249,13 @@ workbook) goes through `dep_audit::client_note_text`, which first applies the
 #557 rewrite (`client_note_message`) and then names the note's repository in
 every "did not run" form: "dependency audit (osv-scanner) did not run on
 acme/api", and "did not run on acme/api: no network" for a reason the engine
-owns. A one-repo package names its repository too, as the "found no lockfiles
-in" and "timed out after N s for" notes already do. A note stored before notes
-carried their repository keeps "this repo" in a one-repo package; in a package
-of several it reads "did not run on one of the repos in this inspection", never
-a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
+owns. The engine list keeps "no network" for reading older stored notes; no
+current code writes it. A one-repo package names its repository too, as the
+"found no lockfiles in" and "timed out after N s for" notes already do. A note
+stored before notes carried their repository keeps "this repo" in a one-repo
+package; in a package of several it reads "did not run on one of the repos in
+this inspection", never a guessed repository. Pinned by
+`release_gate/dep_note_repo_tests.rs`.
 
 The other `osv-scanner` notes name their repository the same way in a package of
 several repositories (#893). A run that did happen can leave three notes that do
@@ -5688,7 +5690,10 @@ comparison logic is production code the export tests call. A refusal is a `GateF
 nothing. The PDF-only route checks `data.json` before Typst runs.
 
 `camerata release-gate <zip>` runs the same checks over a zip on disk (exit 0 clean, 3 blocked, 2
-could not run); build with `--features pdf-text` to check the PDF's rendered text too. The
+could not run); build with `--features pdf-text` to check the PDF's rendered text too. A standalone
+audit (`audit_zip`) and the PDF-only check (`check_pdf_data`) run the operator path check with no
+clone roots, which is fine for a re-audit of a finished package: the run's repo folders are
+handed to the gate only at export. The
 rendered-text check is proved end to end on a real compiled PDF in the normal test gate
 (`release_gate::evasion_tests::a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check`,
 #832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
@@ -9372,7 +9377,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   recorded none. A legacy record unfolds one row per rule as before.
 - **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
   closing place record prints `carrier`, the site id of the row that headed the place when the ruling
-  was made (above). The workbook's Reviewer decisions sheet does not print them yet.
+  was made (above). The workbook's Reviewer decisions sheet prints them in its own words: Ruling
+  scope as This rule or Whole place and Carrier as the Row id.
 - **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
   record that covers more than one row, and a `whole_place` place record that covers a High or
   Critical row or names such a `carrier`, are problems. Severities are read from
@@ -13564,18 +13570,19 @@ The cockpit's top-level state machine is `CockpitScreen` (Projects / InProject).
 `CockpitShell` renders `ProjectGate` until a project is opened, then `CockpitApp`.
 
 Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects
-the active tab. The nav order is: **Onboard repos · Governed Development · Rules ·
-Routines · Repository Workspace · Settings · Docs.**
+the active tab. The nav order is: **Inspection · Governed Development · Rules ·
+Routines · Repository Workspace · Design Canvas · Docs · Settings.**
 
 | Variant | Nav label | What it shows |
 |---|---|---|
-| `Onboard` | "Onboard repos" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
+| `Onboard` | "Inspection" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
 | `Stories` | "Governed Development" (the default landing tab) | The Issue Management + WorkItem table + UoW cards + dev-controls surface. Renders `GovernedDevPage`. No settings gear or popup on this page. |
 | `Rules` | "Rules" | Active project ruleset management after onboarding. Rule tables grouped by domain (corpus folder), collapsed by default; clicking a row opens a rule-detail modal. Rules-only: model config is in Settings. |
 | `Routines` | "Routines" | Scheduled-routine dashboard. |
 | `Workspace` | "Repository Workspace" | Local workspace: clone repos, checkout status, ship (push + PR). |
-| `Settings` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
+| `Design` | "Design Canvas" | AI-assisted design canvas: create and navigate a draft work-hierarchy tree, author each node with AI, materialize proposed children and batch-publish. Renders `DesignCanvasView`. |
 | `Docs` | "Docs" | In-app documentation viewer: `USER_GUIDE.md` and `TECHNICAL.md` rendered as markdown. |
+| `Credentials` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
 
 `CockpitNav` (`fn CockpitNav(view: Signal<CockpitView>)`) renders the tab bar;
 clicking sets `view.set(...)`.

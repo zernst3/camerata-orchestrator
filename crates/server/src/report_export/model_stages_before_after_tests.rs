@@ -2,7 +2,8 @@
 //! before the model stages list made of the same run ONLY by the new section, and by the one Key
 //! terms row the PO allowed with it (2026-12-01): "Model stages", which points to the list. The Key
 //! terms diagram (#743) came after it and is set aside the same way: its PDF data and its Glossary
-//! rows.
+//! rows. The Reviewer decisions sheet's Ruling scope and Carrier columns (#333) are set aside the
+//! same way: the two columns, the two Glossary rows and the Glossary's row count on Start here.
 //!
 //! `saved_runs.json` holds two synthetic saved runs (`report.json` as a run folder stores it): an
 //! older run with no stage record, and a run whose stages were recorded. `before_export.json` is
@@ -16,7 +17,8 @@ use super::export_surfaces::export_surfaces;
 use super::{model_stages, ModelStagesJson};
 use crate::onboard::ScanReport;
 use crate::xlsx_export::vocabulary::{
-    DEPENDENCIES, GLOSSARY, KEY_TERMS_DIAGRAM, MODEL_STAGES, P_MODELS_BY_STAGE, START_HERE,
+    DEPENDENCIES, GLOSSARY, H_CARRIER, H_RULING_SCOPE, KEY_TERMS_DIAGRAM, MODEL_STAGES,
+    P_MODELS_BY_STAGE, REVIEWER_DECISIONS, START_HERE,
 };
 
 const SAVED_RUNS: &str =
@@ -242,6 +244,17 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let before_len = rows.len();
         rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
         assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
+        // #333: one Glossary row for each of the two new Reviewer decisions columns.
+        let before_reviewer = rows.len();
+        rows.retain(|r| {
+            r[0] != serde_json::json!(["A", H_RULING_SCOPE])
+                && r[0] != serde_json::json!(["A", H_CARRIER])
+        });
+        assert_eq!(
+            before_reviewer - rows.len(),
+            2,
+            "{name}: two Reviewer decisions Glossary rows"
+        );
         let start = sheets
             .iter_mut()
             .find(|s| s["name"] == START_HERE)
@@ -271,10 +284,10 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .expect("a number");
         assert_eq!(
             n,
-            before_count + 1 + 2 + diagram_rows,
+            before_count + 1 + 2 + 2 + diagram_rows,
             "{name}: the Glossary row count on Start here"
         );
-        count[2][1] = Value::String((n - 1 - 2 - diagram_rows).to_string());
+        count[2][1] = Value::String((n - 1 - 2 - 2 - diagram_rows).to_string());
 
         // The workbook's Start here sheet gains the section's rows; every other row and sheet
         // is as it was.
@@ -349,6 +362,41 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         for row in renamed {
             row[0] = serde_json::json!(["A", "Generated"]);
         }
+        // #333: the Reviewer decisions sheet gains Ruling scope and Carrier after Revoked, which
+        // moves the way back and the technical band two columns right. Set aside the two new
+        // columns and shift the rest back; every other cell is as it was.
+        let sheet = sheets
+            .iter_mut()
+            .find(|s| s["name"] == REVIEWER_DECISIONS)
+            .expect("a Reviewer decisions sheet");
+        let rows = sheet["rows"].as_array_mut().expect("rows");
+        let mut removed = Vec::new();
+        for row in rows.iter_mut() {
+            let cells = row.as_array_mut().expect("cells");
+            let mut kept = Vec::with_capacity(cells.len());
+            for cell in cells.drain(..) {
+                let col = cell[0].as_str().expect("a column").to_string();
+                assert_eq!(col.len(), 1, "{name}: a single-letter column");
+                if col == "H" || col == "I" {
+                    removed.push(cell);
+                    continue;
+                }
+                let mut out = cell;
+                if col.as_bytes()[0] >= b'J' {
+                    out[0] = Value::String(((col.as_bytes()[0] - 2) as char).to_string());
+                }
+                kept.push(out);
+            }
+            *cells = kept;
+        }
+        assert_eq!(
+            removed,
+            vec![
+                serde_json::json!(["H", H_RULING_SCOPE]),
+                serde_json::json!(["I", H_CARRIER]),
+            ],
+            "{name}: the two new Reviewer decisions headers"
+        );
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

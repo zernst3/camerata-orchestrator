@@ -1100,6 +1100,30 @@ fn the_navigation_item_reads_inspection() {
     assert!(!text.contains("Onboard repos"), "{text}");
 }
 
+#[test]
+fn the_technical_doc_names_the_navigation_item_inspection() {
+    let technical = include_str!("../../../../../docs/TECHNICAL.md");
+    let normalized = technical.split_whitespace().collect::<Vec<_>>().join(" ");
+    let nav_order = "The nav order is: **Inspection · Governed Development · Rules · \
+        Routines · Repository Workspace · Design Canvas · Docs · Settings.**";
+    assert!(
+        normalized.contains(nav_order),
+        "the nav order matches CockpitNav in crates/ui/src/cockpit/app.rs"
+    );
+    assert!(
+        technical.contains("| `Onboard` | \"Inspection\" |"),
+        "the views table names the Inspection tab"
+    );
+    assert!(
+        technical.contains("| `Design` | \"Design Canvas\" |"),
+        "the views table lists the Design Canvas tab"
+    );
+    assert!(
+        !technical.contains("Onboard repos"),
+        "the Technical reference still calls the nav tab Onboard repos"
+    );
+}
+
 /// Each stage's effort and the Agent finder's later stages in the estimate (#866, #891).
 #[path = "estimate_stage_tests.rs"]
 mod estimate_stage_tests;
