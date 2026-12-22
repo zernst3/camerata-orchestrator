@@ -88,14 +88,29 @@ fn decision_why(g: &FixFacts) -> String {
     why.join("; ")
 }
 
-/// The ticket of a Task of one Fix: the Fix's own ticket.
-fn ticket_row(g: &FixFacts) -> [String; 9] {
+/// The title of a Fix's own ticket: the rule, then the cause (or the sub-group's label).
+fn fix_ticket_title(g: &FixFacts) -> String {
     let title_tail = if g.cause.is_empty() {
         g.label.clone()
     } else {
         g.cause.clone()
     };
-    let title = format!("{}: {title_tail}", g.rule_title);
+    format!("{}: {title_tail}", g.rule_title)
+}
+
+/// The title of `task`'s ticket, as `csv/tickets.csv` prints it: a Task of one Fix that no rule
+/// named is that Fix's ticket and carries its title; every other Task carries its own. The review
+/// table's By Task view shows this same title (#936).
+pub(crate) fn ticket_title(task: &TaskFacts, plan: &[&FixFacts]) -> String {
+    match (&task.kind, task.fixes.as_slice()) {
+        (super::tasks::TaskKind::OneFix { .. }, [only]) => fix_ticket_title(plan[*only]),
+        _ => task.title.clone(),
+    }
+}
+
+/// The ticket of a Task of one Fix: the Fix's own ticket.
+fn ticket_row(g: &FixFacts) -> [String; 9] {
+    let title = fix_ticket_title(g);
     let mut description = Vec::new();
     // A Fix that waits for a decision is on the plan, and its ticket says so first, so it does not
     // import into a tracker as ordinary work (#626).
@@ -384,9 +399,7 @@ pub fn tickets_csv(
             // A Task of one Fix is that Fix's ticket, under the Task's own name and id when a
             // rule named it (the dependency upgrades of a repository with one upgrade).
             let mut row = ticket_row(plan[task.fixes[0]]);
-            if !matches!(task.kind, super::tasks::TaskKind::OneFix { .. }) {
-                row[0] = task.title.clone();
-            }
+            row[0] = ticket_title(&task, &plan);
             row[5] = task.id.clone();
             row
         };

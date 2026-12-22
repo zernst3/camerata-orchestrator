@@ -138,6 +138,7 @@ async fn sealed_report(feeds: &Feeds) -> SealedReport {
     coverage_notes.extend(notes);
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

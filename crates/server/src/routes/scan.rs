@@ -216,7 +216,7 @@ pub(crate) async fn onboard_scan(
     // leaves `last_scan` empty and the chat shows "no scan results yet". Fail-soft, keyed by
     // the active project (the same id `active_project_context` reads).
     if let Some(id) = state.projects.active().map(|p| p.id) {
-        state.set_last_scan(id, report.clone());
+        report.inspection_id = state.set_last_scan(id, report.clone());
     }
     Json(report)
 }

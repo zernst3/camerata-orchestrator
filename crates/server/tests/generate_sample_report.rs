@@ -363,6 +363,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
 
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
  repos_not_inspected: Vec::new(),

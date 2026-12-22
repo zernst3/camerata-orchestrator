@@ -616,6 +616,8 @@ pub fn import_cli_run(
         .ok_or_else(|| ImportRefusal::NotAnInspection {
             run_id: run_id.clone(),
         })?;
+    let mut report = report;
+    report.inspection_id = Some(stored.id.clone());
     state.set_last_scan_in_memory(project.id.clone(), report);
     Ok(Imported {
         project_id: project.id,
@@ -910,6 +912,8 @@ fn reimport_rechecked(
             })?;
         (found.id, findings)
     };
+    let mut report = report;
+    report.inspection_id = Some(entry_id.clone());
     state.set_last_scan_in_memory(found.project_id.clone(), report);
     let project_name = state
         .projects

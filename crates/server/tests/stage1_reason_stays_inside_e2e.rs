@@ -90,6 +90,7 @@ impl LlmPort for StubModel {
 fn report(findings: Vec<Finding>, ledger: ScanLedger) -> ScanReport {
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

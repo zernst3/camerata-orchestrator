@@ -23,14 +23,14 @@ const SHA: &str = "abcdef0123456789abcdef0123456789abcdef01";
 
 // ── What the mounted screen has told us about its elements ───────────────────────────────────
 
-struct Mounted {
-    vdom: VirtualDom,
+pub(super) struct Mounted {
+    pub(super) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
     marks: Rc<RefCell<HashMap<ElementId, String>>>,
 }
 
 impl Mounted {
-    fn mount(app: fn() -> Element) -> Self {
+    pub(super) fn mount(app: fn() -> Element) -> Self {
         dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
         let mut vdom = VirtualDom::new(app);
         let this = Self {
@@ -73,7 +73,7 @@ impl Mounted {
         self.marks.borrow_mut().clear();
     }
 
-    async fn pump(&mut self, ms: u64) {
+    pub(super) async fn pump(&mut self, ms: u64) {
         let until = tokio::time::Instant::now() + Duration::from_millis(ms);
         while tokio::time::Instant::now() < until {
             let _ =
@@ -84,7 +84,7 @@ impl Mounted {
     }
 
     /// Pump until the page satisfies `ready`, or fail with the page.
-    async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
+    pub(super) async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
         let mut html = String::new();
         for _ in 0..80 {
             self.pump(50).await;
@@ -96,7 +96,7 @@ impl Mounted {
         panic!("never reached: {what}\n{html}");
     }
 
-    fn html(&self) -> String {
+    pub(super) fn html(&self) -> String {
         dioxus_ssr::render(&self.vdom)
     }
 
@@ -176,7 +176,7 @@ impl Mounted {
     }
 
     /// A context the screen provided, found by asking the scopes it created.
-    fn context<T: Clone + 'static>(&self) -> T {
+    pub(super) fn context<T: Clone + 'static>(&self) -> T {
         (ScopeId::APP.0..ScopeId::APP.0 + 60)
             .find_map(|id| {
                 self.vdom
@@ -259,7 +259,7 @@ static RULINGS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new())
 /// The inspection the server holds. The scan this screen opens on is the phase-1 scan, which
 /// carries NO convention records (only the inspection writes them), so the screen must read the
 /// records from the inspection (the saved draft's audit), as a real run does.
-fn set_inspection(inspection: &Value) {
+pub(super) fn set_inspection(inspection: &Value) {
     let mut scan = inspection.clone();
     if let Some(o) = scan.as_object_mut() {
         o.remove("conventions");
@@ -354,7 +354,7 @@ fn gate_get(_: &Request) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(gate)
 }
 
-fn screen() -> Element {
+pub(super) fn screen() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<ScanReportView>));
     use_context_provider(|| Signal::new(CockpitView::Stories));
@@ -385,7 +385,7 @@ fn source_file(req: &Request) -> ResponseTemplate {
     }))
 }
 
-async fn stub_server() -> MockServer {
+pub(super) async fn stub_server() -> MockServer {
     stub_server_answering(None).await
 }
 
