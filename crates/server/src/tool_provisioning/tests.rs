@@ -23,8 +23,8 @@ fn npm_package_name_strips_version_and_respects_scopes() {
 fn npm_pinned_version_parses_the_exact_pin() {
     assert_eq!(npm_pinned_version("eslint@9.39.5"), Some("9.39.5"));
     assert_eq!(
-        npm_pinned_version("eslint-plugin-react-hooks@5.2.0"),
-        Some("5.2.0")
+        npm_pinned_version("eslint-plugin-react-hooks@7.1.1"),
+        Some("7.1.1")
     );
     assert_eq!(
         npm_pinned_version("@typescript-eslint/parser@8.72.0"),
