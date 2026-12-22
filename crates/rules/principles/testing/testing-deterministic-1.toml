@@ -1,5 +1,5 @@
 id = "TESTING-DETERMINISTIC-1"
-version = 5
+version = 6
 title = "Tests are deterministic: same code always produces the same pass/fail outcome"
 domain = "testing"
 layer = "universal"
@@ -29,9 +29,9 @@ why = "A flaky test (one that sometimes passes and sometimes fails on the same c
 [[option]]
 id = "always-deterministic-no-flaky"
 label = "Tests are deterministic: same code, same outcome every run"
-directive = "A test must produce the same pass or fail outcome on every run against the same source code, regardless of run order, machine, time of day or number of retries. Achieve this by: (1) injecting clocks and random-number generators so tests control time and randomness; (2) using in-process fakes or stubs instead of real network, filesystem or external services; (3) isolating mutable state so each test starts from a clean baseline; (4) making test order irrelevant (no test depends on a side-effect left by a prior test). Never merge a test that is known to be flaky; fix the root cause before committing."
+directive = "A test must produce the same pass or fail outcome on every run against the same source code, regardless of run order, machine, time of day or number of retries. Achieve this by: (1) injecting clocks and random-number generators so tests control time and randomness; (2) using in-process fakes or stubs instead of real network, filesystem or external services; (3) isolating mutable state so each test starts from a clean baseline; (4) making test order irrelevant (no test depends on a side-effect left by a prior test). Never merge a new test that is known to be flaky. A test found to be flaky later is either fixed or taken out of the blocking suite with a bug that names an owner and a date."
 remediation = """
-Remove the retry-on-failure logic or quarantine exemption for this test, and instead fix its actual source of non-determinism: inject a clock and random-number generator the test controls, and replace real I/O with an in-process fake. Verify by running the test many times in a row, in a randomized order and confirming it always produces the same pass/fail outcome against unchanged code.
+Remove the retry-on-failure logic or open-ended quarantine for this test, and instead fix its actual source of non-determinism: inject a clock and random-number generator the test controls, and replace real I/O with an in-process fake. Verify by running the test many times in a row, in a randomized order and confirming it always produces the same pass/fail outcome against unchanged code.
 """
 why = "A flaky test destroys trust in the suite; developers learn to ignore failures rather than investigate them, turning the suite from a safety net into noise."
 
@@ -45,6 +45,10 @@ why = "Masks flakiness without fixing it: retries hide the root cause (shared mu
 [[option]]
 id = "quarantine-flaky"
 violates = true
-label = "Quarantine known-flaky tests outside the main suite rather than fixing them"
-directive = "Tag or move tests known to be flaky into a separate quarantine suite that does not block CI; run it separately with relaxed expectations."
-why = "Quarantined tests accumulate: nobody fixes the root causes because the main suite is green, and the tests most likely to cover recently broken behavior stop blocking CI. Quarantine is useful only as short-term triage."
+label = "Quarantine known-flaky tests outside the main suite with no owner and no date for the fix"
+directive = "Tag or move tests known to be flaky into a separate quarantine suite that does not block CI, with no owner and no date for the fix."
+why = "Quarantined tests accumulate: nobody fixes the root causes because the main suite is green, and the tests most likely to cover recently broken behavior stop blocking CI. Quarantine is useful as short-term triage, with a bug that names who fixes the test and by when."
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops"
+title = "Microsoft: Manage flaky tests (marking a test as flaky so it does not fail the pipeline, with a bug to resolve it)"

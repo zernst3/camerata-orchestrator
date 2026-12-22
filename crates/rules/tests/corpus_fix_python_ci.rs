@@ -417,6 +417,20 @@ const FIXES: &[Fix] = &[
             "An unset `publicly_accessible` argument is not a fault. An Azure",
         ],
     },
+    Fix {
+        rule: "TESTING-DETERMINISTIC-1",
+        silent: &[
+            "is either fixed or taken out of the blocking suite with a bug that names an owner and a date",
+        ],
+        reported: &[
+            "with no owner and no date for the fix",
+            "compensate with automatic retry logic",
+        ],
+        gone: &[
+            "Never merge a test that is known to be flaky; fix the root cause before committing.",
+            "outside the main suite rather than fixing them",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
