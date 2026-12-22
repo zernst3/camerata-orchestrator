@@ -1279,8 +1279,42 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::save_onboarding_draft(&draft).await;
+    super::save_onboarding_draft(&draft)
+        .await
+        .expect("a 200 with ok: true is a saved draft");
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
+}
+
+/// A refused save is an `Err` carrying the server's own words (#1579), not a silent drop.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn save_onboarding_draft_returns_the_servers_refusal() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/draft"))
+        .respond_with(ResponseTemplate::new(413).set_body_json(serde_json::json!({
+            "ok": false, "code": "body_too_large",
+            "message": "The review draft is 101 MB, over the limit of 96 MB for one save. It was not saved."
+        })))
+        .mount(&server)
+        .await;
+    let draft: super::OnboardingDraft = serde_json::from_value(serde_json::json!({
+        "scan": { "files_scanned": 0, "findings": [], "proposed_rules": [], "gated": false }
+    }))
+    .unwrap();
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let refused = super::save_onboarding_draft(&draft).await;
+    assert_eq!(
+        refused,
+        Err(
+            "The review draft is 101 MB, over the limit of 96 MB for one save. It was not saved."
+                .to_string()
+        )
+    );
 }
 
 #[tokio::test]
