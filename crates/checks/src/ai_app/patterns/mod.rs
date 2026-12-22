@@ -27,9 +27,11 @@
 //! - **Code tokens only.** Read a file through [`code::CodeView`]: comments and string
 //!   literals are masked out of `code`, so a comment or a string that only mentions a switch is
 //!   never matched, and string literals are listed separately for the rules whose match target
-//!   is a literal (a provider host). A file the highlighter cannot read within its limits
-//!   (time, line length and nesting depth) yields no view; the rule then says so with a
-//!   `NotAssessed` row instead of reading as clean, as the browser rule does.
+//!   is a literal (a provider host). Read it with [`code::CodeView::read`] within the run's
+//!   highlight budget (`RepoView::highlight_budget`, #1023). A file the highlighter cannot read
+//!   within its limits (the budget, line length and nesting depth) yields no view but the reason
+//!   ([`code::Unread`]); the rule then says so with a `NotAssessed` row carrying
+//!   [`code::Unread::reason`] instead of reading as clean, as the browser rule does.
 //! - **Test code is not read** ([`crate::extract::paths::is_test_path`]), and neither is
 //!   vendored or built code ([`skipped_path`]).
 //! - **A planted case per finding, and its twin,** in the keyed sample app

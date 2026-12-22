@@ -50,6 +50,7 @@ fn every_no_entry_twin_gives_no_entry_in_the_map() {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let inv = model_call_inventory(&repo, AiAppDomain::Armed).unwrap();
     let cases = planted_cases();

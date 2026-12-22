@@ -12,6 +12,7 @@ pub(super) fn run(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {
     TestAssertionChecker.check(&RepoView {
         spec: "test/repo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

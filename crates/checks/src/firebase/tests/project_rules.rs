@@ -14,6 +14,7 @@ fn run_with(checker: &dyn ArchChecker, f: &[(String, String)]) -> Vec<ArchViolat
     checker.check(&RepoView {
         spec: "t/r",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 
@@ -259,6 +260,7 @@ fn the_admin_sdk_checker_is_not_applicable_without_an_import() {
         FirebaseAdminSdkClientChecker.config_unsatisfied_for(&RepoView {
             spec: "t/r",
             files: &f,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         })
     );
 }
@@ -444,6 +446,7 @@ fn twin_no_rules_files_is_silent() {
     assert!(FirebaseRulesTestsChecker.config_unsatisfied_for(&RepoView {
         spec: "t/r",
         files: &f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     }));
 }
 
