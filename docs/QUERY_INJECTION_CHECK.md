@@ -7,7 +7,7 @@ the end of a line.
 | Answer | When |
 |---|---|
 | reported | The value visibly comes from outside: a request, the command line, the keyboard or a parameter of a handler, and it goes straight into the query. A high finding. In JavaScript every value in a query text is reported, as before. |
-| held | Nothing in the code shows where the value comes from, or the code does something with it on the way. A person looks at it. Never high, and the check doesn't say that it is a fault. |
+| held | Nothing in the code shows where the value comes from, or the code does something with it on the way, for example checks it one line above. A person looks at it. Never high, and the check doesn't say that it is a fault. |
 | silent | The value is fixed: a literal, a number, or a name that this file gives one literal and never changes. In Python also a list of nothing but `%s` or `?`. |
 | not read | The check doesn't know this form. Silence says nothing here. |
 
@@ -83,6 +83,8 @@ question for a person. The check decides for each call, never for a file.
 | A parameter of a handler, FastAPI | Python | reported | `@app.get("/notes")\ndef notes(sort: str = "id"):\n    db.execute(f"SELECT * FROM notes ORDER BY {sort}")` |
 | A parameter of a handler, Flask | Python | reported | `@app.route("/notes/<name>")\ndef notes(name):\n    db.execute(f"SELECT * FROM notes WHERE name = '{name}'")` |
 | A parameter of a handler, Spring | Java | reported | `@GetMapping("/notes")\npublic List<Note> notes(@RequestParam String sort) {\n    return jdbc.query("SELECT * FROM notes ORDER BY " + sort, mapper);\n}` |
+| Another part of the request is checked above | Python | reported | `def f():\n    if request.args["page"] not in PAGES:\n        abort(400)\n    q.or_(f"a.eq.{request.args['q']}")` |
+| The same part twice in the text | Python | reported | `q.or_(f"a.eq.{request.args['q']},b.eq.{request.args['q']}")` |
 | One of two values | Python | reported | `q.or_(f"a.eq.{a},b.eq.{request.args['b']}")` |
 | A held call and a reported one in one line | Python | reported | `q.or_(f"a.eq.{a}"); q.or_(f"b.eq.{request.args['b']}")` |
 
@@ -128,6 +130,15 @@ question for a person. The check decides for each call, never for a file.
 | A constant of another file | Ruby | held | `db.execute("SELECT * FROM #{Note::TABLE} WHERE id = ?", [id])` |
 | A name that is no constant | Java | held | `String table = "orders";\njdbc.query("SELECT * FROM " + table + " WHERE id = ?", mapper, id);` |
 | A quoted value | Ruby | held | `db.execute("SELECT * FROM notes WHERE name = #{db.quote(name)}")` |
+| A check of the request one line above | Python | held | `def f():\n    if request.args['sort'] not in SORTS:\n        abort(400)\n    cur.execute(f"SELECT * FROM t ORDER BY {request.args['sort']}")` |
+| The same check with another reading | Python | held | `def f():\n    if request.args.get('sort') not in SORTS:\n        abort(400)\n    cur.execute("SELECT * FROM t ORDER BY " + request.args["sort"])` |
+| A check of the request in the same line | Python | held | `q.or_(f"a.eq.{request.args['a']}" if request.args['a'] in KNOWN else "a.is.null")` |
+| A check of the request one line above | Ruby | held | `def index\n  raise unless SORTS.include?(params[:sort])\n  db.execute("SELECT * FROM notes ORDER BY #{params[:sort]}")\nend` |
+| A check of the request in the same line | Ruby | held | `db.execute("SELECT * FROM notes ORDER BY #{params[:sort]}") if SORTS.include?(params[:sort])` |
+| A check of the request one line above | Java | held | `public void f(HttpServletRequest request) {\n    if (!SORTS.contains(request.getParameter("s"))) throw new BadRequest();\n    jdbc.query("SELECT * FROM t ORDER BY " + request.getParameter("s"), mapper);\n}` |
+| A parameter of a handler with a validator | Python | held | `@app.get("/notes")\ndef notes(sort: Annotated[str, AfterValidator(known_sort)]):\n    db.execute(f"SELECT * FROM notes ORDER BY {sort}")` |
+| A table name of another class | Python | held | `class Orders:\n    table = "orders"\n\nclass Any:\n    def get(self, id):\n        self.db.execute(f"SELECT * FROM {self.table} WHERE id = ?", (id,))` |
+| A table name of another function | Python | held | `def g():\n    table = "orders"\n\ndef f(id):\n    cur.execute(f"SELECT * FROM {table} WHERE id = ?", (id,))` |
 
 ## Right by itself
 
@@ -196,6 +207,7 @@ question for a person. The check decides for each call, never for a file.
 | `<<` | Ruby | not read | `db.execute("DELETE FROM notes WHERE id = " << id)` |
 | A text in another call, such as `text` of SQLAlchemy | Python | not read | `conn.execute(text(f"SELECT * FROM users WHERE email = '{email}'"))` |
 | A text that was put together on an earlier line | Python | not read | `sql = f"SELECT * FROM users WHERE email = '{email}'"\ncursor.execute(sql)` |
+| A text in a name above, with `.format` | Python | not read | `QUERY = "SELECT * FROM {}"\ndef f(name):\n    cur.execute(QUERY.format(name))` |
 | A call over several lines | Python | not read | `query.or_(\n    f"user_id.eq.{user_id}"\n)` |
 | A condition or raw SQL in Rails | Ruby | not read | `User.where("name = '#{name}'")` |
 | `executeQuery` of JDBC | Java | not read | `statement.executeQuery("SELECT * FROM users WHERE id = " + id)` |

@@ -112,9 +112,18 @@ impl Function {
         let parameters = split_top_level_args(&inner);
         // a pattern may leave no room for anything harmful
         let checked = |p: &str| {
-            ["Depends", "Security", "pattern", "regex", "Pattern"]
-                .iter()
-                .any(|word| has_word(p, word))
+            [
+                "AfterValidator",
+                "BeforeValidator",
+                "StringConstraints",
+                "Depends",
+                "Security",
+                "pattern",
+                "regex",
+                "Pattern",
+            ]
+            .iter()
+            .any(|word| has_word(p, word))
         };
         match language {
             Language::Python => {
@@ -157,6 +166,30 @@ impl Function {
     }
 }
 
+/// The lines of the Python class around a line, and how deep its own names stand.
+pub(super) fn class_around(
+    lines: &[String],
+    line: usize,
+) -> Option<(std::ops::Range<usize>, usize)> {
+    let mut least = indent(&lines[line]);
+    let filled = |at: &usize| !lines[*at].trim().is_empty();
+    for at in (0..line).rev().filter(filled) {
+        let here = indent(&lines[at]);
+        if here < least {
+            least = here;
+            if lines[at].trim_start().starts_with("class ") {
+                let first = (at + 1..lines.len()).find(filled)?;
+                let end = (first..lines.len())
+                    .filter(filled)
+                    .find(|&at| indent(&lines[at]) <= here)
+                    .unwrap_or(lines.len());
+                return Some((first..end, indent(&lines[first])));
+            }
+        }
+    }
+    None
+}
+
 /// Cuts at the first `sign` outside quotes and brackets.
 pub(super) fn split_once<'e>(e: &'e str, sign: &str) -> Option<(&'e str, &'e str)> {
     let mut at = None;
@@ -185,24 +218,48 @@ pub(super) fn assignment(line: &str) -> Option<(&str, &str)> {
     at.map(|at| (line[..at].trim(), &line[at + 1..]))
 }
 
-/// A Python line with the lines below it that belong to its brackets. Moves `at` behind them.
-pub(super) fn statement(lines: &[String], at: &mut usize) -> String {
-    let mut whole = String::new();
-    let mut depth = 0;
-    while *at < lines.len() {
-        let line = lines[*at].trim();
-        *at += 1;
-        whole.push_str(line.trim_end_matches('\\'));
-        for c in without_texts(line).chars() {
-            depth +=
-                i32::from(matches!(c, '(' | '[' | '{')) - i32::from(matches!(c, ')' | ']' | '}'));
+/// Words that say a program changes names in a way the file doesn't show.
+const CHANGES_NAMES: &[&str] = &["setattr", "globals", "locals", "vars", "__dict__", "exec"];
+
+/// A Python line with the lines below it that belong to its brackets.
+pub(super) struct Statement {
+    pub(super) line: usize,
+    pub(super) whole: String,
+    /// The same without its texts.
+    pub(super) code: String,
+    pub(super) changes_names: bool,
+}
+
+/// The statements of a file, read once for all its queries.
+pub(super) fn statements(lines: &[String]) -> Vec<Statement> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = at;
+        let mut whole = String::new();
+        let mut depth = 0;
+        while at < lines.len() {
+            let part = lines[at].trim();
+            at += 1;
+            whole.push_str(part.trim_end_matches('\\'));
+            for c in without_texts(part).chars() {
+                depth += i32::from(matches!(c, '(' | '[' | '{'))
+                    - i32::from(matches!(c, ')' | ']' | '}'));
+            }
+            if depth <= 0 && !part.ends_with('\\') {
+                break;
+            }
+            whole.push(' ');
         }
-        if depth <= 0 && !line.ends_with('\\') {
-            break;
-        }
-        whole.push(' ');
+        let code = without_texts(&whole);
+        out.push(Statement {
+            line,
+            changes_names: CHANGES_NAMES.iter().any(|word| has_word(&code, word)),
+            whole,
+            code,
+        });
     }
-    whole
+    out
 }
 
 /// The line with a blank for each character inside quotes.

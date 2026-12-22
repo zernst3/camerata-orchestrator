@@ -393,6 +393,11 @@ fn built_part(part: &str, place: Place) -> Option<BuiltText> {
         });
     }
     let text = text_forms::read(part, place.language)?;
+    let start = place.lines[place.line].find(part);
+    let place = Place {
+        text: start.map_or(place.text, |start| (start, start + part.len())),
+        ..place
+    };
     let origins: Vec<Origin> = text.values.iter().map(|v| place.origin(v)).collect();
     if origins.iter().all(|origin| *origin == Origin::Fixed) {
         return None;
@@ -778,6 +783,10 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         lines
     };
     let file = receiver::file_signs(&lines);
+    let statements = match language {
+        Language::Python => code_lines::statements(&lines),
+        _ => Vec::new(),
+    };
     let mut violations = Vec::new();
 
     for idx in 0..lines.len() {
@@ -785,6 +794,8 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
             lines: &lines,
             line: idx,
             language,
+            statements: &statements,
+            text: (0, lines[idx].len()),
         };
         let hits = [
             postgrest_violation(place, file),

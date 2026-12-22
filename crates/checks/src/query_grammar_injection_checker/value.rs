@@ -4,13 +4,14 @@
 //! - **fixed**: a literal, a number, or a name that is assigned once in this file, from a literal,
 //!   and never changed. In Python also a list of nothing but `%s` or `?`.
 //! - **from outside**: the value goes straight from a request, the command line or a parameter of a
-//!   handler into the query. When the code does anything with it on the way, this is not the answer.
+//!   handler into the query. When the code speaks of the same value before, or beside the text, it
+//!   may check it, and this is not the answer.
 //! - **unclear**: everything else. A person looks at it. No name, no list and no `if` makes a
 //!   value fixed.
 
 use super::code_lines::{
-    assignment, has_word, indent, is_name, is_name_part, is_one_word, split_once, statement,
-    without_texts, Function,
+    assignment, class_around, has_word, indent, is_name, is_name_part, is_one_word, split_once,
+    without_texts, Function, Statement,
 };
 use super::extract_call_inner;
 use super::receiver::{at_top_level, without_outer_brackets};
@@ -29,6 +30,10 @@ pub(super) struct Place<'a> {
     pub(super) lines: &'a [String],
     pub(super) line: usize,
     pub(super) language: Language,
+    /// Python only.
+    pub(super) statements: &'a [Statement],
+    /// Where the text of the query stands in the line.
+    pub(super) text: (usize, usize),
 }
 
 impl Place<'_> {
@@ -40,7 +45,9 @@ impl Place<'_> {
             || self.is_mark_list(value)
         {
             Origin::Fixed
-        } else if starts_outside(value, self.language) || self.is_name_from_outside(value) {
+        } else if (starts_outside(value, self.language) && !self.is_spoken_of_before(value))
+            || self.is_name_from_outside(value)
+        {
             Origin::Outside
         } else {
             Origin::Unclear
@@ -53,18 +60,52 @@ impl Place<'_> {
     fn is_fixed_name(&self, value: &str) -> bool {
         match self.language {
             Language::Python => {
-                let name = value
-                    .strip_prefix("self.")
-                    .or_else(|| value.strip_prefix("cls."))
-                    .unwrap_or(value);
-                let values = python_values(self.lines, name);
-                values
-                    .is_some_and(|v| matches!(v.as_slice(), [v] if is_literal(v, Language::Python)))
+                let of_class = ["self.", "cls."]
+                    .iter()
+                    .find_map(|w| value.strip_prefix(*w));
+                let name = of_class.unwrap_or(value);
+                let Some(at) = self.only_line_with_a_literal(name) else {
+                    return false;
+                };
+                // the name has to be the one that this place sees
+                let seen = if of_class.is_some() {
+                    class_around(self.lines, self.line).is_some_and(|(lines, depth)| {
+                        lines.contains(&at) && depth == indent(&self.lines[at])
+                    })
+                } else {
+                    let function = self.function();
+                    indent(&self.lines[at]) == 0 || (function.first..function.end).contains(&at)
+                };
+                seen && python_values(*self, 0..self.lines.len(), name).is_some_and(
+                    |values| matches!(values.as_slice(), [v] if is_literal(v, Language::Python)),
+                )
             }
             Language::Ruby => value.starts_with(char::is_uppercase) && self.is_constant(value),
             Language::Java => self.is_constant(value),
             Language::Other => false,
         }
+    }
+
+    /// The line that starts like `name = ".."`, when there is no other that starts like `name =`. A
+    /// quick look that spares most names the reading of the whole file.
+    fn only_line_with_a_literal(&self, name: &str) -> Option<usize> {
+        let given = |line: &String| {
+            let rest = line.trim_start().strip_prefix(name)?;
+            let (kind, value) = rest.split_once('=')?;
+            let sets = kind.trim().is_empty() || kind.trim_start().starts_with(':');
+            sets.then(|| value.trim_start().to_string())
+        };
+        let mut found = self
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(at, line)| Some((at, given(line)?)));
+        let (at, value) = found.next()?;
+        let written = value.starts_with(|c: char| !is_name_part(c) || c.is_ascii_digit())
+            || value
+                .trim_start_matches(char::is_alphabetic)
+                .starts_with(['"', '\'']);
+        (found.next().is_none() && written).then_some(at)
     }
 
     /// `TABLE = "notes"` in Ruby and `final String TABLE = "notes";` in Java.
@@ -114,11 +155,42 @@ impl Place<'_> {
         if has_word(&function.head, value) {
             return false;
         }
-        python_values(&self.lines[function.first..function.end], value)
+        python_values(*self, function.first..function.end, value)
             .is_some_and(|values| !values.is_empty() && values.iter().all(|v| joins_marks(v)))
     }
 
     // ── from outside ────────────────────────────────────────────────────────────────────────
+
+    /// Whether an earlier line of the function, or this line outside the text, reads the same part
+    /// of the request: `raise unless SORTS.include?(params[:sort])`.
+    fn is_spoken_of_before(&self, value: &str) -> bool {
+        let source = value.split(|c| !is_name_part(c)).next().unwrap_or_default();
+        // `sort` in `params[:sort]` and in `request.args.get("sort", "")`
+        let key = value
+            .find(['[', '('])
+            .and_then(|at| {
+                value[at..]
+                    .split(|c| !is_name_part(c))
+                    .find(|w| !w.is_empty())
+            })
+            .unwrap_or(source);
+        let speaks = |line: &str| has_word(line, source) && has_word(line, key);
+        let function = self.function();
+        let line = &self.lines[self.line];
+        let (start, end) = self.text;
+        self.lines[function.first..self.line]
+            .iter()
+            .any(|line| speaks(line))
+            || speaks(&line[..start])
+            || speaks(&line[end..])
+    }
+
+    fn function(&self) -> Function {
+        match self.language {
+            Language::Python => Function::around(self.lines, self.line),
+            language => Function::above(self.lines, self.line, language),
+        }
+    }
 
     /// A parameter of a handler, or a name that was given a value from outside. Another line that
     /// speaks of the name may check or change it, so then the answer is no.
@@ -126,10 +198,7 @@ impl Place<'_> {
         if !is_name(name) {
             return false;
         }
-        let function = match self.language {
-            Language::Python => Function::around(self.lines, self.line),
-            language => Function::above(self.lines, self.line, language),
-        };
+        let function = self.function();
         let mentions: Vec<usize> = (function.first..self.line)
             .filter(|&at| has_word(&self.lines[at], name))
             .collect();
@@ -278,31 +347,30 @@ fn in_brackets(e: &str) -> Option<&str> {
     (!outside && !inner.contains(['[', ']'])).then_some(inner)
 }
 
-/// Words that say a program changes names in a way this file doesn't show.
-const CHANGES_NAMES: &[&str] = &["setattr", "globals", "locals", "vars", "__dict__", "exec"];
-
 /// What a Python name is given in these lines, or `None` when a line does more than read it. A
 /// Python text can't be changed, so only a new value for the name matters.
-fn python_values(lines: &[String], name: &str) -> Option<Vec<String>> {
+fn python_values(place: Place, lines: std::ops::Range<usize>, name: &str) -> Option<Vec<String>> {
     if !is_name(name) {
         return None;
     }
     let mut values = Vec::new();
-    let mut at = 0;
-    while at < lines.len() {
-        let first = at;
-        let whole = statement(lines, &mut at);
-        let code = without_texts(&whole);
-        if CHANGES_NAMES.iter().any(|word| has_word(&code, word)) {
-            return None;
-        }
-        if !has_word(&code, name) {
+    for statement in place.statements {
+        if !lines.contains(&statement.line) {
             continue;
         }
-        if let Some((left, right)) = assignment(&whole) {
+        if statement.changes_names {
+            return None;
+        }
+        let Statement { whole, code, .. } = statement;
+        if !code.contains(name) || !has_word(code, name) {
+            continue;
+        }
+        if let Some((left, right)) = assignment(whole) {
             let (target, kind) = left.split_once(':').unwrap_or((left, ""));
             // `table: str = ".."` in a class can be the default of a parameter
-            if target.trim() == name && (kind.is_empty() || indent(&lines[first]) == 0) {
+            if target.trim() == name
+                && (kind.is_empty() || indent(&place.lines[statement.line]) == 0)
+            {
                 let code = without_texts(right);
                 if code.contains(';') || has_word(&code, name) {
                     return None;
@@ -311,7 +379,7 @@ fn python_values(lines: &[String], name: &str) -> Option<Vec<String>> {
                 continue;
             }
         }
-        if !only_reads(&code, name, Language::Python) {
+        if !only_reads(code, name, Language::Python) {
             return None;
         }
     }

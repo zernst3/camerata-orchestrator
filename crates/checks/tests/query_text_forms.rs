@@ -68,9 +68,9 @@ fn every_row_of_the_page_is_true() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let rows: Vec<_> = rows.into_iter().collect();
     let expected = [
-        ("held", 38),
-        ("not read", 17),
-        ("reported", 61),
+        ("held", 47),
+        ("not read", 18),
+        ("reported", 63),
         ("silent", 44),
     ];
     assert_eq!(rows, expected, "a row that is not read by this test");
