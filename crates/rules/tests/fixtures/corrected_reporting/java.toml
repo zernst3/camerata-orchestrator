@@ -21,3 +21,12 @@ correct_text = "In-memory types such as StringWriter, ByteArrayOutputStream and 
 unsafe = "Connection c = dataSource.getConnection(); c.prepareStatement(sql).executeUpdate(); c.close();"
 unsafe_text = "Every AutoCloseable that holds a file, socket or database handle and that the method opens and keeps"
 gone = ["java.nio.file.Files,", "Every resource that implements AutoCloseable", "every resource implementing AutoCloseable"]
+
+[[case]]
+rule = "JAVA-SPRING-CONSTRUCTOR-INJECTION-1"
+correct = "@SpringBootTest class OrderServiceTests { @Autowired OrderService service; }"
+correct_text = "No @Autowired annotation appears on an instance field outside test classes."
+unsafe = "@Service class OrderService { @Autowired private OrderRepository orders; }"
+unsafe_text = "Dependencies are declared as instance fields annotated with @Autowired."
+unsafe_in = "field-injection-autowired"
+gone = ["officially marked as not recommended", "if proxies paper over it", "requires @SpringBootTest or ReflectionTestUtils.setField"]
