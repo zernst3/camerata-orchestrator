@@ -438,3 +438,23 @@ async fn key_sanitization_carries_no_path_traversal_label_and_reports_the_same()
         ],
     );
 }
+
+/// One Firebase example prints the unsafe form, so the rule says why it is a fault all the same.
+#[tokio::test]
+async fn firebase_ownership_says_why_a_printed_example_is_still_a_fault() {
+    let rule = rule("FIREBASE-RULES-OWNERSHIP-1").await;
+    let option = rule
+        .options
+        .iter()
+        .find(|o| o.violates)
+        .expect("an option that names the fault");
+    assert_says(
+        &flat(&option.why),
+        &["One example in Firebase's guide to insecure rules prints this form"],
+    );
+    // Correct: a create rule may check the incoming document.
+    assert_says(
+        &required(&rule),
+        &["A create rule may check the incoming document"],
+    );
+}

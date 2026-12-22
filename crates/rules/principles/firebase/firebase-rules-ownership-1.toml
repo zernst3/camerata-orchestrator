@@ -1,5 +1,5 @@
 id = "FIREBASE-RULES-OWNERSHIP-1"
-version = 3
+version = 4
 title = "Update rules compare the caller to the owner recorded on the stored document, not to an owner field the caller sends"
 domain = "firebase"
 layer = "platform"
@@ -21,6 +21,10 @@ title = "Basic Security Rules"
 url = "https://firebase.google.com/docs/rules/rules-language"
 title = "Security Rules language"
 
+[[sources]]
+url = "https://firebase.google.com/docs/rules/insecure-rules"
+title = "Avoid insecure rules"
+
 [decision]
 question = "Do update rules compare the caller to the stored owner or to the owner field the caller sends?"
 default = "owner-compared-to-the-stored-document-on-update"
@@ -39,4 +43,4 @@ id = "ownership-taken-from-the-incoming-document"
 violates = true
 label = "An update rule trusts the owner field in the document the caller sends"
 directive = "Authorize an update by comparing the caller to the owner field of the document being written."
-why = "A signed in user can update any document under the path by sending their own id in the owner field, because the rule compares the caller to what the caller sent instead of to what is stored. That reassigns the document to them. Firebase's update example checks the stored document."
+why = "A signed in user can update any document under the path by sending their own id in the owner field, because the rule compares the caller to what the caller sent instead of to what is stored. That reassigns the document to them. One example in Firebase's guide to insecure rules prints this form, for a mix of public and private access. It has the same gap, because the caller chooses every value in the document they send. The content owner examples in the same guide check the stored document too."
