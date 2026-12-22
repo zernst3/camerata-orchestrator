@@ -1,19 +1,20 @@
 # Corpus review Q1 2027: process. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
-# COUNTS: 4 rules. CURRENT 3, SHIFTED 1, UNCERTAIN 0
-# (of the UNCERTAIN: 0 need a decision and 0 only wait for a source not reachable from here).
-# CURRENT rules with a side remark: 2.
+# COUNTS: 4 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 3
+# UNCERTAIN only because a page could not be opened, with no sign of a change: 3.
+# SHIFTED by seriousness: high 0 medium 1 low 0. UNCERTAIN by seriousness: high 0 medium 0 low 3.
+# CURRENT rules with a side remark: 0.
 #
 # ===== SHIFTED (1) =====
 #
-# PROCESS-ADO-LINK-1 (v3)
-#   The rule says a reference in the commit subject and the pull request title lets the tracker
-#   link the work item. The cited Microsoft page says that AB# "in a pull request title doesn't
-#   create a link". It works in a commit message, in a pull request description or in an issue
-#   description.
-#   Replaced by: The reference goes in the commit message or in the pull request description.
-#   Since: current text of the Microsoft page, see the version date. The date of that change is
-#   unknown
+# PROCESS-ADO-LINK-1 (v3), medium
+#   Changes what is reported. The rule asks for the work item in the pull request title, but the
+#   cited Microsoft page says that AB# there "doesn't create a link". It works in a commit
+#   message or in a description.
+#   Should say: Commit messages and pull request descriptions name the work item. A reference in
+#   the title alone creates no link in Azure Boards.
+#   Since: unknown, read in the current page
+#   Recommended: Move the check from the title to the description.
 #   Proposed change, title:
 #     - Commits and PRs reference a work-item / ticket id
 #     + Commit messages and PR descriptions reference a work-item / ticket id
@@ -37,32 +38,49 @@
 # ===== UNCERTAIN: a decision for the owner (0) =====
 # none
 #
-# ===== UNCERTAIN: source not reachable from here (0) =====
+# ===== UNCERTAIN: only a page that could not be opened (3) =====
+#
+# PROCESS-BRANCH-NAMING-1 (v4), low
+#   Microsoft's branching guide still advises a consistent naming convention and GitHub still
+#   gives a workflow the branch name. The article that the rule cites could not be opened.
+#   Recommended: Confirm as current and cite Microsoft's guide.
+#   Also: On a pull request the workflow must read github.head_ref. github.ref then does not
+#   hold the branch name. The rule text names only github.ref.
+#
+# PROCESS-COMMIT-DOC-1 (v3), low
+#   The Git project's guide still asks for a body that explains the problem and commitlint still
+#   offers rules on it. The article that the rule cites could not be opened.
+#   Recommended: Confirm as current once the article opens.
+#   Also: The default commitlint preset does not demand a body. A project has to add that rule
+#   itself.
+#
+# PROCESS-CONVENTIONAL-COMMIT-1 (v3), low
+#   commitlint still ships a preset with the shape that the rule describes. The specification at
+#   conventionalcommits.org could not be opened.
+#   Recommended: Confirm as current once the specification opens.
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (0) =====
 # none
-#
-# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (2) =====
-#
-# PROCESS-BRANCH-NAMING-1 (v4)
-#   On a pull request the workflow must read github.head_ref. github.ref then does not hold the
-#   branch name. The rule text names only github.ref.
-#
-# PROCESS-COMMIT-DOC-1 (v3)
-#   The default commitlint preset does not demand a body. A project has to add that rule itself.
 #
 
 [[entry]]
 rule = "PROCESS-ADO-LINK-1"
 rule_version = 3
 verdict = "SHIFTED"
-reason = "The rule says a reference in the commit subject and the pull request title lets the tracker link the work item. The cited Microsoft page says that AB# \"in a pull request title doesn't create a link\". It works in a commit message, in a pull request description or in an issue description."
-replaced_by = "The reference goes in the commit message or in the pull request description."
-since = "current text of the Microsoft page, see the version date. The date of that change is unknown"
+reason = "Changes what is reported. The rule asks for the work item in the pull request title, but the cited Microsoft page says that AB# there \"doesn't create a link\". It works in a commit message or in a description."
+since = "unknown, read in the current page"
+should_say = "Commit messages and pull request descriptions name the work item. A reference in the title alone creates no link in Azure Boards."
+seriousness = "medium"
+recommend = "Move the check from the title to the description."
 
 [[entry.sources]]
 title = "Microsoft Learn: Link GitHub commits, PRs, branches and issues to work items - Azure Boards"
 address = "https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github?view=azure-devops"
 version = "2026-11-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
+cited = "https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github"
 
 [[entry.not_opened]]
 address = "https://commitlint.js.org/"
@@ -71,20 +89,28 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "PROCESS-BRANCH-NAMING-1"
 rule_version = 4
-verdict = "CURRENT"
-reason = "Microsoft's branching guide still advises a consistent naming convention and gives feature/ and users/ as examples. GitHub still offers the branch name to a workflow through its context, so the check can run in CI."
-
-[[entry.sources]]
-title = "Microsoft Learn: Git branching guidance"
-address = "https://learn.microsoft.com/en-us/azure/devops/repos/git/git-branching-guidance?view=azure-devops"
-version = "2026-05-07"
-read_on = "2026-12-22"
+verdict = "UNCERTAIN"
+reason = "Microsoft's branching guide still advises a consistent naming convention and GitHub still gives a workflow the branch name. The article that the rule cites could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current and cite Microsoft's guide."
 
 [[entry.sources]]
 title = "GitHub Docs: Contexts reference"
 address = "https://docs.github.com/en/actions/reference/workflows-and-actions/contexts"
 version = "undated"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://docs.github.com/en/actions/learn-github-actions/contexts#github-context"
+
+[[entry.sources]]
+title = "Microsoft Learn: Git branching guidance"
+address = "https://learn.microsoft.com/en-us/azure/devops/repos/git/git-branching-guidance?view=azure-devops"
+version = "2026-05-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://nvie.com/posts/a-successful-git-branching-model/"
@@ -93,51 +119,59 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "PROCESS-COMMIT-DOC-1"
 rule_version = 3
-verdict = "CURRENT"
-reason = "The Git project still asks for a body that explains the problem and justifies the solution. commitlint still offers rules on the commit body for a check in CI."
+verdict = "UNCERTAIN"
+reason = "The Git project's guide still asks for a body that explains the problem and commitlint still offers rules on it. The article that the rule cites could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the article opens."
+
+[[entry.sources]]
+title = "npm package @commitlint/config-conventional: README and lib/index.js"
+address = "https://registry.npmjs.org/@commitlint/config-conventional/-/config-conventional-21.3.0.tgz"
+version = "21.3.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://commitlint.js.org/"
 
 [[entry.sources]]
 title = "Git documentation: SubmittingPatches, section Describe your changes well (read from the git-doc package)"
 address = "https://archive.ubuntu.com/ubuntu/pool/main/g/git/git-doc_2.43.0-1ubuntu7.5_all.deb"
 version = "2.43.0"
 read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "npm package @commitlint/config-conventional: README and lib/index.js"
-address = "https://registry.npmjs.org/@commitlint/config-conventional/-/config-conventional-21.3.0.tgz"
-version = "21.3.0"
-read_on = "2026-12-22"
+publisher = false
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://cbea.ms/git-commit/"
 why = "host not allowed by the session's network settings"
 
-[[entry.not_opened]]
-address = "https://commitlint.js.org/"
-why = "host not allowed by the session's network settings"
-
 [[entry]]
 rule = "PROCESS-CONVENTIONAL-COMMIT-1"
 rule_version = 3
-verdict = "CURRENT"
-reason = "commitlint still ships a preset for conventional commits with a fixed list of types and accepts the exclamation mark for a breaking change, which is the shape the rule describes."
+verdict = "UNCERTAIN"
+reason = "commitlint still ships a preset with the shape that the rule describes. The specification at conventionalcommits.org could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the specification opens."
 
 [[entry.sources]]
 title = "npm package @commitlint/config-conventional: README and lib/index.js"
 address = "https://registry.npmjs.org/@commitlint/config-conventional/-/config-conventional-21.3.0.tgz"
 version = "21.3.0"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://commitlint.js.org/"
 
 [[entry.sources]]
 title = "npm package @commitlint/cli: package of the checker"
 address = "https://registry.npmjs.org/@commitlint/cli/-/cli-21.3.0.tgz"
 version = "21.3.0"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://www.conventionalcommits.org/"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://commitlint.js.org/"
 why = "host not allowed by the session's network settings"
