@@ -1,0 +1,37 @@
+# Corpus review, Q1 2027, issue #1221. Domain: concurrency. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 1 rules. CURRENT 0, SHIFTED 0, UNCERTAIN 1.
+#
+# UNCERTAIN (1):
+# - PROC-PR-CONCURRENCY-1 [Choice, medium, changes what is reported] was UNCERTAIN, no outside source
+#   Make the rule a decision and let race detection in CI satisfy it too, as sweep 3 proposed.
+
+[[entry]]
+rule = "PROC-PR-CONCURRENCY-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Changes what is reported. Was UNCERTAIN, no outside source in sweep 3, is UNCERTAIN here. Go's page now opens. It says that the detector finds only races that happen at run time and advises to run tests with -race. It does not ask for a section in a pull request. Nothing opened calls a missing section a fault."
+seriousness = "medium"
+recommend = "Choice. Make the rule a decision and let race detection in CI satisfy it too, as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Creating a pull request template for your repository: GitHub Docs"
+address = "https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/creating-a-pull-request-template-for-your-repository"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Data Race Detector: The Go Programming Language"
+address = "https://go.dev/doc/articles/race_detector"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
