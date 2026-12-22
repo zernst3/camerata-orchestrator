@@ -49,7 +49,9 @@ use std::path::{Path, PathBuf};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use camerata_api_types::decisions::{DecisionRecorded, DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{
+    DecisionRecorded, DecisionState, NewDecisionReq, Scope, SeenMember,
+};
 use camerata_api_types::edits::{EditField, MergeReq, NewEditReq};
 use camerata_api_types::review::{
     re_mark, EscalationBudget, EscalationCandidate, EscalationReason, OutlierReason,
@@ -1132,6 +1134,13 @@ impl Seeding {
                 // it: the member list a screen would have sent for this node (#1215).
                 let (_, reviewed) =
                     crate::edits::routes::review_of(&self.state, &self.project_id, &latest);
+                let (corpus, _) = crate::routes::review_corpus_with_problem(
+                    &self.state,
+                    &self.project_id,
+                    latest.report.run_id.as_deref(),
+                );
+                let held = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_deref())
+                    .awaiting_a_ruling;
                 let tree = reviewed.report().tree.as_ref();
                 let node = tree
                     .and_then(|t| {
@@ -1142,7 +1151,15 @@ impl Seeding {
                     .ok_or_else(|| {
                         SeedError::Fixture(format!("{site} is in no node of that level"))
                     })?;
-                seen_members = tree.map(|t| t.batch_members(&node.id));
+                seen_members = tree.map(|t| {
+                    t.batch_members(&node.id)
+                        .into_iter()
+                        .map(|key| SeenMember {
+                            held: held.contains(&key),
+                            key,
+                        })
+                        .collect()
+                });
                 (Scope::Node(node.id.clone()), String::new())
             }
             _ => {

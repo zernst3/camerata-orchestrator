@@ -77,6 +77,9 @@ mod limits_settings;
 #[path = "clickthrough/dependency_upgrade.rs"]
 mod dependency_upgrade;
 
+/// #487: the app names the deep tier "Deep security review", as the client package does.
+#[path = "clickthrough/deep_tier_label.rs"]
+mod deep_tier_label;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
@@ -153,6 +156,16 @@ mod anthropic_key;
 /// #1591: Start is held and released as before from its own panel; ticks come back per repository.
 #[path = "clickthrough/start_panel.rs"]
 mod start_panel;
+
+#[path = "clickthrough/framework_items.rs"]
+mod framework_items;
+/// #488: framework references on each finding, read from the package the Export button saves.
+#[path = "clickthrough/framework_refs.rs"]
+mod framework_refs;
+
+/// #762: the finding detail's Framework references block, per finding, as the export prints it.
+#[path = "clickthrough/framework_refs_detail.rs"]
+mod framework_refs_detail;
 
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]

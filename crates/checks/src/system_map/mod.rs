@@ -58,21 +58,21 @@ use crate::arch_checker::RepoView;
 
 /// The map of an app: all its repositories together. An error is a defect in the readers and never
 /// something the code of the app can cause.
-pub fn system_map(repositories: &[RepoView<'_>]) -> Result<SystemMap, MapFault> {
-    counted(repositories).map(|(map, _)| map)
+pub fn system_map(repos: &[RepoView<'_>]) -> Result<SystemMap, MapFault> {
+    counted(repos).map(|(map, _)| map)
 }
 
 /// [`system_map`] with the steps it took.
-fn counted(repositories: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault> {
+fn counted(repos: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault> {
     let mut services = Vec::new();
     let mut parts = Vec::new();
     let mut links = Vec::new();
     let mut not_determined = Vec::new();
     let mut work = Work::default();
-    for repository in repositories {
-        let mut map = Builder::new(repository.spec);
-        let files = &*inside(repository.files, &mut map);
-        let of = Services::read(repository.spec, files);
+    for repo in repos {
+        let mut map = Builder::new(repo.spec);
+        let files = &*inside(repo.files, &mut map);
+        let of = Services::read(repo.spec, files);
         of.say_damaged(&mut map);
         let readable = unread::read(files, &of, &mut map);
         screens::read(files, &of, &mut map);

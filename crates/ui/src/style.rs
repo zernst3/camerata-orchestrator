@@ -3894,7 +3894,7 @@ html, body {
   overflow-y: auto;
 }
 
-/* ── Deep compliance & security tier (#55) ────────────────────────────── */
+/* ── Deep security review tier (#55) ──────────────────────────────────── */
 .deep-tier-warning {
   color: #b45309;
   font-weight: 500;
@@ -6767,7 +6767,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 
 .wi-set-parent { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
 .wi-set-parent-h { font-size: 12px; font-weight: 700; color: var(--ink); margin: 0; }
-.wi-set-parent-row { display: flex; gap: 8px; align-items: center; }
+.wi-set-parent-row { display: flex; gap: 8px; align-items: flex-start; }
 .wi-set-parent-row .govdev-parent-id-input { flex: 1; min-width: 0; }
 
 .govdev-parent-id-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -7449,6 +7449,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-queue-fp .review-queue-dup-together[aria-pressed="true"] { border-color: #5eead4; color: #99f6e4; }
 .site-detail-fp-reasons { margin: 0; padding-left: 16px; }
 .site-detail-fp-reasons li { margin: 0 0 2px; }
+/* #762: the Framework references block (text only) and its disclaimer. */
+.framework-refs-list { margin: 0; padding: 0; list-style: none; }
+.framework-refs-item { margin: 0 0 2px; overflow-wrap: anywhere; }
+.framework-refs-note { margin: 4px 0 8px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; }
+.framework-refs-unreadable { margin: 4px 0 8px; font-size: 12.5px; color: var(--ink-soft); }
 .site-detail-fp-label { font-weight: 700; color: #c4b5fd; }
 .review-queue-toast {
   display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; padding: 8px 10px;

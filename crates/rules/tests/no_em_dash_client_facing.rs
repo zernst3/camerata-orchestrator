@@ -184,3 +184,16 @@ why = "Violates why {dash} dash."
         "operator-facing fields must not be flagged: {offenders:#?}"
     );
 }
+
+/// #487: the framework disclaimer and limits note are client text with no exemption: no dash of
+/// any kind, and no hyphen standing in for one.
+#[test]
+fn the_framework_fixed_sentences_carry_no_dash() {
+    for text in [
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+        camerata_rules::FRAMEWORK_LIMITS_NOTE,
+    ] {
+        assert!(!text.contains(DASHES), "{text:?}");
+        assert!(!text.contains(" - ") && !text.contains("--"), "{text:?}");
+    }
+}

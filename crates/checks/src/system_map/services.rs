@@ -106,7 +106,7 @@ pub(super) struct Services {
 }
 
 impl Services {
-    pub(super) fn read(repository: &str, files: &[(String, String)]) -> Self {
+    pub(super) fn read(repo: &str, files: &[(String, String)]) -> Self {
         let mut manifests: BTreeMap<String, Vec<Manifest>> = BTreeMap::new();
         let mut docker: BTreeSet<&str> = BTreeSet::new();
         let mut workspace_file = false;
@@ -149,11 +149,11 @@ impl Services {
             let all = &manifests[*root];
             let of = all.iter().find(|m| m.runs()).or_else(|| all.first());
             let service = Service {
-                id: ServiceId::derive(repository, root),
-                repository: repository.to_string(),
+                id: ServiceId::derive(repo, root),
+                repository: repo.to_string(),
                 name: of
                     .and_then(|m| m.name.clone())
-                    .unwrap_or_else(|| last_segment(root, repository)),
+                    .unwrap_or_else(|| last_segment(root, repo)),
                 root: (*root).clone(),
                 at: of.map(|m| CodeSpot::new(&m.path, 1)),
             };
@@ -161,12 +161,12 @@ impl Services {
             services.push(service);
         }
         if services.is_empty() && !files.is_empty() {
-            let id = ServiceId::derive(repository, "");
+            let id = ServiceId::derive(repo, "");
             by_root.insert(String::new(), id.clone());
             services.push(Service {
                 id,
-                repository: repository.to_string(),
-                name: last_segment("", repository),
+                repository: repo.to_string(),
+                name: last_segment("", repo),
                 root: String::new(),
                 at: None,
             });
@@ -250,8 +250,8 @@ pub(super) fn folders_above(path: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn last_segment(root: &str, repository: &str) -> String {
-    let of = if root.is_empty() { repository } else { root };
+fn last_segment(root: &str, repo: &str) -> String {
+    let of = if root.is_empty() { repo } else { root };
     of.rsplit('/').next().unwrap_or(of).to_string()
 }
 
