@@ -934,3 +934,46 @@ async fn choosing_a_registry_model_posts_it() {
     });
     assert!(super::persist_chat_choice(&loaded, "claude-opus-5", None).await);
 }
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn choosing_the_router_clears_the_saved_model() {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/settings/chat-model"))
+        .and(body_json(serde_json::json!({ "model": "" })))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert!(super::persist_chat_choice(&None, "router", None).await);
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_registry_default_is_the_apps_default_model_not_the_first_listed() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let entry = |id: &str, display: &str| {
+        serde_json::json!({
+            "id": id, "display": display, "provider": "claude", "free": false,
+            "price_out": 10.0, "tool_use": true, "context": 200000, "caching": true
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/models/registry"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "models": [entry("claude-fable-5-2", "Fable 5.2"), entry("claude-sonnet-5-5", "Sonnet 5.5")]
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let resp = super::fetch_models().await.expect("the registry loads");
+    assert_eq!(resp.default, "claude-sonnet-5-5");
+}
