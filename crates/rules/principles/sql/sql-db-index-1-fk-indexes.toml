@@ -1,13 +1,13 @@
 id = "SQL-DB-INDEX-1"
-version = 6
-title = "Every foreign-key column gets an index in the same migration"
+version = 7
+title = "Every foreign-key column gets an index in the same change"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Enforced by a migration linter that scans each migration for foreign-key declarations (REFERENCES clauses or the ORM's FK helper) and verifies an index or key that starts with the same column lands in the same change. The linter can also run as a one-shot audit query against the live schema that lists every FK-constrained column with no covering index and returns rows for any gap. No index is needed when the foreign key points to a short, fixed list whose rows are not deleted in normal use, or when the migration gives the reason in a comment. Conformance holds when the per-migration check runs in CI and the audit query returns only such columns; it fails when any other FK column ships with no index in the same migration."
+qualifies = "Enforced by a migration linter that scans each migration for foreign-key declarations (REFERENCES clauses or the ORM's FK helper) and verifies an index or key that starts with the same column lands in the same change. The linter can also run as a one-shot audit query against the live schema that lists every FK-constrained column with no covering index and returns rows for any gap. No index is needed when the foreign key points to a short, fixed list whose rows are not deleted in normal use, or when the migration gives the reason in a comment. Conformance holds when the per-migration check runs in CI and the audit query returns only such columns; it fails when any other FK column ships with no index in the same migration, or in a second migration in the same change for a table that is in use."
 verification = "grounded"
 
 [[sources]]
@@ -29,10 +29,10 @@ why = "Most major databases (PostgreSQL, SQL Server, Oracle, SQLite) do not auto
 
 [[option]]
 id = "every-foreign-key-column-gets-an-index-in-the-same-migration"
-label = "Every foreign-key column gets an index in the same migration"
-directive = "When a migration adds a foreign-key column, the same migration adds an index on it. A primary key or index whose first column is the foreign key already serves as that index: in a join table keyed on (order_id, product_id), order_id is covered and only product_id needs an index of its own. No index is needed when the foreign key points to a short, fixed list whose rows are not deleted in normal use (five order statuses), or when the migration gives the reason in a comment. A list that grows with use, such as customers or products, is not short and fixed. Declare the index adjacent to the FK in the file so a reviewer can see them together. The pair is enforceable by a migration linter that scans for FK declarations and verifies a matching index in the same change."
+label = "Every foreign-key column gets an index in the same change"
+directive = "When a migration adds a foreign-key column, the same migration adds an index on it. On a table that is in use, a second migration in the same change may add it instead, because PostgreSQL's CREATE INDEX CONCURRENTLY can't run in a transaction. An index that comes in a later change is a fault. A primary key or index whose first column is the foreign key already serves as that index: in a join table keyed on (order_id, product_id), order_id is covered and only product_id needs an index of its own. No index is needed when the foreign key points to a short, fixed list whose rows are not deleted in normal use (five order statuses), or when the migration gives the reason in a comment. A list that grows with use, such as customers or products, is not short and fixed. Declare the index adjacent to the FK in the file so a reviewer can see them together. The pair is enforceable by a migration linter that scans for FK declarations and verifies a matching index in the same migration or in the next one of the same change."
 remediation = """
-Add an index on the foreign-key column in the same migration that introduces the FK, declared adjacent to the FK declaration, rather than relying on the database to auto-index it or adding the index reactively in a later migration after performance degrades. Where the foreign key points to a short, fixed list, a comment with the reason does as well. Verify by confirming the migration that adds the FK column also creates a matching index, checkable via a migration linter that scans for FK declarations without a paired index.
+Add an index on the foreign-key column in the same migration that introduces the FK, declared adjacent to the FK declaration, rather than relying on the database to auto-index it or adding the index reactively in a later change after performance degrades. On a table that is in use, put `CREATE INDEX CONCURRENTLY` into a second migration of the same change, which must run outside a transaction, so that writes aren't blocked. Where the foreign key points to a short, fixed list, a comment with the reason does as well. Verify by confirming the migration that adds the FK column also creates a matching index, checkable via a migration linter that scans for FK declarations without a paired index.
 """
 why = "Most major databases (PostgreSQL, SQL Server, Oracle, SQLite) do not automatically index foreign-key columns; missing FK indexes are invisible at low data volume and devastating at high, and no cache layer above the database can compensate for an unindexed FK join."
 
@@ -53,6 +53,6 @@ why = "Avoids speculative migrations for FK columns that may never be queried at
 [[option]]
 id = "fk-indexes-are-declared-in-a-follow-up-migration"
 violates = true
-label = "FK indexes declared in a follow-up migration"
-directive = "FK indexes are declared in a follow-up migration that ships after the migration introducing the FK column, rather than in the same atomic change"
+label = "FK indexes left for a later change"
+directive = "FK indexes are declared in a later change that ships after the one introducing the FK column"
 why = "Keeps each migration smaller and focused, but creates a window where the FK exists without the index. The second migration is easy to forget across context switches, and the pairing is not reviewable in a single diff."
