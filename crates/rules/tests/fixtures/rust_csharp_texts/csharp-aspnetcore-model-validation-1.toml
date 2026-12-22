@@ -18,3 +18,11 @@ because = "API controllers do not carry [ApiController]"
 [[reported]]
 code = "app.MapPost(\"/orders\", (Order o) => Save(o)); // no validation"
 because = "ModelState checks, AddValidation() or a validation filter"
+
+[[reported]]
+code = "builder.Services.AddValidation(); app.MapPost(\"/orders\", (Order o) => Save(o)).DisableValidation();"
+because = "An endpoint that calls DisableValidation() counts as not validated"
+
+[[reported]]
+code = "Razor Page: public async Task<IActionResult> OnPostAsync() { _db.Add(Order); await _db.SaveChangesAsync(); return RedirectToPage(\"Index\"); }"
+because = "a handler that saves the input without it is a fault"

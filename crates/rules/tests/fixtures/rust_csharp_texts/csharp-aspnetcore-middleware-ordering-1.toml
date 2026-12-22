@@ -19,3 +19,7 @@ because = "is registered before UseAuthentication"
 [[reported]]
 code = "app.UseAuthorization(); app.UseRouting();"
 because = "UseAuthorization is not called before an explicit call to UseRouting"
+
+[[reported]]
+code = "app.UseAntiforgery(); app.UseAuthentication(); app.UseAuthorization();"
+because = "UseAntiforgery comes after UseAuthentication and UseAuthorization"

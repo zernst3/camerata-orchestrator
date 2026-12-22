@@ -10,3 +10,11 @@ because = "already protects every endpoint without authorization metadata, so it
 [[reported]]
 code = "app without fallback policy: [Authorize] on Create(), nothing on Delete()"
 because = "the app sets no fallback policy that requires an authenticated user. Each action"
+
+[[reported]]
+code = "AddAuthorizationBuilder().SetDefaultPolicy(signedIn); // no fallback policy, Delete() has no [Authorize]"
+because = "A default policy (SetDefaultPolicy) does not do that"
+
+[[reported]]
+code = "AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build())"
+because = "A fallback policy that lets anonymous users pass does not count either"

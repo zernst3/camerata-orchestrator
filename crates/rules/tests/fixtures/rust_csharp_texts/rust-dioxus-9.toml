@@ -7,3 +7,11 @@ because = "or since 0.7 `#[get]`, `#[post]`, `#[put]`, `#[patch]` or `#[delete]`
 [[reported]]
 code = "the component calls the payment provider itself with a key in the client bundle"
 because = "never in client-side code"
+
+[[reported]]
+code = "#[get(\"/api/orders/{id}/cancel\")] async fn cancel_order(id: u64) -> Result<()>"
+because = "`#[get]` is only for reading"
+
+[[reported]]
+code = "#[get(\"/api/login?name&password\")] async fn login(name: String, password: String) -> Result<()>"
+because = "no secret goes into its path or query"

@@ -14,3 +14,11 @@ because = "with hardcoded fallbacks for settings the service cannot run without"
 [[reported]]
 code = "service: _config[\"Smtp:Host\"]"
 because = "outside of Program.cs are forbidden"
+
+[[reported]]
+code = "var checkTokens = builder.Configuration.GetValue(\"Auth:CheckTokens\", false);"
+because = "A secret or a setting that protects the app is not optional"
+
+[[reported]]
+code = "AddOptions<MailOptions>().Bind(section).ValidateDataAnnotations(); // no ValidateOnStart"
+because = "so both are needed for required settings"

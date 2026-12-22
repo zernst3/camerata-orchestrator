@@ -7,3 +7,7 @@ because = "An extractor in the handler's signature that rejects the request also
 [[reported]]
 code = "async fn orders(headers: HeaderMap) -> Response { if !token_ok(&headers) { return StatusCode::UNAUTHORIZED.into_response(); } ... }"
 because = "directly in the handler body or by calling helper functions from the handler"
+
+[[reported]]
+code = "async fn delete_order(_user: Option<CurrentUser>, Path(id): Path<u64>) -> StatusCode // the user is never checked"
+because = "An extractor that lets everyone in, such as an `Option` of the user, does not count"
