@@ -1,5 +1,5 @@
 id = "PYTHON-FLASK-CONFIG-FROM-ENV-1"
-version = 4
+version = 5
 title = "Flask configuration is loaded from environment variables or config objects; no secrets appear in source files"
 domain = "python:flask"
 layer = "framework"
@@ -13,14 +13,14 @@ verification = "grounded"
 [decision]
 question = "How is Flask configuration (SECRET_KEY, database URI, API keys) provided to the application?"
 default = "env-vars-or-config-object-from-env"
-why = "Flask configuration is typically set on `app.config` from a Python config object or `app.config.from_envvar`. The `SECRET_KEY` setting, which Flask uses to sign session cookies, is a credential: if it is committed to source control, every session can be forged by anyone with repository access. Database URIs often embed passwords. API keys for external services are credentials. Any of these appearing as a string literal in a committed Python file enters git history permanently and is recoverable even after deletion. Loading config from environment variables (`os.environ.get('SECRET_KEY')`) or from a Python config class that reads environment variables keeps secrets outside the repository. A `.env` file for local development must be `.gitignore`d."
+why = "Flask configuration is typically set on `app.config` from a Python config object, from environment variables (`app.config.from_prefixed_env()`) or from a file whose path an environment variable holds (`app.config.from_envvar()`). The `SECRET_KEY` setting, which Flask uses to sign session cookies, is a credential: if it is committed to source control, every session can be forged by anyone with repository access. Database URIs often embed passwords. API keys for external services are credentials. Any of these appearing as a string literal in a committed Python file enters git history permanently and is recoverable even after deletion. Loading config from environment variables (`os.environ.get('SECRET_KEY')`) or from a Python config class that reads environment variables keeps secrets outside the repository. A `.env` file for local development must be `.gitignore`d."
 
 [[option]]
 id = "env-vars-or-config-object-from-env"
 label = "config object reads all secrets from environment variables; no secret string literals in source"
-directive = "Flask configuration is applied via a config object (class-based config pattern) or `app.config.from_envvar()`; every sensitive field (SECRET_KEY, SQLALCHEMY_DATABASE_URI, API keys, MAIL_PASSWORD, OAuth secrets) is read from environment variables using `os.environ.get(...)` or equivalent. Config source files committed to git contain only the logic to read environment variables and non-sensitive defaults. A `.env` file for local development is listed in `.gitignore` and never committed. `app.config['SECRET_KEY'] = 'some-literal-string'` and equivalent direct assignments in any committed source file are forbidden."
+directive = "Flask configuration is applied via a config object (class-based config pattern) or `app.config.from_prefixed_env()`, which reads every variable that starts with `FLASK_`; every sensitive field (SECRET_KEY, SQLALCHEMY_DATABASE_URI, API keys, MAIL_PASSWORD, OAuth secrets) is read from environment variables this way or using `os.environ.get(...)` or equivalent. `app.config.from_envvar()` loads a configuration file whose path is in the variable, so a file with secrets that it loads stays out of git. Config source files committed to git contain only the logic to read environment variables and non-sensitive defaults. A `.env` file for local development is listed in `.gitignore` and never committed. `app.config['SECRET_KEY'] = 'some-literal-string'` and equivalent direct assignments in any committed source file are forbidden."
 remediation = """
-Move the hardcoded secret or committed .env value out of source and into an environment variable read through the config object (os.environ.get or app.config.from_envvar()). Rotate the secret if it was previously committed. Verify by searching the codebase for the literal secret value and confirming it no longer appears, while the app still starts using the environment-sourced value.
+Move the hardcoded secret or committed .env value out of source and into an environment variable read through the config object (os.environ.get or app.config.from_prefixed_env()). Rotate the secret if it was previously committed. Verify by searching the codebase for the literal secret value and confirming it no longer appears, while the app still starts using the environment-sourced value.
 """
 effort = "low"
 why = "Environment variables keep secrets out of the repository and git history; per-environment values are injected at deploy time."

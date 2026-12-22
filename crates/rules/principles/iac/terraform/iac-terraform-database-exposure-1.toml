@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
-version = 1
+version = 2
 title = "Managed databases defined in Terraform are not publicly accessible"
 domain = "iac:terraform"
 layer = "platform"
@@ -15,7 +15,7 @@ applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.j
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to managed database resources declared in Terraform: Amazon RDS instances and clusters, Amazon Redshift clusters and the Google Cloud SQL and Azure database equivalents. The subject is whether the database itself is given a public address or public network access. Which source addresses a security group lets through is the subject of IAC-TERRAFORM-NETWORK-EXPOSURE-1. An unset `publicly_accessible` argument is not a fault. An Azure server is a fault only when public network access is enabled and a firewall rule also opens it to every address. The setting can arrive through a variable, so a variable default or a variables file value counts when it feeds the public access argument. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to managed database resources declared in Terraform: Amazon RDS instances and clusters, Amazon Redshift clusters and the Google Cloud SQL and Azure database equivalents. The subject is whether the database itself is given a public address or public network access. Which source addresses a security group lets through is the subject of IAC-TERRAFORM-NETWORK-EXPOSURE-1. An unset `publicly_accessible` argument is not a fault, with one exception: on `aws_redshift_cluster` it is `true` by default before version 6 of the AWS provider, so there an unset value is a fault when the provider constraint or the lock file selects a version below 6. An Azure server is a fault only when public network access is enabled and a firewall rule also opens it to every address. The setting can arrive through a variable, so a variable default or a variables file value counts when it feeds the public access argument. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
@@ -49,9 +49,9 @@ rule or a leaked password is not enough by itself to reach the data.
 id = "databases-reachable-only-from-private-networks"
 label = "Every managed database has public access turned off and sits on private subnets"
 directive = """
-No managed database declared in Terraform is reachable from the public internet. For Amazon RDS
-and Amazon Redshift, `aws_db_instance`, `aws_rds_cluster_instance` and `aws_redshift_cluster`
-resources set `publicly_accessible = false` or leave it unset. RDS subnet groups contain only
+No managed database declared in Terraform is reachable from the public internet. For Amazon RDS,
+`aws_db_instance` and `aws_rds_cluster_instance` resources set `publicly_accessible = false` or leave it unset.
+For Amazon Redshift, `aws_redshift_cluster` sets `publicly_accessible = false`, or leaves it unset on version 6 or newer of the AWS provider, because older versions default to `true`. RDS subnet groups contain only
 private subnets. For Google Cloud SQL, the instance uses a private network, or it has no
 authorized network of `0.0.0.0/0`. For Azure database servers, `public_network_access_enabled` is
 `false`, or no firewall rule opens the server to every address. People who need direct access for
@@ -72,7 +72,7 @@ why = "A database with no public address cannot be reached by an outside attacke
 id = "database-has-a-public-address"
 violates = true
 label = "A managed database is publicly accessible"
-directive = "A managed database is declared with public access turned on. The forms are `publicly_accessible = true` on an Amazon RDS or Amazon Redshift resource, a Google Cloud SQL public IPv4 address with an authorized network of `0.0.0.0/0` and an Azure server with public network access enabled together with a firewall rule open to every address."
+directive = "A managed database is declared with public access turned on. The forms are `publicly_accessible = true` on an Amazon RDS or Amazon Redshift resource, an `aws_redshift_cluster` that leaves `publicly_accessible` unset while the project pins the AWS provider below version 6, a Google Cloud SQL public IPv4 address with an authorized network of `0.0.0.0/0` and an Azure server with public network access enabled together with a firewall rule open to every address."
 remediation = """
 Set `publicly_accessible = false` on the database in `<path>`, or the equivalent argument for
 your cloud provider, and place it in a subnet group made of private subnets. Give people who need
@@ -82,3 +82,11 @@ connection from outside the private network.
 """
 effort = "medium"
 why = "The database endpoint resolves and answers from the public internet, so one leaked password or one loosened firewall rule gives an outsider direct access to every record it holds."
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown"
+title = "Terraform AWS provider 5.100.0: aws_redshift_cluster (publicly_accessible defaults to true)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown"
+title = "Terraform AWS provider: version 6 upgrade guide (publicly_accessible on aws_redshift_cluster now defaults to false)"

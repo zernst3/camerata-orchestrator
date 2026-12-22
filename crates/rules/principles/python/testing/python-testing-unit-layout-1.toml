@@ -1,5 +1,5 @@
 id = "PYTHON-TESTING-UNIT-LAYOUT-1"
-version = 4
+version = 5
 title = "Unit tests live in a top-level tests/ directory mirroring the source tree"
 domain = "python:testing"
 layer = "language"
@@ -7,20 +7,20 @@ enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Conformance holds when unit tests live in a top-level tests/ (or src/-sibling tests/) directory whose layout mirrors the application package hierarchy; it fails when test files are scattered inside production modules without a dedicated tests/ root, or when the project has no clear unit/integration split."
+qualifies = "Conformance holds when unit tests live in a top-level tests/ (or src/-sibling tests/) directory whose layout mirrors the application package hierarchy; it fails when test files are scattered inside production modules without a dedicated tests/ root and without a chosen inline layout."
 verification = "grounded"
 
 [decision]
 question = "Where do unit tests for a Python project live relative to application source?"
 default = "top-level-tests-dir"
-why = "pytest's own good-integration-practices guide documents two canonical layouts: a separate top-level tests/ directory (strongly recommended for new projects using the src/ layout) and inline tests co-located with application code. The separate layout is preferred because it keeps test files from being accidentally included in an installed package, lets tests run against the installed artifact, and makes the project structure obvious at a glance. When the project uses src/ the tests/ tree sits alongside src/: `src/mypkg/` and `tests/test_mypkg.py`. Within tests/, unit tests are further separated from integration tests (e.g. tests/unit/ vs tests/integration/) so that fast, isolated tests can be run without triggering network or database access. Without a canonical location, tests spread into production modules or proliferate at the repo root, making coverage reporting, CI filtering and on-boarding harder."
+why = "pytest's own good-integration-practices guide documents two canonical layouts: a separate top-level tests/ directory and inline tests co-located with application code. For new projects it recommends the `importlib` import mode, and it strongly suggests a src/ layout, especially with the default import mode. The separate layout is preferred because it keeps test files from being accidentally included in an installed package, lets tests run against the installed artifact, and makes the project structure obvious at a glance. When the project uses src/ the tests/ tree sits alongside src/: `src/mypkg/` and `tests/test_mypkg.py`. Where a project has both unit and integration tests, separating them within tests/ (e.g. tests/unit/ vs tests/integration/) is this rule's own advice: fast, isolated tests can then be run without triggering network or database access. Without a canonical location, tests spread into production modules or proliferate at the repo root, making coverage reporting, CI filtering and on-boarding harder."
 
 [[option]]
 id = "top-level-tests-dir"
 label = "separate top-level tests/ directory mirroring the source hierarchy"
-directive = "All test files live in a top-level tests/ directory (or, for src-layout projects, a tests/ sibling to src/). The directory tree within tests/ mirrors the application package structure: a module at src/mypkg/foo.py has its unit tests in tests/unit/test_foo.py. Unit tests (no I/O, no network, no database) go under tests/unit/; integration tests that touch external systems go under tests/integration/. Each subdirectory may contain a conftest.py for scope-local fixtures. Test files are named test_<module>.py. No test files live inside the application package unless the project explicitly chose the co-located-inline layout."
+directive = "All test files live in a top-level tests/ directory (or, for src-layout projects, a tests/ sibling to src/). The directory tree within tests/ mirrors the application package structure: a module at src/mypkg/foo.py has its unit tests in tests/test_foo.py. A project that has only one kind of test keeps them directly in tests/. Where a project has both unit tests and integration tests that touch external systems, the two are told apart by a folder (tests/unit/ and tests/integration/) or a marker. Test files that share a name in different folders need `--import-mode=importlib` or an `__init__.py` file in each folder. Each subdirectory may contain a conftest.py for scope-local fixtures. Test files are named test_<module>.py. No test files live inside the application package unless the project explicitly chose the co-located-inline layout."
 remediation = """
-Move the test file out of an inline package-level tests/ subdirectory (or wherever it currently sits) and into a top-level tests/ directory that mirrors the application's package structure. Verify by confirming a module at src/mypkg/foo.py has its corresponding test at tests/unit/test_foo.py, matching the source tree's shape.
+Move the test file out of an inline package-level tests/ subdirectory (or wherever it currently sits) and into a top-level tests/ directory that mirrors the application's package structure. Verify by confirming a module at src/mypkg/foo.py has its corresponding test at tests/test_foo.py (or tests/unit/test_foo.py where the project splits by kind), matching the source tree's shape.
 """
 why = "Keeps tests out of the installed package, allows running tests against the installed artifact, and makes the project layout obvious."
 

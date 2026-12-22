@@ -1,5 +1,5 @@
 id = "CICD-DEPENDENCY-AUDIT-1"
-version = 4
+version = 5
 title = "Scan dependencies for known vulnerabilities (osv-scanner)"
 domain = "ci-cd"
 layer = "universal"
@@ -26,7 +26,7 @@ name     = "dependency vulnerability scan"
 tool     = "osv-scanner"
 version  = "<x.y.z>"          # EXACT pinned version. No ranges
 install  = "curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner && chmod +x osv-scanner && sudo mv osv-scanner /usr/local/bin/"
-command  = "osv-scanner -r ."
+command  = "osv-scanner scan source -r ."
 severity = "high"
 in_loop  = false              # CI-only cadences (weekly, per-PR, manual); set true for the every-pass option
 
@@ -70,23 +70,26 @@ on:
     - cron: '0 3 * * 1'   # every Monday at 03:00 UTC, adjust to taste
   workflow_dispatch:        # allow manual runs on demand
 
+permissions:
+  contents: read
+
 jobs:
   osv-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<full commit SHA> # v4
       - name: Install osv-scanner
         run: |
           curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
           chmod +x osv-scanner
           sudo mv osv-scanner /usr/local/bin/
       - name: Scan dependencies
-        run: osv-scanner --format json -r . | tee osv-results.json
+        run: osv-scanner scan source --format json -r . | tee osv-results.json
       - name: Fail on vulnerabilities
-        run: osv-scanner -r . 2>&1 || exit 1
+        run: osv-scanner scan source -r . 2>&1 || exit 1
 ```
 
-Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the cron schedule and CI wiring."""
+Replace `<x.y.z>` with an exact pinned osv-scanner version and `<full commit SHA>` with the commit of the actions/checkout release. The team owns the cron schedule and CI wiring."""
 remediation = """
 Add a scheduled weekly CI job that runs osv-scanner against the project's dependency lock file, rather than running it on every PR. Verify by checking the CI history for a completed weekly dependency-scan run and confirming it would catch a dependency with a newly-disclosed CVE.
 """
@@ -109,21 +112,24 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   osv-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<full commit SHA> # v4
       - name: Install osv-scanner
         run: |
           curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
           chmod +x osv-scanner
           sudo mv osv-scanner /usr/local/bin/
       - name: Scan dependencies
-        run: osv-scanner -r . 2>&1 || exit 1
+        run: osv-scanner scan source -r . 2>&1 || exit 1
 ```
 
-Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the trigger wiring in the CI workflow."""
+Replace `<x.y.z>` with an exact pinned osv-scanner version and `<full commit SHA>` with the commit of the actions/checkout release. The team owns the trigger wiring in the CI workflow."""
 remediation = """
 Wire osv-scanner into CI to run on every pull request and push, so a vulnerable dependency is caught the moment it is introduced. Verify by opening a PR that introduces a known-vulnerable dependency version and confirming the CI check fails on it.
 """
@@ -155,21 +161,24 @@ name: Dependency Vulnerability Scan (manual)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   osv-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<full commit SHA> # v4
       - name: Install osv-scanner
         run: |
           curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner
           chmod +x osv-scanner
           sudo mv osv-scanner /usr/local/bin/
       - name: Scan dependencies
-        run: osv-scanner -r . 2>&1 || exit 1
+        run: osv-scanner scan source -r . 2>&1 || exit 1
 ```
 
-Replace `<x.y.z>` with an exact pinned osv-scanner version. The team owns the decision of when to fire the workflow, and can upgrade to a scheduled or per-PR cadence as the project matures."""
+Replace `<x.y.z>` with an exact pinned osv-scanner version and `<full commit SHA>` with the commit of the actions/checkout release. The team owns the decision of when to fire the workflow, and can upgrade to a scheduled or per-PR cadence as the project matures."""
 remediation = """
 Add a manual, on-demand osv-scanner workflow (workflow_dispatch) with no scheduled or PR-triggered runs and have the team run it deliberately before releases or after dependency bumps. Verify by manually triggering the workflow and confirming it reports known vulnerabilities in the current lock file.
 """
