@@ -2256,14 +2256,26 @@ included. From then on a new version of Camerata, or a changed built-in default,
 models of that project: a new inspection, a resumed one and a rescan of changes all run on them.
 
 * Each of those rows says **"Set by the first inspection on DATE."** and no longer offers
-  **(not set)**.
+  **(not set)**. A project inspected before this can say otherwise, as below.
 * The models are saved just before the first model call. A start that is refused before that (for
   example a missing API key) leaves the project as it was. A first inspection that fails or is stopped
   after it has keeps them. An inspection with the AI review off calls no model and saves nothing.
 * **A project inspected before this** shows, and is locked to, the models of its latest inspection.
   A row that inspection did not record keeps the model picked on the project, else gets the default
   that was in force when this shipped. Opening the project saves nothing: the models are saved when an
-  inspection starts or a model is changed. The date shown is the day of its first inspection.
+  inspection starts or a model is changed.
+* Each row of such a project says where its model really came from:
+
+  | The row says | When |
+  |---|---|
+  | **"Set by the first inspection on DATE."** | The first and the latest inspection recorded the same model. DATE is the first one's day. |
+  | **"Taken from the inspection of DATE."** | The latest inspection recorded a model the first one did not. DATE is the latest one's day. |
+  | **"The latest inspection recorded no model here. The project's own pick was kept."** | A model was picked on the project. |
+  | **"The latest inspection recorded no model here. It is the calibration model."** | The fix row, when nothing was picked and the fix stage does not run on Haiku. |
+  | **"The latest inspection recorded no model here. It is the built-in default."** | Nothing was recorded or picked. |
+
+  On a row of the last three kinds a change by hand reads **"Changed on DATE. It was MODEL before."**,
+  because no inspection is known to have used the old model.
 * **An imported command line run** counts as an inspection. When it is the project's first, the
   project is locked to the models that run recorded.
 * **You can still change a model by hand.** The app asks **"Change the model for this project?"** and

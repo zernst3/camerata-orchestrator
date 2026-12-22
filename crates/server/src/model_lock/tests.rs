@@ -556,6 +556,28 @@ fn an_older_project_says_where_each_row_came_from() {
     }
 }
 
+/// Saving an older project's lock keeps where each row came from, across a restart.
+#[test]
+fn a_saved_older_lock_keeps_where_each_row_came_from() {
+    let before = Before::new();
+    let locked = before
+        .state()
+        .lock_inspected_project("proj-1")
+        .unwrap()
+        .unwrap()
+        .inspection_models
+        .expect("locked");
+    assert!(!locked.origins.is_empty());
+    let read = before
+        .state()
+        .projects
+        .get("proj-1")
+        .unwrap()
+        .inspection_models
+        .expect("saved");
+    assert_eq!(read.origins, locked.origins);
+}
+
 /// With no fix on Haiku, a fix row no inspection recorded follows the calibration model, and says
 /// so.
 #[test]

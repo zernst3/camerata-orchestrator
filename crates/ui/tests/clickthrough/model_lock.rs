@@ -224,14 +224,24 @@ fn the_first_inspection_locks_every_row_and_a_change_asks_first_across_a_restart
 
 #[test]
 fn an_older_project_reads_as_locked_changes_by_keyboard_and_a_retired_model_refuses() {
-    let stack = Stack::open_app_with(Seed::Inspect, inspected_before_the_lock);
+    let mut stack = Stack::open_app_with(Seed::Inspect, inspected_before_the_lock);
     open_settings(&stack);
     let finder = stack.js_string(&format!("T.find('{}').value", select("finder_model")));
     assert!(finder.starts_with("claude-"), "{finder:?}");
-    let first_line = lock_line(&stack, "finder_model");
+    // The record names no finder model, so its row may not say an inspection set it.
+    assert_eq!(
+        lock_line(&stack, "finder_model"),
+        "The latest inspection recorded no model here. It is the built-in default."
+    );
+    let lines: Vec<(&str, String)> = rows_on_screen(&stack)
+        .iter()
+        .map(|(step, _)| (*step, lock_line(&stack, step)))
+        .collect();
     assert!(
-        first_line.starts_with("Set by the first inspection on "),
-        "{first_line}"
+        lines
+            .iter()
+            .any(|(_, line)| line.starts_with("Set by the first inspection on ")),
+        "the record names a model of some row: {lines:?}"
     );
 
     // Keyboard only: an arrow picks, the question opens on Cancel, Escape keeps the model.
@@ -271,12 +281,27 @@ fn an_older_project_reads_as_locked_changes_by_keyboard_and_a_retired_model_refu
     stack.key("Enter");
     stack.wait_text(".inspection-settings-saved", "Saved");
     let changed = lock_line(&stack, "finder_model");
-    assert!(changed.starts_with("Changed on "), "{changed}");
+    assert!(
+        changed.starts_with("Changed on ") && changed.ends_with(" before."),
+        "no inspection is known to have used it: {changed}"
+    );
     let saved = project(&stack);
     assert_eq!(
         saved["inspection_models"]["changes"][0]["old_model"],
         finder.as_str()
     );
+
+    // The saved lock keeps where each row came from across a restart.
+    stack.restart_server();
+    open_settings(&stack);
+    for (step, line) in &lines {
+        let expected = if *step == "finder_model" {
+            &changed
+        } else {
+            line
+        };
+        assert_eq!(&lock_line(&stack, step), expected, "{step}");
+    }
 
     // A locked model the registry no longer lists: the inspection says so and does not start.
     let answer = post_json(

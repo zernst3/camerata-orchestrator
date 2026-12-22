@@ -4,7 +4,7 @@
 //! Settings > This project and Review > Settings mount.
 
 use camerata_api_types::model_lock::{
-    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange,
+    InspectionModelLock, InspectionRole, LockingInspectionId, ModelChange, RowOrigin,
 };
 use camerata_api_types::project::{ProjectBackend, ProjectFinder, ReviewSettings, StepModels};
 use camerata_ui_core::inspection_settings::{save_error_line, Stage};
@@ -99,6 +99,37 @@ fn locked(changed: bool) -> ProjectView {
     serde_json::from_value(value).expect("a locked project")
 }
 
+/// The locked project as one inspected before the lock reads: every way a row can say where its
+/// model came from, and a change to a row no inspection recorded.
+fn locked_older() -> ProjectView {
+    let mut value = serde_json::to_value(locked(false)).expect("a project serializes");
+    let mut lock: InspectionModelLock =
+        serde_json::from_value(value["inspection_models"].clone()).expect("the lock");
+    lock.origins = [
+        (
+            InspectionRole::Audit,
+            RowOrigin::Inspection {
+                on: "2026-12-21".to_string(),
+            },
+        ),
+        (InspectionRole::Finder, RowOrigin::BuiltInDefault),
+        (InspectionRole::Fix, RowOrigin::Calibration),
+        (InspectionRole::RuleFit, RowOrigin::Settings),
+        (InspectionRole::CloneJudge, RowOrigin::BuiltInDefault),
+    ]
+    .into_iter()
+    .collect();
+    lock.changes.push(ModelChange {
+        role: InspectionRole::CloneJudge,
+        old_model: "claude-sonnet-5-5".to_string(),
+        new_model: "claude-haiku-5-5".to_string(),
+        inspections_used: "claude-sonnet-5-5".to_string(),
+        changed_on: "2026-12-22".to_string(),
+    });
+    value["inspection_models"] = serde_json::json!(lock);
+    serde_json::from_value(value).expect("an older locked project")
+}
+
 /// A model id far longer than any display name, for the dialog's wrapping.
 const LONG_MODEL: &str =
     "acme-lab/very-long-model-name-with-many-parts-128e-instruct-2026-preview:extended";
@@ -163,6 +194,11 @@ pub(crate) fn page_props(id: &str) -> Option<PageProps> {
     Some(match id {
         "inspection-settings/locked" => PageProps {
             project: locked(false),
+            show_unused: true,
+            ..base
+        },
+        "inspection-settings/locked-older" => PageProps {
+            project: locked_older(),
             show_unused: true,
             ..base
         },
@@ -278,6 +314,7 @@ states! {
     exclusions_listed => "inspection-settings/exclusions-listed",
     locked_rows => "inspection-settings/locked",
     locked_changed => "inspection-settings/locked-changed",
+    locked_older_rows => "inspection-settings/locked-older",
     change_model_dialog => "inspection-settings/change-model-dialog",
     locked_rules_rows => "inspection-settings/locked-rules-rows",
 }

@@ -94,6 +94,7 @@ const SPEC_STATES: &[&str] = &[
     "inspection-settings/exclusions-listed",
     "inspection-settings/locked",
     "inspection-settings/locked-changed",
+    "inspection-settings/locked-older",
     "inspection-settings/change-model-dialog",
     "inspection-settings/locked-rules-rows",
     "inspection/start-agent",
@@ -404,6 +405,18 @@ fn the_locked_model_states_show_the_lock_lines_and_the_dialog() {
         "a locked row holds a model"
     );
     assert!(page("inspection-settings/locked-changed").contains(changed));
+    let older = page("inspection-settings/locked-older");
+    for line in [
+        "Set by the first inspection on 2026-12-20.",
+        "Taken from the inspection of 2026-12-21.",
+        "The latest inspection recorded no model here. It is the built-in default.",
+        "The latest inspection recorded no model here. It is the calibration model.",
+        // The page escapes the apostrophe of "project's own pick".
+        "own pick was kept.",
+        "Changed on 2026-12-22. It was Claude Sonnet 5.5 before.",
+    ] {
+        assert!(older.contains(line), "{line}");
+    }
     let dialog = page("inspection-settings/change-model-dialog");
     assert!(dialog.contains("role=\"alertdialog\""));
     assert!(dialog.contains("very-long-model-name"));

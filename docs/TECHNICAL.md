@@ -6950,7 +6950,13 @@ All of it is in `server/src/model_lock.rs`:
 * **A project inspected before the lock** reads as locked through `effective_project`: each role from
   the latest inspection that called a model (the stages it recorded, then its provenance, then the run
   record), else the project's own pick, else `InspectionDefaults::before_the_lock`, literals that are
-  never edited. An agent finder run with no finder model recorded gets `LEGACY_FINDER_MODEL`. The
+  never edited. Because the models come from the latest inspection and `set_on` from the first, the
+  lock also records `origins` (`row_origins`): for every role whose model the first and the latest
+  inspection did not both record, where it came from (`RowOrigin`: the latest inspection and its day,
+  the saved pick, the calibration row or the built-in default). `lock_line` says "Set by the first
+  inspection" only for a role with no origin, and says "It was MODEL before" for a change on a role
+  no inspection recorded. The confirm dialog's text is the story's and names the saved model. An
+  agent finder run with no finder model recorded gets `LEGACY_FINDER_MODEL`. The
   project list, the active project and the estimate show this view. Nothing is saved by loading: the
   lock is saved by a start, a step-models or model-profile write, an alternatives rescan or an import.
   The load step that moves a saved `claude-fable-5-1` group review model skips a project that has an

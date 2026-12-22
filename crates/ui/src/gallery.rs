@@ -206,6 +206,7 @@ const SPEC: &[(&str, &str, &[&str])] = &[
             "exclusions-listed",
             "locked",
             "locked-changed",
+            "locked-older",
             "change-model-dialog",
             "locked-rules-rows",
         ],
