@@ -1,5 +1,5 @@
 id = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
-version = 3
+version = 4
 title = "Exceptions are never silently swallowed; catch blocks log, rethrow or transform exceptions; no empty catch bodies"
 domain = "csharp"
 layer = "language"
@@ -26,9 +26,9 @@ why = "Catching an exception without logging it, rethrowing it, or transforming 
 [[option]]
 id = "catch-specific-log-or-rethrow"
 label = "catch specific exceptions only; every handler logs or rethrows"
-directive = "Exception handlers catch the most specific exception type they can recover from. Every catch block either: (1) logs the full exception (including stack trace) via the application's structured logger, (2) rethrows the exception or a wrapped version via throw or throw new WrappedException(..., ex) or (3) recovers locally with a documented rationale (e.g., \"retrying on transient database timeout\"). Empty catch bodies are forbidden. Catch-all blocks (Exception) are allowed only at top-level application boundaries (request handlers, Main entry point) where they log and transform the error into a structured response."
+directive = "Exception handlers catch the most specific exception type they can recover from. Every catch block either: (1) logs the exception with its stack trace via the application's structured logger, (2) rethrows the exception or a wrapped version via throw or throw new WrappedException(..., ex) or (3) recovers locally with a documented rationale (e.g., \"retrying on transient database timeout\"). Logging the whole error object on the server is fine when no customer data can be in it. The `detail` field of a database error can hold such data, and the message can repeat it. For such an error, logging the code and the stack without the message satisfies this rule as well. Empty catch bodies are forbidden. Catch-all blocks (Exception) are allowed only at top-level application boundaries (request handlers, Main entry point) where they log and transform the error into a structured response."
 remediation = """
-Change the catch block to catch the most specific exception type it can actually recover from, and have it either log the full exception with stack trace through the application's structured logger or rethrow it (bare throw or a wrapped exception). Remove any empty catch body. Verify by triggering the failure path in a test and confirming the exception appears in the logs or propagates, rather than disappearing silently.
+Change the catch block to catch the most specific exception type it can actually recover from, and have it either log the exception with its stack trace through the application's structured logger or rethrow it (bare throw or a wrapped exception). Logging the whole error object on the server is fine when no customer data can be in it. The `detail` field of a database error can hold such data, and the message can repeat it. For such an error, logging the code and the stack without the message satisfies this rule as well. Remove any empty catch body. Verify by triggering the failure path in a test and confirming the exception appears in the logs or propagates, rather than disappearing silently.
 """
 effort = "medium"
 why = "Every exception surfaces either as a log entry or is propagated to the caller; bugs never silently vanish."

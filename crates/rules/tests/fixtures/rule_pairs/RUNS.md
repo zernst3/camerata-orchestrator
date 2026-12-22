@@ -90,3 +90,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | b10-6 | B10/twenty_database_calls | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `lib/shop.ts:13`, one finding for 20 places |
 | b10-7 | B10/whole_database_error | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:20` |
 | b10-8 | B10/whole_error_without_customer_data | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 |  |
+| b11-1 | B11/csharp_code_and_stack | CSHARP-NO-SWALLOWED-EXCEPTIONS-1<br>ARCH-NO-LEAKY-ERROR-DETAILS-1 |  |
+| b11-2 | B11/csharp_swallowed |  | CSHARP-NO-SWALLOWED-EXCEPTIONS-1 at `Members/MemberStore.cs:17` |
+| b11-3 | B11/flask_code_and_frames | PYTHON-FLASK-ERROR-HANDLERS-1<br>PYTHON-NO-BARE-EXCEPT-1<br>ARCH-NO-LEAKY-ERROR-DETAILS-1 |  |
+| b11-4 | B11/flask_swallowed |  | PYTHON-NO-BARE-EXCEPT-1 at `shop/members.py:10` |
+| b11-5 | B11/flask_whole_database_error | PYTHON-FLASK-ERROR-HANDLERS-1<br>PYTHON-NO-BARE-EXCEPT-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `shop/errors.py:16` |
