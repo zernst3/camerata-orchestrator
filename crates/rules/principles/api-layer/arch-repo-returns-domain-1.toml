@@ -1,5 +1,5 @@
 id = "ARCH-REPO-RETURNS-DOMAIN-1"
-version = 5
+version = 6
 title = "Repositories return domain types, never persistence representations"
 domain = "api-layer"
 layer = "universal"
@@ -25,9 +25,9 @@ why = "Keeping the persistence representation an infrastructure detail is what m
 [[option]]
 id = "repositories-return-domain-types-never-persistence-representations"
 label = "Repositories return domain types, never persistence representations"
-directive = "Repository methods take and return domain types only. The translation between the persistence library's row, entity or document representation and the domain type happens inside the repository implementation (via a mapping layer). The domain layer never imports or names a persistence representation."
+directive = "Repository methods take and return domain types only. The translation between the persistence library's row, entity or document representation and the domain type happens inside the repository implementation (via a mapping layer). The domain layer never imports or names a persistence representation. A plain class that an ORM saves counts as a domain type, as long as it has no base class or type of the persistence library in it (for example an EF Core entity that is an ordinary C# class and is mapped in the DbContext); it needs no second class and no mapping step. The rule is about repositories: an app that calls the database directly and has none breaks nothing here. Where ARCH-STRICT-LAYERING-1, ARCH-HANDLER-NO-DB-1 or ARCH-REPO-PER-AGGREGATE-1 already names a place, it is not a second problem here."
 remediation = """
-Add a mapping step inside the repository implementation that translates the persistence library's row/entity/document into the domain type before returning it. Remove any place the domain layer imports or names the persistence representation directly. Verify by confirming the repository method's return type is the domain type and no persistence-library type leaks past the repository boundary.
+Add a mapping step inside the repository implementation that translates the persistence library's row/entity/document into the domain type before returning it. Remove any place the domain layer imports or names the persistence representation directly. A plain class that the ORM saves is a domain type already and needs no copy. Verify by confirming the repository method's return type is the domain type and no persistence-library type leaks past the repository boundary.
 """
 why = "Keeping the persistence representation an infrastructure detail is what makes the domain layer survive persistence-library changes."
 
@@ -35,7 +35,7 @@ why = "Keeping the persistence representation an infrastructure detail is what m
 id = "repository-methods-return-the-persistence-librar"
 violates = true
 label = "Return persistence types directly"
-directive = "repository methods return the persistence library's row or entity type directly, with no translation into a separate domain type at the boundary"
+directive = "repository methods return a type of the persistence library (a row, a query result or an object that inherits the library's base class) directly, with no translation into a domain type at the boundary"
 why = "Returning the library's row type directly turns every persistence upgrade into a domain-wide refactor, and lazy-loading or session-scoped behavior leaks into business code that was not designed to handle it."
 
 [[option]]

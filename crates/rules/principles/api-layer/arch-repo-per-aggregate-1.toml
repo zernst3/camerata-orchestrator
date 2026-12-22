@@ -1,5 +1,5 @@
 id = "ARCH-REPO-PER-AGGREGATE-1"
-version = 5
+version = 6
 title = "One repository abstraction per aggregate, declared in the domain layer"
 domain = "api-layer"
 layer = "universal"
@@ -20,12 +20,12 @@ title = "Martin Fowler / Eric Evans: Repository (mediates between the domain and
 [decision]
 question = "How are data-access abstractions organized across the domain's aggregates?"
 default = "one-repository-abstraction-per-aggregate-declared-in-the-domain-layer"
-why = "Per-aggregate abstractions let services depend on the shape of the data they actually need (a UserRepository exposes find_by_email, find_by_org; a ProjectRepository exposes find_by_owner) without inheriting persistence-specific methods they do not use. The domain layer stays free of any persistence concrete types, which is the load-bearing property of hexagonal architecture: persistence libraries can be upgraded, swapped, or supplemented without recompiling or rewriting the domain. Services become trivially mockable for unit tests because the abstraction is small and aggregate-specific. A single generic Repository-of-T abstraction does not fit aggregate-specific finder methods like find_by_slug or find_active_by_org; it either degrades to find_by_id only or grows methods that some aggregates do not implement. Splitting abstractions per use case rather than per aggregate proliferates abstractions across the codebase, loses the aggregate cohesion, and produces a large surface of one-method interfaces. Skipping the repository abstraction entirely and calling the persistence library directly from services couples every service to the chosen persistence library, so the domain layer recompiles or breaks on every library upgrade."
+why = "Per-aggregate abstractions let services depend on the shape of the data they actually need (a UserRepository exposes find_by_email, find_by_org; a ProjectRepository exposes find_by_owner) without inheriting persistence-specific methods they do not use. The domain layer stays free of any persistence concrete types, which is the load-bearing property of hexagonal architecture: persistence libraries can be upgraded, swapped, or supplemented without recompiling or rewriting the domain. Services become trivially mockable for unit tests because the abstraction is small and aggregate-specific. A single generic Repository-of-T abstraction does not fit aggregate-specific finder methods like find_by_slug or find_active_by_org; it either degrades to find_by_id only or grows methods that some aggregates do not implement. Splitting abstractions per use case rather than per aggregate proliferates abstractions across the codebase, loses the aggregate cohesion, and produces a large surface of one-method interfaces. Skipping the repository abstraction entirely is an equal way for a small app: there is less code, and the price comes later, when a change to a table touches more places."
 
 [[option]]
 id = "one-repository-abstraction-per-aggregate-declared-in-the-domain-layer"
 label = "One repository abstraction per aggregate, declared in the domain layer"
-directive = "Each domain aggregate has its own repository abstraction (an interface, trait or protocol depending on the language) declared in the domain layer. The methods take and return domain types only. Concrete implementations live in the infrastructure layer and are wired in at the edges. Services depend on the abstraction, not the implementation."
+directive = "Each domain aggregate has its own repository abstraction (an interface, trait or protocol depending on the language) declared in the domain layer. The methods take and return domain types only. Concrete implementations live in the infrastructure layer and are wired in at the edges. Services depend on the abstraction, not the implementation. This is how an app with repositories shapes them; an app without repositories breaks nothing here. An app keeps repositories when at least two thirds of its database calls go through them; when fewer do, the app as a whole counts as one without. An app whose services or one shared data module own its database calls has a layer of another shape, and this rule does not apply to it. A call that goes around them is a matter for ARCH-STRICT-LAYERING-1 and not a second problem here."
 remediation = """
 Declare a repository abstraction for the affected aggregate in the domain layer, with methods that take and return domain types only, and move the concrete implementation into the infrastructure layer wired in at the composition root. Update the service to depend on the abstraction rather than a concrete implementation or a different aggregate's repository. Verify by confirming the domain layer contains only the interface/trait definition and services reference it, not a concrete persistence type.
 """
@@ -47,10 +47,9 @@ why = "Per-use-case abstractions proliferate across the codebase, lose aggregate
 
 [[option]]
 id = "the-domain-layer-declares-no-repository-abstract"
-violates = true
-label = "No repository abstraction"
-directive = "the domain layer declares no repository abstraction at all; services call the persistence library directly, with no boundary between domain logic and persistence implementation"
-why = "No abstraction couples every service to the chosen persistence library; the domain layer recompiles or breaks on every library upgrade."
+label = "Pages and handlers call the database directly. That is fine for a small app. As it grows, a change to a table touches more places."
+directive = "No repository abstraction: pages and handlers call the database or the persistence library directly, and no service or data module stands between. Each of them checks who may see or change the record itself and passes values as parameters, because no layer does it for them."
+why = "A legitimate choice for a small app: there is less code to read and one file shows all that a page does. The price comes with growth, when a change to a table touches more places."
 
 [[option]]
 id = "cqrs-read-model-queries-bypass-the-aggregate-rep"

@@ -1,5 +1,5 @@
 id = "ARCH-TOKEN-REFRESH-ROTATION-1"
-version = 5
+version = 6
 title = "Access tokens are short-lived; a long-lived session is maintained by a rotating refresh token whose reuse is detected and revokes the whole token family"
 domain = "permissions"
 layer = "universal"
@@ -8,7 +8,7 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Deterministically checkable in principle (does an access token's own expiry fall within a short window, does a refresh exchange issue a NEW refresh token while invalidating the one just used, does replaying an already-used refresh token revoke the session rather than silently succeeding or silently failing), but confirming it requires understanding the project's specific auth/session issuance code, not a pattern any generic linter recognizes. This is architectural: a custom integration test exercising the refresh endpoint (issue a token, use it, replay the same one, confirm the session is revoked) is the only reliable check, and the project builds it. Conformance holds when such a test passes; it fails when access-token lifetime is long enough to substitute for session management (making revocation ineffective until expiry), when a refresh token is reusable (no rotation), or when a reused refresh token is accepted rather than triggering revocation."
+qualifies = "Deterministically checkable in principle (does an access token's own expiry fall within a short window, does a refresh exchange issue a NEW refresh token while invalidating the one just used, does replaying an already-used refresh token revoke the session rather than silently succeeding or silently failing), but confirming it requires understanding the project's specific auth/session issuance code, not a pattern any generic linter recognizes. This is architectural: a custom integration test exercising the refresh endpoint (issue a token, use it, replay the same one, confirm the session is revoked) is the only reliable check, and the project builds it. An auth service that does this by itself conforms without code or a test in the project: Supabase Auth issues access tokens for one hour by default and lets a refresh token be used once. A project that turns this off (`enable_refresh_token_rotation = false` in `supabase/config.toml`) does not conform. For a project that issues its own tokens, conformance holds when such a test passes; it fails when access-token lifetime is long enough to substitute for session management (making revocation ineffective until expiry), when a refresh token is reusable (no rotation), or when a reused refresh token is accepted rather than triggering revocation."
 
 [[sources]]
 url = "https://datatracker.ietf.org/doc/html/rfc6749#section-10.4"
@@ -17,6 +17,14 @@ title = "RFC 6749 §10.4 (OAuth 2.0): Refresh Token Rotation / handling of refre
 [[sources]]
 url = "https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics"
 title = "IETF OAuth Security Best Current Practice: refresh token rotation and reuse detection as a mitigation for refresh token replay"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/sessions"
+title = "Supabase docs: User sessions: access tokens last between 5 minutes and 1 hour, a refresh token can be used once and a later reuse ends the session"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/local-development/cli/config"
+title = "Supabase CLI config reference: auth.enable_refresh_token_rotation (default true), auth.jwt_expiry (default 3600 seconds)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/613.html"
@@ -54,10 +62,10 @@ session.
 
 [[option]]
 id = "short-access-token-rotating-refresh-with-reuse-detection"
-label = "Access tokens expire in minutes; refresh tokens rotate on every use and reuse of a spent one revokes the whole token family"
-directive = "Access tokens are issued with a short expiry (minutes, not hours or days) and are not individually revocable: their short lifetime is the entire revocation mechanism, so no blocklist is needed for them specifically. A longer-lived refresh token is exchanged for a new access token (and a new refresh token) at each refresh; the refresh token just used is immediately invalidated server-side as part of that same exchange, never reusable afterward. If an already-invalidated refresh token is ever presented again, the server treats this as evidence of token theft (the legitimate chain of rotation has branched) and revokes every token in that token's family, forcing full re-authentication, rather than silently accepting or silently rejecting the single reused token."
+label = "Access tokens expire within an hour; refresh tokens rotate on every use and reuse of a spent one revokes the whole token family"
+directive = "Access tokens are issued with a short expiry (minutes, at most an hour) and are not individually revocable: their short lifetime is the entire revocation mechanism, so no blocklist is needed for them specifically. A longer-lived refresh token is exchanged for a new access token (and a new refresh token) at each refresh; the refresh token just used is immediately invalidated server-side as part of that same exchange, never reusable afterward. If an already-invalidated refresh token is ever presented again, the server treats this as evidence of token theft (the legitimate chain of rotation has branched) and revokes every token in that token's family, forcing full re-authentication, rather than silently accepting or silently rejecting the single reused token. An auth service that does this by default meets the rule with no code in the project. Supabase Auth is one: its access tokens last one hour by default, each refresh token can be exchanged once, and a used one that comes back later than a short reuse interval (10 seconds by default) ends the session. A project that leaves these settings alone or does not mention them conforms. A project that switches rotation off, with `enable_refresh_token_rotation = false` under `[auth]` in `supabase/config.toml` or the same key in `supabase/config.jsonc`, breaks the rule, because a stolen refresh token then never expires. If SUPABASE-AUTH-SESSION-LIFETIME-1 names that setting too, it is one problem and not two."
 remediation = """
-Shorten the access token's expiry to a short window (minutes) and remove any reliance on individually revoking
+In a Supabase project, set `enable_refresh_token_rotation = true` in the project's settings file (it is the default) and check that the hosted project has the same setting; nothing else has to be built. In a project that issues its own tokens, shorten the access token's expiry to a short window (an hour at most) and remove any reliance on individually revoking
 access tokens before their natural expiry. Add rotation to the refresh-token exchange: each use issues a brand-new
 refresh token and immediately invalidates the one just presented, tracked by a token-family identifier. Add reuse
 detection: if an already-invalidated refresh token from a given family is presented again, revoke every token in
