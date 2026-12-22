@@ -1,0 +1,657 @@
+# Corpus review, Q1 2027, issue #1221. Domain: ruby. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 20 rules. CURRENT 2, SHIFTED 18, UNCERTAIN 0.
+#
+# SHIFTED (18):
+# - RUBY-RAILS-CSRF-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rails project.
+# - RUBY-RAILS-NO-STRING-SQL-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rails project.
+# - RUBY-RAILS-STRONG-PARAMS-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rails project.
+# - RUBY-TESTING-DESCRIBE-NAMING-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rails project.
+# - RUBY-FROZEN-STRING-LITERAL-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-RAILS-BACKGROUND-JOBS-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-RAILS-EAGER-LOAD-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-RAILS-SKINNY-CONTROLLERS-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-TESTING-INTEGRATION-LOCATION-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-TESTING-UNIT-FILE-LOCATION-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-AVOID-EVAL-SEND-1 [Fact, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-TESTING-FACTORIES-OVER-FIXTURES-1 [Choice, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Rails project.
+# - RUBY-CONCERNS-JUDICIOUSLY-1 [Choice, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-TESTING-MOCK-AT-BOUNDARY-1 [Choice, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-SMALL-METHODS-1 [Choice, low] was UNCERTAIN, inconclusive
+#   Accept.
+# - RUBY-RAILS-MODEL-VALIDATIONS-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - RUBY-TESTING-AAA-STRUCTURE-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+#
+# CURRENT: RUBY-RAILS-NO-SECRETS-IN-CODE-1, RUBY-RAILS-SCOPES-1.
+
+[[entry]]
+rule = "RUBY-AVOID-EVAL-SEND-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Both Brakeman pages support the rule. The faulty name in the examples is a point about Rails that they do not touch."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Brakeman: Dangerous Evaluation"
+address = "https://brakemanscanner.org/docs/warning_types/dangerous_eval/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Brakeman: Dangerous Send"
+address = "https://brakemanscanner.org/docs/warning_types/dangerous_send/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-CONCERNS-JUDICIOUSLY-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Neither page gives a number of models or lines. The first shows how a concern works and the second uses one to extend a single class of an engine. The limits are our own."
+since = "Rails 8.0"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Choice. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "ActiveSupport::Concern"
+address = "https://api.rubyonrails.org/classes/ActiveSupport/Concern.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Getting Started with Engines: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/engines.html#concerns"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUBY-FROZEN-STRING-LITERAL-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in the cop's own source: the default style only asks for the comment and always_true demands the value true. Its note says that frozen literals may become the default in a future Ruby. The style guide only says where the comment goes and does not recommend it."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "rubocop/lib/rubocop/cop/style/frozen_string_literal_comment.rb at master: rubocop/rubocop: GitHub"
+address = "https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/style/frozen_string_literal_comment.rb"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Ruby Style Guide"
+address = "https://rubystyle.guide/#magic-comments"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUBY-RAILS-BACKGROUND-JOBS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide has a section on retrying or discarding failed jobs through retry_on in the job class and names Solid Queue as the default backend. It promises no retries by themselves."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Active Job Basics: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/active_job_basics.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUBY-RAILS-CSRF-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cited page: the check is done automatically when default_protect_from_forgery is true, which is the default for new applications. The line in ApplicationController is the manual way. The API page adds that API-only applications need no such setting. The rule asks for the line and reports its absence."
+since = "Rails 5.2 defaults"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rails project."
+
+[[entry.sources]]
+title = "Securing Rails Applications: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/security.html#cross-site-request-forgery-csrf"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "ActionController::RequestForgeryProtection"
+address = "https://api.rubyonrails.org/classes/ActionController/RequestForgeryProtection.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUBY-RAILS-EAGER-LOAD-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide names three methods, includes, preload and eager_load and has a section on strict_loading. It prefers includes. The rule accepts only two of them."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Active Record Query Interface: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "GitHub: flyerhzm/bullet: help to kill N+1 queries and unused eager loading: GitHub"
+address = "https://github.com/flyerhzm/bullet"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-RAILS-MODEL-VALIDATIONS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide says that two connections can create two records with the same value and that you must create a unique index to avoid this. The rule calls a constraint optional."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Active Record Validations: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/active_record_validations.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Action Controller Overview: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/action_controller_overview.html#strong-parameters"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-RAILS-NO-SECRETS-IN-CODE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The guide describes the encrypted credentials file and the key outside the repository, as the rule does. Gitleaks says that it finds secrets. The question on the two options without a fault mark stays open for the owner."
+
+[[entry.sources]]
+title = "GitHub: gitleaks/gitleaks: Find secrets with Gitleaks 🔑: GitHub"
+address = "https://github.com/gitleaks/gitleaks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Securing Rails Applications: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/security.html#custom-credentials"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-RAILS-NO-STRING-SQL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The guide shows bound values in an array or a hash. Rails documents sanitize_sql_array and its relatives as the way to put values into a statement and Brakeman's page shows the same array form. The rule marks this family as a fault and its example mixes two kinds of placeholders."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rails project."
+
+[[entry.sources]]
+title = "Brakeman: SQL Injection"
+address = "https://brakemanscanner.org/docs/warning_types/sql_injection/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Securing Rails Applications: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/security.html#sql-injection"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "ActiveRecord::Sanitization::ClassMethods"
+address = "https://api.rubyonrails.org/classes/ActiveRecord/Sanitization/ClassMethods.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUBY-RAILS-SCOPES-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The guide defines scopes as reusable queries that can be chained and take arguments and covers default_scope and how to remove it, as the rule does."
+
+[[entry.sources]]
+title = "Active Record Query Interface: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/active_record_querying.html#scopes"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-RAILS-SKINNY-CONTROLLERS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide's own controllers call Person.create and Person.find in the action. The rule reports a query there."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Action Controller Overview: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/action_controller_overview.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUBY-RAILS-STRONG-PARAMS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The guide's first example uses params.expect(person: [:name, :age]) and calls expect a concise and safe way to require and permit. The rule counts only require with permit. Brakeman's page shows params.permit alone as correct."
+since = "Rails 8.0"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rails project."
+
+[[entry.sources]]
+title = "Brakeman: Mass Assignment"
+address = "https://brakemanscanner.org/docs/warning_types/mass_assignment/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Action Controller Overview: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/action_controller_overview.html#strong-parameters"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUBY-SMALL-METHODS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, inconclusive in sweep 3, is SHIFTED here. Both pages give the number. The style guide says to avoid methods longer than 10 lines and calls 5 ideal. The cop's default is 10 and a preview turns it off by default. The rule accepts up to 20 and cites both."
+since = "unknown"
+should_say = "Add to the directive: \"The limit of 20 lines is this corpus's own. The Ruby Style Guide and RuboCop's default both say 10.\""
+seriousness = "low"
+recommend = "Choice. Accept."
+
+[[entry.sources]]
+title = "Ruby Style Guide"
+address = "https://rubystyle.guide/#short-methods"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RuboCop docs: Metrics"
+address = "https://docs.rubocop.org/rubocop/latest/cops_metrics.html"
+cited = "https://docs.rubocop.org/rubocop/cops_metrics.html#metricsmethodlength"
+version = "latest"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUBY-TESTING-AAA-STRUCTURE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The RSpec style guide has a rule named Leading subject, so subject comes first. Better Specs asks for one expectation in isolated tests. The article shows the three steps in one example."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "The AAA Pattern: Writing Robust Tests: FastRuby.io"
+address = "https://www.fastruby.io/blog/testing/the-aaa-pattern-writing-robust-tests-for-any-project-with-confidence.html"
+version = "2023-05-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Better Specs. Testing Guidelines for Developers."
+address = "https://www.betterspecs.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RSpec Style Guide"
+address = "https://rspec.rubystyle.guide/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RSpec :: RuboCop Docs"
+address = "https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-TESTING-DESCRIBE-NAMING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cop's page. By default it skips spec/features, spec/requests, spec/routing, spec/system and spec/views and many types such as request, job and mailer. The rule never allows a string there."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Rails project."
+
+[[entry.sources]]
+title = "Better Specs. Testing Guidelines for Developers."
+address = "https://www.betterspecs.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "RSpec Style Guide"
+address = "https://rspec.rubystyle.guide/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "RubyDoc.info"
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/DescribeClass"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RubyDoc.info"
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/ContextWording"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "RSpec :: RuboCop Docs"
+address = "https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The first article recommends to run specs always in random order and the second is about state that leaks between tests. Neither calls the rollback that Rails does after each test a fault, which the second option implies."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Debugging Non-Deterministic RSpec Tests: FastRuby.io"
+address = "https://www.fastruby.io/blog/rspec/debug/how-to-debug-non-deterministic-specs.html"
+version = "2019-09-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Flaky tests, be gone: long-lasting relief for chronic CI retry irritation!: Martian Chronicles, Evil Martians' team blog"
+address = "https://evilmartians.com/chronicles/flaky-tests-be-gone-long-lasting-relief-chronic-ci-retry-irritation"
+version = "2025-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RSpec :: RuboCop Docs"
+address = "https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-TESTING-FACTORIES-OVER-FIXTURES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The Rails testing guide teaches fixtures as its own way to supply test data and the API page shows dynamic values in them through ERB. The rule says that fixtures cannot do that and reports them. GETTING_STARTED.md calls itself deprecated and points to the factory_bot book, which opens."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. The successor page https://thoughtbot.github.io/factory_bot/ opens and can be cited now."
+seriousness = "high"
+recommend = "Choice. Accept before the first inspection of a Rails project."
+
+[[entry.sources]]
+title = "GitHub: thoughtbot/factory_bot: A library for setting up Ruby objects as test data.: GitHub"
+address = "https://github.com/thoughtbot/factory_bot"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "factory_bot/GETTING_STARTED.md at main: thoughtbot/factory_bot: GitHub"
+address = "https://github.com/thoughtbot/factory_bot/blob/main/GETTING_STARTED.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Better Specs. Testing Guidelines for Developers."
+address = "https://www.betterspecs.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Testing Rails Applications: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "ActiveRecord::FixtureSet"
+address = "https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Intro: factory_bot"
+address = "https://thoughtbot.github.io/factory_bot/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-TESTING-INTEGRATION-LOCATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The page says that a spec needs the matching type metadata, such as type: :request, to include the right support functions and shows the tag for a spec outside the usual folder. The rule moves only the file."
+since = "rspec-rails 7.1.0, 2024-11-09"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "RSpec"
+address = "https://rspec.info/features/6-0/rspec-rails/directory-structure/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "The difference between system specs and feature specs: Code with Jason"
+address = "https://www.codewithjason.com/difference-system-specs-feature-specs/"
+version = "2020-04-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Testing Rails Applications: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-TESTING-MOCK-AT-BOUNDARY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cop's page: IgnoreNameless is true by default and a double without a name counts as good. RSpec calls verifying doubles a stricter alternative to normal ones and does not call normal ones wrong."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Choice. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "RSpec"
+address = "https://rspec.info/features/3-12/rspec-mocks/verifying-doubles/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RubyDoc.info"
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/VerifiedDoubles"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Better Specs. Testing Guidelines for Developers."
+address = "https://www.betterspecs.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "GitHub: rspec/rspec-mocks: RSpec's 'test double' framework, with support for stubbing and mocking: GitHub"
+address = "https://github.com/rspec/rspec-mocks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "RUBY-TESTING-UNIT-FILE-LOCATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The cop's page says only that spec paths are consistent and well-formed and its examples accept the end of the path. The RSpec page describes folders by type and no mirror of each source file."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "RSpec"
+address = "https://rspec.info/features/6-0/rspec-rails/directory-structure/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RubyDoc.info"
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/SpecFilePathFormat"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Testing Rails Applications: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/testing.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
