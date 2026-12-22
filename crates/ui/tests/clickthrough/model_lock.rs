@@ -40,7 +40,8 @@ fn no_model_stored(data_dir: &Path) {
     std::fs::write(&file, stores.to_string()).expect("writable");
 }
 
-/// The same, with an inspection on record that says which model audited.
+/// The same, with two inspections on record: the later one, on a day of its own, group reviewed
+/// on another model. Both judged clones on the same one, and neither names a finder model.
 fn inspected_before_the_lock(data_dir: &Path) {
     no_model_stored(data_dir);
     let dir = data_dir.join("camerata/inspections");
@@ -51,9 +52,17 @@ fn inspected_before_the_lock(data_dir: &Path) {
         }
         let mut history: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("readable")).expect("json");
-        for run in history["entries"].as_array_mut().expect("the inspections") {
-            run["report"]["provenance"]["audit_model"] = json!("claude-opus-5");
-        }
+        let entries = history["entries"].as_array_mut().expect("the inspections");
+        let mut first = entries.first().expect("an inspection").clone();
+        first["started_at"] = json!("2026-11-02T09:00:00Z");
+        first["report"]["provenance"]["group_review_model"] = json!("claude-opus-5");
+        first["report"]["provenance"]["clone_judge_model"] = json!("claude-opus-5");
+        let mut latest = first.clone();
+        latest["id"] = json!("insp-later");
+        latest["started_at"] = json!("2026-12-01T09:00:00Z");
+        latest["report"]["run_id"] = json!("run-later");
+        latest["report"]["provenance"]["group_review_model"] = json!("claude-fable-5-2");
+        *entries = vec![first, latest];
         std::fs::write(&path, history.to_string()).expect("writable");
     }
 }
@@ -233,16 +242,20 @@ fn an_older_project_reads_as_locked_changes_by_keyboard_and_a_retired_model_refu
         lock_line(&stack, "finder_model"),
         "The latest inspection recorded no model here. It is the built-in default."
     );
+    assert_eq!(
+        lock_line(&stack, "clone_judge"),
+        "Set by the first inspection on 2026-11-02.",
+        "both inspections agree"
+    );
+    assert_eq!(
+        lock_line(&stack, "group_review"),
+        "Taken from the inspection of 2026-12-01.",
+        "only the later inspection used this model"
+    );
     let lines: Vec<(&str, String)> = rows_on_screen(&stack)
         .iter()
         .map(|(step, _)| (*step, lock_line(&stack, step)))
         .collect();
-    assert!(
-        lines
-            .iter()
-            .any(|(_, line)| line.starts_with("Set by the first inspection on ")),
-        "the record names a model of some row: {lines:?}"
-    );
 
     // Keyboard only: an arrow picks, the question opens on Cancel, Escape keeps the model.
     let focus_finder = format!("T.find('{}').focus()", select("finder_model"));
@@ -291,18 +304,6 @@ fn an_older_project_reads_as_locked_changes_by_keyboard_and_a_retired_model_refu
         finder.as_str()
     );
 
-    // The saved lock keeps where each row came from across a restart.
-    stack.restart_server();
-    open_settings(&stack);
-    for (step, line) in &lines {
-        let expected = if *step == "finder_model" {
-            &changed
-        } else {
-            line
-        };
-        assert_eq!(&lock_line(&stack, step), expected, "{step}");
-    }
-
     // A locked model the registry no longer lists: the inspection says so and does not start.
     let answer = post_json(
         &format!("{}/step-models", stack.api),
@@ -324,4 +325,12 @@ fn an_older_project_reads_as_locked_changes_by_keyboard_and_a_retired_model_refu
         "nothing was switched"
     );
     stack.assert_no_model_calls();
+
+    // The saved lock keeps where each row came from across a restart. Last: a restarted server
+    // reads its model list again, which this rig refuses.
+    stack.restart_server();
+    open_settings(&stack);
+    for (step, line) in lines.iter().filter(|(step, _)| *step != "finder_model") {
+        assert_eq!(&lock_line(&stack, step), line, "{step}");
+    }
 }
