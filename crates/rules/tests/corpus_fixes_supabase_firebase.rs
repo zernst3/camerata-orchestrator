@@ -208,3 +208,23 @@ async fn matview_accepts_a_revoked_select_and_not_an_invoker_view() {
     );
     assert_says(&fix(&rule), &["pins its `search_path`"]);
 }
+
+/// Supabase documents a helper that reads the current state instead of the claim.
+#[tokio::test]
+async fn anon_signin_accepts_the_documented_helper_function() {
+    let rule = rule("SUPABASE-AUTH-ANON-SIGNIN-1").await;
+    let text = required(&rule);
+    assert_says(
+        &text,
+        &[
+            "`(select (auth.jwt()->>'is_anonymous')::boolean) is false`",
+            "calling a helper such as `(select private.is_permanent_user())` that reads \
+             `is_anonymous` from `auth.users` for the caller. Both forms are correct",
+        ],
+    );
+    // Unsafe: neither form anywhere.
+    assert_says(
+        &fault(&rule),
+        &["none of them reference `is_anonymous` or call a helper that does"],
+    );
+}
