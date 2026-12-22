@@ -1,5 +1,5 @@
 id = "CSHARP-TESTING-NAMING-METHOD-SCENARIO-RESULT-1"
-version = 4
+version = 5
 title = "Test methods follow MethodName_Scenario_ExpectedResult naming; test classes are named <ClassUnderTest>Tests"
 domain = "csharp:testing"
 layer = "language"
@@ -13,7 +13,7 @@ verification = "grounded"
 [decision]
 question = "How are test methods and test classes named?"
 default = "method-scenario-result"
-why = "A test name is the first diagnostic signal when a build fails. A name like 'Test1' or 'Add_ShouldWork' conveys nothing; a name like 'Add_SingleNumber_ReturnsSameNumber' tells a reader exactly what system under test, what input state and what outcome is being verified. Microsoft's official unit-testing best-practices documentation mandates this three-part structure ('Name of the method being tested / Scenario under which it is being tested / Expected behavior when the scenario is invoked') and provides before/after examples. The test class named after the production class (OrderServiceTests) groups all tests for that class together and makes discovery intuitive. Deviating from this convention silently degrades the diagnostic value of the test suite."
+why = "A test name is the first diagnostic signal when a build fails. A name like 'Test1' or 'Add_ShouldWork' conveys nothing; a name like 'Add_SingleNumber_ReturnsSameNumber' tells a reader exactly what system under test, what input state and what outcome is being verified. Microsoft's official unit-testing best-practices documentation recommends this three-part structure ('Name of the method being tested / Scenario under which the method is being tested / Expected behavior when the scenario is invoked') and provides before/after examples. The test class named after the production class (OrderServiceTests) groups all tests for that class together and makes discovery intuitive. Deviating from this convention silently degrades the diagnostic value of the test suite."
 
 [[option]]
 id = "method-scenario-result"
@@ -28,7 +28,7 @@ why = "Microsoft's official documentation demonstrates this pattern explicitly w
 id = "given-when-then"
 label = "Given_When_Then BDD-style naming"
 directive = "Test methods use GivenResidingInAustralia_WhenCheckout_ThenCharge10PercentTax style. Test classes may reflect a feature or scenario rather than a class name."
-why = "Works well with BDD tooling (SpecFlow) but adds noise for pure unit tests; the three-segment MethodName_Scenario_Result is more idiomatic in plain xUnit."
+why = "Works well with BDD tooling (Reqnroll, the successor of SpecFlow) but adds noise for pure unit tests; the three-segment MethodName_Scenario_Result is more idiomatic in plain xUnit."
 
 [[option]]
 id = "no-convention"
