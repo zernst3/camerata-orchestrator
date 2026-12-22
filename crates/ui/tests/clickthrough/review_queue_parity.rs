@@ -37,7 +37,7 @@ fn save_a_draft_that_names_the_rule(project: &SeededProject) {
 
 /// From the Projects home (the first load or a reload), open the saved inspection's Review tab:
 /// the Tree lane and its table.
-fn reach_review(stack: &Stack) {
+pub(super) fn reach_review(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");

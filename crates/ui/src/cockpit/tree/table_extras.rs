@@ -41,7 +41,7 @@ pub(crate) fn save_order(link: Option<ReviewLink>, order: ReviewOrder) {
 /// The cited standard of a row's rule and the code around it, drawn under the row's snippet in
 /// the side pane (the old Queue pane's "Cited standard" and context window). The window is read
 /// once the cursor rests on the row, at the commit the repo was inspected at; until then, and
-/// whenever it cannot be read, the pane shows the snippet alone.
+/// whenever it cannot be read, its place says so and keeps its height.
 #[component]
 pub(crate) fn SiteExtras(row: SiteRow, sha: Option<String>) -> Element {
     let link = try_use_context::<ReviewLink>();
@@ -60,9 +60,16 @@ pub(crate) fn SiteExtras(row: SiteRow, sha: Option<String>) -> Element {
     }));
     let context = super::super::pane_context::use_pane_context(target, project);
     rsx! {
-        if let Some(c) = context {
-            pre { class: "finding-ctx-pre pane-ctx", "data-pane-context": "ok",
-                {crate::cockpit::scan::context_rows(&c)}
+        if target.read().is_some() {
+            // Always this high: the code comes later and must not push the buttons below it down.
+            div { class: "pane-ctx-slot",
+                if let Some(c) = context {
+                    pre { class: "finding-ctx-pre pane-ctx", "data-pane-context": "ok",
+                        {crate::cockpit::scan::context_rows(&c)}
+                    }
+                } else {
+                    p { class: "pane-ctx-none", "The code around this line shows here once it is read." }
+                }
             }
         }
         if let Some(d) = standard {

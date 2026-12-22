@@ -417,7 +417,7 @@ fn header_width(stack: &Stack, label: &str) -> f64 {
 }
 
 /// The width of the header cell that starts with `label` in `table`.
-fn header_width_in(stack: &Stack, table: &str, label: &str) -> f64 {
+pub(super) fn header_width_in(stack: &Stack, table: &str, label: &str) -> f64 {
     stack
         .js(&format!(
             "[...document.querySelectorAll('{table} thead th')]\
@@ -435,7 +435,7 @@ fn handle_of(stack: &Stack, label: &str) -> (f64, f64) {
 }
 
 /// The drag handle of the header cell that starts with `label` in `table`.
-fn handle_in(stack: &Stack, table: &str, label: &str) -> (f64, f64) {
+pub(super) fn handle_in(stack: &Stack, table: &str, label: &str) -> (f64, f64) {
     // The header may sit below the first screen: bring it into view before aiming at it.
     stack.js(&format!(
         "[...document.querySelectorAll('{table} thead th')]\
@@ -685,7 +685,7 @@ fn reach_saved_queue_any(stack: &Stack) {
 // ── The table fits its lane (round 9) ──────────────────────────────────────────────────────
 
 /// Make the page `width` pixels wide (1,000 tall), as a window of that size would.
-fn at_width(stack: &Stack, width: u32) {
+pub(super) fn at_width(stack: &Stack, width: u32) {
     stack
         .tab
         .call_method(Emulation::SetDeviceMetricsOverride {
@@ -1052,7 +1052,7 @@ fn vertical_scrollbar_width(stack: &Stack) -> f64 {
 }
 
 /// Whether `table` scrolls sideways inside its box.
-fn scrolls_sideways_js(table: &str) -> String {
+pub(super) fn scrolls_sideways_js(table: &str) -> String {
     r#"String([...document.querySelector('TABLE').querySelectorAll('*')].some(e =>
   e.scrollWidth > e.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX)))"#
         .replace("TABLE", table)

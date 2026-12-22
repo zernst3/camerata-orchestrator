@@ -100,6 +100,8 @@ const SPEC: &[(&str, &str, &[&str])] = &[
             "not-group-reviewed",
             "narrow",
             "place",
+            "rule-text",
+            "rule-text-1280",
         ],
     ),
     (
