@@ -114,11 +114,11 @@ a repository file.
 | ARCH-TOKEN-REFRESH-ROTATION-1 (v6) | Access tokens last "minutes, not hours or days", and a project had to show rotation in its own code. | At most an hour. Supabase's defaults pass, and `enable_refresh_token_rotation = false` in the project's settings file is a fault. SUPABASE-AUTH-SESSION-LIFETIME-1 reports that one where it is selected, and the general rule speaks only where it isn't. Firebase's refresh tokens are no fault, because the app can't change them. The low problem about the login library names them instead. CWE-613 is replaced by CWE-1463 and CWE-1464: MITRE marks it as deprecated and prohibited for a finding. | https://supabase.com/docs/guides/auth/sessions; https://supabase.com/docs/guides/local-development/cli/config; https://firebase.google.com/docs/auth/admin/manage-sessions; https://cwe.mitre.org/data/definitions/613.html | 1 |
 
 The planted files are in `crates/rules/tests/fixtures/corpus_fix_architecture/`, a correct and an unsafe
-one for each rule, and a pair with yen for ARCH-EXACT-DECIMALS-1. The unsafe ones use the calls that the
+one for each rule, and a pair with yen. The unsafe ones use the calls that the
 texts name. A second login pair uses Auth0's browser client, which keeps the login in memory unless
 the app sets `cacheLocation: "localstorage"`. auth0.com could not be reached, so its default was read
-in the published package (`@auth0/auth0-spa-js` 2.32.0, type definitions). The yen pair now belongs to
-ARCH-CURRENCY-CONSISTENCY-1. The yen wording is the change that the product owner asked for before landing. It is
+in the published package (`@auth0/auth0-spa-js` 2.32.0, type definitions). The yen pair belongs to
+ARCH-CURRENCY-CONSISTENCY-1 and ARCH-EXACT-DECIMALS-1 has a pair of its own. The yen wording is the change that the product owner asked for before landing. It is
 built here because no other branch had it.
 
 ### 3. Together with PR 1708
@@ -144,13 +144,14 @@ model was run here. The planted apps and files are ready for it.
 
 Eighteen rules change what is reported. Each has a correct and an unsafe case:
 
-- 12 are in `crates/rules/tests/fixtures/corpus_fix_architecture/`, named `<case>_right` and
+- 13 are in `crates/rules/tests/fixtures/corpus_fix_architecture/`, named `<case>_right` and
   `<case>_unsafe`. `crates/rules/tests/architecture_2027_q1_code_cases.rs` holds that every unsafe case
   has a fault its rule names and that its correct twin does not. Put `shared.requirements.txt` beside a
   Python case as `requirements.txt`: the answer for `yaml.load` depends on the version of PyYAML.
-- ARCH-EXACT-DECIMALS-1 (`yen_*`), UI-AUTH-TOKEN-STORAGE-1 (`login_*`) and
-  ARCH-TOKEN-REFRESH-ROTATION-1 (`rotation_*`) have the pairs that `corpus_fix_architecture.rs` reads,
-  in the same folder. Put a `rotation_*` file in place as `supabase/config.toml`.
+- UI-AUTH-TOKEN-STORAGE-1 (`login_*`, two pairs) and ARCH-TOKEN-REFRESH-ROTATION-1 (`rotation_*`) have
+  the pairs that `corpus_fix_architecture.rs` reads, in the same folder. The pair `yen_*` there belongs
+  to ARCH-CURRENCY-CONSISTENCY-1, whose text doesn't change here. ARCH-EXACT-DECIMALS-1 leaves that fault
+  to it and has a pair of its own among the 13. Put a `rotation_*` file in place as `supabase/config.toml`.
 - A comment in a case only names a file, so the code itself has to show why a case is correct.
 - ARCH-STRICT-LAYERING-1, ARCH-HANDLER-NO-DB-1 and ARCH-REPO-PER-AGGREGATE-1 are about a whole app. Their
   cases are the three small apps in `crates/checks/tests/fixtures/database_layer_apps/`: `no_layer` and
@@ -162,6 +163,7 @@ cases yet.**
 
 | Rule | Correct case | Expected | Unsafe case | Expected |
 |---|---|---|---|---|
+| ARCH-EXACT-DECIMALS-1 | `exact_decimals_right.ts` | silent | `exact_decimals_unsafe.ts` | reported: money is a binary fraction in the code and `double precision` in the table, so an order of 0.10 and 0.20 that got 0.30 counts as unpaid |
 | ARCH-IDEMPOTENCY-KEYS-1 | `idempotency_right.ts` | silent | `idempotency_unsafe.ts` | reported: a POST that charges and a PUT that sends an email, both without a key |
 | ARCH-STRUCTURED-ERRORS-1 | `structured_errors_right.ts` | silent | `structured_errors_unsafe.ts` | reported: one route answers with a plain string and another with a shape of its own |
 | ARCH-NO-LEAKY-ERROR-DETAILS-1 | `error_details_right.cs` | silent | `error_details_unsafe.cs` | reported: the message and the stack trace go into every error response |

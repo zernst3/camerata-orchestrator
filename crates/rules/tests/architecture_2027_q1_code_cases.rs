@@ -24,6 +24,14 @@ struct Case {
 
 const CASES: &[Case] = &[
     Case {
+        rule: "ARCH-EXACT-DECIMALS-1",
+        name: "exact_decimals",
+        ext: "ts",
+        allowed: "total_cents integer not null",
+        fault: "total double precision not null",
+        named: "never by binary floating-point (f64, double, Number, etc.)",
+    },
+    Case {
         rule: "ARCH-IDEMPOTENCY-KEYS-1",
         name: "idempotency",
         ext: "ts",
@@ -166,10 +174,12 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
 
 #[test]
 fn every_file_belongs_to_a_case() {
-    // The three pairs that `corpus_fix_architecture.rs` reads.
+    // The four pairs that `corpus_fix_architecture.rs` reads.
     let mut wanted: Vec<String> = [
         "shared.requirements.txt",
+        "login_less_safe_setting_unsafe.ts",
         "login_library_default_right.ts",
+        "login_other_library_default_right.ts",
         "login_own_copy_unsafe.ts",
         "rotation_default_right.toml",
         "rotation_off_unsafe.toml",
