@@ -276,7 +276,7 @@ async def summary(report_id: int):
 async def start(user_id: int = Depends(current_user_id)):
     profile, news = [await accounts.profile(user_id), await newsroom.latest()]
     return {"profile": profile, "news": news}
-//// app/overview_after.py | parallel | clean | a TaskGroup in Python | async with asyncio.TaskGroup() as group:
+//// app/overview_after.py | parallel | clean | always finishes before the calls it protects | async with asyncio.TaskGroup() as group:
 @router.get("/overview")
 async def overview(request: Request):
     await require_user(request)
