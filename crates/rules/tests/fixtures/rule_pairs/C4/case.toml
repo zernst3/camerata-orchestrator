@@ -1,0 +1,24 @@
+entry = "C4"
+
+[[says]]
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+in = "finder"
+silent = ["a name where `ANON` or `PUBLISHABLE` is a whole part between underscores", "the web key of Firebase, when it is restricted to Firebase services", "the publishable key of Stripe", "the site key of a form check"]
+reported = ["no part is `SECRET`, `SERVICE`, `PRIVATE`, `ADMIN` or `PASSWORD`", "may not call Gemini", "Any other public name for a key stays a finding"]
+
+[[app]]
+folder = "keys_that_are_public"
+silent_for = ["JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"]
+
+[[app]]
+folder = "names_that_only_look_public"
+
+[[app.report]]
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+file = "lib/client.ts"
+at = "process.env.NEXT_PUBLIC_SUPABASE_ANON_SECRET_KEY"
+
+[[app.report]]
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+file = "lib/client.ts"
+at = "process.env.NEXT_PUBLIC_CANONICAL_API_SECRET"

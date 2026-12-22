@@ -150,6 +150,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | c2-2 | C2/role_let_in_by_code |  | PROC-PERMISSION-CONFIG-1 at `lib/refunds.ts:5` |
 | c3-1 | C3/fix_never_comes_back |  | ARCH-TRUNK-SYNC-1 at `docs/releasing.md:6` |
 | c3-2 | C3/trunk_first | ARCH-TRUNK-SYNC-1 |  |
+| c4-1 | C4/keys_that_are_public | JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 |  |
+| c4-2 | C4/names_that_only_look_public |  | JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 at `lib/client.ts:2`<br>JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 at `lib/client.ts:3` |
 | c5-1 | C5/with_time_zone | SQL-AUDIT-COLUMNS-1<br>SQL-TIMESTAMPTZ-1 |  |
 | c5-2 | C5/without_time_zone |  | SQL-TIMESTAMPTZ-1 at `supabase/migrations/20260901090000_posts.sql:5` |
 | c6-1 | C6/filled_first_then_required | SQL-INVARIANTS-CONSTRAINTS-1<br>ARCH-EXPAND-CONTRACT-1 |  |
