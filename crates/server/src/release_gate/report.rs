@@ -66,9 +66,20 @@ pub enum CheckId {
     /// Fixes once each, the PDF's escalation list has one entry for each escalated place, and its
     /// top three are three distinct Fixes.
     FixParity,
+    /// The framework references of every finding agree across `json/inspection.json`, the
+    /// finding datasets (JSON and CSV) and the workbook's All problems and Fix plan sheets, and
+    /// the disclaimer sits exactly where references are shown (#488). A package with no
+    /// reference passes.
+    FrameworkReferenceParity,
     /// No em dash, en dash or multiplication sign in any file a client receives: the PDF's text,
     /// every workbook string, every CSV and JSON file and the README.
     ClientTextStyle,
+    /// The framework wording contract (#487, in the text style family): no file a client
+    /// receives says a client is compliant or certified with a framework. A word of the
+    /// contract's first list anywhere, or of its second list in a sentence that names a framework,
+    /// refuses the package (`camerata_rules::framework_claim_hits`). The client's own names and
+    /// quoted code are not held to it.
+    FrameworkClaimWords,
     /// No package, client or internal, carries the operator's rewrite advisory or one of its
     /// names (`camerata_api_types::rewrite_advisory`): owner ruling, fix or rewrite is the
     /// architect's call alone. Its label says neither, because the README a client reads lists it.
@@ -81,7 +92,7 @@ pub enum CheckId {
 
 impl CheckId {
     /// Every check, in run order.
-    pub const ALL: [CheckId; 21] = [
+    pub const ALL: [CheckId; 23] = [
         CheckId::Secrets,
         CheckId::DatasetSet,
         CheckId::DatasetParity,
@@ -100,7 +111,9 @@ impl CheckId {
         CheckId::UnsyncedReviewerChanges,
         CheckId::SplitRuleWithoutDecision,
         CheckId::FixParity,
+        CheckId::FrameworkReferenceParity,
         CheckId::ClientTextStyle,
+        CheckId::FrameworkClaimWords,
         CheckId::InternalNotes,
         CheckId::OperatorPaths,
     ];
@@ -145,7 +158,9 @@ impl CheckId {
             CheckId::UnsyncedReviewerChanges => "unsynced reviewer changes",
             CheckId::SplitRuleWithoutDecision => "reviewer decision on split rules",
             CheckId::FixParity => "one fix per row",
+            CheckId::FrameworkReferenceParity => "framework reference parity",
             CheckId::ClientTextStyle => "client text style",
+            CheckId::FrameworkClaimWords => "framework claim words",
             CheckId::InternalNotes => "internal notes kept out",
             CheckId::OperatorPaths => "operator paths kept out",
         }

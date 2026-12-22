@@ -572,6 +572,26 @@ enum Command {
         #[command(subcommand)]
         action: ScheduleAction,
     },
+
+    /// The pinned scan tools in Camerata's tooling folder (#709, #1115).
+    Tools {
+        #[command(subcommand)]
+        action: ToolsAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ToolsAction {
+    /// Install one pinned tool again: the way out when a tool was not run because its install
+    /// changed. The changed folder is moved aside to `changed/<tool>-<UTC time>` under the
+    /// tooling folder, never deleted, and the pinned version is installed fresh with the same
+    /// checks. Offline (CAMERATA_OFFLINE=1) it refuses and touches nothing. The same as the app's
+    /// "Reinstall <tool>" button.
+    Reinstall {
+        /// The tool, as the refusal names it: ruff, node, eslint, python, semgrep, osv-scanner or
+        /// typst.
+        tool: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -686,9 +706,10 @@ enum RunAction {
         #[arg(long, value_name = "ID")]
         run: String,
     },
-    /// List the saved command line runs that sit outside every project (#906): runs of
-    /// `camerata inspect` over folders no app project holds and passes of `camerata
-    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// List the saved runs that sit outside every project (#906, #997): runs of `camerata
+    /// inspect` over folders no app project holds, passes of `camerata repeatability`, app runs
+    /// saved before runs recorded their project that no single project holds, and runs whose
+    /// record cannot be read but that keep a session list, none of them imported. Each line gives the run's id, when it started, its
     /// repositories, its backend and whether its Claude Code session files remain on this
     /// machine; below the list, the commands that remove a run's sessions (`camerata run
     /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
@@ -1288,6 +1309,22 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Command::Schedule { action } => run_schedule(action).await,
+        Command::Tools {
+            action: ToolsAction::Reinstall { tool },
+        } => {
+            let env =
+                camerata_server::pinned_tools::ToolEnv::product().map_err(anyhow::Error::msg)?;
+            match camerata::tools_cmd::run_reinstall(&env, &tool).await {
+                Ok(sentence) => {
+                    println!("{sentence}");
+                    Ok(())
+                }
+                Err(sentence) => {
+                    eprintln!("camerata tools reinstall: {sentence}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 }
 
