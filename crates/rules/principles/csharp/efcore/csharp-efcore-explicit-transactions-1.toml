@@ -1,5 +1,5 @@
 id = "CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1"
-version = 3
+version = 4
 title = "Multi-write operations are wrapped in an explicit transaction; partial writes are not observable"
 domain = "csharp:efcore"
 layer = "library"
@@ -26,9 +26,9 @@ why = "EF Core's SaveChanges/SaveChangesAsync wraps all pending changes in a sin
 [[option]]
 id = "explicit-transaction-for-multi-write"
 label = "Explicit transaction wrapping all SaveChanges calls that form one logical operation"
-directive = "Any service method that calls SaveChangesAsync more than once within a single logical operation wraps both calls in using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync() (with the full async/await pattern for rollback on exception). If the operation can be restructured so that EF Core's implicit per-SaveChanges transaction covers it (by adding all entities to the same tracked context instance and calling SaveChanges once), that restructuring is preferred over an explicit transaction. Calling SaveChanges twice without an explicit transaction, where the second call's success is required for the first call's result to be valid, is forbidden."
+directive = "Any service method that calls SaveChangesAsync more than once within a single logical operation wraps the calls in await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync(). Disposing the transaction without a commit rolls it back. With a retrying execution strategy (EnableRetryOnFailure) the whole block runs inside context.Database.CreateExecutionStrategy().ExecuteAsync(...), because BeginTransactionAsync throws otherwise. A DbTransaction shared through UseTransactionAsync or a TransactionScope around the calls does the same job. ExecuteUpdate and ExecuteDelete start no transaction of their own, so each counts as a write next to SaveChangesAsync. If the operation can be restructured so that EF Core's implicit per-SaveChanges transaction covers it (by adding all entities to the same tracked context instance and calling SaveChanges once), that restructuring is preferred over an explicit transaction. Calling SaveChanges twice without an explicit transaction, where the second call's success is required for the first call's result to be valid, is forbidden."
 remediation = """
-Wrap the multiple SaveChangesAsync calls in this logical operation in an explicit transaction (using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync()), with rollback on exception. Where the operation can be restructured to a single SaveChanges call instead, prefer that and skip the explicit transaction. Verify by forcing an exception between the two SaveChanges calls and confirming neither write is persisted.
+Wrap the multiple SaveChangesAsync calls in this logical operation in an explicit transaction (await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync()), which rolls back when it is disposed without a commit. If the context uses EnableRetryOnFailure, run the whole block inside context.Database.CreateExecutionStrategy().ExecuteAsync(...), or BeginTransactionAsync throws. Where the operation can be restructured to a single SaveChanges call instead, prefer that and skip the explicit transaction. Verify by forcing an exception between the two SaveChanges calls and confirming neither write is persisted.
 """
 why = "Explicit transactions guarantee that multi-step writes are atomic: a failure after the first SaveChanges but before the second rolls back the first, leaving no partial state."
 
@@ -42,10 +42,14 @@ why = "Cleaner than an explicit transaction when EF Core can detect and order th
 id = "multiple-saveschanges-no-transaction"
 violates = true
 label = "Multiple SaveChanges calls without an explicit transaction"
-directive = "Service methods call SaveChangesAsync multiple times within a logical operation without wrapping them in an explicit transaction. Each SaveChanges has its own implicit per-call transaction."
+directive = "Service methods call SaveChangesAsync multiple times within a logical operation without an explicit transaction, a shared DbTransaction or a TransactionScope around them. Each SaveChanges has its own implicit per-call transaction."
 why = "Leaves the database in partial state if any call after the first fails; the committed rows from the first call remain, requiring compensating writes or manual cleanup. Forbidden when the second call's success is required for the first call's result to be valid."
 
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/ef/core/saving/transactions"
 title = "Using Transactions: EF Core | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/ef/core/miscellaneous/connection-resiliency"
+title = "Connection Resiliency: EF Core (execution strategies and transactions) | Microsoft Learn"

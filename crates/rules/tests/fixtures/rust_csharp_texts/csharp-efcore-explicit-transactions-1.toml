@@ -1,0 +1,16 @@
+rule = "CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1"
+gone = [
+    "with the full async/await pattern for rollback on exception",
+]
+
+[[silent]]
+code = "using var scope = new TransactionScope(...); await db.SaveChangesAsync(); await db.SaveChangesAsync(); scope.Complete();"
+because = "a TransactionScope around the calls does the same job"
+
+[[silent]]
+code = "db.Database.CreateExecutionStrategy().ExecuteAsync(async () => { await using var tx = ...; })"
+because = "the whole block runs inside context.Database.CreateExecutionStrategy().ExecuteAsync(...)"
+
+[[reported]]
+code = "await db.SaveChangesAsync(); child.ParentId = parent.Id; await db.SaveChangesAsync();"
+because = "without an explicit transaction, a shared DbTransaction or a TransactionScope around them"
