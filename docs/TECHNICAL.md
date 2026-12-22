@@ -2119,7 +2119,9 @@ whole occurrence of a rule id of the bundled corpus (`rule_id_ranges`: matched e
 neighbour a letter, digit, `-` or `_`; the ids come from the `CORPUS_LOCK.toml` compiled into the
 rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and a longer token that only
 contains it is not; a tickets.csv label that is such an id in lower case is excused too, every
-other label is read) or inside a whole occurrence of one of the client's own names
+other label is read), inside a whole occurrence of one of our category ids
+(`KNOWN_CATEGORIES`, so `arch-conformance` in a group's id or name is excused and "Arch
+conformance" is not) or inside a whole occurrence of one of the client's own names
 (`OWNED_KEYS` in
 `json/inspection.json`, compared with white space removed so a wrapped path still matches). A
 name that holds a contract word and more (`acme/compliance-service`, "Compliance Partners Ltd")

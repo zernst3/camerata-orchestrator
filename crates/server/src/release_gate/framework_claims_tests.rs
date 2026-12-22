@@ -724,6 +724,35 @@ async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
         .contains("Codified architectural commitments are enforced gates")));
 }
 
+/// A group named after our own category `arch-conformance` prints that id in the findings files, the
+/// workbook and the ticket labels: a whole occurrence of it is an identifier. The words written
+/// as wording, and a longer token that only contains the id, are still refused.
+#[test]
+fn a_category_id_is_excused_as_a_whole_and_its_words_are_read() {
+    let ctx = ClaimContext::new(&[]);
+    let hits = |cell: &str| {
+        let csv = format!("group,Notes\n{cell},kept\n");
+        csv_problems("csv/all-findings.csv", csv.as_bytes(), &ctx).len()
+    };
+    for id in [
+        "sub:ai/arch-conformance/2",
+        "Model-named: arch-conformance",
+        "arch-conformance",
+    ] {
+        assert_eq!(hits(id), 0, "{id}");
+    }
+    for wording in [
+        "Arch conformance",
+        "Full conformance",
+        "arch-conformance-proven",
+        "Model-named: arch-conformance and certified",
+    ] {
+        assert_eq!(hits(wording), 1, "{wording}");
+    }
+    let labels = "Title,Labels\nA ticket,\"camerata,arch-conformance\"\n";
+    assert!(csv_problems("csv/tickets.csv", labels.as_bytes(), &ctx).is_empty());
+}
+
 /// In a ticket's Labels cell only a label that is a bundled rule id (in the lower case the ticket
 /// writer gives it) is excused; any other label, and the same id written elsewhere in other
 /// case, is read.

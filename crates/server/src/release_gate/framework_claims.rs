@@ -13,7 +13,8 @@
 //!   the text style check follows, [`super::text_style::is_verbatim_code`]);
 //! - identifiers, in a field that holds ids ([`is_identifier_field`]): a stored key such as the
 //!   category id `cat:arch-conformance` is not a sentence, and renaming it would orphan the
-//!   decisions filed under it;
+//!   decisions filed under it; and, wherever it stands, a whole occurrence of a bundled rule id
+//!   or of a category id of ours ([`KNOWN_CATEGORIES`]), which group names and ids are built from;
 //! - the client's own names, read from the package's `json/inspection.json`: the client's name,
 //!   its repository names and refs, the paths of its files and the dependency packages a row names
 //!   ([`OWNED_KEYS`]). A repository with a `compliance/` folder or a client called "Compliance
@@ -27,6 +28,7 @@
 
 use std::collections::BTreeMap;
 
+use camerata_api_types::edits::KNOWN_CATEGORIES;
 use camerata_api_types::package_paths::INSPECTION_JSON;
 use camerata_rules::{ClaimHit, FrameworkRegistry};
 use serde_json::Value;
@@ -108,6 +110,11 @@ pub struct ClaimContext {
     /// id is an identifier, not wording, so a hit inside a whole occurrence of one is excused
     /// (PO ruling on #487: whole occurrences on word boundaries, matched exactly).
     rule_ids: Vec<String>,
+    /// The category ids of [`KNOWN_CATEGORIES`] that hold a contract word (`arch-conformance`):
+    /// identifiers as much as a rule id is, matched the same way. A group's id and name are built
+    /// from them (`sub:ai/arch-conformance/2`, "Model-named: arch-conformance"). The words
+    /// themselves ("Arch conformance") are still read.
+    category_ids: Vec<&'static str>,
 }
 
 impl ClaimContext {
@@ -149,11 +156,19 @@ impl ClaimContext {
                 .collect(),
             _ => Vec::new(),
         };
+        let category_ids = match &registry {
+            Ok(reg) => KNOWN_CATEGORIES
+                .into_iter()
+                .filter(|id| holds_a_contract_word(id, reg))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         Self {
             registry,
             owned: kept,
             bare,
             rule_ids,
+            category_ids,
         }
     }
 
@@ -177,14 +192,19 @@ impl ClaimContext {
         Self::new(&owned.0).naming_the_client(&owned.1)
     }
 
-    /// The hits of `text` that neither a rule id nor the client's own names excuse, each with the
+    /// The hits of `text` that no rule id, category id or name of the client's excuses, each with the
     /// bare name ([`Self::bare`]) that covers it in prose, if one does. `name_field` says the text
     /// is a name field, where a bare name excuses its hit.
     fn hits(&self, text: &str, name_field: bool) -> Vec<(ClaimHit, Option<&BareName>)> {
         let Ok(registry) = &self.registry else {
             return Vec::new();
         };
-        let ids: Vec<&str> = self.rule_ids.iter().map(String::as_str).collect();
+        let ids: Vec<&str> = self
+            .rule_ids
+            .iter()
+            .map(String::as_str)
+            .chain(self.category_ids.iter().copied())
+            .collect();
         let hits = camerata_rules::framework_claim_hits_outside_rule_ids(text, registry, &ids);
         if hits.is_empty() || (self.owned.is_empty() && self.bare.is_empty()) {
             return hits.into_iter().map(|h| (h, None)).collect();

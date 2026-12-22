@@ -894,7 +894,7 @@ async fn a_package_with_thousands_of_problems_per_item_clears_the_framework_chec
     assert!(
         cell.ends_with(&format!(
             " and {} more rows, see {INSPECTION_JSON}",
-            FINDINGS - shown
+            crate::report_export::coverage_gaps::group_digits(FINDINGS - shown)
         )),
         "{}",
         &cell[cell.len() - 80..]
