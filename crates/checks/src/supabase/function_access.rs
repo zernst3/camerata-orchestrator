@@ -54,6 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::named_exposed_schemas;
 use super::harmless_types::is_harmless;
+use super::replay_files::{describes_the_database, run_order, undo_starts_at};
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
@@ -211,18 +212,10 @@ pub(super) fn functions_of<T>(
     let mut files: Vec<&File> = repo
         .files
         .iter()
-        .filter(|(path, _)| matches_any_glob(SQL_GLOBS, path))
+        .filter(|(path, _)| matches_any_glob(SQL_GLOBS, path) && describes_the_database(path))
         .collect();
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    let data_api = files.iter().any(|(path, content)| {
-        path.split('/').any(|segment| segment == SUPABASE_FOLDER)
-            // The whole text first: only a file that has the words is worth splitting, which
-            // leaves its comments out.
-            || (names_the_data_api(content)
-                && split_statements(content)
-                    .iter()
-                    .any(|stmt| names_the_data_api(&stmt.text)))
-    });
+    files.sort_by(|a, b| run_order(&a.0, &b.0));
+    let data_api = has_data_api(repo.files);
     databases(&files)
         .into_iter()
         .flat_map(|(project, files)| {
@@ -566,14 +559,14 @@ impl Function {
 }
 
 /// One statement, as written and upper-cased for keywords.
-struct Stmt<'a> {
-    raw: &'a [char],
-    upper: &'a [char],
+pub(super) struct Stmt<'a> {
+    pub(super) raw: &'a [char],
+    pub(super) upper: &'a [char],
 }
 
 impl Stmt<'_> {
     /// The index of the next token after `words`, when they stand at `i`.
-    fn words(&self, i: usize, words: &[&str]) -> Option<usize> {
+    pub(super) fn words(&self, i: usize, words: &[&str]) -> Option<usize> {
         match_kw_seq(self.upper, skip_ws(self.upper, i), words).map(|j| skip_ws(self.upper, j))
     }
 
@@ -610,7 +603,7 @@ impl Stmt<'_> {
     }
 
     /// A comma-separated list of plain names.
-    fn names(&self, mut i: usize) -> (Vec<String>, usize) {
+    pub(super) fn names(&self, mut i: usize) -> (Vec<String>, usize) {
         let mut names = Vec::new();
         while let Some((name, after)) = parse_ident(self.raw, i) {
             names.push(name);
@@ -757,6 +750,28 @@ fn exposed_schemas(repo: &RepoView<'_>, project: Option<&str>) -> Option<BTreeSe
         })
 }
 
+/// Whether the files show an API on top of the database: a `supabase` folder with SQL, SQL that names
+/// what only such a database has, or a service that runs PostgREST or Hasura.
+pub(super) fn has_data_api(files: &[File]) -> bool {
+    files.iter().any(|(path, content)| {
+        if path.ends_with(".yml") || path.ends_with(".yaml") {
+            let mut lines = content.lines().map(str::trim);
+            return lines.any(|line| {
+                let image = line.strip_prefix("image:").unwrap_or_default();
+                image.contains("postgrest/postgrest") || image.contains("hasura/graphql-engine")
+            });
+        }
+        path.ends_with(".sql")
+            && (path.split('/').any(|segment| segment == SUPABASE_FOLDER)
+                // The whole text first: only a file that has the words is worth splitting, which
+                // leaves its comments out.
+                || (names_the_data_api(content)
+                    && split_statements(content)
+                        .iter()
+                        .any(|stmt| names_the_data_api(&stmt.text))))
+    })
+}
+
 /// Whether a statement uses what only a Supabase or PostgREST database has.
 fn names_the_data_api(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
@@ -764,23 +779,4 @@ fn names_the_data_api(text: &str) -> bool {
         || lower
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .any(|word| matches!(word, "anon" | "service_role"))
-}
-
-/// The line from which a file only undoes a migration: line 1 of a `*.down.sql` file, the marker
-/// line of a file that holds both directions, `None` when it undoes nothing. What stands there
-/// does not describe the database, so its drops and grants are not replayed.
-fn undo_starts_at(path: &str, content: &str) -> Option<usize> {
-    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    if file.ends_with(".down.sql") || file == "down.sql" {
-        return Some(1);
-    }
-    content
-        .lines()
-        .position(|line| {
-            let line = line.trim().to_ascii_lowercase();
-            ["-- migrate:down", "-- +goose down", "-- +migrate down"]
-                .iter()
-                .any(|marker| line.starts_with(marker))
-        })
-        .map(|index| index + 1)
 }

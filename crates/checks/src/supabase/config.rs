@@ -44,6 +44,8 @@ pub struct Settings {
     /// [`Settings::unreadable`] is set: `public` is served by default, and for every other schema
     /// the caller has to say that it does not know.
     pub exposed_schemas: BTreeSet<String>,
+    /// The Data API is switched off (`api.enabled = false`), so no schema is served at all.
+    pub api_off: bool,
     /// The settings file in force, if the project has one.
     pub file: Option<String>,
     /// Set when the settings in force could not be read.
@@ -87,15 +89,19 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
         (None, None, None) => {
             return Settings {
                 exposed_schemas: default_schemas(),
+                api_off: false,
                 file: None,
                 unreadable: None,
             }
         }
     };
-    let (exposed_schemas, unreadable) = match parsed {
-        Ok(schemas) => (schemas, None),
+    let (api, unreadable) = match parsed {
+        Ok(api) => (api, None),
         Err((line, reason)) => (
-            default_schemas(),
+            Api {
+                schemas: default_schemas(),
+                off: false,
+            },
             Some(Unreadable {
                 file: file.clone(),
                 line,
@@ -104,13 +110,20 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
         ),
     };
     Settings {
-        exposed_schemas,
+        exposed_schemas: api.schemas,
+        api_off: api.off,
         file: Some(file),
         unreadable,
     }
 }
 
-/// The `[api].schemas` list of a `supabase/config.toml`, or the line and reason it cannot be read.
+/// What the `api` section of a settings file says.
+struct Api {
+    schemas: BTreeSet<String>,
+    off: bool,
+}
+
+/// The `[api]` section of a `supabase/config.toml`, or the line and reason it cannot be read.
 ///
 /// **Default divergence, documented deliberately:** falls back to the single-schema default
 /// `{"public"}` per this executor build's spec (memo §3: "parse config.toml `[api].schemas`
@@ -125,7 +138,7 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
 ///
 /// A missing `[api]` table and an empty or absent `schemas` array give the default set. Never
 /// panics.
-fn exposed_schemas_in_toml(text: &str) -> Result<BTreeSet<String>, (usize, String)> {
+fn exposed_schemas_in_toml(text: &str) -> Result<Api, (usize, String)> {
     // Behind the depth check (#990): a config nested too deep to parse safely is refused unread
     // (the scan's file walk lists it as not read, so it never reaches here there).
     let table = camerata_ai_detect::toml_guard::parse_table(text).map_err(|e| {
@@ -135,18 +148,17 @@ fn exposed_schemas_in_toml(text: &str) -> Result<BTreeSet<String>, (usize, Strin
             (0, "it is not valid TOML".to_string())
         }
     })?;
-    Ok(schemas_or_default(
-        table
-            .get("api")
-            .and_then(|api| api.get("schemas"))
-            .and_then(|s| s.as_array())
-            .map(|names| {
-                names
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            }),
-    ))
+    let api = table.get("api");
+    let names = api.and_then(|api| api.get("schemas")?.as_array().cloned());
+    Ok(Api {
+        schemas: schemas_or_default(names.map(|names| {
+            names
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })),
+        off: api.and_then(|api| api.get("enabled")?.as_bool()) == Some(false),
+    })
 }
 
 /// The schemas a `supabase/config.toml` names itself in `[api].schemas`, or `None` when it names
@@ -166,7 +178,7 @@ pub(super) fn named_exposed_schemas(config_toml: &str) -> Option<BTreeSet<String
 
 /// The `api.schemas` list of a `supabase/config.jsonc` or `config.json`: the same keys as the TOML
 /// file. Comments and trailing commas are read in both. The reader caps the nesting.
-fn exposed_schemas_in_json(text: &str) -> Result<BTreeSet<String>, (usize, String)> {
+fn exposed_schemas_in_json(text: &str) -> Result<Api, (usize, String)> {
     // An editor may leave a byte order mark, which is not part of the JSON.
     let (value, errors) = json_lite::parse(text.strip_prefix('\u{feff}').unwrap_or(text));
     if let Some(first) = errors.first() {
@@ -178,7 +190,8 @@ fn exposed_schemas_in_json(text: &str) -> Result<BTreeSet<String>, (usize, Strin
     let Some(root @ Json::Object(_)) = value else {
         return Err((0, "it holds no JSON object".to_string()));
     };
-    let names = match last(&root, "api").and_then(|api| last(api, "schemas")) {
+    let api = last(&root, "api");
+    let names = match api.and_then(|api| last(api, "schemas")) {
         Some(Json::Array(items)) => Some(
             items
                 .iter()
@@ -187,7 +200,13 @@ fn exposed_schemas_in_json(text: &str) -> Result<BTreeSet<String>, (usize, Strin
         ),
         _ => None,
     };
-    Ok(schemas_or_default(names))
+    Ok(Api {
+        schemas: schemas_or_default(names),
+        off: matches!(
+            api.and_then(|api| last(api, "enabled")),
+            Some(Json::Bool(false))
+        ),
+    })
 }
 
 /// The value of the last member named `key`: a repeated key keeps its last value in JSON.

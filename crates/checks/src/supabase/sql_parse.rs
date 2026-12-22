@@ -8,6 +8,8 @@
 //! All indexing here is bounds-checked (`.get(..)` or an explicit length comparison before
 //! slicing) — this module runs over adversarial migration files and must never panic.
 
+use super::sql_quotes::quoted_end;
+
 const DEFAULT_SCHEMA: &str = "public";
 
 /// One DDL statement the timeline fold understands. Anything else classifies to `None`.
@@ -60,6 +62,57 @@ pub enum ParsedStmt {
     },
 }
 
+/// Every change in one statement: `ALTER TABLE a ADD b int, ENABLE ROW LEVEL SECURITY` makes two of
+/// them and `DROP TABLE a, b` drops two tables. [`classify_statement`] reads the first alone.
+pub(super) fn classify_statements(text: &str) -> Vec<ParsedStmt> {
+    let raw: Vec<char> = text.chars().collect();
+    let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
+    let i = skip_ws(&upper, 0);
+    let alters = match_kw_seq(&upper, i, &["ALTER", "TABLE"]);
+    let Some(mut start) = alters.or_else(|| match_kw_seq(&upper, i, &["DROP", "TABLE"])) else {
+        return classify_statement(text).into_iter().collect();
+    };
+    for words in [&["IF", "EXISTS"][..], &["ONLY"][..]] {
+        let at = skip_ws(&upper, start);
+        start = match_kw_seq(&upper, at, words).unwrap_or(at);
+    }
+    // What every part has in front: `ALTER TABLE name` or `DROP TABLE`.
+    let head = if alters.is_some() {
+        let Some((_, end)) = parse_qualified_name(&raw, start) else {
+            return Vec::new();
+        };
+        end
+    } else {
+        start
+    };
+    let mut parts = vec![head];
+    let mut depth = 0i32;
+    let mut at = head;
+    while at < raw.len() {
+        if let Some(end) = quoted_end(&raw, at) {
+            at = end;
+            continue;
+        }
+        match raw[at] {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => parts.push(at + 1),
+            _ => {}
+        }
+        at += 1;
+    }
+    let prefix: String = raw[..head].iter().collect();
+    parts
+        .iter()
+        .enumerate()
+        .filter_map(|(n, &from)| {
+            let to = parts.get(n + 1).map_or(raw.len(), |next| next - 1);
+            let part: String = raw[from..to].iter().collect();
+            classify_statement(&format!("{prefix} {part}"))
+        })
+        .collect()
+}
+
 /// Classify one whitespace-normalized statement (as produced by `splitter::split_statements`).
 /// Never panics on any input, including truncated or nonsensical text.
 pub fn classify_statement(text: &str) -> Option<ParsedStmt> {
@@ -92,9 +145,12 @@ pub fn classify_statement(text: &str) -> Option<ParsedStmt> {
             .map(|((schema, table), _)| ParsedStmt::DropTable { schema, table });
     }
 
-    // ALTER TABLE [ONLY] name  { ENABLE|DISABLE ROW LEVEL SECURITY | RENAME TO name }
+    // ALTER TABLE [IF EXISTS] [ONLY] name  { ENABLE|DISABLE ROW LEVEL SECURITY | RENAME TO name }
     if let Some(j0) = match_kw_seq(&upper, i, &["ALTER", "TABLE"]) {
         let mut j = skip_ws(&upper, j0);
+        if let Some(j2) = match_kw_seq(&upper, j, &["IF", "EXISTS"]) {
+            j = skip_ws(&upper, j2);
+        }
         if let Some(j2) = match_kw_seq(&upper, j, &["ONLY"]) {
             j = skip_ws(&upper, j2);
         }
