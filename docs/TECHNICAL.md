@@ -11271,7 +11271,8 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   current tree and has an edge to a changed path. A removed file is still a target: it is given to
   the resolver with an empty body, so a file that still imports it resolves. One step only: a file
   that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
-  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
+  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases,
+  inherited through `extends` included;
   named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
   `require()`), Python (relative imports and dotted absolute imports that exactly one file
   matches). An external package or an ambiguous specifier adds nothing.
@@ -11307,15 +11308,42 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     `@acme/money/rates` without `exports` is a path in the package. It resolves only when those
     are exactly one file of the repository, so an entry that is a built file (`dist/`) adds
     nothing and a `module` and `main` that are two files are not guessed between. A specifier the
-    graph already resolves (a relative path, the nearest `tsconfig.json`'s own alias) is not
-    resolved again, so a nearer alias wins over a package of the same name.
-  - *`tsconfig.json` `extends`* (`ts_extends.rs`). The nearest `tsconfig.json`'s `extends` (a
-    string or a list, later over earlier, the config's own options over all) is followed to a
-    file of the repository (`./base` also reads `./base.json`), with `baseUrl` relative to the
-    config that sets it and `paths` relative to `baseUrl`, or to the config that sets `paths`.
-    An `extends` that names a registry package, a missing file or a file that does not parse
-    makes the chain unknown and nothing resolves through it. The checks' own graph still does not
-    follow `extends`.
+    graph already resolves (a relative path, an alias of the nearest `tsconfig.json`, its own or
+    inherited through `extends`) is not resolved again, so a nearer alias wins over a package of
+    the same name.
+  - *`tsconfig.json` `extends`* (`ts_extends.rs`, #1003; in the checks' graph since #1066). The
+    nearest `tsconfig.json`'s `extends` (a string or a list, later over earlier, the config's own
+    options over all) is followed to a file of the repository (`./base` also reads
+    `./base.json`), with `baseUrl` relative to the config that sets it and `paths` relative to
+    `baseUrl`, or to the config that sets `paths`. `TsConfigs::load` works out each config's
+    aliases once (`ExtendedTsConfigs::aliases`), so `build_import_graph`, `EcmaResolver` and this
+    search all resolve an inherited alias, and a check finding through one appears. An `extends`
+    that names a registry package, a missing file, a file that does not parse or a cycle makes the
+    chain unknown: nothing is inherited through it, and the config resolves through its own
+    `baseUrl` and `paths` only, as the graph read every config before it followed `extends`
+    (never a guess at what the unread config sets). Because the graph resolves an inherited alias
+    itself, `workspace_name_edges` no longer resolves `extends` on its own; it still names the
+    configs of a chain it could not read. A config with `//` and `/* */` comments or trailing commas parses (#1066:
+    `tsc --init` writes comments, so a commented base config every package extends is the common
+    layout), through the one reader the graph and this walk share (see *tsconfig JSONC*).
+  - *tsconfig JSONC* (#1066, `resolver::parse_tsconfig` and `resolver/jsonc.rs`).
+    `TsConfigs::load`, shared by the checks' graph and this search, and the `extends` walk read a
+    `tsconfig.json` as `tsc` does: plain JSON is parsed as it is; only a file that is not valid
+    JSON is parsed again after `strip_jsonc` removes its comments and the commas that close an
+    object or a list. A `//` or `/*` inside a string (`"http://..."`, `"src/**/*"`) is text, never
+    a comment. A block comment that never closes, or any file that still does not parse, is not
+    read: the file is no entry in the graph (no alias, as before) and the note names it as "does
+    not parse". Because the graph reads these files now, a check finding that goes through an
+    alias in a commented `tsconfig.json` appears where it did not (for example
+    `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` through an `@/` alias). A commented package config that
+    only extends a base no longer hides the base's alias: before #1066 such a config was skipped,
+    so an ancestor `tsconfig.json` governed and its `paths` resolved; now it parses, is the
+    nearest config, and resolves through the `paths` and `baseUrl` it inherits along its
+    `extends` chain, so the same findings appear. The Layer-2 gate reads only the files its
+    checkers' interest globs match, so `ImportBoundaryChecker` also matches `**/tsconfig*.json`
+    (`tsconfig.base.json`, `tsconfig.app.json`); a base config under another name is not read on
+    that path and its chain resolves through the config's own options. A `package.json` with comments is not read (npm does not read one): it keeps the
+    "comments or trailing commas are not read" reason.
   - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
     `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
     (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
@@ -11323,10 +11351,11 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
     not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
     does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
-    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
-    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
-    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    does not parse. A `tsconfig.json` is read with its comments and trailing commas (#1066), so
+    only one that does not parse even without them is listed, as "does not parse". A `package.json`
+    that would parse without its `//` and `/* */` comments and trailing commas is "comments or
+    trailing commas are not read" (`json_unread_reason`, which only names the reason: a
+    `package.json` with comments is still not read); a `Cargo.toml` nested
     past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
     (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
@@ -11392,6 +11421,20 @@ a file outside the workspace; an alias through `extends`; a nearer alias over a 
 kind of manifest the search cannot read named in the note, and manifests that parse never named);
 `reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
 `extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::jsonc` and `extract::resolver::tsconfig_jsonc_tests` (#1066: a line comment,
+a block comment, a trailing comma in an object and in a list, comment markers inside strings with
+a plain-file twin, a block comment that never closes and a file that stays broken, each through
+the graph); `extract::resolver::tsconfig_extends_graph_tests` (#1066: an alias inherited from a
+root config, `paths` without `baseUrl` relative to the config that sets them, own `paths` over
+inherited ones, a later `extends` entry over an earlier one, a chain with a base that does not
+parse and a cycle resolving through the own options only; each checks `EcmaResolver` agrees with
+the graph); `import_boundary_checker` `ts_alias_in_a_commented_tsconfig_still_gives_the_boundary_finding`
+with its plain twin, and `import_boundary_checker::tsconfig_extends_tests`
+`a_commented_package_config_does_not_hide_the_alias_its_root_base_sets`,
+`an_alias_from_a_commented_base_config_reached_through_extends_gives_the_boundary_finding` with
+its plain twin, `a_package_alias_beside_a_registry_extends_still_gives_the_boundary_finding` and
+`the_layer_2_gate_reads_the_base_config_an_extends_names`; `reinspection/importers_workspace_tests.rs` `typescript_an_alias_from_a_commented_base_config_is_followed`
+and its plain twin, and `typescript_a_commented_tsconfig_is_no_longer_named_in_the_note`;
 `extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
 in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;

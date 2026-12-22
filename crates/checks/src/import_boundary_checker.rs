@@ -95,7 +95,10 @@ const RULE_IDS: &[&str] = &[
 /// only reads files matching the union of every ARMED checker's `interest_globs` — so the
 /// architecture.toml and any tsconfig.json path aliasing the resolver needs must be declared
 /// here too, or the Layer-2 gate would silently see this checker as "unconfigured" even when
-/// a real config sits on disk).
+/// a real config sits on disk). `tsconfig*.json` also covers the base configs a `tsconfig.json`
+/// extends under the names `tsc` projects give them (`tsconfig.base.json`,
+/// `tsconfig.app.json`), whose aliases the graph inherits (#1066); a base under another name is
+/// not read on that path, and its chain resolves through the config's own options only.
 const INTEREST_GLOBS: &[&str] = &[
     "**/*.rs",
     "**/*.ts",
@@ -106,6 +109,7 @@ const INTEREST_GLOBS: &[&str] = &[
     ARCHITECTURE_CONFIG_PATH,
     "tsconfig.json",
     "**/tsconfig.json",
+    "**/tsconfig*.json",
 ];
 
 pub struct ImportBoundaryChecker;
@@ -378,6 +382,9 @@ fn glob_refs(globs: &[String]) -> Vec<&str> {
 }
 
 #[cfg(test)]
+mod tsconfig_extends_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -630,6 +637,55 @@ domain       = []
             ("src/domain/order.ts", "export class Order {}\n"),
         ]);
         assert!(ImportBoundaryChecker.check(&view(&f)).is_empty());
+    }
+
+    /// #1066: a commented `tsconfig.json` (`tsc --init` writes comments) still carries its
+    /// aliases to the graph, so a handler reaching a repository through the alias is flagged.
+    #[test]
+    fn ts_alias_in_a_commented_tsconfig_still_gives_the_boundary_finding() {
+        let f = with_config(vec![
+            (
+                "tsconfig.json",
+                "{\n  // aliases\n  \"compilerOptions\": {\"baseUrl\": \".\", \"paths\": {\"@/*\": \
+                 [\"src/*\",]}},\n}\n",
+            ),
+            (
+                "src/routes/orders.ts",
+                "import { OrdersRepo } from '@/repositories/orders_repo';\nexport function f(r: OrdersRepo) {}\n",
+            ),
+            ("src/repositories/orders_repo.ts", "export class OrdersRepo {}\n"),
+        ]);
+        let vs = ImportBoundaryChecker.check(&view(&f));
+        let hits: Vec<_> = vs
+            .iter()
+            .filter(|v| v.rule_id == RULE_NO_CROSS_BOUNDARY_IMPORTS)
+            .collect();
+        assert_eq!(hits.len(), 1, "{vs:#?}");
+        assert_eq!(hits[0].file, "src/routes/orders.ts");
+    }
+
+    /// The twin: the same repo with a plain tsconfig gives the same finding.
+    #[test]
+    fn ts_alias_in_a_plain_tsconfig_gives_the_boundary_finding() {
+        let f = with_config(vec![
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}"#,
+            ),
+            (
+                "src/routes/orders.ts",
+                "import { OrdersRepo } from '@/repositories/orders_repo';\nexport function f(r: OrdersRepo) {}\n",
+            ),
+            ("src/repositories/orders_repo.ts", "export class OrdersRepo {}\n"),
+        ]);
+        let vs = ImportBoundaryChecker.check(&view(&f));
+        assert_eq!(
+            vs.iter()
+                .filter(|v| v.rule_id == RULE_NO_CROSS_BOUNDARY_IMPORTS)
+                .count(),
+            1,
+            "{vs:#?}"
+        );
     }
 
     // ── D3: no-config repo abstains entirely ───────────────────────────────────
