@@ -49,7 +49,8 @@ fn open_the_rule_of(stack: &Stack, site: &Value) -> String {
 /// carried, and what its "+N also match" chip and Decision cell say.
 fn row_of_rule(stack: &Stack, sub: &str, place: &str) -> (bool, String, String) {
     let row = format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"]')].find(r => \
+        "[...document.querySelectorAll('.site-row')].find(r => \
+         r.querySelector('.site-loc[data-node=\"{}\"]') && \
          (r.querySelector('.col-loc')||{{textContent:''}}).textContent.includes({}))",
         token(sub),
         support::js_str(place)
@@ -495,7 +496,8 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     let carrier_sub = open_the_rule_of(&stack, &carrier);
     let carried_sub = open_the_rule_of(&stack, &carried);
     stack.js(&format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+        "[...document.querySelectorAll('.site-row .site-loc[data-node=\"{}\"]')].map(e => \
+         e.closest('.col-loc')).find(e => \
          e.textContent.includes({})).click()",
         token(&carried_sub),
         support::js_str(&place)
@@ -527,7 +529,8 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     let (_, chip, _) = row_of_rule(&stack, &carrier_sub, &place);
     assert!(chip.contains("also match"), "{chip}");
     stack.js(&format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+        "[...document.querySelectorAll('.site-row .site-loc[data-node=\"{}\"]')].map(e => \
+         e.closest('.col-loc')).find(e => \
          e.textContent.includes({})).click()",
         token(&carrier_sub),
         support::js_str(&place)
@@ -833,7 +836,8 @@ fn confirmed_on_a_held_critical_place_that_carries_a_merged_duplicate_clears_the
     let (other_rule, other_sub) = subs.iter().find(|(r, _)| *r != head_rule).cloned().unwrap();
     let click_row = |sub: &str| {
         stack.js(&format!(
-            "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+            "[...document.querySelectorAll('.site-row .site-loc[data-node=\"{}\"]')].map(e => \
+         e.closest('.col-loc')).find(e => \
              e.textContent.includes({})).click()",
             token(sub),
             support::js_str(place)

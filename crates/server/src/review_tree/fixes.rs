@@ -36,7 +36,7 @@
 //! Nothing here removes, hides or changes a row. The merge is a ledger entry
 //! ([`FixMergeBlock`]), not a decision record.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -912,6 +912,14 @@ impl FixIndex {
         let Some(tree) = tree else {
             return Self::default();
         };
+        // Read once: a large report holds nearly as many Fixes as sub-groups, so looking through
+        // every Fix for each sub-group costs the square of them (#683).
+        let mut in_a_fix: HashSet<&str> = HashSet::new();
+        for m in tree.fixes.iter().flat_map(|f| f.members.iter()) {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            in_a_fix.insert(m);
+        }
         let covers_all = tree
             .nodes
             .iter()
@@ -920,11 +928,7 @@ impl FixIndex {
                 super::work_count::tick(super::work_count::Site::TreeAssembly);
                 n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id)
             })
-            .all(|n| {
-                #[cfg(test)]
-                super::work_count::tick(super::work_count::Site::TreeAssembly);
-                tree.fix_of(&n.id).is_some()
-            });
+            .all(|n| in_a_fix.contains(n.id.as_str()));
         // A Fix stored before the split by repository (#612) can list places in two repositories:
         // it is worked out again here, so every export splits it the same way a fresh tree does.
         let one_repo_each = !tree.fixes_span_repos();

@@ -546,6 +546,7 @@ fn the_merge_picker_lists_the_possible_duplicate_first_and_marks_the_pick() {
         rule_id: other.rule_id.clone(),
         path: other.path.clone(),
         line: other.line,
+        group_id: String::new(),
     });
     let draft = MergeDraft {
         query: String::new(),
@@ -1438,6 +1439,7 @@ fn thrown_out_row() -> SiteRow {
         path: "src/other.rs".to_string(),
         line: 9,
         hint: "same line".to_string(),
+        group_id: String::new(),
     });
     row
 }
@@ -1799,4 +1801,48 @@ async fn rulings_on_several_rows_say_how_many_replaced_an_earlier_decision() {
         done.replaced_toast(TriageState::Confirmed).as_deref(),
         Some("2 rows confirmed. 1 of them replaces an earlier decision.")
     );
+}
+
+/// #1544: a decision the detail writes (a merge, a ruling on a thrown-out row) is the review
+/// timer's, a put-back or an edit is not, and the undo of that bar, and of no other, takes the row
+/// back.
+#[test]
+fn the_details_decisions_feed_the_review_timer_and_only_their_own_undo_takes_them_back() {
+    use super::{timed_decision, timed_undone, DetailTimed, Posted};
+    use camerata_api_types::decisions::{Decision, DecisionState};
+    let row = camerata_ui_core::test_support::review_fixtures::dataset_base().rows[0].clone();
+    let decision = |state: DecisionState| -> Posted {
+        let mut d: Decision = serde_json::from_value(serde_json::json!({
+            "id": "dec-1", "key": row.site_key, "state": "confirmed", "reason": "r",
+            "scope": "site", "decided_by": "operator", "decided_at": "2026-12-20T00:00:00Z",
+            "run_id": "run-1", "engine_version": "e",
+        }))
+        .expect("a decision");
+        d.state = state;
+        Posted::Decision(d)
+    };
+    assert_eq!(
+        timed_decision(
+            &decision(DecisionState::MergedInto("other".to_string())),
+            &row
+        ),
+        Some(DetailTimed::Decided(Box::new(row.clone())))
+    );
+    assert_eq!(
+        timed_decision(&decision(DecisionState::FalsePositive), &row),
+        Some(DetailTimed::Decided(Box::new(row.clone())))
+    );
+    assert_eq!(
+        timed_decision(&decision(DecisionState::EngineRestored), &row),
+        None
+    );
+    assert_eq!(timed_decision(&Posted::Acked, &row), None);
+
+    let remembered = (1_000, row.site_key.clone());
+    assert_eq!(
+        timed_undone(Some(&remembered), 1_000),
+        Some(row.site_key.clone())
+    );
+    assert_eq!(timed_undone(Some(&remembered), 2_000), None, "another bar");
+    assert_eq!(timed_undone(None, 1_000), None);
 }

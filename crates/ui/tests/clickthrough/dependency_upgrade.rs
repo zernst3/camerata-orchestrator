@@ -85,6 +85,14 @@ fn node_id(stack: &Stack, label: &str) -> (String, String) {
     (id(&node["id"]), id(&rule["parent"]))
 }
 
+/// The chevron of a tree node: the table's own, on the node's header row.
+fn chevron(node: &str) -> String {
+    format!(
+        "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+        token(node)
+    )
+}
+
 #[test]
 fn an_upgrade_that_crosses_a_major_version_says_so_and_lists_every_advisory() {
     let stack = Stack::open_prepared(Seed::Base, add_advisories);
@@ -94,10 +102,7 @@ fn an_upgrade_that_crosses_a_major_version_says_so_and_lists_every_advisory() {
 
     // Open the upgrade: its header names the versions, the advisories it closes and the label.
     for node in [category.as_str(), &format!("rule:{RULE}")] {
-        stack.click(
-            &format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node)),
-            "",
-        );
+        stack.click(&chevron(node), "");
     }
     stack.click(&format!(".tree-node[data-node=\"{}\"]", token(&lodash)), "");
     stack.wait_text(".node-title", label);
@@ -108,10 +113,7 @@ fn an_upgrade_that_crosses_a_major_version_says_so_and_lists_every_advisory() {
     );
 
     // Every advisory row is listed under it.
-    stack.click(
-        &format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(&lodash)),
-        "",
-    );
+    stack.click(&chevron(&lodash), "");
     stack.wait_for("the three advisories", "T.count('.site-row') === 3");
 
     // The upgrade that stays inside its major version has no label.

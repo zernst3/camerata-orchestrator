@@ -86,9 +86,8 @@ fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
     if decided_alone(f, reviewed) {
         return true;
     }
-    let effective = camerata_api_types::decisions::effective_by_key(reviewed.records());
     matches!(
-        effective.get(f.site_key.as_str()).and_then(|r| r.inherited_from.as_deref()),
+        reviewed.record_in_force(&f.site_key).and_then(|r| r.inherited_from.as_deref()),
         Some(parent) if decided_with_its_fix(parent, reviewed)
     )
 }
@@ -103,8 +102,7 @@ pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
     ) {
         return true;
     }
-    let effective = camerata_api_types::decisions::effective_by_key(reviewed.records());
-    match effective.get(f.site_key.as_str()) {
+    match reviewed.record_in_force(&f.site_key) {
         Some(record) => record.inherited_from.is_none(),
         None => reviewed.has_decision(f),
     }
@@ -113,8 +111,8 @@ pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
 /// Whether the row's effective record is one the reviewer made on the row itself (not a group's
 /// record, and not a severity edit, which has no record to replace).
 pub(crate) fn decided_by_own_record(f: &Finding, reviewed: &ReviewedReport) -> bool {
-    camerata_api_types::decisions::effective_by_key(reviewed.records())
-        .get(f.site_key.as_str())
+    reviewed
+        .record_in_force(&f.site_key)
         .is_some_and(|r| r.inherited_from.is_none())
 }
 
@@ -126,11 +124,7 @@ pub(crate) fn decided_by_own_record(f: &Finding, reviewed: &ReviewedReport) -> b
 /// found the row's record live, and a live record inherited from a node is only live while its
 /// node record is live and lists the row, so the node record is found and checked here.
 fn decided_with_its_fix(parent: &str, reviewed: &ReviewedReport) -> bool {
-    reviewed.records().iter().any(|d| {
-        d.id == parent
-            && d.is_active()
-            && matches!(&d.scope, camerata_api_types::decisions::Scope::Node(id) if is_fix_scope(id))
-    })
+    reviewed.is_decision_on_a_fix(parent)
 }
 
 /// A node id the reviewer decides as a Fix or a rule group.

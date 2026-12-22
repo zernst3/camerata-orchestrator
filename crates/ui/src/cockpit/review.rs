@@ -50,6 +50,30 @@ pub(super) const REVIEW_STATS_ID: &str = "camerata-review-stats";
 // press must not first resume an idle timer (as a key or click would) and then have its action
 // undo that. A test pins that the strip and the script use the same attribute name.
 
+/// How far the click-through build has moved the timer's clocks forward, in milliseconds (#1544).
+///
+/// The click-through build (feature `liveview-review`) reads it from the file
+/// `CAMERATA_REVIEW_CLOCK_FILE` names, so a test can let three idle minutes pass in no time and
+/// show they are not counted, and can put a known stretch of work before a decision. A missing or
+/// unreadable file is no skew. Without that feature this is always zero and the variable is never
+/// read: the shipped app's timer runs on the real clocks only. (The undo bars keep their own
+/// manual clock, `undo_clock`.)
+#[cfg(feature = "liveview-review")]
+fn clock_skew_ms() -> u64 {
+    static FILE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| std::env::var_os("CAMERATA_REVIEW_CLOCK_FILE").map(Into::into))
+        .as_ref()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// The shipped build moves no clock.
+#[cfg(not(feature = "liveview-review"))]
+fn clock_skew_ms() -> u64 {
+    0
+}
+
 /// The one review timer for the results view, cheap to clone and compare (props).
 #[derive(Clone)]
 pub(super) struct ReviewHandle {
@@ -97,8 +121,13 @@ pub(super) fn use_review_handle() -> ReviewHandle {
 impl ReviewHandle {
     /// Now, on both clocks. The only place the timer's time is read.
     pub(super) fn now(&self) -> Moment {
-        let wall = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
-        let mono = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let skew = clock_skew_ms();
+        let wall = u64::try_from(chrono::Utc::now().timestamp_millis())
+            .unwrap_or(0)
+            .saturating_add(skew);
+        let mono = u64::try_from(self.epoch.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_add(skew);
         Moment::new(mono, wall)
     }
 
@@ -193,6 +222,19 @@ impl ReviewHandle {
             let refs: Vec<RowRef> = rows.iter().map(RowRef::of).collect();
             self.timer.borrow_mut().decided(&refs, now);
         }
+        self.refresh(true);
+        self.flush();
+    }
+
+    /// The Tree lane has just written a decision on these rows (one event: a group decision's
+    /// time is split across its rows). The same timer and the same rule as [`Self::decided`]; the
+    /// Tree names its rows by site key, which is the Flat view's `finding_key` of the same finding.
+    pub(super) fn decided_rows(&self, rows: &[RowRef]) {
+        if rows.is_empty() {
+            return;
+        }
+        let now = self.now();
+        self.timer.borrow_mut().decided(rows, now);
         self.refresh(true);
         self.flush();
     }
@@ -433,9 +475,10 @@ pub(super) fn TimerControl(
     }
 }
 
-/// [`TimerControl`] wired to the live timer, for an overlay. Draws nothing when the surface has
-/// no timer (a view mounted on its own, as the props-only tests do). After a press the overlay
-/// it was pressed in gets the keyboard back (`return_focus`, a DOM id, through `focus_element`).
+/// [`TimerControl`] wired to the live timer, for an overlay or for the Tree lane's strip (#1544).
+/// Draws nothing when the surface has no timer (a view mounted on its own, as the props-only
+/// tests and the review lanes on their own do). After a press the surface it was pressed in gets
+/// the keyboard back (`return_focus`, a DOM id, through `focus_element`).
 #[component]
 pub(super) fn OverlayTimerControl(
     id: String,
@@ -445,6 +488,10 @@ pub(super) fn OverlayTimerControl(
     /// caret out of the reason field.
     #[props(default = true)]
     focus_back: bool,
+    /// Draw the strip's ` . ` before the control (the Tree lane's strip), and only when there is
+    /// a control to separate.
+    #[props(default)]
+    separator: bool,
 ) -> Element {
     let Some(review) = try_use_context::<ReviewHandle>() else {
         return rsx! {};
@@ -456,7 +503,12 @@ pub(super) fn OverlayTimerControl(
             super::viewer::focus_element(&return_focus);
         }
     });
-    rsx! { TimerControl { timer, on_toggle, id } }
+    rsx! {
+        if separator {
+            span { class: "progress-eta", " \u{b7} " }
+        }
+        TimerControl { timer, on_toggle, id }
+    }
 }
 
 // ── The internal stats view ──────────────────────────────────────────────────────────────────

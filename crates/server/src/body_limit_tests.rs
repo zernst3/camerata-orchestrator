@@ -223,6 +223,18 @@ async fn every_route_that_carries_a_review_takes_more_than_two_mb_and_refuses_pa
     }
 }
 
+/// The larger limits are each route's own: a route that carries no review keeps axum's limit, just
+/// above it, while the draft takes the very same body.
+#[tokio::test]
+async fn another_route_keeps_the_ordinary_limit() {
+    let app = app();
+    let body = serde_json::to_vec(&serde_json::json!({ "pad": "x".repeat(AXUM_DEFAULT) })).unwrap();
+    let (status, _) = send(&app, "POST", "/api/repo-path", body.clone()).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, answer) = send(&app, "POST", "/api/onboard/draft", body).await;
+    assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
+}
+
 /// A route under a small limit, to drive the guard without a 100 MB body.
 fn tiny(limit: usize) -> Router {
     Router::new().route(

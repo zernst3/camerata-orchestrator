@@ -277,6 +277,9 @@ impl<'a> ReviewComposer<'a> {
             rule_id: target.map(|t| t.rule_id.clone()).unwrap_or_default(),
             path: target.map(|t| t.path.clone()).unwrap_or_default(),
             line: target.map_or(0, |t| t.line),
+            group_id: target
+                .and_then(|t| t.group_path.get(2).cloned())
+                .unwrap_or_default(),
         })
     }
 
@@ -417,6 +420,14 @@ impl<'a> ReviewComposer<'a> {
                 label: self
                     .row(target)
                     .map_or_else(String::new, |t| format!("{}:{}", t.path, t.line)),
+                rule_id: self
+                    .row(target)
+                    .map(|t| t.rule_id.clone())
+                    .unwrap_or_default(),
+                group_id: self
+                    .row(target)
+                    .and_then(|t| t.group_path.get(2).cloned())
+                    .unwrap_or_default(),
             }),
             held: self.hold_of(key),
             needs_own_decision: self.index.needs_own.contains(key),
