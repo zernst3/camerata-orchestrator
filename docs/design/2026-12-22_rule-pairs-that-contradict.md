@@ -102,10 +102,14 @@ the texts as they were found. This table says what the rules say now.
 | M6 | ARCH-BOUNDARY-VALIDATION-1: a limit in the database or on a bucket isn't a repeated check | Missed 6. |
 | M7 | The fix of SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1: a table of its own, then a payload from the server, a column privilege last | The Product Owner's order. |
 | C1 to C9 | Section C, but the line on JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 (C4), which is held | C3 changes the default way of ARCH-TRUNK-SYNC-1. |
-| D1 | ARCH-MIDDLEWARE-FIRST-1 and ARCH-FETCH-THEN-AUTHORIZE-1 accept a plain check and a query limited to the caller | Middleware is never the only check. |
+| D1 | ARCH-MIDDLEWARE-FIRST-1 and ARCH-FETCH-THEN-AUTHORIZE-1 accept a plain check and a query limited to the caller | Middleware is never the only check. A policy counts only on this table, for this operation and for the role that the code uses. |
 | D8 | ARCH-HOT-READ-CACHE-1: no cache is fine, permissions are not cached | The marks of its options change with step 2 of #1666. |
 | D9 | SEC-NO-SECRET-FILE-1 accepts a `.pem` with only certificates, in the text and in the check | A key anywhere in the file, an encrypted key and an unreadable file are reported. |
 | D12 | The shape and the names of tests are our recommendation, low at most | A test in several steps is fine when the order is what it proves. |
+| A1, the fact | Both realtime rules: a deletion reaches every subscriber with its primary key | A key that says something is reported. Whether a public channel is fine waits for the owner. |
+| A23, the stricter half | SUPABASE-REALTIME-AUTHORIZATION-1: the channel policy compares `realtime.topic()` with a record of the caller | A channel for everybody is held for a person. A number in a topic waits for the owner. |
+| A27, the stricter half | SUPABASE-AUTH-SESSION-LIFETIME-1: the reason says why renewing the token can't do the job | More than a day is always reported. The other rule gives way only with the owner's yes. |
+| B7, the stricter half | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1: a quoting function only in its own place, in the text and in the check | A table name that the caller chooses comes from a fixed list. SEC-NO-RAW-SQL-CONCAT-1 waits for the owner. |
 
 B1 and the other lines of section D are in the pull requests 1733, 1732 and 1721. Section E is not built: it extends the
 way in which PR 1732 joins the rows of one place, so it comes after that one. The lines of section F stand in their issues.
