@@ -110,7 +110,10 @@ fn the_projects_own_way_wins_and_a_fault_or_the_default_is_never_its_way() {
     );
     assert!(!text.contains(CHOICE_SENTENCE), "{text}");
     assert!(text.contains(HARM_SENTENCE), "{text}");
-    assert!(text.contains("needs one of the ways and uses none"), "{text}");
+    assert!(
+        text.contains("needs one of the ways and uses none"),
+        "{text}"
+    );
     let c = Choice::of(&r).unwrap();
     for directive in [DEFAULT, "Hotlink the image.", "", "Another text"] {
         assert_eq!(c.picked(directive), None, "{directive}");
@@ -219,11 +222,7 @@ async fn every_choice_rule_of_the_library_is_sent_with_all_its_ways() {
                 }
             }
             for o in &r.options {
-                let mark = if is_fault(id, &o.id, o.violates) {
-                    "ALWAYS WRONG"
-                } else {
-                    "accepted"
-                };
+                let mark = mark_of(id, &o.id, o.violates);
                 if !text.contains(&format!("* `{}` ({mark}): ", o.id)) {
                     bad.push(format!("{id}, {path}: the way {} is missing", o.id));
                 }
@@ -268,6 +267,82 @@ async fn each_unmarked_unsafe_option_is_still_needed_and_sent_as_always_wrong() 
     }
 }
 
+/// The ways with a limit are never called right, on any path, and never always wrong either.
+#[tokio::test]
+async fn a_way_with_a_limit_is_sent_with_its_limit_and_never_as_accepted() {
+    let set = library().await;
+    for (id, option, limit) in NEVER_CALLED_RIGHT {
+        let r = set
+            .get_by_id(id)
+            .unwrap_or_else(|| panic!("{id} left the library: remove its entry"));
+        assert!(is_choice(r), "{id} is no choice any more: remove its entry");
+        let o = r
+            .options
+            .iter()
+            .find(|o| o.id == *option)
+            .unwrap_or_else(|| panic!("{id} has no option {option}: remove the entry"));
+        assert!(!o.violates, "{id} {option} is marked: remove the entry");
+        assert!(!is_accepted(id, option, false) && !is_fault(id, option, false));
+        let line = format!("* `{option}` ({limit}): ");
+        for directive in [
+            crate::onboard::selection::library_default_directive(r),
+            "another".to_string(),
+        ] {
+            let text = text_for_model(Some(r), &directive);
+            assert!(text.contains(&line), "{text}");
+        }
+        let own = text_for_model(Some(r), &o.directive);
+        assert!(
+            own.contains(&format!("(this project's way; {limit})")),
+            "{own}"
+        );
+        let chat = crate::chat_finding::rule_section(id, Some(r));
+        assert!(chat.contains(&format!("({limit})")), "{chat}");
+    }
+    assert!(set.get_by_id("SQL-TIMESTAMPTZ-1").is_some());
+}
+
+/// How much longer a choice rule's text got, for the price estimate: under 300 tokens for each of
+/// the rules that are on by default (four characters counted as one token).
+#[tokio::test]
+async fn the_longer_text_of_a_choice_rule_stays_within_its_measure() {
+    let set = library().await;
+    let (mut rules, mut more) = (0usize, 0usize);
+    for r in set
+        .iter()
+        .filter(|r| is_choice(r) && !r.opt_in_only && r.is_inspectable())
+    {
+        let directive = crate::onboard::selection::library_default_directive(r);
+        rules += 1;
+        more += text_for_model(Some(r), &directive).chars().count() - directive.chars().count();
+    }
+    let each = more / 4 / rules;
+    println!("{rules} choice rules, {each} more tokens for each");
+    assert!(rules > 50 && each < 300, "{rules} rules, {each} tokens");
+}
+
+/// A way picked for this inspection reaches the server only as the rule's directive.
+#[test]
+fn a_way_picked_for_this_inspection_is_read_back_from_the_directive() {
+    let mut set = RuleSet::default();
+    set.push(rule(Some(RuleKind::Decision), false));
+    let id = "ACME-IMAGES-1";
+    let read = |saved: Option<&str>, directive: &str| {
+        let saved = saved
+            .map(|s| (id.to_string(), s.to_string()))
+            .into_iter()
+            .collect();
+        chosen_with_picks(&saved, [(id, directive)], &set)
+            .get(id)
+            .cloned()
+    };
+    let pick = "Use the framework's image.";
+    assert_eq!(read(None, pick).as_deref(), Some("primitive"));
+    assert_eq!(read(Some("hotlink"), pick).as_deref(), Some("primitive"));
+    assert_eq!(read(Some("hotlink"), DEFAULT).as_deref(), Some("hotlink"));
+    assert_eq!(read(None, DEFAULT), None);
+}
+
 #[test]
 fn the_short_text_keeps_its_meaning_when_a_list_cuts_it() {
     let c = Choice::of(&rule(Some(RuleKind::DecisionWithFloor), true)).unwrap();
@@ -275,7 +350,10 @@ fn the_short_text_keeps_its_meaning_when_a_list_cuts_it() {
     let text = c.short_text(&"How images are drawn. ".repeat(40));
     let first: String = text.chars().take(240).collect();
     assert!(first.starts_with("How images are drawn."), "{first}");
-    assert!(first.contains("each accepted way is right, using none is not"), "{first}");
+    assert!(
+        first.contains("each accepted way is right, using none is not"),
+        "{first}"
+    );
     assert!(first.contains("Always wrong: label of hotlink."), "{first}");
     assert!(c.short_text("").starts_with("A choice: "));
     assert!(text.ends_with("Ways: label of one-component; label of primitive"));

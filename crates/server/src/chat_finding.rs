@@ -172,11 +172,12 @@ pub(crate) fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -
                 ""
             };
             let fault = if crate::choice_rules::is_fault(rule.id_str(), &o.id, o.violates) {
-                " (always wrong)"
+                " (always wrong)".to_string()
             } else if choice.is_some() {
-                " (accepted)"
+                let mark = crate::choice_rules::mark_of(rule.id_str(), &o.id, o.violates);
+                format!(" ({mark})")
             } else {
-                ""
+                String::new()
             };
             out.push_str(&format!(
                 "  - {}{default}{fault}: {} Why: {}\n",

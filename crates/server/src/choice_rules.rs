@@ -11,6 +11,8 @@
 //! What stays reportable: a code base that mixes the ways, a way that is always wrong and, where
 //! the project chose a way itself, a departure from that one.
 
+use std::collections::HashMap;
+
 use camerata_rules::{Rule, RuleKind};
 
 /// The sentence every choice rule's text opens with.
@@ -42,7 +44,95 @@ const UNMARKED_UNSAFE: &[(&str, &str)] = &[
         "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         "pages-live-anywhere-under-app-that-is-convenient",
     ),
+    (
+        "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1",
+        "reducers-perform-side-effects-such-as-api-calls",
+    ),
+    (
+        "RUST-DIOXUS-5",
+        "side-effects-run-directly-in-the-component-body",
+    ),
 ];
+
+/// Options of rules of kind `decision` that are never called right, with what the model is told in
+/// place of it. The first group are the ways that get a mark with a limit in #1666: marked ALWAYS
+/// WRONG they would report correct code, and called right they would hide the harm. The second are
+/// ways whose harm is judged on its own. An entry of the first group goes once the library marks
+/// it: a test fails when the option is gone, marked or of another kind.
+const NEVER_CALLED_RIGHT: &[(&str, &str, &str)] = &[
+    (
+        "JAVASCRIPT-VUE-NO-DIRECT-DOM-1",
+        "direct-dom-manipulation",
+        "a problem where it changes an element that Vue renders; focus, measuring and a library \
+         started on a template ref are fine",
+    ),
+    (
+        "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1",
+        "direct-dom-manipulation-using-documentqueryselec",
+        "a problem where it changes an element that a template binding controls; native methods \
+         inside a render callback are fine",
+    ),
+    (
+        "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1",
+        "auth-logic-in-controllers",
+        "a problem where it is the sign in or role check; a check on one loaded record is fine",
+    ),
+    (
+        "PYTHON-ORM-EAGER-LOAD-1",
+        "lazy-load-default",
+        "a problem in a loop whose length grows with the data; a short fixed list is fine",
+    ),
+    (
+        "PYTHON-TESTING-MOCK-BOUNDARIES-1",
+        "patch-at-definition-site",
+        "a problem where the tested module imported the name with `from`; after `import lib` it \
+         is fine",
+    ),
+    (
+        "GO-GRPC-PROTO-GENERATED-IMMUTABLE-1",
+        "hand-edited-generated",
+        "a problem where the file holds something that its `.proto` does not have",
+    ),
+    (
+        "RUST-SQLX-CONNECTION-POOL-SIZED-1",
+        "create-connection-per-query",
+        "a problem in a running server; a one-time script is fine",
+    ),
+    (
+        "ARCH-EXPLICIT-TX-1",
+        "each-repository-call-opens-and-commits-its-own-s",
+        "not judged by this rule; writes that belong together and can half succeed are a problem \
+         of their own",
+    ),
+    (
+        "ARCH-UTC-TIMESTAMPS-1",
+        "the-domain-holds-timestamps-as-naive-timezone-le",
+        "judged by SQL-TIMESTAMPTZ-1, not by this rule",
+    ),
+];
+
+/// What a model is told about an option that is never called right, or `None` for any other.
+fn limit_of(rule_id: &str, option_id: &str) -> Option<&'static str> {
+    NEVER_CALLED_RIGHT
+        .iter()
+        .find(|(r, o, _)| r.eq_ignore_ascii_case(rule_id) && *o == option_id)
+        .map(|(_, _, limit)| *limit)
+}
+
+/// Whether an option may be called right wherever it is used: no fault, and none of
+/// [`NEVER_CALLED_RIGHT`]. Only then can a finding be refused for calling it wrong.
+pub fn is_accepted(rule_id: &str, option_id: &str, marked: bool) -> bool {
+    !is_fault(rule_id, option_id, marked) && limit_of(rule_id, option_id).is_none()
+}
+
+/// The mark of an option in a list for a model: always wrong, its limit, or accepted.
+pub fn mark_of(rule_id: &str, option_id: &str, marked: bool) -> &'static str {
+    if is_fault(rule_id, option_id, marked) {
+        "ALWAYS WRONG"
+    } else {
+        limit_of(rule_id, option_id).unwrap_or("accepted")
+    }
+}
 
 /// Whether an option of a rule is a fault: the library marks it, or it is one of
 /// [`UNMARKED_UNSAFE`].
@@ -77,6 +167,8 @@ pub struct Way {
     pub directive: String,
     /// Always wrong, however consistently it is used.
     pub fault: bool,
+    /// What the model reads beside the way ([`mark_of`]).
+    pub mark: &'static str,
 }
 
 /// The ways a choice rule offers.
@@ -98,6 +190,7 @@ impl Choice {
                     label: o.label.clone(),
                     directive: o.directive.clone(),
                     fault: is_fault(rule.id_str(), &o.id, o.violates),
+                    mark: mark_of(rule.id_str(), &o.id, o.violates),
                 })
                 .collect(),
             default: rule.default_option.clone(),
@@ -140,12 +233,11 @@ impl Choice {
         }
         out.push_str(&format!(" {HARM_SENTENCE} The ways:"));
         for w in &self.ways {
-            let mark = if w.fault {
-                " (ALWAYS WRONG)"
-            } else if picked.is_some_and(|p| p.id == w.id) {
-                " (this project's way)"
-            } else {
-                " (accepted)"
+            let own = picked.is_some_and(|p| p.id == w.id);
+            let mark = match (own, w.mark) {
+                (true, "accepted") => " (this project's way)".to_string(),
+                (true, limit) => format!(" (this project's way; {limit})"),
+                (false, mark) => format!(" ({mark})"),
             };
             let text = if w.directive.trim().is_empty() {
                 &w.label
@@ -185,6 +277,27 @@ impl Choice {
         out.push_str(&format!(" Ways: {}", labels(false)));
         out
     }
+}
+
+/// The options chosen for a run (uppercase rule id to option id): `chosen`, the saved project's,
+/// and over it each way that was picked for this inspection. A pick reaches the server only as the
+/// directive its rule is audited under, so it is read back from there ([`Choice::picked`]).
+pub fn chosen_with_picks<'a>(
+    chosen: &HashMap<String, String>,
+    rules: impl IntoIterator<Item = (&'a str, &'a str)>,
+    corpus: &camerata_rules::RuleSet,
+) -> HashMap<String, String> {
+    let mut out = chosen.clone();
+    for (id, directive) in rules {
+        let pick = corpus
+            .get_by_id(id)
+            .and_then(Choice::of)
+            .and_then(|c| c.picked(directive).map(|w| w.id.clone()));
+        if let Some(way) = pick {
+            out.insert(id.trim().to_ascii_uppercase(), way);
+        }
+    }
+    out
 }
 
 /// The text of a rule in front of a model: `directive` as it is for a rule that describes no

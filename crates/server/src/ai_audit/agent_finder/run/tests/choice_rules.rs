@@ -531,3 +531,69 @@ fn a_run_at_real_size_refuses_only_the_bare_claims_and_stays_quick() {
         );
     }
 }
+
+/// The way was picked for this inspection only: the saved project knows nothing, and the pick
+/// arrives as the rule's directive.
+#[tokio::test]
+async fn a_way_picked_for_this_inspection_only_is_not_forgotten() {
+    for (label, claim) in [(RULE, false), (RULE, true), ("wrong way", false)] {
+        let p = labeled(wrong_at(5, "medium"), label);
+        let agent = ScriptedAgent::new(full_script(
+            &[("src/a.rs", 6), ("src/b.rs", 4)],
+            vec![if claim { only_a_way(p) } else { p }],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "problems", "problems": [1],
+                       "options": [{"id": "component", "count": 6, "places": [place(5)]}]}),
+                answer_clean("SEC-TWO-1", "src/a.rs", 1),
+            ],
+        ));
+        let opts = options();
+        assert!(opts.chosen_options.is_empty());
+        let rules = vec![
+            AuditRule::new(RULE, "Draw images the primitive way."),
+            AuditRule::new("SEC-TWO-1", "Check the caller."),
+        ];
+        let r = run_with(&agent, &repo_files(), &rules, &choice_corpus(), &opts).await;
+        let (kept, refused) = split(&r);
+        assert_eq!(refused, 0, "{label}, {claim}");
+        assert!(
+            kept.iter().any(|f| f.line == 5 && is_plain_problem(f)),
+            "{label}, {claim}: {kept:?}"
+        );
+    }
+}
+
+/// A way with a limit is never called right, so nothing about it is refused.
+#[tokio::test]
+async fn a_claim_about_a_way_with_a_limit_is_held() {
+    let id = "ARCH-UTC-TIMESTAMPS-1";
+    let mut set = camerata_rules::RuleSet::default();
+    let mut r = camerata_rules::bare_rule(id, "universal");
+    r.enforcement = EnforcementKind::Prose;
+    r.options = vec![
+        option("domain-timestamps-are-anchored-to-utc", false),
+        option("the-domain-holds-timestamps-as-naive-timezone-le", false),
+    ];
+    r.default_option = Some("domain-timestamps-are-anchored-to-utc".into());
+    r.kind = Some(RuleKind::Decision);
+    set.push(r);
+    let agent = ScriptedAgent::new(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![only_a_way(labeled(wrong_at(5, "medium"), id))],
+        vec![],
+        vec![json!({"rule": id, "answer": "problems", "problems": [1],
+                    "options": [{"id": "the-domain-holds-timestamps-as-naive-timezone-le", "count": 6, "places": [place(5)]}]})],
+    ));
+    let rules = vec![AuditRule::new(
+        id,
+        "Draw images the domain-timestamps-are-anchored-to-utc way.",
+    )];
+    let r = run_with(&agent, &repo_files(), &rules, &set, &options()).await;
+    let (kept, refused) = split(&r);
+    assert_eq!(refused, 0);
+    assert!(
+        kept.iter().any(|f| f.line == 5 && f.needs_review),
+        "{kept:?}"
+    );
+}

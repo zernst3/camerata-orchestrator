@@ -627,11 +627,10 @@ fn follows_accepted_way(f: &Finding, c: &RuleConvention) -> bool {
     else {
         return false;
     };
-    c.options
-        .iter()
-        .any(|o| o.option_id == option && !o.violates)
-        && crate::conventions::option_status(c, &c.standard, &option)
-            != camerata_api_types::audit::PlaceStatus::Departs
+    c.options.iter().any(|o| {
+        o.option_id == option && crate::choice_rules::is_accepted(&c.rule_id, &option, o.violates)
+    }) && crate::conventions::option_status(c, &c.standard, &option)
+        != camerata_api_types::audit::PlaceStatus::Departs
 }
 
 /// Move each agent problem that is not a departure from the standard of the rule it is keyed to
@@ -1138,7 +1137,13 @@ pub async fn find_repo(
     let alternatives = crate::onboard::build_rule_alternatives(
         corpus,
         selected.iter().map(|r| r.id.as_str()),
-        &options.chosen_options,
+        &crate::choice_rules::chosen_with_picks(
+            &options.chosen_options,
+            selected
+                .iter()
+                .map(|r| (r.id.as_str(), r.directive.as_str())),
+            corpus,
+        ),
     );
     let answered: Vec<usize> = reports
         .iter()
