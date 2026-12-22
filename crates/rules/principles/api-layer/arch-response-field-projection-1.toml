@@ -1,6 +1,6 @@
 id = "ARCH-RESPONSE-FIELD-PROJECTION-1"
-version = 4
-title = "REST and GraphQL responses expose an explicit, allowlisted set of fields the consumer needs, not a serialize-the-whole-model default"
+version = 6
+title = "What the server sends, as a response or with a page, carries no field that its receiver should not see"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
@@ -8,60 +8,118 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Deterministically checkable, but no off-the-shelf linter enforces it: the predicate is 'does this endpoint/resolver's output include a field outside its documented client-facing contract,' and which fields belong in that contract is project-specific domain knowledge no generic tool carries. It requires a custom CI gate: a contract/schema test per endpoint or GraphQL type asserting the response field set against an approved allowlist, or a project-configured serializer convention (an explicit field list rather than a default-serialize-all-properties model/ORM-entity passthrough) checked by a project-specific static rule. Conformance holds when such a gate runs in CI and a response/resolver that adds a field outside the allowlist fails it; it fails when no such check exists and a model's own full property set is the only thing standing in for the API contract."
+qualifies = "Applies to every way in which the server hands data to a client: REST and GraphQL responses, Server Actions, the props that a server component passes to a client component, the data of a loader, inline JSON and data attributes. The fault is a field the caller should not see (a password hash, a secret, an internal note or score, another person's private data), or a whole record of a model that holds such a field with nothing that leaves it out. Not a fault: a whole record whose every field is meant for this caller, and a model whose sensitive fields are taken out on the way. When the fields of the model were not seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://owasp.org/www-project-api-security/"
-title = "OWASP API Security Top 10 (2023), API3: Broken Object Property Level Authorization (formerly API3:2019 Excessive Data Exposure): 'Looking forward to shiny new gadgets... developers tend to expose all object properties without considering their individual sensitivity, relying on clients to filter the data'"
+url = "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/"
+title = "OWASP API Security Top 10 2023: API3:2023 Broken Object Property Level Authorization"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/data-security"
+title = "Next.js documentation: Data security: passing a whole user record to a client component exposes all its fields, so return only the public ones"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/response-model/"
+title = "FastAPI documentation: Response model: the output is limited to the declared fields, so a password isn't sent back"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/213.html"
 title = "CWE-213: Exposure of Sensitive Information Due to Incompatible Policies"
 
 [decision]
-question = "Does an endpoint's or resolver's response contain an explicit, allowlisted projection of the fields its consumer actually needs, or does it default to serializing the whole underlying model/entity and rely on the client to simply not use the extra fields?"
+question = "Can a response carry a field that the person who receives it should not see?"
 default = "explicit-allowlist-projection-not-default-serialize-all"
-why = """
-`ARCH-API-DTOS-1` frames the DTO-vs-domain-type choice as an architectural trade-off with no universally correct
-answer: a project may reasonably choose to return domain types directly for an internal API. This rule is
-narrower and not optional in the same way: WHICHEVER wire-type strategy a project adopts, no endpoint or resolver
-should emit a field its consumer does not need, because 'the ORM's default serialization includes every column' is
-a decision made by the ORM's defaults, not by anyone reviewing what a specific endpoint's consumers should see. A
-`GET /users/:id` handler that calls a framework's default `toJSON()`/serializer on the fetched entity ships
-whatever that entity happens to hold today (a password hash, a 2FA secret, an internal risk score, another
-tenant's foreign-key id sitting in a column nobody meant to expose) and keeps shipping each new column added to
-that table in the future, with no step in the development process that would ever notice, because adding a column
-to a table does not touch the endpoint's code at all.
-
-The OWASP API Security project renamed this from 'Excessive Data Exposure' to 'Broken Object Property Level
-Authorization' between its 2019 and 2023 top-ten lists specifically because the pattern recurs at the PROPERTY
-level even on endpoints whose object-level and function-level authorization are otherwise correct: the caller is
-allowed to fetch this user record, and is still handed fields of it they were never meant to see. GraphQL schemas
-have the identical failure mode at the type level: a type's field list growing to match its backing model rather
-than being curated per the type's actual purpose. An explicit allowlist (named response fields, a schema the
-backing model must be mapped onto rather than passed through) makes 'what does this endpoint expose' a reviewable,
-version-controlled decision instead of an emergent property of whatever the ORM happens to return.
-"""
+why = "A page shows only the fields it needs, but the response behind it carries everything the server put in, and anyone can read it in the browser's developer tools. A handler that returns a whole user record sends the password hash, an internal score or a reset token along, although nobody ever sees them on the screen. Being allowed to read a record is not the same as being allowed to read each of its fields. A list of the fields to send also protects against the future: a sensitive column that is added to the table later doesn't show up in an old response by itself."
 
 [[option]]
 id = "explicit-allowlist-projection-not-default-serialize-all"
-label = "Define an explicit field allowlist per endpoint/resolver/GraphQL type; map the backing model onto it rather than serializing it by default"
-directive = "Every REST endpoint response and every GraphQL type's resolver set is backed by an explicit, named list of the fields its consumers need: a response schema, a GraphQL type definition reviewed against its actual callers or a serializer with an explicit field allowlist, rather than the framework or ORM's default whole-object serialization. Adding a new column or property to the backing model does not automatically appear in any response; exposing it requires a deliberate, reviewable addition to the relevant endpoint's or type's own field list. Field sensitivity (does this field belong in this specific response, even if the caller is otherwise authorized to read the object at all) is reviewed per endpoint/type, not assumed from object-level authorization alone."
+label = "Responses carry only fields their caller may see: the fields are listed, or the sensitive ones are taken out before sending"
+directive = "Data that leaves the server carries no field that its receiver should not see. The fault is a response with such a field: a password hash, a token or another secret, an internal note, score or flag, a purchase price or private data of another person. It is the same fault when a whole record of a model that holds such a field is returned with nothing that leaves the field out, also when the page doesn't show it, because the response and the page's source can be read in the browser. Removing the field in the browser's code comes too late. This covers REST and GraphQL responses, Server Actions, what a page hands to code in the browser (props of a Client Component or of `getServerSideProps`, the data of a loader in Remix, React Router or SvelteKit, inline JSON, a data attribute) and a query from the browser that may read such a column (`select('*')` on a table whose policies and grants allow it). Each finding names the field, and one record on one page or in one response is one problem. The safest way is a list of the fields to send: a `select`, a response schema, a response model. These are correct and not a fault: a whole record whose every field is meant for this caller, such as the caller's own to-do items or a public product; timestamps and the id of a record that the person may see, but not the id at another system, such as `stripeCustomerId`, and not an id that opens something by itself, such as an invitation; the caller's own email address, phone number or settings; a model whose sensitive fields are taken out on the way (`omit` in Prisma, `exclude` in Pydantic, `@Exclude()` in class-transformer, destructuring the secret away before the answer); a serializer, a mapping or a response model that lists its fields; a Server Component or a server-side template (Django, Jinja, EJS) that gets the whole record and prints single fields (`{post.title}`, `{{ user.name }}`), because the others stay on the server; a record handed from one Server Component to another; an admin page that shows internal fields to admins; a whole record that stays on the server. A missing contract test is no fault. When you haven't seen the fields of the model, what a serializer sends or who may see a field, the answer is \"not determined\" and no fault is asserted. Which type the API uses is the separate decision ARCH-API-DTOS-1, and who may read the record at all belongs to the authorization rules."
 remediation = """
-Replace the endpoint's or resolver's default whole-model serialization with an explicit field list naming only
-what this specific response needs, and remove reliance on a framework/ORM default `toJSON()`/serializer that
-exposes every property of the backing model. For a GraphQL type, review its field set against its actual consumers
-rather than letting it mirror the backing model's columns automatically. Add a contract test asserting the
-response's field set matches the allowlist, so a newly-added model column does not silently start appearing in the
-response. Verify by adding a new column to the backing table/model and confirming it does NOT appear in the
-endpoint's response until explicitly added to the allowlist.
+At <path> send only the fields that the receiver needs: name them in the query (`select`), in a
+response model or in a new object that you return or hand to the page. Name the allowed fields
+instead of deleting the private ones, so that a column added later isn't sent by itself. When server
+code uses the same query and needs the other fields, leave the query alone and make the smaller
+object next to it.
+
+When the browser queries the database itself, as with Supabase or Firebase, naming the fields in the query protects nothing, because anyone can ask for the others. Move the private fields into a table or a document of their own that the browser's roles can't read, or in PostgreSQL take away the right to read the whole table and grant it for the permitted columns only. After that `select('*')` fails there, so change those queries to named columns first.
+
+Take secrets out at once, because no client should need a password hash or a token of another user.
+Before you remove any other field, search the page with its forms and child components, the mobile
+app and other callers for its use, because installed versions of an app still expect it.
+
+If a secret was sent until now, treat it as known. Once the fix is live, create a new token or key,
+put it everywhere the old one is used and then switch the old one off. For password hashes decide
+with your team whether users have to set a new password. Build pages again that were made in advance
+and clear them at the CDN, because they still hold the old data.
+
+Verify with a test account: read the raw response, the page's source and the browser's network view,
+search for the private field's name and its value and confirm that neither is there and that the page still works. Where the browser queries the database itself, ask for the private field by name with the public key and confirm that it is refused. A test that compares the fields of the response with the expected list keeps new
+columns out.
 """
 effort = "medium"
-why = "An ORM or framework's default serializer exposes whatever the backing model happens to hold today, with no review step when the model gains a new column tomorrow; an explicit, version-controlled field allowlist makes 'what this endpoint exposes' a deliberate decision instead of an emergent property of the data layer's shape, closing the property-level exposure gap that survives even correct object- and function-level authorization."
+why = "A named list of fields makes what an endpoint sends a decision, and a new column stays inside until someone adds it."
 
 [[option]]
 id = "default-serialize-whole-model-rely-on-client-to-not-use-extra-fields"
 violates = true
-label = "Serialize the backing model/entity's full property set by default, relying on the client to use only the fields its UI needs"
-directive = "REST endpoints and GraphQL resolvers return the backing model's or ORM entity's default full serialization (every column/property it holds), with no endpoint-specific field allowlist, on the expectation that client code will simply read and use only the subset of fields its current UI needs."
-why = "Rejected: whatever fields a client's CURRENT UI happens to read says nothing about what the response actually contains or who else can read that same response (another consumer of the same endpoint, a browser devtools network-tab inspection, an API client calling the endpoint directly). Object-level authorization (the caller may fetch this record) does not imply property-level authorization (the caller should see every field of it); this is exactly the gap OWASP's API3 names. The defect also compounds silently over time: a new column added to the backing model starts appearing in every response that serializes it by default, with no code change to the endpoint and therefore no review step that would ever catch it."
+label = "A response carries a field its caller should not see, or a whole record that holds such a field"
+directive = "The server returns a field that the caller should not see, or a whole record of a model with sensitive fields, and relies on the page not to show them."
+why = "Everything in a response can be read in the browser or by calling the endpoint directly, whatever the page shows. A password hash, a token, an internal note or another person's data has then left the app."
+remediation = """
+At <path> send only the fields that the receiver needs: name them in the query (`select`), in a
+response model or in a new object that you return or hand to the page. Name the allowed fields
+instead of deleting the private ones, so that a column added later isn't sent by itself. When server
+code uses the same query and needs the other fields, leave the query alone and make the smaller
+object next to it.
+
+When the browser queries the database itself, as with Supabase or Firebase, naming the fields in the query protects nothing, because anyone can ask for the others. Move the private fields into a table or a document of their own that the browser's roles can't read, or in PostgreSQL take away the right to read the whole table and grant it for the permitted columns only. After that `select('*')` fails there, so change those queries to named columns first.
+
+Take secrets out at once, because no client should need a password hash or a token of another user.
+Before you remove any other field, search the page with its forms and child components, the mobile
+app and other callers for its use, because installed versions of an app still expect it.
+
+If a secret was sent until now, treat it as known. Once the fix is live, create a new token or key,
+put it everywhere the old one is used and then switch the old one off. For password hashes decide
+with your team whether users have to set a new password. Build pages again that were made in advance
+and clear them at the CDN, because they still hold the old data.
+
+Verify with a test account: read the raw response, the page's source and the browser's network view,
+search for the private field's name and its value and confirm that neither is there and that the page still works. Where the browser queries the database itself, ask for the private field by name with the public key and confirm that it is refused. A test that compares the fields of the response with the expected list keeps new
+columns out.
+"""
+effort = "medium"
+
+[[option]]
+id = "strip-sensitive-fields-client-side-after-hydration"
+violates = true
+label = "A whole record goes to the browser, and code there removes the private fields"
+directive = "The whole record is sent, and code in the browser deletes or masks the private fields before the page shows it."
+remediation = """
+At <path> send only the fields that the receiver needs: name them in the query (`select`), in a
+response model or in a new object that you return or hand to the page. Name the allowed fields
+instead of deleting the private ones, so that a column added later isn't sent by itself. When server
+code uses the same query and needs the other fields, leave the query alone and make the smaller
+object next to it.
+
+When the browser queries the database itself, as with Supabase or Firebase, naming the fields in the query protects nothing, because anyone can ask for the others. Move the private fields into a table or a document of their own that the browser's roles can't read, or in PostgreSQL take away the right to read the whole table and grant it for the permitted columns only. After that `select('*')` fails there, so change those queries to named columns first.
+
+Take secrets out at once, because no client should need a password hash or a token of another user.
+Before you remove any other field, search the page with its forms and child components, the mobile
+app and other callers for its use, because installed versions of an app still expect it.
+
+If a secret was sent until now, treat it as known. Once the fix is live, create a new token or key,
+put it everywhere the old one is used and then switch the old one off. For password hashes decide
+with your team whether users have to set a new password. Build pages again that were made in advance
+and clear them at the CDN, because they still hold the old data.
+
+Verify with a test account: read the raw response, the page's source and the browser's network view,
+search for the private field's name and its value and confirm that neither is there and that the page still works. Where the browser queries the database itself, ask for the private field by name with the public key and confirm that it is refused. A test that compares the fields of the response with the expected list keeps new
+columns out.
+"""
+effort = "medium"
+why = "The data has already arrived when that code runs. It stands in the page's source and in the network traffic, where every visitor can read it."
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+title = "Next.js documentation: Server and Client Components: props of a Client Component are serialized and inlined in the page's HTML, so pass only the fields it uses"

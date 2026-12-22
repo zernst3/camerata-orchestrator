@@ -1,6 +1,6 @@
 id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
-version = 6
-title = "A policy with USING (true) / WITH CHECK (true) targeting anon or public is a hole shaped like a policy"
+version = 7
+title = "No policy lets everyone change rows or read private rows through a condition that is always true"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "structured"
@@ -16,87 +16,79 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (the true predicate and the TO roles are facts of one CREATE or ALTER POLICY statement); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_policies" }
-# Severity ceiling. Rationale: public read access under a true predicate is a routine, often
-# intentional pattern (catalogs, published posts, reference tables), so this rule can never reach
-# critical — a uniform critical would alarm identically on a products table and an open write
-# path to `payments`, which is how a report loses the reader on its most common finding class.
+# Severity ceiling. An always-true condition ranges from a table of public notes to customer
+# records. High is the top, so that this very common finding doesn't drown the critical ones.
 max_severity = "high"
-# Severity floor. Rationale: this rule has TWO branches of unequal weight and the floor is set to
-# the LOWER so it cannot inflate either. A true predicate on INSERT/UPDATE/DELETE, or any
-# WITH CHECK (true), means anyone can WRITE and is the high branch — there is no legitimate
-# "public write everything" pattern. A SELECT-only USING (true) means anyone can READ, which is
-# frequently deliberate, so it sits at the medium floor and is routed to human review. A floor of
-# high would silently raise the read side the author deliberately downgraded.
+# Severity floor. A table that everyone can change is high. Private rows that everyone can read are
+# high too. Medium is for smaller cases, such as an update policy that lets a user hand a row to
+# someone else. Public reads are no fault at all.
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-granular scan of CREATE POLICY statements (once SQL is split into statements, this is regex-grade: no timeline replay required, since a `true` predicate is a per-statement fact): a policy whose USING or WITH CHECK clause is the literal boolean `true`, targeting `anon` or `public` (an absent TO clause defaults to `public`), is flagged. Write-side matches (INSERT/UPDATE/DELETE, or WITH CHECK (true)) are high severity; read-side matches (SELECT, or USING (true) with no WITH CHECK) are medium and carry `needs_review`, since public read access to reference/lookup data is a legitimate, common pattern. Conformance holds when no exposed-schema policy grants unconditional true access without an explicit, reviewed justification."
+qualifies = "Applies to `CREATE POLICY` and `ALTER POLICY` statements. The fault is a condition that is always true (`using (true)`, `with check (true)`) in a policy for `anon` or `public` that covers a write or opens private rows. No `TO` clause means `public` and no `FOR` clause means all commands. For `authenticated` it is a fault when the rows belong to a user or team. Not a fault: public reads of content made to be public, `to service_role`, an insert that visitors are meant to make, such as a waitlist, and a table that all signed-in users share by design. Policies on `storage.objects` belong to SUPABASE-STORAGE-OBJECT-POLICY-1."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
-title = "Supabase docs: Row Level Security guide (CREATE POLICY syntax: USING, WITH CHECK, TO roles)"
+title = "Supabase docs: Row Level Security: policies per operation and role, a policy with no TO clause applies to public, and a public read with using (true)"
 
 [[sources]]
-url = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
-title = "OWASP Top 10:2021: A01 Broken Access Control"
+url = "https://supabase.com/docs/guides/database/database-advisors?lint=0024_permissive_rls_policy"
+title = "Supabase Database Linter: 0024_permissive_rls_policy (\"Security policy allows unrestricted access\"), with public read-only tables as an accepted case"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createpolicy.html"
+title = "PostgreSQL documentation: CREATE POLICY: ALL and PUBLIC are the defaults, an INSERT policy has only WITH CHECK, one permissive policy that passes is enough"
+
+[[sources]]
+url = "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/"
+title = "OWASP Top 10:2025: A01 Broken Access Control"
 
 [decision]
-question = "Does any policy targeting anon or public carry an unconditional USING (true) / WITH CHECK (true) predicate?"
+question = "Does any policy let everyone change rows or read private rows through a condition that is always true?"
 default = "flag-true-predicate-severity-split"
-why = """
-A policy is not a comment describing intended access control. It is the ACTUAL access control,
-and `USING (true)` / `WITH CHECK (true)` means "this predicate always passes." Combined with a
-missing or explicit `TO anon`/`TO public` role clause (Postgres's CREATE POLICY defaults an absent
-TO clause to `public`, per the RLS guide's policy syntax), this grants unconditional access to
-every anonymous request. The match-set is a per-statement fact once migrations are split into
-individual SQL statements: scan each CREATE POLICY, extract its USING/WITH CHECK text and its TO
-role list, and flag a literal `true` targeting anon/public.
-
-Severity split is deliberate: WITH CHECK (true) or a true predicate on an INSERT/UPDATE/DELETE
-policy means anyone can WRITE. That is unconditionally high severity, there is no legitimate
-"public write everything" pattern. A true predicate on a SELECT-only policy (no WITH CHECK) means
-anyone can READ. This is a common and often intentional pattern (public product catalogs,
-published blog posts, reference/lookup tables), so it ships at medium with `needs_review` rather
-than an automatic critical: the finding names the table and asks "should `<table>` really be
-publicly readable?" rather than asserting a vulnerability.
-
-FP carve-out: this rule is about POLICY predicates, not about the anon key's existence in client
-code. The anon key is designed to be public (see SUPABASE-KEY-SERVICE-ROLE-CLIENT-1's qualifies
-for that boundary). The risk this rule expresses is entirely about what the anon key is ALLOWED to
-do once it authenticates, which is exactly what RLS policies define.
-"""
+why = "A policy with a condition that is always true lets its whole role through. For a public product list that is what a policy is for. For a write, or for private rows, it switches the protection off while the table still looks protected. It often comes from a policy called \"Service role full access\" with no `TO` clause: the secret key needs no policy at all, and everyone else gets in."
 
 [[option]]
 id = "flag-true-predicate-severity-split"
-label = "No policy reachable by anon or public grants access through an unconditional true predicate"
-directive = """
-A policy is not a comment describing intended access: it is the access control itself, and
-`USING (true)` / `WITH CHECK (true)` means the predicate always passes. Combined with a `TO anon`
-or `TO public` clause, or no `TO` clause at all (Postgres defaults an absent one to `public`), that
-grants every anonymous request whatever the policy covers.
-
-Write access is never granted this way. A true predicate on an INSERT, UPDATE or DELETE policy, or
-any `WITH CHECK (true)`, means anyone can write, and there is no version of that which is the right
-design. Predicates scope to the actual owner or role instead: `using (auth.uid() = user_id)`.
-
-Read access under a true predicate is a real choice rather than an automatic fault: a public
-product catalog, published posts, a reference or lookup table are all legitimately world-readable.
-Where it appears, it is because someone decided this table's rows are public, not because the
-predicate was left wide while the policy was being written.
-"""
+label = "No policy lets everyone change rows or read private rows through a condition that is always true"
+directive = "The fault is a policy for `anon` or `public` whose condition is always true (`using (true)`, `with check (true)`, `1 = 1`) and that lets everyone insert, update or delete, or lets everyone read rows that are plainly private, such as email addresses, messages, orders or tokens. A policy with no `TO` clause is for `public`, and one with no `FOR` clause covers all commands, so `create policy \"Service role full access\" on t using (true)` opens the table to everyone, whatever its name says. For `authenticated` the same condition is a fault when the rows belong to a user, a customer or a team, because everyone who signs up gets that role. An update policy with a real `using` and `with check (true)` is a smaller fault: a user can hand a row to someone else. These are correct and not a fault: `for select using (true)` on content that is made to be public, such as a catalog, published posts, reference data or public profiles; a policy `to service_role`; an insert that visitors are meant to make, such as a waitlist or contact form, when the policy covers only `insert`; an insert, update or delete by `authenticated` on a table that all signed-in users share by design, such as in an internal tool; a condition that is always true next to a restrictive policy that limits the same command; a policy for a command on which the role has no right. When the columns don't show whether the rows are private or belong to someone, the answer is \"not determined\" and no fault is asserted. Policies on `storage.objects` and `realtime.messages` are covered by the conventions on storage and realtime and not by this one."
 remediation = """
-Rewrite the policy's `USING`/`WITH CHECK` clause on `<table>` to scope it to the actual owner or
-role, for example `using (auth.uid() = user_id)` instead of `using (true)`, or, if every row on
-`<table>` is genuinely meant to be public (a catalog, published content), keep `true` for SELECT
-only and make sure no INSERT/UPDATE/DELETE policy also carries an unconditional `true`. Verify by
-confirming an authenticated request for another user's row is rejected, and that only the
-intended public data remains readable by anon.
+List who really uses `<table>`: visitors, signed-in users, admins and the server. Server code with
+the secret key passes every policy, so a policy that was meant for it can simply go. For the others
+write one policy for each command, with the role named: `for select to authenticated using ((select
+auth.uid()) = user_id)`, the same for `delete`, `for insert to authenticated with check ((select
+auth.uid()) = user_id)`, and for `update` both `using` and `with check`. Admins who work in the
+browser need a policy of their own that checks their role in a table or in `app_metadata`. Drop the
+old policy in the same migration, because one policy that lets everyone through is enough and a
+stricter one beside it changes nothing. Rows whose owner column is empty disappear for their users,
+so fill it first. Where every row is meant to be public, keep `using (true)` but only `for select`.
+For a form that visitors fill in, keep only `for insert`, and give `anon` the right to insert just
+the columns of the form, or send the form through a server route that limits how often it can be
+used. Verify on a test copy, as a visitor and as two different users, that each one can do what the
+app needs and can't reach the other's rows.
 """
-why = "Write access under an unconditional true predicate has no legitimate justification and warrants an unqualified high-severity finding; read access under the same predicate is routinely intentional (public catalogs, reference data), so it is downgraded and routed to human review rather than asserted as a vulnerability."
+effort = "medium"
+why = "A condition that names the owner or the role lets each request reach only its own rows, and content that is made to be public stays readable."
 
 [[option]]
 id = "anon-or-public-policy-grants-write-via-true-predicate"
 violates = true
-label = "A policy reachable by anon or public grants write access through an unconditional true predicate"
-directive = "A policy with `USING (true)` / `WITH CHECK (true)` on an INSERT/UPDATE/DELETE action (or an absent TO clause defaulting to public) lets anyone write every row."
-why = "Rejected: a true predicate on a write policy reachable by anon/public is an unconditional grant of write access to the world. A SELECT-only `USING (true)` for genuinely public data is the default option's reviewed case, not this."
+label = "A policy lets everyone change rows or read private rows, because its condition is always true"
+directive = "A policy for `anon` or `public`, or one with no `TO` clause, has a condition that is always true and covers an insert, update or delete that isn't meant for everyone, or it opens rows that are plainly private. For `authenticated` the same holds when the rows belong to a user, a customer or a team."
+why = "Anyone with the public key from the web page can change or delete the rows or read other people's data. The table looks protected, because it has Row Level Security and a policy."
+remediation = """
+List who really uses `<table>`: visitors, signed-in users, admins and the server. Server code with
+the secret key passes every policy, so a policy that was meant for it can simply go. For the others
+write one policy for each command, with the role named: `for select to authenticated using ((select
+auth.uid()) = user_id)`, the same for `delete`, `for insert to authenticated with check ((select
+auth.uid()) = user_id)`, and for `update` both `using` and `with check`. Admins who work in the
+browser need a policy of their own that checks their role in a table or in `app_metadata`. Drop the
+old policy in the same migration, because one policy that lets everyone through is enough and a
+stricter one beside it changes nothing. Rows whose owner column is empty disappear for their users,
+so fill it first. Where every row is meant to be public, keep `using (true)` but only `for select`.
+For a form that visitors fill in, keep only `for insert`, and give `anon` the right to insert just
+the columns of the form, or send the form through a server route that limits how often it can be
+used. Verify on a test copy, as a visitor and as two different users, that each one can do what the
+app needs and can't reach the other's rows.
+"""
+effort = "medium"

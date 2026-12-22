@@ -1690,7 +1690,7 @@ fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
 }
 
 /// The Python rule the selection test moves, and the finder-named id the engine fits to it by name.
-const MOVED_RULE: &str = "PYTHON-SETTINGS-FROM-ENV-1";
+const MOVED_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
 const MOVED_RULE_FINDER_ID: &str = "AI-PYTHON-SETTINGS-FROM-ENV";
 
 /// The rule fit line of a recheck's dry run.

@@ -1,97 +1,93 @@
 id = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
-version = 6
-title = "Third-party CI actions are fixed to a full commit SHA, in the workflow or by its lockfile, never left on a mutable tag or branch"
+version = 7
+title = "Actions by outside publishers are fixed to one commit, in the workflow or by its lockfile"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
 inspectable = true
-# Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
-# CI workflow rule: the subject is pipeline definition files, which each CI system reads only from
-# these places.
-applies_to = { paths = [".github/**", "**/action.yml", "**/action.yaml", ".gitea/**", ".forgejo/**", "**/.gitlab-ci.yml", ".gitlab/**", "**/azure-pipelines*.yml", "**/azure-pipelines*.yaml", ".circleci/**", "**/bitbucket-pipelines.yml", ".buildkite/**", "**/.drone.yml", ".woodpecker/**", "**/Jenkinsfile"] }
+# Where this rule can apply, so it is sent only with these files: the workflow and action files that
+# have `uses:` lines. Other CI platforms don't have them.
+applies_to = { paths = [".github/**", "**/action.yml", "**/action.yaml", ".gitea/**", ".forgejo/**"] }
 default = true
 verification = "grounded"
-qualifies = "Deterministically checkable by a regex scan over workflow `uses:` lines: any `owner/repo@ref` reference where `ref` is NOT a full 40-character hexadecimal commit SHA (i.e. it is a tag like `@v4`, a branch like `@main` or a shorthand) is a match, scoped to third-party actions (first-party platform actions like `actions/checkout` are lower but non-zero risk; the same check applies to them too for defense in depth). A step in a workflow that is listed in `.github/workflows/actions.lock` is outside the rule, because the lockfile fixes it to a commit. A workflow or a step the lockfile does not list stays in the rule. So does every call to a reusable workflow (`jobs.<id>.uses`), because the lockfile does not pin those. Camerata ships no detector for this; a project wiring a CI gate for it uses an existing tool (zizmor, or GitHub's own Dependabot version-update support for Actions, or the OpenSSF Scorecard Pinned-Dependencies check) rather than a bespoke regex, since those tools also handle the auto-update workflow a bare SHA pin otherwise loses. Conformance holds when every third-party `uses:` reference is a full commit SHA, ideally with a trailing comment noting the human-readable version it corresponds to, or is a step the lockfile lists; it fails when any other such reference is a tag or branch name."
+qualifies = "Applies to the uses: lines of workflows and of composite actions. The fault is an action or a reusable workflow by an outside publisher that is named by a tag or a branch, with no lockfile that fixes it. Not a fault: the full commit id, a step that the lockfile lists, actions of the platform itself (actions/*, github/*), actions of the project's own organization and local actions. Missing version comments and missing update tools are no fault. A tag whose release is immutable can't be moved, and the file doesn't show that. Coverage is by review of the workflow files, and a checker for workflows can do it in CI."
 
 [[sources]]
-url = "https://docs.github.com/en/actions/reference/security/secure-use#using-third-party-actions"
-title = "GitHub docs: Secure use reference: lock workflow dependencies with a lockfile, or 'pin references to actions to a commit SHA in your workflow files'"
+url = "https://docs.github.com/en/actions/reference/security/secure-use"
+title = "GitHub docs: Secure use reference: lock workflow dependencies with a lockfile or pin actions to a full-length commit SHA, and pin to a tag only if you trust the creator"
 
 [[sources]]
 url = "https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles"
 title = "GitHub docs: Workflow dependency lockfiles: `.github/workflows/actions.lock` pins every action of the workflows it covers to a commit; it does not pin calls to reusable workflows"
 
 [[sources]]
+url = "https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases"
+title = "GitHub docs: Immutable releases: the tag of an immutable release can't be moved"
+
+[[sources]]
 url = "https://cwe.mitre.org/data/definitions/829.html"
 title = "CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
 
 [[sources]]
-url = "https://github.com/zizmorcore/zizmor"
-title = "zizmor: a static analysis tool for GitHub Actions workflows; its unpinned-uses audit flags tag/branch-referenced third-party actions"
+url = "https://raw.githubusercontent.com/zizmorcore/zizmor/main/docs/audits.md"
+title = "zizmor: audit rules: unpinned-uses reports actions named by a tag or a branch"
 linter = "zizmor"
 
-[[sources]]
-url = "https://securitylab.github.com/resources/github-actions-building-blocks/"
-title = "GitHub Security Lab: GitHub Actions security best practices (pinning third-party actions to a full commit SHA)"
-
 [decision]
-question = "Is every third-party action referenced in a workflow fixed to a full commit SHA, in the workflow file or by GitHub's workflow lockfile, or does any of them run from a mutable tag or branch name?"
+question = "Is every action by an outside publisher fixed to one commit, or can its code change under a tag or a branch?"
 default = "pin-third-party-actions-to-full-commit-sha"
-why = """
-A `uses: owner/repo@v4`-style reference resolves whatever commit the `v4` tag currently points to AT THE TIME THE
-WORKFLOW RUNS, not at the time the workflow was last reviewed or merged. A tag (and a branch, even more so) is
-mutable by design: the action's own maintainer can re-point it, and if that maintainer's account or their publishing
-pipeline is ever compromised, the attacker can re-point the SAME tag every consumer's workflow already trusts to a
-malicious commit, and every workflow referencing that tag starts executing the attacker's code on its NEXT run, with
-no change to the consuming repository's own files at all. Nothing for a PR review or a diff to catch, because the
-consuming workflow's YAML never changed.
-
-This is not a hypothetical: supply-chain compromises of popular third-party GitHub Actions (a maintainer account
-takeover re-pointing a widely-used tag to a credential-exfiltrating commit) have happened in production and run with
-whatever permissions and secrets the consuming workflow granted the action, which is often substantial (repository
-contents, package registry credentials, cloud deployment identities). Pinning to a full 40-character commit SHA
-closes this specific attack entirely: a SHA, unlike a tag, is a reference to one immutable commit's content. There is no re-pointing a SHA, so a consuming workflow that pins to one is unaffected by anything that happens to the
-action's tags or branches AFTER that SHA was chosen. GitHub's workflow lockfile (`.github/workflows/actions.lock`)
-does the same for the actions of the workflows it lists, including the actions those actions use, so a tag in such a
-workflow file is safe. It does not cover calls to reusable workflows. The documented trade-off is losing automatic updates (a SHA pin
-does not follow new releases the way a tag does), which tools like Dependabot's GitHub Actions ecosystem support and
-Renovate are built specifically to manage. They open a PR bumping the pinned SHA (with the new version visible in
-the diff and the commit comment), restoring a reviewable update path without reintroducing the mutable-reference
-risk.
-"""
+why = "A tag such as v4 means whatever commit it points to when the workflow runs. When the publisher's account is taken over, the attacker can point the same tag at other code, and it runs in every project that uses the tag, with the secrets and the token of that job. Nothing changes in the project's own files, so no review sees it. A full commit id always means the same code, and GitHub's lockfile does the same for the workflows it lists. The price is that updates don't come by themselves. A tool that proposes them, or a look from time to time, takes care of that."
 
 [[option]]
 id = "pin-third-party-actions-to-full-commit-sha"
-label = "Every third-party action is referenced by its full commit SHA, with automated-update tooling (Dependabot/Renovate) wired to propose SHA bumps, or fixed to a commit by GitHub's workflow lockfile"
+label = "Every action by an outside publisher is fixed to a full commit id, in the workflow or by its lockfile"
 directive = """
-Every `uses:` line referencing a third-party action (anything outside the `actions/*` and the CI platform's own
-first-party namespace, and ideally those too for defense in depth) specifies a full 40-character commit SHA rather
-than a tag or branch name, with a trailing comment noting the human-readable version the SHA corresponds to (e.g.
-`uses: some-org/some-action@a1b2c3...  # v4.2.1`) so a reviewer does not have to resolve the SHA by hand to know
-what version is in use. Dependabot's GitHub Actions ecosystem support (or Renovate, or the platform equivalent) is
-configured to open pull requests bumping the pinned SHA when the action publishes a new release, so the pin does
-not become a silent source of staleness in exchange for its security benefit.
-
-GitHub's workflow lockfile is an equal way: every action of a workflow listed in
-`.github/workflows/actions.lock` is fixed to a commit there, and the workflow file may keep the tag. Calls to
-reusable workflows (`jobs.<id>.uses`) are not covered by the lockfile and always name a full commit SHA.
+An action or a reusable workflow by an outside publisher is fixed to one commit: by its full
+40-character commit id in the `uses:` line, or for an action by the workflow lockfile
+`.github/workflows/actions.lock`. The fault is a tag, a branch or a short commit id
+(`some-org/some-action@v4`, `@main`) that no lockfile fixes: whoever controls the publisher's account
+can put other code behind it, and it runs with the secrets and the token of the job. The harm is
+greatest in a job that deploys, publishes or holds secrets. Several such lines in one repository are one
+problem and not one for each line.
+These are correct and not a fault: a full commit id with no version comment; no tool that proposes
+updates; a tag in a workflow that the lockfile lists; actions of the platform itself (`actions/*`,
+`github/*`) by tag; actions and workflows of the project's own organization; local ones (`./...`); a
+container image with a digest (`docker://image@sha256:...`). The lockfile doesn't fix a reusable workflow
+(`jobs.<id>.uses`), so one by an outside publisher needs the full commit id there too. When the
+repository's own files say that the tag belongs to an immutable release, which can't be moved, it is
+correct. Whether the organization is the project's own can be unclear. Then the answer is "not
+determined" and no fault is asserted.
 """
 remediation = """
-Replace the tag or branch reference on this third-party action's `uses:` line with its full
-40-character commit SHA, adding a trailing comment noting the corresponding human-readable version,
-and configure Dependabot (or Renovate) for the GitHub Actions ecosystem so future version bumps
-arrive as reviewable pull requests. Or lock the workflow with GitHub's `gh actions-lock` extension
-and commit `.github/workflows/actions.lock`. Give every call to a reusable workflow a full commit
-SHA in both cases, because the lockfile does not pin those. Verify by confirming that every
-third-party `uses:` line names a full commit SHA or is listed in the lockfile.
+Replace the tag at <path> with the full commit id that it points to today, so the workflow runs the same
+code as before. Take the id from the action's own repository and not from a fork, and compare it with the
+publisher's release page. `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` shows it.
+When a second line ends in `^{}`, use the id of that line. Write the version behind it as a comment, for
+example `# v4.2.1`. Start with the jobs that deploy, publish or hold secrets. Or create the workflow
+lockfile with GitHub's `gh actions-lock` extension and commit it. It is written by that tool and never by
+hand, and a call to an outside reusable workflow still needs the commit id. A fixed action gets no
+security updates by itself, so let a tool propose new versions or look for them every few months.
+Verify on a branch that a workflow which only builds and tests still runs. For one that deploys, compare
+the ids by eye and don't start it as a test.
 """
 effort = "low"
-why = "A tag or branch reference resolves to whatever commit it currently points to at RUN time, so a maintainer account compromise that re-points the tag silently changes what every consuming workflow executes with no change to the consumer's own files for review to catch; a commit-SHA pin is immutable by construction, and Dependabot/Renovate restore a reviewable update path without reintroducing that exposure."
+why = "The code that runs is the code that was looked at, whatever happens to the publisher's account later."
 
 [[option]]
 id = "reference-actions-by-mutable-tag-or-branch"
 violates = true
-label = "Reference third-party actions by a version tag (e.g. @v4) or a branch name with no lockfile that fixes them, relying on the maintainer not to re-point it maliciously"
-directive = "Workflow files reference third-party actions using a semantic-version tag or a branch name (e.g. uses: some-org/some-action@v4 or @main) that no workflow lockfile fixes to a commit, accepting whatever commit that reference currently resolves to on each run."
-why = "Rejected: a tag or branch is mutable by the action's own maintainer at any time, and a workflow referencing it inherits whatever that reference resolves to on every subsequent run with no corresponding change in the consuming repository for a review process to catch. This is the exact mechanism several real supply-chain compromises of popular GitHub Actions have used: re-pointing a widely-trusted tag to a malicious commit reaches every consumer simultaneously and silently."
+label = "An action by an outside publisher is named by a tag or a branch that no lockfile fixes"
+directive = "A workflow or a composite action names an action or a reusable workflow by an outside publisher by a tag, a branch or a short commit id (`some-org/some-action@v4`, `@main`), and no lockfile fixes it to a commit. Actions of the platform itself and of the project's own organization don't count."
+why = "Whoever takes over the publisher's account can put other code behind the same tag. It runs in the next build with the secrets and the token of that job, and nothing changes in the project's own files that a review could notice."
+remediation = """
+Replace the tag at <path> with the full commit id that it points to today, so the workflow runs the same
+code as before. Take the id from the action's own repository and not from a fork, and compare it with the
+publisher's release page. `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` shows it.
+When a second line ends in `^{}`, use the id of that line. Write the version behind it as a comment, for
+example `# v4.2.1`. Start with the jobs that deploy, publish or hold secrets. A fixed action gets no
+security updates by itself, so let a tool propose new versions or look for them every few months. Verify
+on a branch that a workflow which only builds and tests still runs. For one that deploys, compare the ids
+by eye and don't start it as a test.
+"""
+effort = "low"

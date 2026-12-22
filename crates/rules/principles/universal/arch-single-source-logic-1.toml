@@ -1,6 +1,6 @@
 id = "ARCH-SINGLE-SOURCE-LOGIC-1"
-version = 6
-title = "An application decision such as a price, a fee, a status or a permission check is implemented in one function that every place needing it calls, never written out again in a second file"
+version = 7
+title = "An application decision such as a price, a fee, a status or a permission is written in one function that every place calls"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
@@ -14,52 +14,58 @@ inspectable = true
 # `high` is the ceiling.
 max_severity = "high"
 default = true
+verification = "grounded"
 # `grounded`: CWE-1041 states the principle, that logic repeated in several places belongs in
 # one function that every caller uses, since a fix to one copy can miss the others. The
 # cross-file, reviewed form specified here is this project's own.
-# Related controls (not citations, and deliberately not in `[[sources]]`): jscpd and PMD CPD are
-# token clone detectors that report any duplication, whether or not it is a decision, and never
-# compare the copies for agreement; SonarSource's "duplicated blocks" rule counts duplicated
-# lines per project. None of them asks whether the repeated code is one business decision, and
-# none says where the copies differ.
-# Only the owner sets `verified`.
-verification = "grounded"
-qualifies = "A deterministic search followed by a reviewed assessment of the listed code, so the result is a judgment on top of a mechanical search and not a purely mechanical check. The search looks for a stretch of at least 60 tokens (roughly five to ten lines) that appears in two or more files of the same language family, with variable and function names, property names, literal values and operator spellings set aside, so a copy under renamed variables is still found. Only a stretch that contains a decision counts: a comparison, arithmetic or logical operator, or a branch (if, elif, switch, case, match, a conditional expression), together with a literal or a property name, outside any catch, except, throw or raise block, and every copy must sit inside a function body (or be a module-level statement in a file that is not a configuration file). Each candidate is then assessed on the listed code alone: is it one application decision (a price, a fee, a status derivation, a display name, a permission check, a tier or bucket computation) written more than once, as opposed to boilerplate, a framework shape or a coincidence? Only a candidate assessed as the same decision is reported, and one the assessment is unsure about is not. The copies are also compared token for token once variable names are set aside (the name of a called function is compared; a renamed variable is not, provided every use is renamed alike), and the finding names every place where they differ (a different rate, operator, property name, string or called function). It is high severity when the copies differ in an operator, a number or a property inside a condition, and medium when they agree or differ only elsewhere, such as a string, a template name or a called function. Not reported: test code, generated code, vendored code, minified code, migrations and seeds, translation catalogs and data tables, patterns that appear in more than a quarter of the files (framework skeletons), a stretch dominated by one call to a helper imported from the same module in every copy (the call and its arguments cover at least half of the stretch, or hold every operator, literal and property in it), whereas a decision written around an unrelated imported call is still reported, repetition inside a single file, and the same logic in two different languages. Copies shorter than 60 tokens, copies that differ in structure (an if ladder against a switch, a loop against a map), and a difference outside the shared stretch are not seen. Candidates beyond the 160 most significant in one scan are counted and disclosed but not assessed. When the assessment cannot run (no model available), candidates are reported as not assessed, never as clean. A scan that finds no candidate reports nothing and does not claim that no decision is written twice."
+# Related controls (not citations, and deliberately not in `
+qualifies = "A deterministic search followed by a reviewed assessment of the listed code, so the result is a judgment on top of a mechanical search and not a purely mechanical check. The search looks for a stretch of at least 60 tokens (roughly five to ten lines) that appears in two or more files of the same language family, with variable and function names, property names, literal values and operator spellings set aside, so a copy under renamed variables is still found. Only a stretch that contains a decision counts: a comparison, arithmetic or logical operator, or a branch (if, elif, switch, case, match, a conditional expression), together with a literal or a property name, outside any catch, except, throw or raise block, and every copy must sit inside a function body (or be a module-level statement in a file that is not a configuration file). Each candidate is then assessed on the listed code alone: is it one application decision (a price, a fee, a status derivation, a display name, a permission check, a tier or bucket computation) written more than once, as opposed to boilerplate, a framework shape or a coincidence? Only a candidate assessed as the same decision is reported, and one the assessment is unsure about is not. The copies are also compared token for token once variable names are set aside (the name of a called function is compared; a renamed variable is not, provided every use is renamed alike), and the finding names every place where they differ (a different rate, operator, property name, string or called function). It is high severity when the copies differ in an operator, a number or a property inside a condition, and medium when they agree or differ only elsewhere, such as a string, a template name or a called function. Not reported: test code, generated code, vendored code, minified code, migrations and seeds, translation catalogs and data tables, patterns that appear in more than a quarter of the files (framework skeletons), a stretch dominated by one call to a helper imported from the same module in every copy (the call and its arguments cover at least half of the stretch, or hold every operator, literal and property in it), whereas a decision written around an unrelated imported call is still reported, repetition inside a single file, and the same logic in two different languages. Copies shorter than 60 tokens, copies that differ in structure (an if ladder against a switch, a loop against a map), and a difference outside the shared stretch are not seen. Candidates beyond the 160 most significant in one inspection are counted and disclosed but not assessed. When the assessment cannot run (no model available), candidates are reported as not assessed, never as clean. An inspection that finds no candidate reports nothing and does not claim that no decision is written twice. The review of the code follows the directive, which also names as correct a one-line check of the owner or the role in each handler, a policy in the database next to the same filter in the query, a hint in the browser next to the check on the server and copies in programs that can't import from each other."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1041.html"
-title = "MITRE CWE-1041: Use of Redundant Code (logic repeated in several places belongs in one function that every caller uses, so a fix is not missed in a copy)"
+title = "MITRE CWE-1041: Use of Redundant Code: with two copies of the same code, a weakness may be fixed in one and forgotten in the other"
 
 [[sources]]
-url = "docs/design/2026-10-21_w29-detector-implementation.md"
-title = "Design notes: how the check finds one application decision written out in more than one file, and the cases it must not report"
+url = "https://nextjs.org/docs/app/guides/data-security"
+title = "Next.js documentation: Data Security: a check in the page does not extend to the Server Actions defined in it, so the action checks again"
 
 [[sources]]
-url = "CORPUS_WORK_ORDER_CONSISTENCY_RULES.md"
-title = "Project policy: one application decision has one implementation"
-
-[[sources]]
-url = "docs/decisions/2026-10-28_consistency_rules_scope.md"
-title = "Decision record: the repeated-code detector and the three rules built on it ship in the first release"
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security-performance"
+title = "Supabase documentation: RLS performance: add the filter to the query even though it repeats the policy"
 
 [decision]
-question = "How does the project keep an application decision, such as a price, a fee, a status or a permission check, that several places need?"
+question = "How does the project keep an application decision, such as a price, a fee, a status or a permission, that several places need?"
 default = "each-decision-is-implemented-once"
-why = "A decision that is written out in more than one place has no single owner. When the rule changes, the copy that is corrected leaves the old rule running in the others, and nothing fails to show it: two screens quote different prices, or one path grants access that another denies. A single function in the module that owns the concept gives the decision one address, so a change to a rate, a threshold or a rule is one edit and a search for the function finds every user."
+why = "A decision that is written out in several places has no single owner. When the rule changes, the copy that is corrected leaves the old rule running in the others, and nothing fails to show it: two screens quote different prices, or one path allows what another refuses. One function gives the decision one place, and a search for its name finds everybody who uses it."
 
 [[option]]
 id = "each-decision-is-implemented-once"
-label = "Each application decision is implemented once, in one function that every place needing it calls"
-directive = "Implement each application decision (a price, a fee, a status derivation, a display name, a permission check, a tier or bucket computation) once, as one function in the module that owns the concept, and call that function wherever the decision is needed. Do not copy the logic into a second file. When a second copy already exists, move the logic into the owning module and replace every copy with a call, so a change to a rate, a threshold or a rule is one edit."
+label = "Each application decision is written in one function that every place needing it calls"
+directive = "Each decision of the application (a price, a fee, the status or the display name of something, a tier, who may do what) is written once, as one function in the module that owns the subject, and called wherever it is needed. The fault is the same decision written out in two or more files of one program, as a calculation or as a condition with several parts: when the rule changes, a copy is missed, and two screens show different prices or one path allows what another refuses. Its severity is high only when the copies already decide differently, with another number, operator or field in the condition, and medium at most when they agree. These are correct and not a fault: a check that is made in several places by calling the same function; a one-line comparison of the owner or the role in each handler, such as `order.userId !== user.id` or `user.role === 'admin'`; a row level security policy and the same filter in the query, which Supabase advises; a constraint in the database and the same check in the app; a hint in the browser, such as a hidden button, a check of a form or a preview of a price, next to the check or the calculation on the server that decides; copies in another language or in programs that can't import from each other, such as a Supabase edge function and the web app; two rules that look alike today and mean different things, such as a tax and a discount of the same percentage; an older rule that is kept on purpose for old orders or contracts; tests, migrations, seeds, examples and generated code; the usual shape of a framework's code. When the copies can't be compared, or when it isn't clear whether they mean the same decision, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Move the logic into one exported function in the module that owns the concept, call it at every site listed in the finding and delete the copies. Where the listed copies already differ, decide which version is correct before merging them, because the merged function will apply that version everywhere. Verify by searching the repository for the distinctive operator or value: only the one implementation should remain, and the project should still build and its tests pass.
+Write down first what each copy does today, with a test for the usual cases and the limits (zero,
+the exact threshold, an empty value). When the copies agree, move the logic into one exported
+function in the module that owns the subject and let each place named in the finding call it. When another feature needs it, export it from the public entry of that module or move it to a shared one. When they differ, don't pick one in passing, because the merged function changes what some customers pay
+or may do. For a price, a fee or a status, leave each place as it is until the owner has decided
+which version is right. For a permission, ask at once and use the stricter version until then,
+knowing that some users may lose a right that they use today.
+
+Take out the copied code and never the check. Every place that checked before still calls the
+function. A check in the page doesn't protect the server action behind it, so the server keeps its
+own check of what the browser has already checked, and a row level security policy stays next to the
+filter in the query. Put a function that browser code needs in a module without secrets and without
+`server-only`. An amount that is charged is still computed on the server. Leave stored amounts of
+past orders as they are.
+
+Verify that the tests from the first step pass, and on a test copy that a user without the right is
+still refused, also when the action or the endpoint is called directly and not through the page.
 """
 effort = "medium"
-why = "The fix is an extraction with a clear check: one implementation, one call per site. After it, a corrected rule cannot be left running in a forgotten copy."
+why = "After this, a corrected rule can't be left running in a forgotten copy."
 
 [[option]]
 id = "the-same-decision-is-written-in-several-places"
 violates = true
-label = "The same application decision is written out in several places"
-directive = "Write an application decision again in each file that needs it."
-why = "Copies of one decision drift apart. When the rule changes, the copy that is corrected in one place leaves the old rule running in the others, and nothing fails to show it: two screens quote different prices, or one path grants access that another denies. A reader cannot tell which copy is the rule, so each change has to find every copy by text search, and a copy that is missed silently keeps the old behavior."
+label = "The same application decision is written out in several files"
+directive = "The calculation or the condition behind a price, a fee, a status or a permission is written out again in each file that needs it."
+why = "Copies of one decision drift apart. When the rule changes, the copy that is corrected leaves the old rule running in the others, and nothing fails to show it: two screens show different prices, or one path allows what another refuses. Nobody can tell which copy is the rule."

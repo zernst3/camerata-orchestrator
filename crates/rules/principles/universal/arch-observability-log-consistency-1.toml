@@ -1,6 +1,6 @@
 id = "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1"
-version = 4
-title = "Once a repo has adopted a structured logger, every log call site goes through it; bare print/console-style calls do not sit alongside it"
+version = 5
+title = "Once a server program has adopted a structured logger, its own log lines go through it"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
@@ -10,51 +10,49 @@ inspectable = true
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "This is an INCONSISTENCY check, not a 'you must adopt structured logging' stance; it only fires once a repo has ALREADY adopted a structured logger (slog/zap/winston/pino/slf4j/serilog/tracing, or an equivalent project-specific wrapper) and some OTHER call site in the same repo still uses a bare print/console-style call alongside it. For Go and Java specifically, the 'always use structured logging' stance itself is already covered by GO-LOGGING-STRUCTURED-1 and JAVA-LOGGING-STRUCTURED-1 (both full-severity, per-language prose rules), so this rule does not re-litigate that stance for those two languages; it exists for (a) every OTHER stack (Python, JS/TS, Rust, C#, Ruby) where no per-language stance rule already covers the question, and (b) the cross-stack/multi-language case where the inconsistency is between files or layers rather than within a single language's own convention. Camerata has no deterministic check for this rule; the model-assisted review finds it, and its findings are capped at severity Low. A bare print/console-style call that is the CLI tool's actual stdout product, or that appears in a test or script file where print output IS the point, is out of scope and not flagged."
+qualifies = "A check for consistency and not a duty to adopt a structured logger: it applies only to a server program that already writes its log lines through one (pino, winston, structlog, loguru, Python's logging with a structured format or a wrapper of the project's own). The fault is a bare print or console call in the server code of the same program. Each program in a repository is judged on its own. Browser code, edge functions with console logging, scripts, command line output, tests, the logger's own module and code that runs before the logger exists are out of scope. There is no deterministic check: the review of the code finds it, and its findings are capped at severity Low."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-title = "OWASP Logging Cheat Sheet, 'Use a standard logging library/format': consistent use of one logging approach across an application, rather than ad hoc print statements alongside it"
+title = "OWASP Logging Cheat Sheet: application logging is consistent within the application, so that the events can be collected and analyzed together"
 
 [[sources]]
-url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html"
-title = "OWASP Logging Vocabulary Cheat Sheet: a shared log event vocabulary/format presupposes every event is emitted through the same logging mechanism"
+url = "https://raw.githubusercontent.com/pinojs/pino/main/docs/api.md"
+title = "pino documentation: API: an error is passed first or as err, and a value after the message with no placeholder is left out"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/logging"
+title = "Supabase documentation: Logging in Edge Functions: custom log events are written with console.log, console.warn and console.error"
 
 [decision]
-question = "Once a structured logger is already in use somewhere in the repo, does every log-shaped call site go through it, or do bare print/console.log/puts/fmt.Println-style calls still sit alongside it?"
+question = "Once a server program uses a structured logger, do all of its own log lines go through it, or do bare print or console calls stand beside it?"
 default = "one-logger-for-the-whole-repo"
-why = """
-A structured logger's entire value (machine-parseable fields, consistent levels, a single place to
-configure output format/destination/filtering) is undermined the moment some call sites bypass it: a
-log aggregator built to parse the structured logger's JSON output silently drops (or mis-parses) a bare
-`print`/`console.log` line sitting in the same log stream, and a developer searching logs by field
-learns nothing from the call sites that never emitted one. This is specifically an INTERNAL CONSISTENCY
-defect, not a stance about whether structured logging is good (that question belongs to the per-language
-rules, e.g. GO-LOGGING-STRUCTURED-1): a repo that has already paid the cost of adopting slog/zap/pino/
-slf4j and then leaves some fraction of its own call sites on bare print statements gets none of the
-consistency benefit and all of the adoption cost. Scoped deliberately to REPOS THAT HAVE ALREADY
-ADOPTED a structured logger somewhere; a repo with no structured logger anywhere is a different
-question (the per-language stance rules), not this one.
-"""
+why = "A structured logger pays off through its fields, its levels and one place where the output is set. A bare print or console line in the same program has none of these: a search by field or level doesn't find it, an alert on errors misses it, and what the logger removes from its lines, such as tokens, stays in this one. Whether a project should have a structured logger at all is another question."
 
 [[option]]
 id = "one-logger-for-the-whole-repo"
-label = "Every log call site in the repo goes through the same adopted structured logger; no bare print/console-style calls alongside it"
-directive = "In a repository that has already adopted a structured logger (slog/zap/winston/pino/slf4j/serilog/tracing, or an equivalent project-specific wrapper) at one or more call sites, every log-shaped call site goes through that logger; a bare print/console.log/puts/fmt.Println-style call emitting an operational event, an error or a status update does not sit alongside it. Every such message therefore lands in the same structured format and the same aggregated stream as the rest of the repo's logs, rather than a fraction of them bypassing the logger a log aggregator was built to parse. A call site that goes through the adopted logger follows the convention regardless of its level or format."
+label = "The log lines of a server program go through the structured logger that it has adopted"
+directive = "Once a server program writes its log lines through a structured logger (pino, winston, structlog, loguru or a wrapper of its own), its other log lines go through it too. The fault is a bare `console.log`, `console.error` or `print` in the server code of that same program that reports an event, an error or a state: a search or an alert by level or field misses it, and what the logger removes from its lines isn't removed there. All such places in one program are one problem. These are correct and not a fault: a program with no structured logger; `console` calls in browser code, such as `console.error(error)` in a client component or an error page beside a logger for the server; `console` calls in Supabase edge functions, where they are the documented way, and in other code for a runtime where the logger doesn't run; the module that sets up or wraps the logger; lines that are written before the logger exists or while the program ends, such as a missing setting at the start; the output of a command line tool; scripts, seeds, migrations, build code, examples and tests; `console` calls that a library or a setting hands to the logger; another program in the same repository. When the code doesn't show whether a file runs on the server or in the browser, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Replace the ad hoc print/console-style call with a call through the repo's existing structured logger,
-at the same log level and with the same message content, rather than introducing a second logging
-mechanism. If no equivalent level/call exists yet in the adopted logger's usage elsewhere in the repo,
-add one rather than falling back to a bare print. Verify by confirming the replaced call site's output
-now appears in the same structured format (and, where applicable, the same aggregated log stream) as
-every other log line in the repo.
+Replace the bare call at <path> with a call to the logger that the server already uses, with the
+same text and a fitting level. Pass an error the way the logger expects it. With pino that is
+`logger.error({ err }, 'Payment failed')`: as a second argument after the text the error is lost.
+With Python's `logging` it is `logger.exception('Payment failed')` inside the `except` block. Leave
+out passwords, tokens, personal data and whole request bodies.
+
+Before you release, look at two things. The logger may hide levels below the one that is set, so a
+line that you need in production must not go out as `debug`. An alert or a saved search may look for
+the old text, so change it along with the line. Don't import the server's logger into code that runs
+in the browser or in a runtime that it doesn't support. Verify on a test copy by triggering the
+line, once with an error, and confirming that it arrives in the logger's format with the message and
+the stack of the error.
 """
 effort = "low"
-why = "The fix is a like-for-like swap (the same message, the same level, through the already-adopted logger instead of a bare print call), so it carries none of the cost of adopting structured logging in the first place, only the cost of finishing an adoption the repo already started."
+why = "A small edit for each place, and then a search or an alert covers the whole program."
 
 [[option]]
 id = "allow-mixed-logging-styles"
 violates = true
-label = "Allow bare print/console-style calls to coexist with the repo's adopted structured logger"
-directive = "Individual files or call sites may use a bare print/console.log/puts/fmt.Println-style call even in a repo that has otherwise adopted a structured logger elsewhere."
-why = "Rejected: a log aggregator or a field-based search built around the structured logger's output format gets a silently incomplete picture the moment some call sites bypass it: the repo pays the full cost of adopting structured logging and still does not get a complete, uniformly-parseable log stream out of it."
+label = "Bare print or console calls stand beside the structured logger in the same server program"
+directive = "The server program has a structured logger, and some of its own log lines are written with a bare print or console call."
+why = "A search or an alert by level or field misses these lines, so the error that explains an outage may be the one that nobody finds. What the logger removes from its lines, such as tokens, isn't removed there."

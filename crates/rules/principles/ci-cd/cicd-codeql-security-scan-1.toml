@@ -1,6 +1,6 @@
 id = "CICD-CODEQL-SECURITY-SCAN-1"
-version = 4
-title = "Run the CodeQL security suite in CI (layer-3 only)"
+version = 5
+title = "CodeQL checks the code for security problems on GitHub"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
@@ -16,49 +16,74 @@ opt_in_only = true
 # or in the agent loop. It is CI / layer-3 ONLY.
 layer3_only = true
 verification = "grounded"
+qualifies = "A choice and not a requirement. CodeQL is one of several tools that look for security problems in code. On GitHub it is free for public repositories. For a private repository it needs GitHub Code Security, a paid product on top of a Team or Enterprise plan. It builds a database of the whole code first, so it runs in the build pipeline and not on every save."
 
 [[sources]]
 url = "https://codeql.github.com/"
-title = "CodeQL: semantic code analysis engine"
+title = "CodeQL: free for research and open source"
 linter = "codeql"
 
 [[sources]]
-url = "https://docs.github.com/en/code-security/code-scanning/introduction-to-code-scanning/about-code-scanning-with-codeql"
-title = "GitHub docs: About code scanning with CodeQL"
+url = "https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning"
+title = "GitHub documentation: About code scanning with CodeQL: supported languages and default setup"
 linter = "codeql"
+
+[[sources]]
+url = "https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configure-code-scanning"
+title = "GitHub documentation: Configuring default setup for code scanning: it is switched on in the settings and disables an existing workflow file"
 
 [[sources]]
 url = "https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security"
-title = "GitHub docs: About GitHub Advanced Security (GitHub Code Security and GitHub Secret Protection)"
+title = "GitHub documentation: About GitHub Advanced Security: private repositories need GitHub Code Security on a Team or Enterprise plan"
 
 [[sources]]
-url = "https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md"
-title = "CodeQL CLI license: free for analysis of public/open-source repos only"
+url = "https://docs.github.com/en/billing/concepts/product-billing/github-advanced-security"
+title = "GitHub documentation: GitHub Advanced Security license billing: each active committer of the last 90 days uses a license"
+
+[[sources]]
+url = "https://docs.github.com/en/code-security/how-tos/manage-security-alerts/manage-code-scanning-alerts/triage-alerts-in-pull-requests"
+title = "GitHub documentation: Triaging code scanning alerts in pull requests: which severities make the check fail"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/github/codeql-cli-binaries/main/LICENSE.md"
+title = "CodeQL command line license: only for code under an open source license, unless a paid GitHub license covers it"
+
+[[sources]]
+url = "https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages"
+title = "GitHub documentation: CodeQL build options and steps for compiled languages: build modes none, autobuild and manual"
 
 [decision]
-question = "How does the project run the CodeQL security suite in CI: on a public/open-source repository where CodeQL is free, or via paid GitHub Code Security for a private/closed-source repository?"
-why = "CodeQL is a mature semantic-analysis engine that builds a whole-program database and runs curated security queries over it. Camerata composes it as a deterministic check source and enforces its findings at the CI gate, rather than re-implementing whole-program analysis. The licensing is the decision: CodeQL is free ONLY on public/open-source repositories; running CodeQL code scanning on private code requires GitHub Code Security (one of the GitHub Advanced Security products), which needs a GitHub Team or Enterprise plan and is paid per active committer. Either way the whole-program database build is heavy, so CodeQL is a CI / layer-3 capability only. It must never run at the local scan preview or in the agent loop. Picking the tier forces the project to own the licensing and the placement explicitly."
+question = "Under which GitHub offer does CodeQL check the project's code?"
+why = "CodeQL follows how data moves through the whole code and finds problems that a check of single files misses. The price depends on the repository. For a public repository on GitHub it is free. For a private one it needs GitHub Code Security, which is paid for each person who committed in the last 90 days and requires a Team or Enterprise plan. A small team may well decide for another tool."
 
 [[option]]
 id = "codeql-public-free"
-label = "CodeQL on a public/open-source repo (free)"
-directive = "Enable CodeQL code scanning in CI for a PUBLIC / open-source repository, where it is free. IMPORTANT LIMITATIONS that the wiring must respect: (1) The free entitlement applies ONLY to public/open-source repositories: running CodeQL against a private or closed-source repo requires GitHub Code Security (a paid, per-active-committer license; see the paid option). (2) CodeQL builds a whole-program database (it extracts the codebase before querying and, for some compiled languages, builds it; C/C++, C#, Java and Rust also have the build mode `none`), which is expensive in time and memory, so it runs in CI / layer-3 ONLY and must NEVER be run at the local scan preview or inside the agent loop. Wire it via the GitHub-hosted `github/codeql-action` (`init` → `autobuild` or an explicit build → `analyze`) in a `code-scanning` workflow, or run the `codeql` CLI to build the database and analyze it, pinning the query suite (e.g. `security-extended`). Findings surface as SARIF in code scanning; fail the gate on findings at or above the chosen severity. Treat CodeQL strictly as a CI gate source: its results are authoritative at the gate, never a scan-time preview."
+label = "CodeQL checks a public repository (free)"
+directive = "CodeQL checks the code of this public repository, on pull requests or pushes and on a schedule. That is free on GitHub for public repositories. CodeQL's command line tool used elsewhere is free only for code under an open source license. The gap is a workflow in the repository that runs CodeQL but leaves out a language in which the app itself is written, or that starts neither on pull requests nor on pushes nor on a schedule. It is low. These are correct and not a gap: GitHub's default setup, which is switched on in the repository's settings and leaves no file in the repository; the default query suite as well as a larger one; no build step for JavaScript, TypeScript and Python, which need none; test, example and generated folders left out; another analysis tool that does this job in place of CodeQL. When the repository shows no CodeQL workflow, the answer is \"not determined\", because the default setup can't be seen in the code, and nothing is reported."
 remediation = """
-Enable CodeQL code scanning in CI for this repository using the free entitlement, which applies because the repository is public. Confirm the workflow covers the project's languages, with a build only where CodeQL needs one, and runs on a schedule or on pull requests. Verify by checking the repository's Security tab for completed CodeQL scan results after the workflow runs.
+Open the repository's settings, choose Advanced Security and set up CodeQL analysis with the default setup. It
+picks the languages and needs no file. If the repository already has a CodeQL workflow at <path>, correct that
+file instead, because the default setup disables an existing workflow. Read the first results before you make
+the check required: by default it fails on findings of error, critical or high severity, and problems that
+were there before shouldn't stop an urgent fix. Don't make a private repository public to get CodeQL for free,
+because that opens the code and its whole history to everyone. Verify on the tool status page of code scanning
+that a run is finished and that every language of the app is listed.
 """
-effort = "medium"
-why = "CodeQL is free on public/open-source repos, but only there: private code needs paid GitHub Code Security. Its whole-program database build is too heavy for scan-time or in-loop use, so it is a CI / layer-3 capability only. Pinning the query suite in the repo keeps the gate from drifting."
+effort = "low"
+why = "Free for public repositories on GitHub and switched on in the settings within minutes."
 
 [[option]]
 id = "codeql-ghas-paid"
-label = "CodeQL via GitHub Code Security for a private repo (paid, per-committer)"
-directive = "For a PRIVATE / closed-source repository, run CodeQL through GitHub Code Security, which is required to use CodeQL code scanning on non-public code. It is a PAID add-on to a GitHub Team or Enterprise plan, licensed per ACTIVE COMMITTER (a unique committer counts once across the org regardless of how many repos they touch), so wiring this commits the project to that recurring per-seat cost. Enable Code Security on the repo or org, then wire the same `github/codeql-action` workflow (`init` → build → `analyze`) or the `codeql` CLI with a pinned query suite (e.g. `security-extended`). As with the public path, CodeQL builds a heavy whole-program database, so it remains a CI / layer-3 ONLY capability: never run it at the scan preview or in the agent loop. Findings surface as SARIF in code scanning and fail the gate at or above the chosen severity. Keep the query-suite and severity threshold pinned in the repo so the gate is authoritative and does not drift."
+label = "CodeQL checks a private repository with GitHub Code Security (paid)"
+directive = "CodeQL checks the code of this private repository, on pull requests or pushes and on a schedule. That needs GitHub Code Security on a Team or Enterprise plan. The gap is a workflow in the repository that runs CodeQL but leaves out a language in which the app itself is written, or that starts neither on pull requests nor on pushes nor on a schedule. It is low. These are correct and not a gap: GitHub's default setup, which is switched on in the repository's settings and leaves no file in the repository; the default query suite as well as a larger one; no build step for JavaScript, TypeScript and Python, which need none; test, example and generated folders left out; another analysis tool that does this job in place of CodeQL. When the repository shows no CodeQL workflow, the answer is \"not determined\", because the default setup can't be seen in the code, and nothing is reported."
 remediation = """
-Enable GitHub Code Security on this private repository and turn on CodeQL code scanning through it, understanding this is a paid per-active-committer license. Wire the CodeQL workflow into CI the same way as the public case, now that Code Security is active. Verify by checking the repository's Security tab for completed CodeQL scan results and confirming Code Security is listed as enabled in repository settings.
+First look up the price: GitHub Code Security needs a Team or Enterprise plan and counts every person who
+committed in the last 90 days. If that is too much, choose another analysis tool and leave this one out.
+Otherwise switch on Code Security for the repository in its settings and set up CodeQL analysis with the
+default setup. If the repository already has a CodeQL workflow at <path>, correct that file instead, because
+the default setup disables an existing workflow. Read the first results before you make the check required, so
+that problems that were there before don't stop an urgent fix. Verify on the tool status page of code scanning
+that a run is finished and that every language of the app is listed.
 """
-effort = "medium"
-why = "Private/closed-source repos cannot use CodeQL for free; GitHub Code Security is required and is billed per active committer. The whole-program database build keeps CodeQL at CI / layer-3 only, never at scan or in-loop. Pinning the query suite in the repo keeps the gate authoritative."
-
-[[sources]]
-url = "https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-build-options-and-steps-for-compiled-languages"
-title = "GitHub docs: CodeQL build options and steps for compiled languages (build modes none, autobuild and manual)"
+effort = "low"
+why = "The way to use CodeQL on private code. It costs a license for each person who commits, so it fits a team that also uses the other parts of the product."

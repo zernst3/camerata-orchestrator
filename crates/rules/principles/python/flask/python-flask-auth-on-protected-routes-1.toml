@@ -1,6 +1,6 @@
 id = "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1"
-version = 4
-title = "Protected routes declare their authentication requirement explicitly via a decorator or a before_request hook"
+version = 5
+title = "A Flask route that isn't meant for everyone refuses callers who are not signed in before it does anything"
 domain = "python:flask"
 layer = "framework"
 enforcement = "structured"
@@ -10,37 +10,94 @@ default = true
 verification = "grounded"
 
 [decision]
-question = "How is authentication enforced on Flask routes that require a logged-in user or valid token?"
+question = "Does every private Flask route refuse callers who are not signed in before it reads or changes anything?"
 default = "decorator-or-before-request-hook"
-why = "Flask applies no authentication to routes by default. A route that does not explicitly declare its authentication requirement is public. The failure mode is invisible: the route works correctly for authenticated users, and the missing check only surfaces when an attacker or a test calls the route without credentials. Flask-Login's `@login_required` decorator and JWT libraries' `@jwt_required()` decorator make the requirement visible at the route definition. A `before_request` hook that enforces authentication eliminates per-route repetition: registered on a Blueprint it runs before the routes of that blueprint, registered on the app it runs before every request, in both cases with explicit opt-outs for public routes. Either pattern makes the authentication state an explicit code artifact reviewable in a PR rather than a runtime assumption."
+why = "Flask makes no route private by itself. A route without a check answers anyone who knows its address, and the people who are signed in see nothing wrong. A decorator, a function that runs before the request and a check at the start of the route all do the job, and a decorator is the easiest to see. What matters is that the check stops the request. A decorator above `@app.route` or a refusal that isn't returned looks like a check and lets everyone through."
 
 [[option]]
 id = "decorator-or-before-request-hook"
-label = "@login_required / @jwt_required on each route, or a before_request hook on the Blueprint or app"
-directive = "Every route that requires authentication declares it explicitly via `@login_required` (Flask-Login), `@jwt_required()` (Flask-JWT-Extended) or an equivalent auth decorator immediately before the route function. Alternatively, a `before_request` hook on the app or on the Blueprint that groups the protected routes enforces authentication for all routes it covers, with public routes explicitly exempted. A route that needs a login only some of the time (for example only for POST) may check for it as the first statement of its body, but only when the check returns the refusal from the view (`return login_manager.unauthorized()`) or stops with `abort(401)`. Calling `unauthorized()` without returning it does not count: the redirect to the login page has no effect and the body goes on. A `before_request` hook has to return or abort in the same way. A route that needs authentication and has none of these is treated as unintentionally public and must be corrected. Authentication checks after business logic begins are not sufficient."
+label = "Private routes refuse callers who are not signed in, with a decorator, a `before_request` function or a check at the start"
+directive = "A Flask route that shows or changes data that isn't meant for everyone refuses callers who aren't signed in before it does anything. The fault is such a route with no check on any way to it, or with one that doesn't stop the request: anyone who knows the address reads or changes the data. Checks that don't stop it are `@login_required` above `@app.route`, because Flask then registers the function without it; `login_manager.unauthorized()` called without `return` where a login page is set; `@jwt_required(optional=True)` in a route that never looks whether there is a user; a `before_request` function that finds no user and neither returns nor aborts; a check that comes after the work is done; `LOGIN_DISABLED` switched on for the live app; a cache decorator above the login decorator, which gives a stored private page to everyone. These are correct and not a fault: `@login_required`, `@jwt_required()`, a decorator from another library or of the project's own, anywhere below the route decorator, with a rate limit or another decorator between; `decorators = [login_required]` on a `MethodView`; a view wrapped in `add_url_rule`; a `before_request` function on the app or the Blueprint with a list of public routes; `is_accessible` in Flask-Admin; an API key or a signature that is checked; a check at the start of the route's body that returns or aborts, whether the route needs it always or only for some methods. A route that is public by nature needs none: a landing page, a product list, sign-up, login, password reset, a health check or a webhook that checks the sender's signature. When nothing in the code shows whether a route is meant to be private, or when the check may stand in code that you can't see (a gateway, a shared package), the answer is \"not determined\" and no fault is asserted. Whether a signed-in user may see one particular record is a separate question."
 remediation = """
-Add an explicit auth decorator (@login_required, @jwt_required() or equivalent) immediately before the protected route function or cover the route with a before_request hook, on its Blueprint or on the app, that enforces authentication. Verify by calling the route without valid credentials and confirming it is rejected before the route function's body runs.
+First find out who calls the route at <path> without a login today (a mobile app, a webhook, a
+scheduled job) and give that caller a token or a signature check, because it is refused from the
+moment the gate is there. Then put the login decorator under the route decorator, with a cache
+decorator below it and a cache key for each user when the page differs from user to user. For a
+whole Blueprint, use a `before_request` function that returns or aborts. A function of that kind on
+the whole app also stops the login page, sign-up, health checks, webhooks, static files and the
+browser's `OPTIONS` requests before a cross-origin call, so let these through by name before it goes
+live. A check in the body of the route has to come first and end with `return` or `abort(401)`.
+Decide what a refused caller gets: a redirect to the login page suits a browser, and an API client
+needs a 401 as JSON.
+Verify in a test with `app.test_client()` and a test database, with Flask-Login's `LOGIN_DISABLED`
+off, that a call without a login is refused and changes nothing, that a signed-in user still gets
+the answer and that the public routes still open.
 """
-why = "Explicit decorators or before_request hooks make authentication requirements visible at the route definition and reviewable in code, rather than being a runtime assumption."
+effort = "medium"
+why = "The request ends before the route reads or changes anything, whoever sends it."
 
 [[option]]
 id = "manual-check-in-route-body"
 violates = true
-label = "check authentication inside the route function body"
-directive = "Route functions check `current_user.is_authenticated` or decode the token manually inside the function body, although the route always needs a login and a decorator or hook would do."
-why = "Moves the check away from the route declaration, making it easy to miss during review; a forgotten check silently makes the route public."
+label = "A private route has a login check that doesn't stop the request"
+directive = "The route checks for a user, and the request goes on without one: the refusal isn't returned, the check comes after the work, the decorator stands above `@app.route` or a cached private page is served before the check."
+remediation = """
+First find out who calls the route at <path> without a login today (a mobile app, a webhook, a
+scheduled job) and give that caller a token or a signature check, because it is refused from the
+moment the gate is there. Then put the login decorator under the route decorator, with a cache
+decorator below it and a cache key for each user when the page differs from user to user. For a
+whole Blueprint, use a `before_request` function that returns or aborts. A function of that kind on
+the whole app also stops the login page, sign-up, health checks, webhooks, static files and the
+browser's `OPTIONS` requests before a cross-origin call, so let these through by name before it goes
+live. A check in the body of the route has to come first and end with `return` or `abort(401)`.
+Decide what a refused caller gets: a redirect to the login page suits a browser, and an API client
+needs a 401 as JSON.
+Verify in a test with `app.test_client()` and a test database, with Flask-Login's `LOGIN_DISABLED`
+off, that a call without a login is refused and changes nothing, that a signed-in user still gets
+the answer and that the public routes still open.
+"""
+effort = "low"
+why = "The code looks protected, and callers without an account still get the data or make the change, because the check has no effect on the request."
 
 [[option]]
 id = "no-auth-assumed-from-frontend"
 violates = true
-label = "assume only authenticated clients call protected routes"
-directive = "No authentication check is applied to protected routes; the application trusts that the frontend only calls protected routes after the user has logged in."
-why = "The server is the only enforcement point; the frontend's auth state is advisory, not authoritative; any caller with network access can invoke the route."
+label = "A private route has no login check on the server"
+directive = "The route shows or changes private data and trusts that only signed-in users of the frontend call it."
+remediation = """
+First find out who calls the route at <path> without a login today (a mobile app, a webhook, a
+scheduled job) and give that caller a token or a signature check, because it is refused from the
+moment the gate is there. Then put the login decorator under the route decorator, with a cache
+decorator below it and a cache key for each user when the page differs from user to user. For a
+whole Blueprint, use a `before_request` function that returns or aborts. A function of that kind on
+the whole app also stops the login page, sign-up, health checks, webhooks, static files and the
+browser's `OPTIONS` requests before a cross-origin call, so let these through by name before it goes
+live. A check in the body of the route has to come first and end with `return` or `abort(401)`.
+Decide what a refused caller gets: a redirect to the login page suits a browser, and an API client
+needs a 401 as JSON.
+Verify in a test with `app.test_client()` and a test database, with Flask-Login's `LOGIN_DISABLED`
+off, that a call without a login is refused and changes nothing, that a signed-in user still gets
+the answer and that the public routes still open.
+"""
+effort = "medium"
+why = "Anyone can call the address directly, without the frontend and without an account, and gets the data or makes the change."
 
 [[sources]]
 url = "https://flask-login.readthedocs.io/en/latest/"
-title = "Flask-Login docs: login_required decorator"
+title = "Flask-Login documentation: login_required, and unauthorized(), which has no effect unless it is returned"
 
 [[sources]]
 url = "https://flask.palletsprojects.com/en/stable/api/#flask.Flask.before_request"
-title = "Flask docs: Flask.before_request (runs before each request)"
+title = "Flask documentation: Flask.before_request: a return value that is not None ends the request"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/patterns/viewdecorators/"
+title = "Flask documentation: View Decorators: a login decorator of your own, and route() as the outermost decorator"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/views/"
+title = "Flask documentation: Class-based Views: View.decorators, and the order of a cache and a login decorator"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/vimalloc/flask-jwt-extended/main/docs/basic_usage.rst"
+title = "Flask-JWT-Extended documentation: Basic Usage: jwt_required protects a route"

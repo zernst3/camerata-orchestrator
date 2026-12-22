@@ -28,7 +28,7 @@ const CASES: &[Case] = &[
         ext: "tsx",
         allowed: "}, [roomId]);",
         fault: "}, []);",
-        named: "omitting values the body reads",
+        named: "The fault is such a value that is read and not listed",
     },
     Case {
         rule: "JAVASCRIPT-REACT-RULES-OF-HOOKS-1",
@@ -36,7 +36,7 @@ const CASES: &[Case] = &[
         ext: "tsx",
         allowed: "if (visible) {\n    const theme = use(ThemeContext);",
         fault: "try {\n      const theme = use(ThemeContext);",
-        named: "but not inside a try/catch block",
+        named: "in a condition or a loop, though not inside try or catch",
     },
     Case {
         rule: "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1",
@@ -44,23 +44,15 @@ const CASES: &[Case] = &[
         ext: "tsconfig.json",
         allowed: "\"module\": \"nodenext\",\n    \"noEmit\"",
         fault: "\"strict\": false",
-        named: "strict mode off (\"strict\": false",
+        named: "(`\"strict\": false`, or no strict line anywhere before TypeScript 6.0)",
     },
     Case {
-        rule: "JAVASCRIPT-NEXT-DUAL-API-1",
-        name: "next_dual_api",
-        ext: "tsx",
-        allowed: "useSWR(\"/api/orders\", apiGet<Order[]>)",
-        fault: "fetch(url, { credentials: \"include\" })",
-        named: "Direct fetch calls in client components are forbidden",
-    },
-    Case {
-        rule: "JAVASCRIPT-TESTING-DETERMINISTIC-1",
+        rule: "TESTING-DETERMINISTIC-1",
         name: "testing_deterministic",
         ext: "tsx",
         allowed: "await waitFor(",
         fault: "setTimeout(resolve, 500)",
-        named: "await a setTimeout of a guessed length, then assert",
+        named: "a promise around `setTimeout`, in place of waiting for the result",
     },
     Case {
         rule: "JAVASCRIPT-NO-VAR-1",
@@ -68,7 +60,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "export const database",
         fault: "\nvar database",
-        named: "The var keyword is forbidden everywhere",
+        named: "The app's own code declares bindings with var",
     },
     Case {
         rule: "JAVASCRIPT-VUE-SCOPED-STYLES-1",
@@ -76,7 +68,7 @@ const CASES: &[Case] = &[
         ext: "vue",
         allowed: "<style module>",
         fault: "<style>",
-        named: "no CSS modules, no class convention",
+        named: "a `<style>` block with neither `scoped` nor `module`",
     },
     Case {
         rule: "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1",
@@ -84,7 +76,7 @@ const CASES: &[Case] = &[
         ext: "vue",
         allowed: "const total = computed(",
         fault: "function total() {",
-        named: "The method takes no argument and has no reason to skip the cache",
+        named: "A method without arguments that the template calls derives its result from a list that grows with the data",
     },
     Case {
         rule: "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1",
@@ -92,7 +84,7 @@ const CASES: &[Case] = &[
         ext: "vue",
         allowed: "defineProps<{ product: { name: string } }>();",
         fault: "props.product.reserved += 1;",
-        named: "A child never changes a prop or an object it received as a prop",
+        named: "a child that changes a field or a list inside an object it got as a prop",
     },
     Case {
         rule: "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1",
@@ -100,39 +92,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "this.updates.unsubscribe();",
         fault: "constructor() {\n    this.feed.prices$.subscribe(",
-        named: "nothing ends them when the component is destroyed",
-    },
-    Case {
-        rule: "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1",
-        name: "angular_onpush",
-        ext: "ts",
-        allowed: "selector: \"app-total\",\n  template:",
-        fault: "changeDetection: ChangeDetectionStrategy.Eager",
-        named: "Switching a component to ChangeDetectionStrategy.Eager",
-    },
-    Case {
-        rule: "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1",
-        name: "angular_standalone",
-        ext: "ts",
-        allowed: "imports: [DatePipe]",
-        fault: "declarations: [Shipped]",
-        named: "are declared in NgModules",
-    },
-    Case {
-        rule: "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
-        name: "angular_template_logic",
-        ext: "ts",
-        allowed: "{{ order().paid ? \"Paid\" : \"Open\" }}",
-        fault: "&& !order().paid && (",
-        named: "Conditions that chain several operators",
-    },
-    Case {
-        rule: "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1",
-        name: "redux_serializable",
-        ext: "ts",
-        allowed: "if (!isLater(action)) return next(action);",
-        fault: "initialState: { loadedAt: null as Date | null }",
-        named: "non-serializable values such as Dates",
+        named: "and nothing ends the subscription",
     },
     Case {
         rule: "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1",
@@ -140,31 +100,105 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "canActivate: [signedIn]",
         fault: "ngOnInit() {",
-        named: "performed inside component lifecycle hooks (ngOnInit)",
+        named: "by reading the user in its constructor, in ngOnInit or in another method and redirecting to the login page",
     },
     Case {
-        rule: "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1",
+        rule: "ARCH-SERVER-AUTHZ-1",
         name: "angular_route_guard_server",
         ext: "ts",
         allowed: "if (!session) return Response.json({ error: \"sign in\" }, { status: 401 });",
         fault: "return Response.json(await everyInvoice());",
-        named: "is never the sole access control",
+        named: "an endpoint that changes or returns private data asks for no login at all",
     },
-    Case {
+];
+
+/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// doesn't show enough to judge it. Neither file may be reported.
+struct Silent {
+    rule: &'static str,
+    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    name: &'static str,
+    ext: &'static str,
+    /// Code only the `_right` file has.
+    allowed: &'static str,
+    /// Code only the `_unsafe` file has.
+    other: &'static str,
+    /// The words by which the rule leaves the `_unsafe` file alone.
+    accepted: &'static str,
+    /// What the rule still reports beside it.
+    still_a_fault: &'static str,
+}
+
+const SILENT: &[Silent] = &[
+    // One plain call to the app's own route repeats nothing.
+    Silent {
+        rule: "JAVASCRIPT-NEXT-DUAL-API-1",
+        name: "next_dual_api",
+        ext: "tsx",
+        allowed: "useSWR(\"/api/orders\", apiGet<Order[]>)",
+        other: "fetch(url, { credentials: \"include\" })",
+        accepted: "a plain `fetch` to a route of the same app, because the browser sends the cookies by itself",
+        still_a_fault: "each build the login header, the base address or the handling of an expired login themselves",
+    },
+    // Which strategy a component uses is a choice.
+    Silent {
+        rule: "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1",
+        name: "angular_onpush",
+        ext: "ts",
+        allowed: "selector: \"app-total\",\n  template:",
+        other: "changeDetection: ChangeDetectionStrategy.Eager",
+        accepted: "`ChangeDetectionStrategy.Eager` or `Default` written out, also in every component",
+        still_a_fault: "sets a plain field its template shows in a `subscribe` callback",
+    },
+    // Both ways are supported.
+    Silent {
+        rule: "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1",
+        name: "angular_standalone",
+        ext: "ts",
+        allowed: "imports: [DatePipe]",
+        other: "declarations: [Shipped]",
+        accepted: "This is a supported choice and no fault, also when some components of the same app are standalone",
+        still_a_fault: "Worth a low note is only a new component declared in an NgModule when all others of the same app are standalone",
+    },
+    // The length of an expression is a style.
+    Silent {
+        rule: "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
+        name: "angular_template_logic",
+        ext: "ts",
+        allowed: "{{ order().paid ? \"Paid\" : \"Open\" }}",
+        other: "&& !order().paid && (",
+        accepted: "a condition of several parts; a nested ternary",
+        still_a_fault: "a template expression that sends a request or changes data while the page is drawn",
+    },
+    // The Date is never saved and never sent.
+    Silent {
+        rule: "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1",
+        name: "redux_serializable",
+        ext: "ts",
+        allowed: "if (!isLater(action)) return next(action);",
+        other: "initialState: { loadedAt: null as Date | null }",
+        accepted: "A Date or another such value in state that stays in memory is a habit",
+        still_a_fault: "is saved and restored (redux-persist, localStorage) or sent from the server to the browser",
+    },
+    // The class that is created with `new` isn't there.
+    Silent {
         rule: "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
         name: "angular_di",
         ext: "ts",
         allowed: "useFactory: () => new PriceClient(",
-        fault: "prices = new PriceClient(",
-        named: "Manually instantiating a service with 'new' is forbidden",
+        other: "prices = new PriceClient(",
+        accepted: "When the code doesn't show whether Angular manages the class, the answer is \"not determined\"",
+        still_a_fault: "a service that Angular manages (a class with @Injectable or @Service, or one listed in `providers`) created with `new` in application code",
     },
-    Case {
+    // The one component that needs the request makes it.
+    Silent {
         rule: "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
         name: "angular_http",
         ext: "ts",
         allowed: "readonly orders = httpResource<Order[]>(",
-        fault: "private readonly http = inject(HttpClient);",
-        named: "components inject HttpClient and make HTTP requests directly",
+        other: "private readonly http = inject(HttpClient);",
+        accepted: "Components inject `HttpClient` and make the requests they need. Angular allows this and it is no fault",
+        still_a_fault: "a component that repeats a request to an address for which the app already has a service method",
     },
 ];
 
@@ -184,7 +218,11 @@ fn judged_text(rule: &Rule) -> String {
         text.push(option.label.clone());
         text.push(option.directive.clone());
     }
-    text.join("\n")
+    // The texts wrap their lines, so a phrase is looked for with one space between two words.
+    text.join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[tokio::test]
@@ -207,12 +245,37 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
     }
 }
 
+#[tokio::test]
+async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
+    let corpus = load_corpus(&corpus_path()).await.expect("the corpus loads");
+    for pair in SILENT {
+        let rule = corpus.get_by_id(pair.rule).expect(pair.rule);
+        for words in [pair.accepted, pair.still_a_fault] {
+            assert!(
+                judged_text(rule).contains(words),
+                "{}: does not say `{words}`",
+                pair.rule
+            );
+        }
+        let right = read(&format!("{}_right.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        assert!(right.contains(pair.allowed), "{}: right", pair.name);
+        assert!(!right.contains(pair.other), "{}: right", pair.name);
+        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+    }
+}
+
 #[test]
 fn every_file_belongs_to_a_case() {
     let mut wanted = vec!["versions.package.json".to_string()];
     for case in CASES {
         wanted.push(format!("{}_right.{}", case.name, case.ext));
         wanted.push(format!("{}_unsafe.{}", case.name, case.ext));
+    }
+    for pair in SILENT {
+        wanted.push(format!("{}_right.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
     }
     let mut found: Vec<String> = std::fs::read_dir(folder())
         .expect("the folder")

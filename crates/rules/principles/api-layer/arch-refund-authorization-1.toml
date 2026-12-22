@@ -1,6 +1,6 @@
 id = "ARCH-REFUND-AUTHORIZATION-1"
-version = 5
-title = "A refund or credit is authorized against the specific charge's owner and bounded by that charge's remaining refundable amount"
+version = 6
+title = "A refund goes out only for a charge the caller may refund and never for more than is left on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -8,6 +8,11 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to server code that starts a refund or gives a credit. The fault is a refund for any charge or order id the request names, with no check that the caller may refund this one, or an amount beyond what is left that nobody refuses. Not a fault: an admin role in an app of one merchant, a full refund with no amount in the request, an amount limit that the provider enforces itself. When the code doesn't show whether the provider or a shared check refuses, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://docs.stripe.com/api/refunds/create"
+title = "Stripe API reference: Create a refund: raises an error for a charge that is already refunded or when more is refunded than is left on it"
 
 [[sources]]
 url = "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"
@@ -18,43 +23,49 @@ url = "https://cwe.mitre.org/data/definitions/639.html"
 title = "CWE-639: Authorization Bypass Through User-Controlled Key"
 
 [decision]
-question = "Does a refund/credit endpoint verify both that the caller is authorized to refund the SPECIFIC charge referenced and that the refund amount does not exceed what remains refundable on it?"
+question = "Before a refund goes out, is it certain that this caller may refund this charge and that the amount is still left on it?"
 default = "scoped-authorization-and-amount-bound"
-why = """
-A refund endpoint typically takes a charge or order identifier plus an amount, and two independent checks have to
-both hold before it runs: first, that the caller is authorized to act on THAT SPECIFIC charge, not merely
-authorized to issue refunds in the abstract, and second, that the amount requested does not exceed what remains
-refundable on it. Missing the first check is CWE-639 / OWASP API1:2023's object-level-authorization defect applied
-to money movement: a staff account scoped to refund orders within their own store, or a customer-facing 'request a
-refund on your own order' flow, that does not verify the referenced charge actually belongs to the caller's scope
-lets the caller refund (or trigger a credit against) a charge they have no legitimate claim over, simply by
-supplying a different charge/order id in the request. The classic IDOR shape, with a monetary payload instead of a
-data leak. Missing the second check is a distinct failure even for a correctly-scoped caller: without the endpoint
-tracking (or querying the provider for) how much of a charge has ALREADY been refunded, a refund request can be
-issued more than once, or for more than the original amount, resulting in a double-refund or over-refund that moves
-real money out with no corresponding reversal of goods or service. Both checks have to run server-side on every
-refund request; a client-side 'you can only refund your own orders' affordance is not a substitute for either,
-since the endpoint itself is reachable directly with an arbitrary charge id and amount.
-"""
+why = "A refund request names a charge or an order, and anyone who can send the request can change that id. If the server doesn't check that this charge is the caller's to refund, a customer or the staff of one shop can move money of another. The second question is the amount. A payment provider such as Stripe refuses a refund beyond what is left on the charge, so there the limit holds without code. A credit that the app keeps itself, such as store credit or a wallet, has nobody who refuses, so the app has to check the amount and record it in one step."
 
 [[option]]
 id = "scoped-authorization-and-amount-bound"
-label = "Verify the caller's authorization scope over the specific charge AND that the amount stays within its remaining refundable balance"
-directive = "Every refund or credit endpoint performs two independent checks server-side before calling the provider's refund API: (1) an authorization check that loads the referenced charge/order and confirms it belongs to the caller's authorized scope (their own order, their organization or, for staff, a role permitted to act on it), not merely that the caller holds a generic 'can issue refunds' permission; and (2) a bound check comparing the requested refund amount against the charge's remaining refundable balance (original amount minus amounts already refunded), tracked locally or queried from the provider, rejecting any request that would exceed it. Both checks run on every refund request, since the endpoint is reachable directly with an arbitrary charge id and amount regardless of any client-side affordance."
+label = "Each refund checks that the caller may refund this charge, and an amount beyond what is left is refused by the app or the provider"
+directive = "Server code that refunds a charge or gives a credit makes sure of two things before money moves. First, the caller may refund this one charge. The fault is a refund for whatever charge or order id the request names, with no check that it belongs to the caller, the caller's organization or the shop the caller works for: money of someone else moves. Second, no more goes back than is left. The fault is an amount that nothing limits: the app keeps the balance or the credit itself and doesn't check it, or it checks in one step and records in another, so two requests at the same moment both pass. These are correct and not a fault: an admin or staff role as the whole check in an app where all orders belong to one merchant and the role is meant for all of them; an id that is looked up together with the owner (`where: { id, userId }`); a database policy that returns only the caller's orders; an amount that the provider refuses itself when it goes beyond what is left, as Stripe does, with no comparison in the app; a full refund that takes no amount from the request; a refund started by a job, a webhook or a script that no user can call. A column such as `store_id`, `seller_id` or `org_id` on the order shows that there is more than one merchant, and then a general role alone is not enough. A refund that is sent twice because the caller tried again belongs to ARCH-IDEMPOTENCY-KEYS-1. When the code doesn't show who may call the endpoint, whether orders belong to several merchants or whether the provider refuses, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In the refund endpoint, add a lookup of the referenced charge/order and verify it belongs to the caller's
-authorized scope before processing the refund: reject with 403/404 if it does not. Separately, track (or query
-the provider for) the amount already refunded against that charge and reject any request whose amount would push
-the cumulative refunded total past the original charge amount. Verify by attempting to refund a charge that does
-not belong to the caller's scope (expect rejection) and by attempting to refund more than once against the same
-charge until the cumulative total exceeds the original amount (expect the excess rejected).
+At <path> load the order together with its owner, for example `where: { id, orgId }` with the
+organization taken from the caller's session and never from the request, and answer 404 when nothing
+is found. If the provider refuses a refund beyond what is left, as Stripe does, pass the amount on
+and handle that error: show it and don't mark the order as refunded. If the app keeps the balance or
+the credit itself, record the refund before the money moves, in one conditional update
+(`SET refunded = refunded + 500 WHERE id = ... AND refunded + 500 <= amount`), and treat zero changed
+rows as a refusal. Before this check goes live, fill the refunded amount of old orders from the
+provider's records, after a backup, or an order that was already refunded can be refunded again.
+Give the call a key made from the refund's own id. When the provider clearly refuses, undo the
+record. When there is no answer, ask the provider first and don't undo it. Verify in the provider's
+test mode with two test accounts: refunding the other account's order is refused, and so are two
+refunds at the same moment that together go beyond the amount.
 """
 effort = "medium"
-why = "Both checks reuse data the refund flow already needs to look up (the charge record, its owner, its refund history), so the cost is wiring two guard clauses rather than building new infrastructure, against a failure mode (refund an arbitrary charge, or refund the same charge repeatedly) that moves real money."
+why = "The order that the refund needs anyway also shows whose it is, so the check costs one condition."
 
 [[option]]
 id = "role-permission-check-only-no-amount-bound"
 violates = true
-label = "Verify the caller holds a general 'can issue refunds' permission, with no per-charge ownership check or refundable-amount bound"
-directive = "the refund endpoint checks that the caller's role or permission set includes 'refund', then processes the request against whatever charge/order id and amount the request supplies, with no verification that the charge belongs to the caller's scope and no tracking of how much has already been refunded against it"
-why = "Rejected: a generic role check answers 'is this caller the kind of actor who is ever allowed to refund something,' not 'is this caller allowed to refund THIS charge, for THIS amount, given what has already been refunded against it': both of the actual questions a refund request raises. A permission check alone leaves the charge id and amount as pure user input, so a caller who holds the general permission (a support rep across multiple stores, a customer's own refund-request flow) can act on any charge/order id they supply and indefinitely over-refund a single charge."
+label = "A refund goes out for any charge id the request names, or for an amount that nothing limits"
+directive = "The endpoint refunds the charge or order that the request names with no check that it is the caller's to refund, or it gives back an amount that neither the app nor the provider limits."
+why = "Whoever can call the endpoint can put another id or another amount in the request. The refund then moves money that belongs to another customer or shop, or gives back more than was ever paid, and the money is hard to get back."
+remediation = """
+At <path> load the order together with its owner, for example `where: { id, orgId }` with the
+organization taken from the caller's session and never from the request, and answer 404 when nothing
+is found. If the provider refuses a refund beyond what is left, as Stripe does, pass the amount on
+and handle that error: show it and don't mark the order as refunded. If the app keeps the balance or
+the credit itself, record the refund before the money moves, in one conditional update
+(`SET refunded = refunded + 500 WHERE id = ... AND refunded + 500 <= amount`), and treat zero changed
+rows as a refusal. Before this check goes live, fill the refunded amount of old orders from the
+provider's records, after a backup, or an order that was already refunded can be refunded again.
+Give the call a key made from the refund's own id. When the provider clearly refuses, undo the
+record. When there is no answer, ask the provider first and don't undo it. Verify in the provider's
+test mode with two test accounts: refunding the other account's order is refused, and so are two
+refunds at the same moment that together go beyond the amount.
+"""
+effort = "medium"

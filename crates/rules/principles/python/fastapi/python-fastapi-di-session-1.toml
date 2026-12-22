@@ -1,42 +1,118 @@
 id = "PYTHON-FASTAPI-DI-SESSION-1"
-version = 3
-title = "Database sessions are dependency-injected with a per-request lifecycle"
+version = 4
+title = "Each request uses its own database session, and that session is closed"
 domain = "python:fastapi"
 layer = "framework"
 enforcement = "structured"
-kind = "default_with_exceptions"
+kind = "decision_with_floor"
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to FastAPI code with SQLAlchemy or SQLModel sessions. The faults are one session object used by several requests and a session that nothing closes. A dependency that yields the session is the usual way in FastAPI, and a `with` block in the function is just as safe. Engines, pools and clients of database services are meant to be shared. Coverage is by review of the code."
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/sql-databases/"
+title = "FastAPI Tutorial: SQL Databases: a session for each request from a dependency with yield, and FastAPI works with any database"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/"
+title = "FastAPI Tutorial: Dependencies with yield: the code after yield closes the resource, also after an error"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/advanced/advanced-dependencies/"
+title = "FastAPI: Advanced Dependencies: a background task creates its own database session and gets the id of an object"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/session_basics.html"
+title = "SQLAlchemy documentation: Session Basics: a session isn't shared among concurrent threads or tasks, and a with block closes it"
 
 [decision]
-question = "How do FastAPI path operations obtain a database session?"
+question = "Where does the code that answers a request get its database session, and who closes it?"
 default = "inject-per-request-session"
-why = "A path operation that opens its own session, or pulls one from a module-level global, ties request handling to a specific session lifecycle and makes cleanup the handler's manual responsibility, so an early return or an exception leaks the connection back into the pool in a dirty state. FastAPI's dependency system solves exactly this: a `Depends`-injected session created by a generator dependency is opened before the handler runs and closed (and rolled back on error) when it finishes, for every request, automatically. It also makes the session trivially overridable in tests via `app.dependency_overrides`, so handlers can be exercised against a transactional test session without touching the real database. Constructing sessions inside handlers couples every handler to the engine and reinvents lifecycle management at each call site; a global session is worse still, because sessions are not safe to share across concurrent requests."
+why = "A SQLAlchemy session holds one database transaction and is made for one thread or task at a time. When requests share one, they save or undo each other's changes. When a session is never closed, its connection stays taken. A dependency that yields the session solves both and is easy to replace in tests. A `with` block in the function solves both too."
 
 [[option]]
 id = "inject-per-request-session"
-label = "inject a per-request session via Depends"
-directive = "Path operations receive their database session through a `Depends`-injected dependency that yields a session scoped to the single request and guarantees close (and rollback-on-error) afterward. Handlers never construct a session, open a connection or read a module-level session global. The session dependency is overridable in tests through `app.dependency_overrides` so handlers run against a transactional test session."
+label = "A dependency gives each request its own database session and closes it"
+directive = "Each request works with its own database session (SQLAlchemy, SQLModel), and the session is closed when the work ends, also after an error. There are two faults. One session object that is created once and used by several requests: a session holds one transaction and isn't made for several threads or tasks at a time, so requests save or undo each other's changes. A session that is opened for a request and that nothing closes, such as a dependency that hands over `SessionLocal()` with `return`: the connection stays taken until Python happens to clean up, so under load the pool runs empty and requests wait. These are correct and not a fault: a dependency that yields the session from a `with` block or closes it in `finally`; a function that opens its own session in a `with` block; a session that a middleware opens and closes for each request; an engine, a `sessionmaker` or a connection pool that is created once and shared, which is what they are for; one shared client of a database service (Supabase, Firestore, MongoDB, an `asyncpg` pool); a background task, a worker, a scheduled job, a WebSocket or a script that opens its own session, as it should; a session that tests share. The commit may stand in the endpoint, in a service or in the dependency. When the code doesn't show where a session is closed, or how far a `scoped_session` reaches, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Replace the handler's manual session construction (or the shared global session) with a Depends-injected dependency that yields a session scoped to the single request and closes (with rollback on error) afterward. Verify by making two concurrent requests and confirming they operate on distinct session instances, with no shared state leaking between them.
+Create the engine and the `sessionmaker` once and give each request its own session, for example
+with a dependency: `def get_session():` with the body
+`with SessionLocal() as session: yield session`. The endpoint takes it with `Depends(get_session)`.
+With an async engine, use `async with` and an `AsyncSession`. If the dependency catches an error to
+roll back, it has to raise it again.
+
+When you replace a session that all requests shared, go through each file that imports it and pass
+the session in as a parameter, helper functions included. Three things change. First, a change is
+saved only when its own request calls `commit()`. Code that was saved by the commit of another
+request now loses its change without an error, so check each write for its commit. Second, an object
+that one request has loaded can't be reused in another: keep its id and load it again. Third, each
+running request takes a connection, so compare the size of the pool times the number of app
+processes with the number of connections that the database allows. A background task opens its own
+session and gets ids, not loaded objects.
+
+Verify on a test copy: send several writes at the same moment, confirm that each one is saved once
+and that the number of open connections goes down again afterwards.
 """
-why = "A dependency-injected per-request session guarantees cleanup automatically and makes handlers testable in isolation."
+effort = "medium"
+why = "The dependency closes the session after each request, also after an error, and tests can put another one in its place."
 
 [[option]]
 id = "session-in-handler"
-violates = true
-label = "construct a session inside each handler"
-directive = "Each path operation opens and closes its own database session in the handler body, managing the lifecycle manually."
-why = "Couples every handler to the engine, reinvents lifecycle management per site and leaks connections on early return or exception."
+label = "Endpoints or services open their own session in a `with` block"
+directive = "The function that needs the database opens a session in a `with` block, or closes it in `finally`, and uses it only for this request."
+why = "A legitimate choice: the `with` block closes the session after an error too. Tests need another way to put in their own session."
 
 [[option]]
 id = "global-session"
 violates = true
-label = "share a module-level global session"
-directive = "A single module-level session object is shared across requests and imported wherever a session is needed."
-why = "Sessions are not safe to share across concurrent requests; a global session produces cross-request data corruption under load."
+label = "One database session object is shared by all requests"
+directive = "A single session is created once, at module level or on the app, and used by the code of several requests."
+remediation = """
+Create the engine and the `sessionmaker` once and give each request its own session, for example
+with a dependency: `def get_session():` with the body
+`with SessionLocal() as session: yield session`. The endpoint takes it with `Depends(get_session)`.
+With an async engine, use `async with` and an `AsyncSession`. If the dependency catches an error to
+roll back, it has to raise it again.
 
-[[sources]]
-url = "https://fastapi.tiangolo.com/tutorial/sql-databases/"
-title = "FastAPI Tutorial: SQL Databases (per-request session via Depends yield)"
+When you replace a session that all requests shared, go through each file that imports it and pass
+the session in as a parameter, helper functions included. Three things change. First, a change is
+saved only when its own request calls `commit()`. Code that was saved by the commit of another
+request now loses its change without an error, so check each write for its commit. Second, an object
+that one request has loaded can't be reused in another: keep its id and load it again. Third, each
+running request takes a connection, so compare the size of the pool times the number of app
+processes with the number of connections that the database allows. A background task opens its own
+session and gets ids, not loaded objects.
+
+Verify on a test copy: send several writes at the same moment, confirm that each one is saved once
+and that the number of open connections goes down again afterwards.
+"""
+effort = "medium"
+why = "Two requests that run at the same time work in one transaction, so one of them can save the half-finished changes of the other or undo them. After a failed write the shared session refuses further work until someone rolls it back, for all users at once."
+
+[[option]]
+id = "session-is-never-closed"
+violates = true
+label = "A database session is opened for a request and nothing closes it"
+directive = "Code opens a session for a request with no `with` block and no close on the way out, or closes it only when no error occurs."
+remediation = """
+Create the engine and the `sessionmaker` once and give each request its own session, for example
+with a dependency: `def get_session():` with the body
+`with SessionLocal() as session: yield session`. The endpoint takes it with `Depends(get_session)`.
+With an async engine, use `async with` and an `AsyncSession`. If the dependency catches an error to
+roll back, it has to raise it again.
+
+When you replace a session that all requests shared, go through each file that imports it and pass
+the session in as a parameter, helper functions included. Three things change. First, a change is
+saved only when its own request calls `commit()`. Code that was saved by the commit of another
+request now loses its change without an error, so check each write for its commit. Second, an object
+that one request has loaded can't be reused in another: keep its id and load it again. Third, each
+running request takes a connection, so compare the size of the pool times the number of app
+processes with the number of connections that the database allows. A background task opens its own
+session and gets ids, not loaded objects.
+
+Verify on a test copy: send several writes at the same moment, confirm that each one is saved once
+and that the number of open connections goes down again afterwards.
+"""
+effort = "low"
+why = "Each such request can leave a connection taken. Under load the pool runs empty, new requests wait for a connection and then fail, and it looks as if the database were slow."

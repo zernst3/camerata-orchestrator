@@ -1320,7 +1320,7 @@ async fn ledger_sourced_healthy_and_excluded_never_overlap_and_a_reconciled_scan
     // a reason, never healthy.
     ledger.record_rule(
         "",
-        "PYTHON-PARAMETERIZED-SQL-1",
+        "ARCH-NO-PAN-STORAGE-1",
         crate::scan_ledger::RuleTier::Deterministic,
         false,
         Some("declares mechanical/architectural enforcement but has no wired detector".to_string()),
@@ -1361,18 +1361,18 @@ async fn ledger_sourced_healthy_and_excluded_never_overlap_and_a_reconciled_scan
         "a rule that ran with zero findings must be healthy: {healthy_ids:?}"
     );
     assert!(
-        !healthy_ids.contains("PYTHON-PARAMETERIZED-SQL-1"),
+        !healthy_ids.contains("ARCH-NO-PAN-STORAGE-1"),
         "a rule the ledger says did NOT run must never be healthy: {healthy_ids:?}"
     );
     assert!(
-        excluded_ids.contains("PYTHON-PARAMETERIZED-SQL-1"),
+        excluded_ids.contains("ARCH-NO-PAN-STORAGE-1"),
         "a not-run rule must appear in excluded-from-this-audit with its reason: {:?}",
         json.rules_not_run
     );
     let python_entry = json
         .rules_not_run
         .iter()
-        .find(|r| r.rule_id == "PYTHON-PARAMETERIZED-SQL-1")
+        .find(|r| r.rule_id == "ARCH-NO-PAN-STORAGE-1")
         .expect("present per the assertion above");
     assert!(
         python_entry.reason.contains("no wired detector"),
@@ -1469,7 +1469,7 @@ async fn many_no_wired_detector_exclusions_collapse_to_one_plain_sentence() {
     let mut report = report_with(Vec::new(), vec![]);
     let mut ledger = crate::scan_ledger::ScanLedger::new();
     let rule_ids = [
-        "PYTHON-PARAMETERIZED-SQL-1",
+        "ARCH-NO-PAN-STORAGE-1",
         "RUBY-FROZEN-STRING-LITERAL-1",
         "JAVA-PREPARED-STATEMENT-1",
         "GO-NO-RAW-SQL-1",
@@ -1521,7 +1521,7 @@ async fn many_no_wired_detector_exclusions_collapse_to_one_plain_sentence() {
         "registry",
         "Semgrep mapping",
         "scan-preview linter",
-        "PYTHON-PARAMETERIZED-SQL-1",
+        "ARCH-NO-PAN-STORAGE-1",
         "no wired detector",
     ] {
         assert!(
@@ -1556,7 +1556,7 @@ async fn one_no_wired_detector_exclusion_still_renders_the_plain_sentence() {
     let mut ledger = crate::scan_ledger::ScanLedger::new();
     ledger.record_rule(
         "",
-        "PYTHON-PARAMETERIZED-SQL-1",
+        "ARCH-NO-PAN-STORAGE-1",
         crate::scan_ledger::RuleTier::Deterministic,
         false,
         Some("declares mechanical/architectural enforcement but has no wired detector".to_string()),
@@ -1571,7 +1571,7 @@ async fn one_no_wired_detector_exclusion_still_renders_the_plain_sentence() {
     );
     assert_eq!(json.executive_summary.failed_passes.len(), 1);
     assert!(json.executive_summary.failed_passes[0].contains("1 rule"));
-    assert!(!json.executive_summary.failed_passes[0].contains("PYTHON-PARAMETERIZED-SQL-1"));
+    assert!(!json.executive_summary.failed_passes[0].contains("ARCH-NO-PAN-STORAGE-1"));
 }
 
 // ── 16 (defect 4): the evidence-of-violation gate ────────────────────────────────────

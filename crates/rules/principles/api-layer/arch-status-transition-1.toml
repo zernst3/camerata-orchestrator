@@ -1,5 +1,5 @@
 id = "ARCH-STATUS-TRANSITION-1"
-version = 1
+version = 2
 title = "A record with a life cycle only moves along the steps the business allows"
 domain = "api-layer"
 layer = "universal"
@@ -31,6 +31,10 @@ title = "Stripe documentation: How Invoicing works: an invoice moves through a s
 url = "https://www.postgresql.org/docs/current/plpgsql-trigger.html"
 title = "PostgreSQL documentation: Trigger Functions: a trigger sees the old and the new row and can refuse the change"
 
+[[sources]]
+url = "https://docs.stripe.com/webhooks#event-ordering"
+title = "Stripe documentation: Webhooks: Event ordering: events aren't guaranteed to arrive in order, `created` doesn't tell the order and the API returns the current object"
+
 [decision]
 question = "Can a record's status be set to any value from any other, or only along the steps the business allows?"
 default = "status-changes-follow-listed-steps"
@@ -39,14 +43,22 @@ why = "A status stands for something that happened: money arrived, a parcel left
 [[option]]
 id = "status-changes-follow-listed-steps"
 label = "Every status change goes through one function or database check that lists the allowed steps"
-directive = "The status of a record with a life cycle (an order, a payment, a subscription, a booking, an approval) changes only along the allowed steps. One function or one database check lists those steps, looks at the status the record has now and refuses any other step. The fault is a status written straight from the request, or written from several places, with no check of the status it comes from, so that a refunded order can be set back to paid. It is the same fault when a new record takes its first status from the request. Checking that the new value is a known status doesn't close it, and neither does checking who asks. These are correct and not a fault: a status with two values and no order between them (such as visible and hidden); a status that people set freely and on which no money, access or delivery depends (a card on a task board, the stage of a lead); the progress of a background job, written by the job itself; a check in the database (a trigger, or an update whose condition names the status it comes from); one function that every change goes through and that decides which steps are allowed; the first status of a new record when the server sets it; a correction by an administrator in a path of its own that checks their role and leaves a record; a copy of a status that another system decides, such as a subscription status taken from the payment provider's verified event or its API. When the code doesn't show whether the database checks the step, the answer is \"not determined\" and no fault is asserted."
+directive = "The status of a record with a life cycle (an order, a payment, a subscription, a booking, an approval) changes only along the allowed steps. One function or one database check lists those steps, looks at the status the record has now and refuses any other step. The fault is a status written straight from the request, or written from several places, with no check of the status it comes from, so that a refunded order can be set back to paid. It is the same fault when a new record takes its first status from the request. Checking that the new value is a known status doesn't close it, and neither does checking who asks. These are correct and not a fault: a status with two values and no order between them (such as visible and hidden); a status that people set freely and on which no money, access or delivery depends (a card on a task board, the stage of a lead); the progress of a background job, written by the job itself; a check in the database (a trigger, or an update whose condition names the status it comes from); one function that every change goes through and that decides which steps are allowed (where money moves, it takes the step before the money moves, with a write that names the old status or under a row lock, because two requests can otherwise both read `paid` and both refund); the first status of a new record when the server sets it; a correction by an administrator in a path of its own that checks their role and leaves a record; a copy of a status that another system decides, such as a subscription status taken from the payment provider's verified event or its API (only a handler that copies the status out of the event, so that an older event which arrives late can overwrite a newer status, is a fault, at low; reading the current state from the provider closes it). When the code doesn't show whether the database checks the step, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Write the allowed steps for this status down in one place (for example paid to refunded and never
-refunded to paid) and send every change through it: one function that reads the current status and
-refuses a step that isn't listed, or a database trigger that does the same. Name the status it
-comes from in the write itself (`UPDATE ... WHERE id = ... AND status = 'paid'`), so that two
-changes at once can't both pass. Verify by asking for a step that isn't allowed, such as refunded
-back to paid, and confirming that it is refused and that the stored status is unchanged.
+refunded to paid) and send every change at <path> through it: one function that reads the current
+status and refuses a step that isn't listed, or a database trigger that does the same. Collect first
+which steps the app takes today, jobs, webhooks, imports and corrections by staff included. Refuse a
+step that is plainly wrong, such as refunded back to paid, from the start. Only note the others in
+the log for a while before you refuse them too, so that no order gets stuck on a step you forgot.
+Name the status it comes from in the write itself (`UPDATE ... WHERE id = ... AND status = 'paid'`)
+and treat zero changed rows as a refusal, so that two changes at once can't both pass. Where money
+moves, take the step before the provider is called, for example from paid to refunding, and set
+refunded when the provider confirms it. When the provider refuses, go back to paid. After a timeout,
+ask the provider first. When a status is copied from a provider's event, read the current state from
+its API, because events can arrive in the wrong order and their time doesn't tell it. Verify on a
+test record and in the provider's test mode: ask for a step that isn't allowed, such as refunded
+back to paid, and confirm that it is refused and that the stored status is unchanged.
 """
 effort = "medium"
 why = "One list of allowed steps can be read, tested and changed in one place, and every change is held to it."
@@ -58,10 +70,19 @@ label = "A record's status can be set to any value whatever status it has now"
 directive = "The status is written straight from the request or from several places, with no check of the status the record has at that moment, or a new record takes its first status from the request."
 why = "A record can jump to a status it should never reach: a refunded order is paid again, a rejected request is approved, an ended subscription is active. Everything that acts on the status then acts on something that did not happen, such as a second delivery or access nobody paid for."
 remediation = """
-Write the allowed steps for this status down in one place and send every change at <path> through
-it: one function that reads the current status and refuses a step that isn't listed, or a database
-trigger that does the same. Name the status it comes from in the write itself, so that two changes
-at once can't both pass. Verify by asking for a step that isn't allowed, such as refunded back to
-paid, and confirming that it is refused and that the stored status is unchanged.
+Write the allowed steps for this status down in one place (for example paid to refunded and never
+refunded to paid) and send every change at <path> through it: one function that reads the current
+status and refuses a step that isn't listed, or a database trigger that does the same. Collect first
+which steps the app takes today, jobs, webhooks, imports and corrections by staff included. Refuse a
+step that is plainly wrong, such as refunded back to paid, from the start. Only note the others in
+the log for a while before you refuse them too, so that no order gets stuck on a step you forgot.
+Name the status it comes from in the write itself (`UPDATE ... WHERE id = ... AND status = 'paid'`)
+and treat zero changed rows as a refusal, so that two changes at once can't both pass. Where money
+moves, take the step before the provider is called, for example from paid to refunding, and set
+refunded when the provider confirms it. When the provider refuses, go back to paid. After a timeout,
+ask the provider first. When a status is copied from a provider's event, read the current state from
+its API, because events can arrive in the wrong order and their time doesn't tell it. Verify on a
+test record and in the provider's test mode: ask for a step that isn't allowed, such as refunded
+back to paid, and confirm that it is refused and that the stored status is unchanged.
 """
 effort = "medium"

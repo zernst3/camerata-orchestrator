@@ -1,40 +1,92 @@
 id = "PYTHON-TESTING-FILE-NAMING-1"
-version = 5
-title = "Test files follow the naming pattern their test runner collects (test_*.py for pytest)"
+version = 6
+title = "Each test has a name that the project's test runner collects"
 domain = "python:testing"
 layer = "language"
 enforcement = "architectural"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+# The marked fault is a test that never runs: a gap in the safety net and no fault that customers
+# feel, so the ceiling is medium. The enforcement tier keeps the marked option out of the option
+# check, so the default directive names the fault too.
+max_severity = "medium"
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: pytest's default discovery globs test_*.py (or *_test.py) and collects test-prefixed functions and Test-prefixed classes, but a misnamed file is SILENTLY SKIPPED rather than failing the build, and flake8-pytest-style (Ruff PT rules) has no rule for test-file naming (confirmed: astral-sh/ruff#8145, #8796). Enforcing it as a hard gate needs a custom CI check: a glob over the test tree asserting every test file matches the naming pattern, or a pytest --collect-only count compared against the file count. Conformance holds when such a check runs in CI and a misnamed (therefore uncollected) test file fails the build; it fails when discovery silently skips misnamed files with no gate catching them."
 verification = "grounded"
-
-[decision]
-question = "What naming convention must test files and test functions follow?"
-default = "test-prefix-convention"
-why = "pytest's test-collection algorithm relies on naming conventions: it searches for files matching test_*.py or *_test.py, then within those files collects functions whose name starts with test and classes prefixed Test (without __init__). This convention is baked into pytest's defaults and is therefore the industry standard for Python projects using pytest. Django's own test runner is wider: it collects every file under the working directory whose name matches test*.py. Deviating from it forces custom python_files / python_functions configuration in pyproject.toml, creates friction for new contributors, and risks tests being silently skipped when the config drift is overlooked. The test_<subject>.py pattern (prefix form) is the overwhelmingly dominant convention because it groups test files alphabetically near the files they cover when sorted."
-
-[[option]]
-id = "test-prefix-convention"
-label = "test_*.py files, test_ functions, Test classes"
-directive = "Every test file that pytest is to collect is named test_<subject>.py (e.g. test_user_service.py). A project that runs its tests with Django's own runner (`manage.py test`) may use any file name that matches that runner's pattern, `test*.py`. Every test function is named test_<behavior>() (e.g. test_create_user_returns_id). Every test class is named Test<Subject> and contains no __init__ method. The *_test.py suffix form is acceptable but should be chosen consistently within the project. No custom python_files or python_functions settings are required."
-remediation = """
-Rename the test file to the test_ prefix followed by the subject name (e.g. test_user_service.py), its test functions to the test_ prefix followed by the behavior described, and its test classes to a Test prefix followed by the subject name, with no __init__ method, so pytest default discovery picks them up without custom configuration. Verify by running pytest with no custom python_files/python_functions settings and confirming it discovers and runs the renamed tests.
-"""
-effort = "low"
-why = "Matches pytest's built-in discovery; no extra configuration required; universally familiar to Python contributors."
-
-[[option]]
-id = "custom-naming"
-label = "custom file and function naming configured via pytest.ini / pyproject.toml"
-directive = "Test files and functions use a project-specific naming scheme declared in python_files and python_functions settings."
-why = "Requires every contributor to understand the custom configuration; risks silent test-skip when config is misconfigured."
+qualifies = "The fault is a test that never runs because the runner doesn't look for its name. Which naming pattern a project uses, by default or by its settings, is its own choice. `pytest --collect-only` shows what is collected. Coverage is by review of the code."
 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/explanation/goodpractices.html"
-title = "pytest: Good Integration Practices (Conventions for Python test discovery)"
+title = "pytest: Good Integration Practices: conventions for test discovery"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/example/pythoncollection.html"
+title = "pytest: Changing standard (Python) test discovery: python_files, python_classes and python_functions"
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
-title = "Django docs: Writing and running tests (the default file pattern is test*.py)"
+title = "Django documentation: Writing and running tests: the default pattern is test*.py"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pytest-dev/pytest-django/main/docs/tutorial.rst"
+title = "pytest-django documentation: Getting started: python_files with tests.py, test_*.py and *_tests.py"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/redefined-while-unused/"
+title = "Ruff F811: redefined-while-unused"
+linter = "Ruff: F811"
+
+[decision]
+question = "Does the test runner find each test by its name?"
+default = "test-prefix-convention"
+why = "A test runner finds tests by their names. A file or a function with another name is passed over, and the run is still green. pytest looks for `test_*.py` and `*_test.py`, Django's own runner for `test*.py`, and both can be told to look for more. Which pattern a project picks doesn't matter, as long as its tests are found."
+
+[[option]]
+id = "test-prefix-convention"
+label = "Tests follow the names that their runner looks for by default"
+directive = "Test files, functions and classes have names that the project's test runner collects. The fault is a test that never runs because of its name while everyone believes that it passes. Examples with plain pytest settings: checks in a file named `tests.py` or `login_tests.py`; a function with checks in a test file whose name doesn't begin with `test` and that nothing calls; tests in a class named `LoginTests` that isn't a `unittest.TestCase`, or in a `Test...` class with an `__init__` method. With any settings: two test functions with the same name in one file, where the second replaces the first. These are correct and not a fault: `test_*.py` and `*_test.py`, also both in one project; any class name for a subclass of `unittest.TestCase`; for Django's own runner each file that matches `test*.py`, `tests.py` included; names that the project's settings (`python_files`, `python_classes`, `python_functions`) or its test command name; helper files and helper functions beside the tests (`conftest.py`, `factories.py`, `utils.py`); base classes for tests; scripts that people start by hand. Which pattern a project uses is its choice. When the code doesn't show which runner or settings are used, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+First list what runs today: `pytest --collect-only -q`, or `python manage.py test -v 2` with
+Django's own runner. Then give the missing file, function or class at <path> a name that the runner
+looks for. If many files follow another pattern, add that pattern to the settings instead
+(`python_files = ["tests.py", "test_*.py"]`). Give the second of two tests with the same name a name
+of its own. For a pytest class, move the work of `__init__` into a fixture.
+
+Read each test before it runs for the first time. Make sure that it uses the test database and test
+keys and that it reaches no live service. Expect some of them to fail. Find out for each one whether
+the app or the test is wrong, and don't delete a test only to get a green run. If you rename a file,
+change the places that name it too, such as the CI setup.
+
+Verify by listing again: the number of collected tests has grown by exactly the tests that were
+missing.
+"""
+effort = "low"
+why = "The runner finds each test with no settings of its own."
+
+[[option]]
+id = "custom-naming"
+label = "Tests follow names that the project sets in its test settings"
+directive = "The project sets its own patterns in `python_files`, `python_classes` or `python_functions` and its tests follow them."
+why = "A legitimate choice, and the usual one for Django projects that run `tests.py` files with pytest. The settings have to be in the repository."
+
+[[option]]
+id = "tests-that-are-never-collected"
+violates = true
+label = "Some tests never run, because the test runner doesn't look for their names"
+directive = "A file, a function or a class with tests has a name that the runner doesn't collect with the project's settings, or a second test with the same name replaces the first."
+remediation = """
+First list what runs today: `pytest --collect-only -q`, or `python manage.py test -v 2` with
+Django's own runner. Then give the missing file, function or class at <path> a name that the runner
+looks for. If many files follow another pattern, add that pattern to the settings instead
+(`python_files = ["tests.py", "test_*.py"]`). Give the second of two tests with the same name a name
+of its own. For a pytest class, move the work of `__init__` into a fixture.
+
+Read each test before it runs for the first time. Make sure that it uses the test database and test
+keys and that it reaches no live service. Expect some of them to fail. Find out for each one whether
+the app or the test is wrong, and don't delete a test only to get a green run. If you rename a file,
+change the places that name it too, such as the CI setup.
+
+Verify by listing again: the number of collected tests has grown by exactly the tests that were
+missing.
+"""
+effort = "low"
+why = "The run is green although these tests never ran, so a bug that they were written for can go live unnoticed."

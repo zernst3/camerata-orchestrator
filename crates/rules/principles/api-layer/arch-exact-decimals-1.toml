@@ -1,58 +1,157 @@
 id = "ARCH-EXACT-DECIMALS-1"
-version = 6
-title = "Monetary and quantity values use exact decimal types in code; never floats"
+version = 8
+title = "Money and other values that must be exact aren't calculated or stored as floating-point numbers"
 domain = "api-layer"
+extra_domains = ["sql"]
 layer = "universal"
 enforcement = "architectural"
-kind = "default_with_exceptions"
+kind = "defect"
 inspectable = true
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: deciding which type/field/column 'requires exact arithmetic' (money, regulated quantity) is project-specific domain knowledge no generic linter carries. It requires a custom AST/static-analysis CI gate that bans binary floating-point types (f64, double, Number, REAL/DOUBLE columns) on the exactness-sensitive surface the project annotates, paired with a property test asserting a long chain of additions and roundings loses zero precision against an exact-decimal oracle. Conformance holds when the float ban runs in CI over the exactness-sensitive surface and the precision property test passes; it fails when float types reach those values or no precision oracle exists."
+qualifies = "Applies to money and to other values with decimals that are billed or must add up. The fault is such a value kept as a floating-point number with a fraction, in code or in a column, and amounts that are compared or added as text. Not a fault: whole minor units in an integer or a JavaScript `Number`, whole counts, an exact decimal type, a decimal carried as text and turned into a decimal before the calculation, a value of an exact column that the client library hands over as a number or as text, such as `price` from Supabase, when the code only shows it, saves it back unchanged, compares it with another one as read or turns it once into whole minor units with rounding (`Math.round(price * 100)`, when the column has no more decimals than the currency); a number made only to show an amount, measured values and a name that only sounds like money. When the code doesn't show whether a number holds cents or whole units, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check, because which value has to be exact is a judgment about the app."
 verification = "grounded"
 
 [[sources]]
 url = "https://docs.python.org/3/library/decimal.html"
-title = "Python: decimal: Decimal fixed-point and floating-point arithmetic"
+title = "Python documentation: decimal: decimal numbers are represented exactly, while 1.1 and 2.2 have no exact binary floating-point representation"
 
 [[sources]]
-url = "https://martinfowler.com/eaaCatalog/money.html"
-title = "Martin Fowler: Patterns of Enterprise Application Architecture: Money"
+url = "https://www.postgresql.org/docs/current/datatype-numeric.html"
+title = "PostgreSQL documentation: Numeric Types: numeric is recommended for monetary amounts, real and double precision are inexact"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/src/backend/utils/adt/numeric.c"
+title = "PostgreSQL source: numeric.c: a direct cast from real to numeric keeps 6 digits, one from double precision keeps 15"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL documentation: ALTER TABLE: changing a column's type normally rewrites the whole table under a lock that stops all access"
 
 [[sources]]
 url = "https://docs.stripe.com/currencies"
-title = "Stripe: Supported currencies (amounts are given in the currency's minor unit)"
+title = "Stripe documentation: Supported currencies: amounts are given in the currency's minor unit"
+
+[[sources]]
+url = "https://docs.stripe.com/api/prices/object"
+title = "Stripe API reference: The Price object: unit_amount is an integer and unit_amount_decimal is a decimal string"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/javascript/reference/global_objects/number/index.md"
+title = "MDN: Number: whole numbers up to 2^53 - 1 are represented exactly"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/javascript/reference/global_objects/intl/numberformat/format/index.md"
+title = "MDN: Intl.NumberFormat.prototype.format(): a string is formatted with the exact value it represents"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/types.mdx"
+title = "node-postgres documentation: Data Types: a database type with no registered parser, such as numeric, arrives as a string"
 
 [decision]
-question = "How are monetary and quantity values represented in code?"
+question = "Do sums of money come out exact to the cent?"
 default = "monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats"
-why = "Binary floating-point cannot represent most decimal fractions exactly. 0.1 + 0.2 silently equals 0.30000000000000004; rounding 1.225 silently produces 1.22 in some cases and 1.23 in others. In any context where exactness is required (currency, regulated quantities, billing), floating-point introduces silent correctness bugs that surface as off-by-one-cent discrepancies, failed reconciliations and audit findings. Exact-decimal types do the math the way humans expect; the type choice is the safety net. Using floating-point everywhere silently loses precision: the failure mode is wrong numbers that look right and only surface at reconciliation time, which is far more expensive than catching the type error up front. Representing money as integer minor-units (cents as an integer type) is a distinct, commonly used approach for currency specifically, and it also avoids floating-point imprecision entirely: integer arithmetic is exact by construction. It is not a substitute for the general 'use an exact-decimal type for anything requiring precision' principle (it is currency-specific, and non-monetary exact-precision values like regulated quantities or percentages still need a decimal type), and it has real costs: less readable arithmetic on raw integers (dividing or applying a percentage to a cents value requires care to avoid re-introducing rounding bugs), no native currency-math support (a Decimal type composes with currency-aware libraries and formatting; a bare integer does not), and friction when multiple currencies with different minor-unit conventions (e.g. JPY has no minor unit, some currencies use three decimal places) or sub-cent intermediate calculations are involved. Weighed against that, integer minor-units are simpler to reason about, serialize compactly on the wire, and avoid pulling in a decimal library at all: a legitimate choice when the domain is single-currency and the arithmetic is simple addition/subtraction. Representing decimal values as strings and parsing at compute time gives up arithmetic at the type level and pushes the precision problem into every consumer who has to remember to parse and round consistently."
+why = "A floating-point number can't hold most decimal fractions exactly: 0.1 + 0.2 gives 0.30000000000000004. One amount still looks right, but sums and rounded shares end up a cent off, and it shows only when the books don't match. Two ways avoid it. An exact decimal type calculates the way people do. A whole number of the smallest unit, such as cents, is exact because it has no fraction, and it is what payment providers use. Whole counts have no fraction either, so an ordinary number is right for them."
 
 [[option]]
 id = "monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats"
-label = "Monetary and quantity values use exact decimal types in code; never floats"
-directive = "Any value that represents money, a counted quantity, a percentage with decimal precision or any other domain where exact arithmetic matters is represented in code by the language's exact-decimal type (BigDecimal, Decimal, rust_decimal, decimal.Decimal, depending on language), never by binary floating-point (f64, double, Number, etc.). The persistence layer uses NUMERIC or DECIMAL columns for these values, not REAL or DOUBLE. Money may also be an integer count of the minor unit of that currency, which isn't always a hundredth, in an integer column, because integer arithmetic is exact; this includes a JavaScript Number that only ever holds whole minor units. 19.99 US dollars is 1999, and 500 yen is 500. Code that handles several currencies takes the number of decimals from the currency, or from the payment provider's own list where that differs (Stripe takes Icelandic krona and Ugandan shillings as if they had two decimals). An app that only handles currencies with cents may use 100. The number of minor units of each currency belongs to ARCH-CURRENCY-CONSISTENCY-1: that rule, and not this one, reports code that multiplies or divides every currency by 100. A string is not a substitute: it removes the ability to do arithmetic at the type level."
+label = "Money and other exact values are kept in an exact decimal type or as whole minor units"
+directive = "A price, a balance, a tax, a fee, a billed quantity with decimals or another value that has to add up exactly is calculated and stored exactly. The fault is such a value kept as a floating-point number with a fraction, in code (a JavaScript `Number` that holds 19.99, a Python `float`) or in the database (`real`, `float4`, `float8`, `double precision`, `float`, `Float` in a Prisma schema, `real` or `doublePrecision` in Drizzle, `FLOAT` in Sequelize, `FloatField` in Django, a Mongoose `Number` that holds a fraction): sums and rounded shares come out a cent off. Name the code that shows it is money. A column that holds money that is charged, paid, owed or summed in such a type is high at least. It is the same fault when amounts are added, compared or sorted while they are text (`a.total + b.total` on two strings, `'9.00' > '10.00'`), and when an amount is turned into cents with no rounding (`19.99 * 100` is 1998.9999999999998). One amount and the code around it is one problem, not one for each field. These are correct and not a fault: an exact decimal type (`Decimal` in Python or Prisma, `decimal.js`, `numeric` or `decimal` columns with enough decimals for the smallest value they hold, PostgreSQL's `money`); money as a whole number of the currency's minor unit, also in a JavaScript `Number`, which is exact for whole numbers up to 2^53 - 1; a whole count (`quantity: number`, `stock int`, seats, days); a decimal that is sent, stored or returned as text and turned into a decimal type or whole minor units before a calculation (Stripe's `unit_amount_decimal`, a `numeric` value from `pg`); a float that the code reads from another service and rounds before it stores it exactly; a value of an exact column that the client library hands over as a number or as text, such as `price` from Supabase, when the code only shows it, saves it back unchanged, compares it with another one as read or turns it once into whole minor units with rounding (`Math.round(price * 100)`, when the column has no more decimals than the currency); a number made only to show an amount, such as `amount / 100` handed to a formatter, that goes into no later calculation; a whole number of cents multiplied by a rate and rounded to whole cents at once; an amount typed by a person and turned into cents with rounding; measured or estimated values that nobody is billed by (statistics, ratings, coordinates, a cost estimate); a name that only sounds like money (hours in total, the charge of a battery). On SQLite a column declared `DECIMAL` holds a floating-point number too, so there whole minor units or text are exact. A `DecimalField` in Django is no fault on SQLite, because Django rounds each value to its decimals when it reads it, and neither is SQLite that only development or tests use. A share or an exchange rate may be a decimal type or a number, as long as the resulting amount is rounded once to the currency's unit. How many decimals each currency has belongs to ARCH-CURRENCY-CONSISTENCY-1, which alone reports code that multiplies every currency by 100. When the code doesn't show whether a number holds cents or whole units (`price: number` in a type and nothing else), the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the type backing the monetary or quantity value from a binary floating-point type to the language's exact-decimal type (BigDecimal, Decimal, rust_decimal, decimal.Decimal or equivalent) and store it as a matching exact-numeric column in the database rather than REAL/DOUBLE. For money, an integer count of the minor unit of that currency in an integer column is equally exact; look up the number of decimals for each currency instead of multiplying or dividing by 100 everywhere. Update arithmetic on that value to use the decimal type's operations instead of float math. Verify by confirming a calculation that previously produced a rounding artifact (like 0.1 + 0.2) now returns an exact result.
+In code, calculate the amount at <path> with a decimal type (`Decimal` in Python, `decimal.js` in
+JavaScript) or in whole minor units, such as cents, and round once at the end of each calculation.
+Build a decimal from text and not from a floating-point number. A database driver can return a decimal column and a `bigint` as text, as `pg` does, so turn the value into a decimal or a number before you add anything: in
+JavaScript `"10.00" + "5.00"` is `10.005.00`.
+
+When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+Then fill the old rows in batches, through text and rounded to the decimals of the currency
+(`round(old::text::numeric, 2)`). Take the original exact amounts where they exist (invoices, the
+payment provider), and give the new column enough digits for the largest value and, for unit prices and rates, as many decimals as their smallest value needs.
+When you move to minor units, multiply the old rows too: by 100 for dollars, by 1 for yen. Compare
+the number of rows and the totals of both columns and look at each row that differs. Then let the
+app read the new column and drop the old one some weeks later. Give the value a new name wherever
+another app reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't
+change invoices that were already sent.
+
+Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
+and after are the same and charge one order in the payment provider's test mode.
 """
-effort = "medium"
-why = "Binary floating-point cannot represent most decimal fractions exactly."
+effort = "high"
+why = "A decimal type and a whole number of cents both hold the amount exactly, so sums match whatever order they are added in."
 
 [[option]]
 id = "monetary-and-quantity-values-are-represented-in"
 violates = true
-label = "Use binary floating-point"
-directive = "monetary and quantity values are represented in code as binary floating-point (f64, double, Number) and stored as REAL or DOUBLE in the database"
-why = "Using floating-point everywhere silently loses precision: the failure mode is wrong numbers that look right and only surface at reconciliation time, which is far more expensive than catching the type error up front."
+label = "Money or another value that must be exact is kept as a floating-point number"
+directive = "An amount with decimals is a floating-point number in code (a JavaScript `Number` that holds 19.99, a Python `float`) or a `REAL` or `DOUBLE PRECISION` column in the database."
+why = "Each single amount looks right, but sums, taxes and shares come out a cent too high or too low. Nothing fails, and the difference turns up when the books are compared with the payment provider."
+remediation = """
+In code, calculate the amount at <path> with a decimal type (`Decimal` in Python, `decimal.js` in
+JavaScript) or in whole minor units, such as cents, and round once at the end of each calculation.
+Build a decimal from text and not from a floating-point number. A database driver can return a decimal column and a `bigint` as text, as `pg` does, so turn the value into a decimal or a number before you add anything: in
+JavaScript `"10.00" + "5.00"` is `10.005.00`.
+
+When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+Then fill the old rows in batches, through text and rounded to the decimals of the currency
+(`round(old::text::numeric, 2)`). Take the original exact amounts where they exist (invoices, the
+payment provider), and give the new column enough digits for the largest value and, for unit prices and rates, as many decimals as their smallest value needs.
+When you move to minor units, multiply the old rows too: by 100 for dollars, by 1 for yen. Compare
+the number of rows and the totals of both columns and look at each row that differs. Then let the
+app read the new column and drop the old one some weeks later. Give the value a new name wherever
+another app reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't
+change invoices that were already sent.
+
+Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
+and after are the same and charge one order in the payment provider's test mode.
+"""
+effort = "high"
 
 [[option]]
 id = "monetary-values-are-represented-in-code-as-integ"
-label = "Use integer minor-units"
-directive = "monetary values are represented in code as integer-cents (or minor-unit integers) rather than as the language's exact-decimal type"
-why = "Integer minor-units avoid floating-point imprecision just as well as a decimal type does (integer arithmetic is exact by construction) and are simpler and more wire-compact, at the cost of less readable arithmetic (percentage/division operations need care to avoid re-introducing rounding bugs), no native currency-math support, and friction with multiple minor-unit conventions or sub-cent intermediate calculations. It's a legitimate, currency-specific choice, distinct from (not a violation of) the broader 'use exact decimal types for anything requiring precision' principle, which still applies to non-monetary exact-precision values."
+label = "Money is kept as a whole number of the currency's minor unit, such as cents"
+directive = "Amounts of money are whole numbers of the currency's minor unit, in code and in the database."
+why = "As exact as a decimal type and what most payment providers expect. Taxes and shares have to be rounded back to whole units at once, and each currency has its own number of decimals."
 
 [[option]]
 id = "monetary-and-quantity-values-are-represented-as"
 violates = true
-label = "Represent as strings"
-directive = "monetary and quantity values are represented as strings throughout, and consumers parse and re-format them at each compute step"
-why = "String representation gives up arithmetic at the type level and pushes the precision problem into every consumer who has to remember to parse and round consistently."
+label = "Money is added, compared or sorted while it is text"
+directive = "The code adds, compares or sorts amounts while they are text, for example `a.total + b.total` on two strings."
+why = "Text isn't calculated: 10.00 and 5.00 become 10.005.00, and 9.00 counts as more than 10.00. The page or the order then shows a wrong sum."
+remediation = """
+In code, calculate the amount at <path> with a decimal type (`Decimal` in Python, `decimal.js` in
+JavaScript) or in whole minor units, such as cents, and round once at the end of each calculation.
+Build a decimal from text and not from a floating-point number. A database driver can return a decimal column and a `bigint` as text, as `pg` does, so turn the value into a decimal or a number before you add anything: in
+JavaScript `"10.00" + "5.00"` is `10.005.00`.
+
+When a column has the wrong type, don't change its type in place. That locks and rewrites the whole
+table, and a direct cast rounds (in PostgreSQL, `real` keeps 6 digits, so 123456.78 becomes 123457).
+Make a backup and add a new column of an exact type next to the old one. Let the app write both.
+Then fill the old rows in batches, through text and rounded to the decimals of the currency
+(`round(old::text::numeric, 2)`). Take the original exact amounts where they exist (invoices, the
+payment provider), and give the new column enough digits for the largest value and, for unit prices and rates, as many decimals as their smallest value needs.
+When you move to minor units, multiply the old rows too: by 100 for dollars, by 1 for yen. Compare
+the number of rows and the totals of both columns and look at each row that differs. Then let the
+app read the new column and drop the old one some weeks later. Give the value a new name wherever
+another app reads it, because 1999 instead of 19.99 is charged as a hundred times the price. Don't
+change invoices that were already sent.
+
+Verify on a copy of the database: add 0.1 and 0.2 and confirm 0.3, confirm that the totals before
+and after are the same and charge one order in the payment provider's test mode.
+"""
+effort = "medium"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/datatype-money.html"
+title = "PostgreSQL: Monetary Types: money stores a currency amount with a fixed fractional precision"
+
+[[sources]]
+url = "https://www.sqlite.org/datatype3.html"
+title = "SQLite: Datatypes: a DECIMAL column has numeric affinity, and a value with decimals is stored as an 8 byte floating-point number"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/1339.html"
+title = "CWE-1339: Insufficient Precision or Accuracy of a Real Number"

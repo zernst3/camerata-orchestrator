@@ -20,16 +20,13 @@ pub(crate) fn business_impact_for_rule(rule_id: &str) -> Option<&'static str> {
         // ── Supabase: RLS ──────────────────────────────────────────────────────────
         "SUPABASE-RLS-ENABLED-1" => Some(
             "No RLS on this table means every row is readable and writable by anyone holding \
-             the public anon key, with no login required.",
+             the public anon key, with no login required. Policies written for it have no \
+             effect while RLS is off.",
         ),
         "SUPABASE-RLS-NO-POLICY-1" => Some(
             "RLS enabled with zero policies denies all access by default, which typically \
              breaks the feature for real users rather than exposing data, and often gets \
              patched with an overly permissive policy under deadline pressure.",
-        ),
-        "SUPABASE-RLS-POLICY-DISABLED-1" => Some(
-            "A policy exists but RLS itself is off, so the policy is decorative: every row is \
-             exposed exactly as if no policy had ever been written.",
         ),
         "SUPABASE-RLS-PERMISSIVE-TRUE-1" => Some(
             "A policy that always evaluates to true grants every anon or authenticated caller \
@@ -742,6 +739,13 @@ pub(crate) fn resolve_fix_inner(
             fall_back_to_rule_default
                 .then(|| rule.resolved_option(None).and_then(authored))
                 .flatten()
+        })
+        // A rule that leaves the choice open and marks one fault: a defect of it is that fault.
+        .or_else(|| {
+            (rule.resolved_option(evaluated).is_none()
+                && finding.kind == Some(camerata_api_types::audit::FindingKind::Defect))
+            .then(|| rule.only_marked_option().and_then(authored))
+            .flatten()
         })?;
     let remediation = remediation.as_str();
     // The authored text is a TOML multi-line string: join its hard line wraps here, once, so no

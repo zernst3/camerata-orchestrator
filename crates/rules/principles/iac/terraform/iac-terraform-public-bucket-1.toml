@@ -1,6 +1,6 @@
 id = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
-version = 1
-title = "Storage buckets defined in Terraform grant no public access unless public hosting is their stated purpose"
+version = 2
+title = "Storage buckets defined in Terraform are not public unless public hosting is their stated purpose"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
@@ -10,83 +10,128 @@ cwe = ["CWE-732"]
 # Where this rule can apply, so the scan sends it only with Terraform files. The subject is a
 # resource block in Terraform configuration or a value in a Terraform variables file.
 applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.json"] }
-# Severity floor. A bucket the internet can read or write is a direct data exposure, so a located
-# finding is never rated below high.
-min_severity = "high"
+# Severity floor. Medium only covers a public access block that is switched off while no public grant
+# exists. A public grant is high or critical, as the directive says.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to object storage buckets declared in Terraform: Amazon S3 buckets and the Google Cloud Storage and Azure Blob Storage equivalents. A bucket whose stated purpose is public hosting (a static website origin or a public download bucket, named or commented as such) is outside the rule, provided it holds only content meant for the public. A bucket declared with no public access block is not a fault: new Amazon S3 buckets block public access by default, and account or organization level blocks are set outside the repository. The fault is an explicit public grant or a public access block setting written as `false`. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to Amazon S3 buckets, Google Cloud Storage buckets and Azure Blob containers. The fault is a written public grant or a public access block that is switched off. A bucket without a public access block is no fault, because new Amazon S3 buckets don't allow public access by default and account level blocks are set outside the repository. A bucket that is named or commented as public hosting is outside the rule as long as it holds only public content. A switched off block with no grant next to it is medium. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
-title = "Amazon S3 User Guide: Blocking public access to your Amazon S3 storage"
+title = "Amazon S3 User Guide: Blocking public access to your Amazon S3 storage (defaults and the meaning of public)"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/about-object-ownership.html"
+title = "Amazon S3 User Guide: Controlling ownership of objects and disabling ACLs for your bucket"
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html"
-title = "AWS Security Hub controls for Amazon S3: S3.8, S3 general purpose buckets should block public access (maps to CIS AWS Foundations Benchmark v3.0.0 recommendation 2.1.4)"
+title = "AWS Security Hub controls for Amazon S3: S3.2, S3.3 and S3.8 (buckets should block public read, write and other public access)"
 
 [[sources]]
-url = "https://www.cisecurity.org/benchmark/amazon_web_services"
-title = "CIS Amazon Web Services Foundations Benchmark v3.0.0, recommendation 2.1.4: Ensure that S3 is configured with 'Block Public Access' enabled"
+url = "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html"
+title = "Amazon CloudFront Developer Guide: Restrict access to an Amazon S3 origin"
 
 [[sources]]
-url = "https://cloud.google.com/storage/docs/public-access-prevention"
-title = "Google Cloud Storage documentation: Public access prevention"
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/s3_bucket_public_access_block.html.markdown"
+title = "Terraform AWS provider: aws_s3_bucket_public_access_block (each argument defaults to false)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-google/blob/main/website/docs/r/storage_bucket.html.markdown"
+title = "Terraform Google provider: google_storage_bucket (public_access_prevention)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/r/storage_container.html.markdown"
+title = "Terraform Azure provider: azurerm_storage_container (container_access_type defaults to private)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/732.html"
 title = "CWE-732: Incorrect Permission Assignment for Critical Resource"
 
 [decision]
-question = "Can anyone on the internet read or write a storage bucket this Terraform configuration creates?"
+question = "Can anyone on the internet read or write a storage bucket that isn't meant to be public?"
 default = "buckets-block-public-access"
 why = """
-A storage bucket is private until something grants the public access to it: a public access
-control list, a bucket policy with a wildcard principal or a grant to all users. Each of those is
-one line of Terraform, and once applied the bucket's contents can be listed and downloaded by
-anyone who finds the name. Public buckets are among the most common causes of cloud data leaks
-because the bucket keeps working normally for its owner while it is exposed. The provider level
-block public access settings exist so that a later mistake in an access list or a policy cannot
-open the bucket: with all four settings on, a public grant is refused or ignored. New Amazon S3
-buckets have them on by default, so a setting written as `false` is a deliberate step toward
-exposure.
+Whoever knows or guesses the address of a file in a public bucket can fetch it without a login,
+and when listing is allowed the whole content can be copied. When writing is public too, strangers
+can replace files or fill the bucket at your cost. New Amazon S3 buckets are private, so a public
+one is the result of a line somebody wrote. Files for everyone belong in a bucket that says so,
+and all others go out through the app, which knows who is asking.
 """
 
 [[option]]
 id = "buckets-block-public-access"
-label = "No storage bucket carries a public grant, except buckets whose stated purpose is public hosting"
+label = "No storage bucket grants public access, except one whose stated purpose is public hosting"
 directive = """
-Every storage bucket declared in Terraform is private. For Amazon S3, no bucket uses the
-`public-read` or `public-read-write` access control list. No bucket policy allows a wildcard
-principal without a condition that narrows who can use it. Where an
-`aws_s3_bucket_public_access_block` or an `aws_s3_account_public_access_block` is declared, its
-`block_public_acls`, `block_public_policy`, `ignore_public_acls` and `restrict_public_buckets`
-settings are `true`. For Google Cloud Storage, no binding grants a role to `allUsers` or
-`allAuthenticatedUsers`. For Azure Blob Storage, containers keep
-`container_access_type = "private"`. A bucket that must serve the public (a static website origin
-or a public download bucket) says so in its name or in a comment and holds nothing else.
+No storage bucket declared in Terraform is open to the public unless its name, a comment or its
+use says it serves public files. The fault is a written public grant: a `public-read` or
+`public-read-write` ACL, an `Allow` statement for the principal `*` without a condition that
+narrows it, a Google Cloud grant to `allUsers` or `allAuthenticatedUsers`, or an Azure container
+with the access type `blob` or `container`. Everyone can then fetch the files without a login. It
+is critical when the bucket holds customer or private data or when everyone can write, and high
+otherwise. A weaker form is medium: `aws_s3_bucket_public_access_block` has one of its four
+arguments set to `false` or left out, which means `false` and no public grant exists. Nothing is
+public then, but the guard against the next mistake is off.
+These are correct and not a fault: a bucket with no public access block resource, because new
+Amazon S3 buckets don't allow public access by default and an account level block can't be seen
+here; a statement with `Effect = "Deny"` for the principal `*`, such as one that refuses plain
+HTTP; the principal `*` narrowed by a condition to an organization, an account, a private network
+endpoint, a named distribution or fixed addresses; a grant to a service principal such as
+CloudFront; a bucket for a website, public assets, avatars, product pictures or downloads that is
+named or commented as such, with public reading and its access block switched off for that; an
+Azure container without an access type, which is private.
+Public hosting is no reason for public writing. When nothing shows what a publicly readable bucket
+holds, the finding is high and says that its purpose isn't stated. When the grant comes from a
+module or a variable whose value isn't visible, the answer is "not determined" and no fault is
+asserted.
 """
 remediation = """
-Remove the public access control list, wildcard principal policy or all users grant from the
-bucket in `<path>`, and set any public access block setting that is `false` back to `true`. If
-the bucket was public on purpose, move the public content to a bucket dedicated to public hosting
-and keep everything else private. Verify by running `terraform plan` and confirming the grant is
-removed, then request an object from the bucket without credentials and confirm the request is
-denied.
+Find out first what is in the bucket in `<path>`. If it holds customer data, documents, backups or
+keys, close it at once, even if some links stop working, and check the access logs you have for
+downloads. If it holds a key, replace the key.
+Otherwise find out who reads the files before you close anything: the website, the app, emails
+that were sent and addresses saved in your database. Move files that are meant for everyone to a
+bucket of their own whose name says it is public, or serve them through a content delivery network
+that has its own access to a private bucket, such as CloudFront with origin access control. That
+doesn't work with the website address of an S3 bucket, so use the normal bucket address there.
+Give out private files through signed links that expire, created by your server after it has
+checked the user. Deploy that, change the saved addresses and check that pages and downloads work.
+Then remove the public grant and set all four arguments of `aws_s3_bucket_public_access_block` to
+`true`. On Google Cloud remove the `allUsers` or `allAuthenticatedUsers` member and set
+`public_access_prevention = "enforced"`. On Azure set the container to `private`. Check that
+`terraform plan` doesn't destroy or replace the bucket. Verify with a test file that a request
+without a login is refused and that the app can still read it.
 """
-effort = "low"
-why = "A bucket with no public grant and its public access block settings left on stays private, and a reviewer can confirm that from the code."
+effort = "medium"
+why = "A private bucket gives a file only to callers the app or a signed link has approved, and the block stops a later mistake from opening it."
 
 [[option]]
 id = "buckets-open-to-the-public"
 violates = true
-label = "A storage bucket carries an explicit public grant or turns a public access block setting off"
-directive = "A storage bucket is declared with a public access control list, a wildcard principal policy or a grant to all users. The same fault covers a public access block setting written as `false`."
-remediation = """
-Remove the public access control list, wildcard principal policy or all users grant from the
-bucket in `<path>`, and set any public access block setting that is `false` back to `true`.
-Verify by running `terraform plan` and confirming the grant is removed, then request an object
-from the bucket without credentials and confirm the request is denied.
+label = "A storage bucket not stated to be public has a public grant or its public access block switched off"
+directive = """
+A bucket that isn't stated to serve public files has a public ACL, an `Allow` statement for
+everyone without a narrowing condition, a grant to `allUsers` or `allAuthenticatedUsers`, a public
+Azure access type or a declared public access block with an argument that is `false` or left out.
+Public writing is a fault on every bucket.
 """
-effort = "low"
-why = "Anyone who learns or guesses the bucket name can list and download its contents. With a public write grant they can also replace or delete them. The owner sees no error, so the exposure usually lasts until someone outside the company reports it."
+remediation = """
+Find out first what is in the bucket in `<path>`. If it holds customer data, documents, backups or
+keys, close it at once, even if some links stop working, and check the access logs you have for
+downloads. If it holds a key, replace the key.
+Otherwise find out who reads the files before you close anything: the website, the app, emails
+that were sent and addresses saved in your database. Move files that are meant for everyone to a
+bucket of their own whose name says it is public, or serve them through a content delivery network
+that has its own access to a private bucket, such as CloudFront with origin access control. That
+doesn't work with the website address of an S3 bucket, so use the normal bucket address there.
+Give out private files through signed links that expire, created by your server after it has
+checked the user. Deploy that, change the saved addresses and check that pages and downloads work.
+Then remove the public grant and set all four arguments of `aws_s3_bucket_public_access_block` to
+`true`. On Google Cloud remove the `allUsers` or `allAuthenticatedUsers` member and set
+`public_access_prevention = "enforced"`. On Azure set the container to `private`. Check that
+`terraform plan` doesn't destroy or replace the bucket. Verify with a test file that a request
+without a login is refused and that the app can still read it.
+"""
+effort = "medium"
+why = "With a public grant everyone can fetch the files without a login, and with public writing they can replace them. With only the block switched off, one more mistaken line makes the bucket public."

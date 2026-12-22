@@ -1,39 +1,111 @@
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
-version = 6
-title = "Components use OnPush change detection by default for performance"
+version = 7
+title = "Angular change detection: OnPush or Eager, with every change of an OnPush component visible to Angular"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+# Severity cap. The fault leaves an old screen standing and neither loses nor exposes data.
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to Angular components. OnPush is the default from Angular 22. Before that the default was Eager, which was then named Default. Both strategies are correct. Upgrading to Angular 22 writes `ChangeDetectionStrategy.Eager` into existing components on purpose. The fault is an OnPush component that changes a value in a way Angular doesn't notice, so the screen stays old."
 
 [[sources]]
 url = "https://angular.dev/best-practices/skipping-subtrees"
-title = "Angular: Skipping component subtrees (OnPush change detection)"
+title = "Angular: Skipping component subtrees (when an OnPush component is checked)"
 
 [[sources]]
-url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/README.md"
+url = "https://angular.dev/api/core/ChangeDetectionStrategy"
+title = "Angular API: ChangeDetectionStrategy (OnPush, Eager and the deprecated Default)"
+
+[[sources]]
+url = "https://angular.dev/guide/zoneless"
+title = "Angular: Zoneless (what notifies Angular of a change)"
+
+[[sources]]
+url = "https://github.com/angular/angular/blob/main/packages/core/schematics/migrations.json"
+title = "Angular source: update migrations (change-detection-eager adds ChangeDetectionStrategy.Eager to components)"
+
+[[sources]]
+url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/docs/rules/prefer-on-push-component-change-detection.md"
 title = "angular-eslint: prefer-on-push-component-change-detection"
 linter = "@angular-eslint/prefer-on-push-component-change-detection"
 
 [decision]
-question = "Which change detection strategy do Angular components use by default?"
+question = "Which change detection strategy do Angular components use, and does Angular notice every change in the OnPush ones?"
 default = "components-use-onpush-change-detection-by-default"
-why = "OnPush is Angular's default strategy from version 22. Before that the default was the strategy now named Eager, which runs a check on every component in the tree whenever any asynchronous event fires (timers, network requests, user input). With OnPush, a component's view is checked only when an input changes by reference, an event is handled in the component or one of its children, a signal its template reads changes or a check is requested explicitly. This dramatically reduces the number of checks Angular must perform in complex trees and makes performance predictable and scalable. When a component receives its data through @Input() properties (as in a presentational or 'dumb' component pattern), OnPush ensures the view is consistent with the inputs without requiring Angular to diff the entire component tree. The tradeoff (that the component must be disciplined about immutability and async data handling) is a discipline worth enforcing, because it catches the mutation bugs that make change detection unreliable at scale. The decision is: all new components use OnPush, which needs the line changeDetection: ChangeDetectionStrategy.OnPush only before Angular 22, and a component switches to Eager (named Default before Angular 22) only when its structure genuinely cannot use OnPush (a rare case)."
+why = """
+With OnPush, Angular checks a component only when an input gets a new value, an event is handled
+in it or below it, a signal its template reads changes or a check is asked for. With Eager it
+checks the component on every pass. OnPush saves work in large trees and lists. For most apps
+change detection is fast enough either way, so the strategy is a choice. OnPush asks for one thing
+in return: every change has to reach Angular through a signal, the `async` pipe, a new input value
+or `markForCheck()`. A plain field changed after a request doesn't, and the user keeps seeing the
+old screen.
+"""
 
 [[option]]
 id = "components-use-onpush-change-detection-by-default"
-label = "Components use OnPush change detection by default for performance"
-directive = "All new components use OnPush change detection. Before Angular 22 each sets changeDetection: ChangeDetectionStrategy.OnPush. From Angular 22 OnPush is the default, so a component without the line is not at fault. A component re-renders only when an input changes by reference, when an event is handled in it or in one of its children, when a signal read in its template changes or when change detection is explicitly triggered via ChangeDetectorRef.markForCheck() or ChangeDetectorRef.detectChanges(). Components that handle async data (subscriptions, timers) do so with a signal, with the async pipe or by explicitly triggering change detection after the update arrives. Switching a component to ChangeDetectionStrategy.Eager (named Default before Angular 22) requires documented justification, and the decision is reviewed during code review."
-remediation = """
-Add changeDetection: ChangeDetectionStrategy.OnPush to the component (from Angular 22 remove the line that sets Eager or Default instead), and confirm its inputs are only ever replaced by reference (not mutated in place) so change detection still fires when they update. Use ChangeDetectorRef.markForCheck() for any state change that occurs outside Angular's normal input/event flow. Verify by confirming the component re-renders when an @Input() reference changes and does not re-render on unrelated parent re-renders.
+label = "Components use OnPush change detection"
+directive = """
+Components use OnPush: before Angular 22 with `changeDetection: ChangeDetectionStrategy.OnPush`,
+from Angular 22 without a line because it is the default. The strategy is a choice and an Eager
+component is no fault, at most a low note when it departs from the rest of the app for no reason
+and draws a large list.
+One thing is a fault wherever OnPush is in force: the component changes a value its template shows
+in a way Angular doesn't notice. That is a plain field set in a `subscribe` callback, a timer, a
+promise or after an `await`, or an array or object changed in place and passed on as an input,
+with no signal, no `async` pipe and no `markForCheck()` or `detectChanges()`. The screen then
+stays old until something else happens, for example a spinner that never ends. It is medium when a
+user meets it and low otherwise.
+These are correct and not a fault: components without the line before Angular 22;
+`ChangeDetectionStrategy.Eager` or `Default` written out, also in every component, because the
+upgrade to Angular 22 adds it to keep old components working; both strategies in one app; a plain
+field changed directly in an event handler of the component's own template; a value that the
+template doesn't show; a field set before the first drawing, such as in the constructor or
+directly in `ngOnInit`; signals, `async` and `markForCheck()`; Angular forms and router state read
+through their own directives.
+When the Angular version can't be seen and the component has no line, its strategy is "not
+determined" and no fault is asserted.
 """
-why = "OnPush drastically reduces change-detection cost in large trees and makes performance predictable. It enforces immutability discipline and makes the data flow explicit."
+remediation = """
+Change one component at a time and never all at once. First move every value the template shows
+and that changes outside a template event into a signal or read it with the `async` pipe, and
+replace arrays and objects with new ones where they are changed in place. Then set
+`ChangeDetectionStrategy.OnPush` or, from Angular 22, remove the `Eager` line. Before you remove
+`Eager` lines check that this first step is done, because the upgrade added them for components
+that rely on it. Verify each screen by hand: loading, saving, an error, a timer and data that
+arrives while nobody clicks. Leave components alone that work and aren't slow.
+"""
+why = "Angular skips components whose data hasn't changed, which keeps large pages and long lists quick."
 
 [[option]]
 id = "components-use-default-change-detection-for-simpli"
-label = "Eager change detection"
-directive = "components set Angular's Eager change detection strategy (named Default before Angular 22, where it was also what a component without the line had), re-rendering whenever any change is detected in the component tree. OnPush is used only in rare cases where performance measurement shows it is necessary."
-why = "Eager change detection re-runs a check on every component in the tree whenever any asynchronous event fires, so every timer, network request, and user input anywhere in the app triggers checks across the entire tree. This is simple to reason about for small applications but does not scale: as the component tree grows, the cost of these checks compounds and the application becomes sluggish under load. Switching to OnPush later requires retroactively enforcing immutability across all components rather than making it the default from the start."
+label = "Components use Eager change detection, named Default before Angular 22"
+directive = """
+Components are checked on every pass, through `ChangeDetectionStrategy.Eager` or, before Angular
+22, through the default. This is a supported choice and no fault.
+"""
+why = "Changes to plain fields show up without signals or extra calls when zone.js runs the app, which is simple and fast enough for most apps. The price is more work on each pass in pages with many components."
+
+[[option]]
+id = "onpush-component-changes-a-value-angular-does-not-notice"
+violates = true
+label = "An OnPush component changes a value its template shows without Angular noticing"
+directive = """
+A component with OnPush in force sets a plain field its template shows in a `subscribe` callback,
+a timer, a promise or after an `await`, or an input array or object is changed in place, with no
+signal, `async` pipe, `markForCheck()` or `detectChanges()`.
+"""
+remediation = """
+Turn the field into a signal, set it with `set()` or `update()` and read it in the template as a
+call, such as `items()`. In older code keep an observable in a field and read it with the `async`
+pipe, or call `markForCheck()` right after the change. For an array or object replace it with a
+new one, for example `items.set([...items(), item])`. Change every place that reads the field,
+also in the class. Verify by opening the screen, waiting for the data without clicking and
+checking that it appears, then the same for the error case.
+"""
+effort = "low"
+why = "The data has arrived but the screen still shows the old state, such as a spinner that never ends, until the user happens to click something."

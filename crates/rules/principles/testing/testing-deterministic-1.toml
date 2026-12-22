@@ -1,54 +1,195 @@
 id = "TESTING-DETERMINISTIC-1"
-version = 6
-title = "Tests are deterministic: same code always produces the same pass/fail outcome"
+version = 8
+title = "A test gives the same result every time it runs on the same code"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-kind = "default_with_exceptions"
+# Medium at most: an unreliable test weakens the safety net and isn't a fault in the running app.
+kind = "defect"
 inspectable = true
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to tests whose result can change although the code didn't: a real clock or a random value that decides a check, a fixed wait, data shared between tests, a dependence on their order or a live service outside. A temporary folder, a test database that is reset and a local server are controlled and accepted. A limited number of retries in browser or integration tests is accepted, because the report still shows the first failure. The name of an owner and a date for a test that was taken out are good advice and not demanded. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests"
-title = "Ham Vocke / Martin Fowler: Practical Test Pyramid: avoid flaky tests"
+url = "https://docs.pytest.org/en/stable/explanation/flaky.html"
+title = "pytest documentation: Flaky tests: causes, reruns and quarantine"
 
 [[sources]]
-url = "http://xunitpatterns.com/Erratic%20Test.html"
-title = "xUnit Test Patterns (Meszaros): Erratic Test (flakiness root causes and fixes)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch11.html"
+title = "Software Engineering at Google, chapter 11, Testing Overview: clock time, thread scheduling and network latency as causes; rerunning a test only delays the repair; tests don't rely on their order or a shared database"
 
 [[sources]]
-url = "https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html"
-title = "Google Testing Blog: Flaky Tests at Google and How We Mitigate Them"
+url = "https://raw.githubusercontent.com/microsoft/playwright/main/docs/src/test-retries-js.md"
+title = "Playwright documentation: Retries: a test that passes on a retry is reported as flaky"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/microsoft/playwright/main/docs/src/test-configuration-js.md"
+title = "Playwright documentation: Test configuration: the sample configuration retries twice in CI"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/microsoft/playwright/main/docs/src/best-practices-js.md"
+title = "Playwright documentation: Best Practices: isolated tests, controlled data and no third-party servers"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops"
+title = "Microsoft: Manage flaky tests: a flaky test can be marked so that it doesn't fail the pipeline, with a bug for the repair"
 
 [decision]
-question = "What behavior is required when the same test is run repeatedly on unchanged code?"
+question = "Can the same test pass once and fail once although the code didn't change?"
 default = "always-deterministic-no-flaky"
-why = "A flaky test (one that sometimes passes and sometimes fails on the same code) destroys trust in the entire suite. When any test can fail for reasons unrelated to the code under test (timing, network, random seeds, shared mutable state, wall-clock dependencies), developers learn to ignore or re-run failures instead of investigating them. A red build that might 'just be a flake' stops being a reliable signal. Google's testing research documented that even a small number of flaky tests in a suite degrades developer confidence across all tests. Erratic tests (Meszaros's term) stem from: shared global/static state, uncontrolled time or randomness, real network or filesystem I/O, test-order dependencies and concurrency with non-deterministic scheduling. Each root cause has a deterministic fix: injectable clock/RNG, hermetic in-process fakes, per-test state isolation."
+why = "A test that fails now and then without a reason teaches people to press the button again. After a while they do that for real failures too, and the suite protects nothing. The causes are few: the clock, a random value, a fixed wait, data that tests share and a service outside. Each can be controlled without giving up tests against a real database or a browser."
 
 [[option]]
 id = "always-deterministic-no-flaky"
-label = "Tests are deterministic: same code, same outcome every run"
-directive = "A test must produce the same pass or fail outcome on every run against the same source code, regardless of run order, machine, time of day or number of retries. Achieve this by: (1) injecting clocks and random-number generators so tests control time and randomness; (2) using in-process fakes or stubs instead of real network, filesystem or external services; (3) isolating mutable state so each test starts from a clean baseline; (4) making test order irrelevant (no test depends on a side-effect left by a prior test). Never merge a new test that is known to be flaky. A test found to be flaky later is either fixed or taken out of the blocking suite with a bug that names an owner and a date. The owner and the date are our own advice."
+label = "A test controls the time, the random values, the data and the outside services its result depends on"
+directive = "A test gives the same result on every run of the same code. The fault is a test whose check depends on something that it doesn't control: the real time or date, such as a check that fails at midnight or in another month, or a fixed date in the test data that the app compares with today and that will be in the past one day; a random value that decides the result; a fixed wait such as `sleep(2)`, `waitForTimeout(3000)` or a promise around `setTimeout`, in place of waiting for the result; data that another test left or changes at the same time; the order of the tests; a live service outside, or a database that others use, in the suite that blocks a merge. People then get used to running failed tests again and miss the real failures. These are correct and not a fault: `new Date()`, `uuid`, `Math.random()` or generated sample data in a value that no check depends on, that makes a record unique or that is compared with a wide margin; a comparison that holds at any time (`created_at <= now()`, `expect.any(Date)`); a time that is far in the past, or so far in the future that the test won't live to see it, such as the year 2099; a fixed date passed as an argument, a clock or a random function handed in, a mocked `Date.now` or `Math.random`, a patch of the name in the tested module, fake timers, freezegun, time-machine or a seed, set in the test, in a hook or in the settings; fake timers that aren't given back when no later test in the file needs the real ones; property tests that choose their inputs at random on purpose; a request answered by a mock or a stub, also when a setup file starts it; a test database, a container or an in-memory database whose data belongs to the test; a file in a temporary folder or a fixture file; a local server; an integration or browser test against the app's own test, staging or preview environment; a wait for a result with a time limit, such as `findBy`, `waitFor` or `expect(...).toBeVisible()`; a short real wait whose length is what is tested; a wait of zero or a few milliseconds that lets pending work finish; a limited number of retries in browser or integration tests, such as `retries: process.env.CI ? 2 : 0`; smoke tests against a live system and evaluations of an AI model with a threshold, when they run apart from the blocking suite; a flaky test that was taken out with a comment or an issue that says why. When the setup that would control the value can't be seen, or it isn't visible whether a request is mocked, the answer is \"not determined\"."
 remediation = """
-Remove the retry-on-failure logic or open-ended quarantine for this test, and instead fix its actual source of non-determinism: inject a clock and random-number generator the test controls, and replace real I/O with an in-process fake. Verify by running the test many times in a row, in a randomized order and confirming it always produces the same pass/fail outcome against unchanged code.
+Look first at which database and which service the test at <path> reaches. Make sure that it is a
+database that exists for tests, and let the cleanup stop when the address is any other. When it
+calls a live service, replace that call before you run the test again, because each run may cost
+money or send something: answer it with a mock or a stub. A test against the real service belongs in
+a separate run with the provider's test mode and a test key.
+
+Then find the cause: run the test alone, many times and together with the others in another order.
+It may have found a real mistake that shows only sometimes, such as two requests that collide or a
+mix of local time and UTC, and then the app needs the repair and not only the test.
+
+Control exactly what the check depends on. For a date or a random value, pass it into the function
+where that is easy. Otherwise use fake timers with a fixed date (`jest.useFakeTimers({ now: new
+Date('2026-01-15') })`, `vi.useFakeTimers()` with `vi.setSystemTime(...)`), or freezegun or
+time-machine in Python, where `datetime.datetime.now` itself can't be patched. Do it in this test
+only, because tokens and sessions expire by the same clock, and give the real timers back
+afterwards. Fake timers also stop timers in libraries: pass user-event its `advanceTimers` option,
+or fake only the date. Replace a guessed wait with a wait for the result that has a time limit
+(`waitFor`, `findBy`, a loop). Let each test create its own data and remove it or roll it back.
+
+Take retries for this test out last. Until the repair is done, a test that disturbs everybody may
+leave the blocking suite with an issue that says why. Verify by running the test many times in a
+random order and, for a date, with the clock set to the last day of a month.
 """
-why = "A flaky test destroys trust in the suite; developers learn to ignore failures rather than investigate them, turning the suite from a safety net into noise."
+why = "A red test then always means something, so people look at it."
+effort = "medium"
 
 [[option]]
 id = "retry-on-failure"
 violates = true
-label = "Allow flaky tests; re-run on failure up to N times before reporting red"
-directive = "Permit tests that are inherently timing- or environment-sensitive; compensate with automatic retry logic that re-runs a failing test up to N times and only marks it failed if all retries fail."
-why = "Masks flakiness without fixing it: retries hide the root cause (shared mutable state, uncontrolled time, real network I/O) and train developers to treat intermittent failures as non-events. The underlying non-determinism stays in the codebase and resurfaces under heavier load or different timing."
+label = "A unit test with an uncontrolled cause is run again until it passes, and nothing says that it needs a repair"
+directive = "A unit test whose result depends on time, chance or other tests is kept with retries, such as `jest.retryTimes(5)` or `@pytest.mark.flaky(reruns=5)`, and neither a comment nor an issue names the cause."
+remediation = """
+Look first at which database and which service the test at <path> reaches. Make sure that it is a
+database that exists for tests, and let the cleanup stop when the address is any other. When it
+calls a live service, replace that call before you run the test again, because each run may cost
+money or send something: answer it with a mock or a stub. A test against the real service belongs in
+a separate run with the provider's test mode and a test key.
+
+Then find the cause: run the test alone, many times and together with the others in another order.
+It may have found a real mistake that shows only sometimes, such as two requests that collide or a
+mix of local time and UTC, and then the app needs the repair and not only the test.
+
+Control exactly what the check depends on. For a date or a random value, pass it into the function
+where that is easy. Otherwise use fake timers with a fixed date (`jest.useFakeTimers({ now: new
+Date('2026-01-15') })`, `vi.useFakeTimers()` with `vi.setSystemTime(...)`), or freezegun or
+time-machine in Python, where `datetime.datetime.now` itself can't be patched. Do it in this test
+only, because tokens and sessions expire by the same clock, and give the real timers back
+afterwards. Fake timers also stop timers in libraries: pass user-event its `advanceTimers` option,
+or fake only the date. Replace a guessed wait with a wait for the result that has a time limit
+(`waitFor`, `findBy`, a loop). Let each test create its own data and remove it or roll it back.
+
+Take retries for this test out last. Until the repair is done, a test that disturbs everybody may
+leave the blocking suite with an issue that says why. Verify by running the test many times in a
+random order and, for a date, with the clock set to the last day of a month.
+"""
+why = "The cause stays in the test and comes back when the machine is slower or the suite is bigger. A real mistake that shows only sometimes, such as two requests that collide, is run again until it is out of sight."
 
 [[option]]
 id = "quarantine-flaky"
 violates = true
-label = "Quarantine known-flaky tests outside the main suite with no owner and no date for the fix"
-directive = "Tag or move tests known to be flaky into a separate quarantine suite that does not block CI, with no owner and no date for the fix."
-why = "Quarantined tests accumulate: nobody fixes the root causes because the main suite is green, and the tests most likely to cover recently broken behavior stop blocking CI. Quarantine is useful as short-term triage, with a bug that names who fixes the test and by when. The cited Microsoft page describes the mark and the bug and asks for neither a name nor a date: both are our own advice."
+label = "A flaky test is taken out of the blocking suite and nothing says why or what happens to it"
+directive = "A test that is known to be flaky no longer blocks a merge, and neither a comment nor an issue says why or what is planned."
+remediation = """
+Look first at which database and which service the test at <path> reaches. Make sure that it is a
+database that exists for tests, and let the cleanup stop when the address is any other. When it
+calls a live service, replace that call before you run the test again, because each run may cost
+money or send something: answer it with a mock or a stub. A test against the real service belongs in
+a separate run with the provider's test mode and a test key.
+
+Then find the cause: run the test alone, many times and together with the others in another order.
+It may have found a real mistake that shows only sometimes, such as two requests that collide or a
+mix of local time and UTC, and then the app needs the repair and not only the test.
+
+Control exactly what the check depends on. For a date or a random value, pass it into the function
+where that is easy. Otherwise use fake timers with a fixed date (`jest.useFakeTimers({ now: new
+Date('2026-01-15') })`, `vi.useFakeTimers()` with `vi.setSystemTime(...)`), or freezegun or
+time-machine in Python, where `datetime.datetime.now` itself can't be patched. Do it in this test
+only, because tokens and sessions expire by the same clock, and give the real timers back
+afterwards. Fake timers also stop timers in libraries: pass user-event its `advanceTimers` option,
+or fake only the date. Replace a guessed wait with a wait for the result that has a time limit
+(`waitFor`, `findBy`, a loop). Let each test create its own data and remove it or roll it back.
+
+Take retries for this test out last. Until the repair is done, a test that disturbs everybody may
+leave the blocking suite with an issue that says why. Verify by running the test many times in a
+random order and, for a date, with the clock set to the last day of a month.
+"""
+why = "The behavior that this test protected isn't protected any more, and nobody can see that something is still to be done. Tests like this pile up until the suite is green because the difficult parts are missing."
+
+[[option]]
+id = "tests-depend-on-something-they-do-not-control"
+violates = true
+label = "The result of a test depends on the clock, chance, order, a guessed wait or a service that nobody controls"
+directive = "A check depends on the current time, a random value, the order of the tests, data that others change, a guessed wait or a live service, and the test controls none of it."
+remediation = """
+Look first at which database and which service the test at <path> reaches. Make sure that it is a
+database that exists for tests, and let the cleanup stop when the address is any other. When it
+calls a live service, replace that call before you run the test again, because each run may cost
+money or send something: answer it with a mock or a stub. A test against the real service belongs in
+a separate run with the provider's test mode and a test key.
+
+Then find the cause: run the test alone, many times and together with the others in another order.
+It may have found a real mistake that shows only sometimes, such as two requests that collide or a
+mix of local time and UTC, and then the app needs the repair and not only the test.
+
+Control exactly what the check depends on. For a date or a random value, pass it into the function
+where that is easy. Otherwise use fake timers with a fixed date (`jest.useFakeTimers({ now: new
+Date('2026-01-15') })`, `vi.useFakeTimers()` with `vi.setSystemTime(...)`), or freezegun or
+time-machine in Python, where `datetime.datetime.now` itself can't be patched. Do it in this test
+only, because tokens and sessions expire by the same clock, and give the real timers back
+afterwards. Fake timers also stop timers in libraries: pass user-event its `advanceTimers` option,
+or fake only the date. Replace a guessed wait with a wait for the result that has a time limit
+(`waitFor`, `findBy`, a loop). Let each test create its own data and remove it or roll it back.
+
+Take retries for this test out last. Until the repair is done, a test that disturbs everybody may
+leave the blocking suite with an issue that says why. Verify by running the test many times in a
+random order and, for a date, with the clock set to the last day of a month.
+"""
+effort = "medium"
+why = "The test can fail although nothing in the code changed: on a certain date, on a slow machine or when the other service is down. People learn to run it again until it is green, and a real failure is then taken for a random one."
 
 [[sources]]
-url = "https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops"
-title = "Microsoft: Manage flaky tests (marking a test as flaky so it does not fail the pipeline, with a bug to resolve it)"
+url = "https://vitest.dev/guide/learn/testing-in-practice"
+title = "Vitest: Testing in Practice (mock the current date, random numbers, network requests and other slow or unpredictable parts)"
+
+[[sources]]
+url = "https://jestjs.io/docs/timer-mocks"
+title = "Jest: Timer Mocks"
+
+[[sources]]
+url = "https://vitest.dev/guide/mocking/timers"
+title = "Vitest: Timers"
+
+[[sources]]
+url = "https://testing-library.com/docs/using-fake-timers/"
+title = "Testing Library: Using Fake Timers (restore the real timers, user-event needs advanceTimers)"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/spulec/freezegun/master/README.rst"
+title = "freezegun documentation: freeze_time"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/adamchainz/time-machine/main/docs/usage.rst"
+title = "time-machine documentation: Usage"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/HypothesisWorks/hypothesis/master/README.md"
+title = "Hypothesis: property-based testing with inputs chosen at random"

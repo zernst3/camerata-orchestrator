@@ -608,7 +608,7 @@ pub(super) async fn run_one_tool<'r>(
     let selectors: Vec<String> = rules
         .iter()
         .filter_map(|sr| lookup(&sr.id))
-        .flat_map(rule_tool_selectors)
+        .flat_map(|rule| rule_selectors_for_tool(rule, tool))
         .collect();
 
     match tool {

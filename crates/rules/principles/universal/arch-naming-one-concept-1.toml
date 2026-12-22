@@ -1,6 +1,6 @@
 id = "ARCH-NAMING-ONE-CONCEPT-1"
-version = 6
-title = "A helper that does one thing exists once under one name that says what it does, and two modules do not each carry their own copy of it under different names"
+version = 7
+title = "A helper that does one thing exists once, under one name that says what it does"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
@@ -12,51 +12,50 @@ inspectable = true
 # top severity.
 max_severity = "low"
 default = true
+verification = "grounded"
 # `grounded`: CWE-1041 states the principle, that several functions holding the same code are a
 # weakness because a fix to one copy can miss the others. The cross-module, reviewed form
 # specified here, keyed on the names, is this project's own.
-# Related controls (not citations, and deliberately not in `[[sources]]`): ESLint's `no-dupe-*`
-# rules and similar duplicate-declaration checks are intra-file and compare names, not bodies;
-# token clone detectors such as jscpd report repeated code without asking whether the names say
-# the same thing.
-# Only the owner sets `verified`.
-verification = "grounded"
-qualifies = "A deterministic search followed by a reviewed assessment of the listed code, so the result is a judgment on top of a mechanical search and not a purely mechanical check. The search looks for a stretch of at least 60 tokens shared by two or more files of the same language family, with variable names, property names, literal values and operator spellings set aside, in which every copy is at least 90% of one whole top-level function. The functions must be declared under names that carry different concepts: each name is split into words (on underscores, hyphens and capital letters), a leading verb such as get, fetch, format, build or to and a trailing word such as helper or util are set aside, and two names differ only when the remaining words differ, so getUser and fetchUser count as one name and formatPrice and formatMoney count as two. Default exports and anonymous functions carry no declared name and are not counted. A function that calls another copy through an import is a wrapper and not a copy, and is not reported. When two files share two or more such functions, the finding is one module-level finding that lists every overlapping pair, so a duplicated utility module is reported once with the functions that overlap and not with a guess at purpose from folder names. Each candidate is then assessed on the listed code alone: do the differently named functions implement the same concept (one helper that should have one name), as opposed to two concepts that happen to share a body or an adapter that renames at a boundary? Only a candidate assessed as the same concept is reported, and one the assessment is unsure about is not. The bodies are also compared token for token (the name of a called function is compared; a renamed variable is not), and the finding says whether they currently agree and names where they differ. A function that renders JSX in a package the UI shared-primitive rule reads is left to that rule when it is selected, so one pair of components is not reported twice. Misleading names (a function whose name says something it does not do) are not detected, and neither are two helpers for one concept whose bodies differ in structure. Not reported: names that differ only by verb, test code, generated code, vendored code, minified code, migrations and seeds, translation catalogs and data tables, repetition inside a single file and functions shorter than 60 tokens. Candidates beyond the 160 most significant in one scan are counted and disclosed but not assessed. When the assessment cannot run (no model available), candidates are reported as not assessed, never as clean. A scan that finds no candidate reports nothing and does not claim that no helper has two names."
+# Related controls (not citations, and deliberately not in `
+qualifies = "A deterministic search followed by a reviewed assessment of the listed code, so the result is a judgment on top of a mechanical search and not a purely mechanical check. The search looks for a stretch of at least 60 tokens shared by two or more files of the same language family, with variable names, property names, literal values and operator spellings set aside, in which every copy is at least 90% of one whole top-level function. The functions must be declared under names that carry different concepts: each name is split into words (on underscores, hyphens and capital letters), a leading verb such as get, fetch, format, build or to and a trailing word such as helper or util are set aside, and two names differ only when the remaining words differ, so getUser and fetchUser count as one name and formatPrice and formatMoney count as two. Default exports and anonymous functions carry no declared name and are not counted. A function that calls another copy through an import is a wrapper and not a copy, and is not reported. When two files share two or more such functions, the finding is one module-level finding that lists every overlapping pair, so a duplicated utility module is reported once with the functions that overlap and not with a guess at purpose from folder names. Each candidate is then assessed on the listed code alone: do the differently named functions implement the same concept (one helper that should have one name), as opposed to two concepts that happen to share a body or an adapter that renames at a boundary? Only a candidate assessed as the same concept is reported, and one the assessment is unsure about is not. The bodies are also compared token for token (the name of a called function is compared; a renamed variable is not), and the finding says whether they currently agree and names where they differ. A function that renders JSX in a package the UI shared-primitive rule reads is left to that rule when it is selected, so one pair of components is not reported twice. Misleading names (a function whose name says something it does not do) are not detected, and neither are two helpers for one concept whose bodies differ in structure. Not reported: names that differ only by verb, test code, generated code, vendored code, minified code, migrations and seeds, translation catalogs and data tables, repetition inside a single file and functions shorter than 60 tokens. Candidates beyond the 160 most significant in one inspection are counted and disclosed but not assessed. When the assessment cannot run (no model available), candidates are reported as not assessed, never as clean. An inspection that finds no candidate reports nothing and does not claim that no helper has two names. The review of the code follows the directive, which also names as correct copies in programs that can't import from each other. A copied price, fee, status, display name or permission is reported by ARCH-SINGLE-SOURCE-LOGIC-1 alone."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1041.html"
-title = "MITRE CWE-1041: Use of Redundant Code (several functions that contain the same code are a maintenance weakness, since a fix to one copy can miss the others)"
+title = "MITRE CWE-1041: Use of Redundant Code: with two copies of the same code, a weakness may be fixed in one and forgotten in the other"
 
 [[sources]]
-url = "docs/design/2026-10-21_w29-detector-implementation.md"
-title = "Design notes: how the check finds the same helper kept under different names, and the cases it must not report"
+url = "https://supabase.com/docs/guides/functions/development-tips"
+title = "Supabase documentation: Development tips: code shared between edge functions stands in a _shared folder inside the functions folder"
 
 [[sources]]
-url = "CORPUS_WORK_ORDER_CONSISTENCY_RULES.md"
-title = "Project policy: one concept has one name"
-
-[[sources]]
-url = "docs/decisions/2026-10-28_consistency_rules_scope.md"
-title = "Decision record: the repeated-code detector and the three rules built on it ship in the first release"
+url = "https://nextjs.org/docs/app/guides/data-security"
+title = "Next.js documentation: Data Security: a module marked server-only causes a build error when browser code imports it"
 
 [decision]
 question = "How does the project name a helper that several modules need?"
 default = "one-concept-has-one-name"
-why = "A helper that exists under two names, in one module or in two, leaves every reader asking whether the two do the same thing, and every change has to be made twice or risks making them differ. A single implementation under the name that says what it does means a search for the name finds the one definition, new code reuses it instead of writing a third copy, and a fix lands everywhere at once."
+why = "A helper that exists under two names leaves every reader asking whether the two do the same thing, and every change has to be made twice. One version under the name that says what it does is found by one search, new code uses it instead of adding a third copy, and a fix reaches everybody at once."
 
 [[option]]
 id = "one-concept-has-one-name"
-label = "Each helper exists once, under one name that says what it does, and modules do not carry their own copies of it"
-directive = "Give a helper that does one thing a single implementation under a single name that says what it does, and import it wherever it is needed. Do not write a second helper with the same body under a different name, and do not keep two utility modules that each hold their own copy of the same functions. When duplicates already exist, keep one, re-export it from the old location while callers move, and delete the other."
+label = "Each helper exists once, under one name that says what it does, and modules import it"
+directive = "A helper that does one thing exists once, under one name that says what it does, and is imported where it is needed. The fault is one helper that is written as two or more functions with the same body and the same meaning under names that don't say so, such as `slugify` in one module and `toUrlPart` in another: a fix to one is missed in the other. Two utility modules that each hold their own copy of the same functions are one problem. These are correct and not a fault: short functions of up to about five lines that look alike; functions with equal bodies that mean different things, such as `canInvite` and `canDeleteProject`, which both ask for an admin today; a function that calls the other one, renames it or passes it on, also while callers move to a new name; names that differ only in their verb, such as `getUser` and `fetchUser`; copies in programs that can't import from each other, such as a Supabase edge function and the web app, or two apps with no shared package; one version for the server and one for the browser where one of them can't be imported on the other side; test code, migrations, examples, generated code and files copied in from a library. A copied price, fee, status, display name or permission is covered by the convention that each decision is written once and not by this one. When a body isn't seen in full, or when it isn't clear whether two functions mean the same thing, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Keep one implementation, under the name that says what it does. Re-export it from the old location while callers move to it, then delete the other copy. Where the listed bodies already differ, decide which version is correct before merging them. Verify by searching the repository for both names: only one definition should remain, and the project should still build and its tests pass.
+Confirm first that the functions mean the same thing. Functions that only look alike today stay
+separate. Compare the bodies line by line: where they differ, the callers of the copy that goes away
+will behave differently, so look at each of them and decide which version is right before you merge.
+
+Keep one version, under the name that says what it does, in a module that every caller can import.
+Browser code can't import a module marked `server-only`, and a separately deployed program may not
+reach the web app's folder. Move all callers in the same change, search for the old name, in strings and settings too and leave no second export behind. Only when other projects import it from a published package, keep the old name there and mark it as deprecated. Verify
+that only one definition is left and that the type check, the build and the tests pass.
 """
 effort = "low"
-why = "Keeping one implementation and re-exporting it during the move is a small, mechanical edit. Afterwards a search for the helper finds one definition, and a fix cannot be applied to one copy and forgotten in the other."
+why = "A search for the helper then finds one definition, and a fix can't be made in one copy and forgotten in the other."
 
 [[option]]
 id = "the-same-helper-exists-under-several-names"
 violates = true
 label = "The same helper exists under several names, in one module or in different ones"
-directive = "Write a new helper for each module that needs the behavior, naming it as that module sees fit."
-why = "When one helper exists under two names, a reader cannot tell whether the two behave the same, so people copy a third version or fix one and miss the other. The bodies drift apart without any error to show for it, and code that should behave identically starts to differ because it happens to call a different name."
+directive = "Modules each hold their own copy of one helper, under a name of their own."
+why = "Nobody can tell whether two such helpers behave the same, so a bug is fixed in one and stays in the other, and code that should behave alike starts to differ because it happens to call another name."

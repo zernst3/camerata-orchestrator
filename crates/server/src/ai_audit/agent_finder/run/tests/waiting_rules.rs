@@ -493,7 +493,6 @@ async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() 
     // Each framework's own rule on loading related records speaks before the general one.
     let of_a_framework = [
         ("RUBY-RAILS-EAGER-LOAD-1", "app/models/report.rb", "orders.each { |order| puts order.items.count }\n"),
-        ("PYTHON-DJANGO-SELECT-RELATED-1", "shop/views.py", "names = [order.customer.name for order in Order.objects.all()]\n"),
         ("GO-GORM-NO-N-PLUS-ONE-1", "store/orders.go", "for i := range orders { db.Find(&orders[i].Items) }\n"),
         ("JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1", "src/Orders.java", "orders.forEach(order -> order.getItems().size());\n"),
         ("CSHARP-EFCORE-NO-NPLUS1-1", "Orders.cs", "foreach (var order in orders) order.Items = db.Items.Where(i => i.OrderId == order.Id).ToList();\n"),

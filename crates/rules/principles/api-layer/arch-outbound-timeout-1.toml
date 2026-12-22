@@ -1,5 +1,5 @@
 id = "ARCH-OUTBOUND-TIMEOUT-1"
-version = 1
+version = 2
 title = "Every call to another service has a time limit"
 domain = "api-layer"
 layer = "universal"
@@ -57,13 +57,17 @@ directive = "A call to another service (a payment provider, an email service, an
 remediation = """
 Set a time limit once, on the shared client that the call at <path> uses or in one function that
 every call goes through: the `timeout` setting of the library, `AbortSignal.timeout(...)` for
-`fetch` or `statement_timeout` for a database. Choose a few seconds where a person waits and more
-in a job. Decide what happens when the limit is reached: tell the person that the service isn't
-answering and what they can do, or let the job run again later. A limit doesn't tell whether the
-other side did the work, so look that up before a payment or an order is repeated. The hosting
-platform stopping the whole function isn't such a limit: the person gets an error page and the
-code can't react. Verify by pointing the call at a test server that accepts the connection and
-never answers and confirming that it ends on time with that message.
+`fetch` or `statement_timeout` for a database. Set the database's limit for the app's own role or
+connection and not for the whole database, or it also cuts off migrations, backups and reports. Look
+first how long the call takes today, because a limit below its slowest normal answer makes calls
+fail that work now. A few seconds are usually enough where a person waits, and a job, an upload or a
+large file needs more. Decide what happens when the limit is reached: tell the person that the
+service isn't answering and what they can do, or let the job run again later. A limit doesn't tell
+whether the other side did the work, so look that up before a payment or an order is repeated, also
+when the library repeats a call by itself. The hosting platform stopping the whole function isn't
+such a limit: the person gets an error page and the code can't react. Verify by pointing the call at
+a test server that accepts the connection and never answers and confirming that it ends on time with
+that message.
 """
 effort = "medium"
 why = "A limit turns a service that hangs into an error that the code can handle and the person can understand."
@@ -76,13 +80,17 @@ directive = "A request, a background job or a page load calls another service wi
 remediation = """
 Set a time limit once, on the shared client that the call at <path> uses or in one function that
 every call goes through: the `timeout` setting of the library, `AbortSignal.timeout(...)` for
-`fetch` or `statement_timeout` for a database. Choose a few seconds where a person waits and more
-in a job. Decide what happens when the limit is reached: tell the person that the service isn't
-answering and what they can do, or let the job run again later. A limit doesn't tell whether the
-other side did the work, so look that up before a payment or an order is repeated. The hosting
-platform stopping the whole function isn't such a limit: the person gets an error page and the
-code can't react. Verify by pointing the call at a test server that accepts the connection and
-never answers and confirming that it ends on time with that message.
+`fetch` or `statement_timeout` for a database. Set the database's limit for the app's own role or
+connection and not for the whole database, or it also cuts off migrations, backups and reports. Look
+first how long the call takes today, because a limit below its slowest normal answer makes calls
+fail that work now. A few seconds are usually enough where a person waits, and a job, an upload or a
+large file needs more. Decide what happens when the limit is reached: tell the person that the
+service isn't answering and what they can do, or let the job run again later. A limit doesn't tell
+whether the other side did the work, so look that up before a payment or an order is repeated, also
+when the library repeats a call by itself. The hosting platform stopping the whole function isn't
+such a limit: the person gets an error page and the code can't react. Verify by pointing the call at
+a test server that accepts the connection and never answers and confirming that it ends on time with
+that message.
 """
 effort = "medium"
 why = "One slow service holds every request that touches it until the whole app stops answering, and nobody sees an error that names the cause."

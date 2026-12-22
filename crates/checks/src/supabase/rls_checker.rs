@@ -15,28 +15,18 @@ use crate::arch_checker::{
     SEVERITY_MEDIUM,
 };
 
+/// A table whose Row Level Security is off at the end of the migrations. Three facts lead here, and
+/// each has its own check below: it was never switched on ([`check_table`], only for schemas the API
+/// exposes), it has policies that are therefore ignored ([`check_table`]), or it was switched off
+/// explicitly and not on again ([`check_disabled_not_restored`], in any PostgreSQL project).
 pub const RULE_RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
 pub const RULE_RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-pub const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
-/// A table whose replayed end-state shows Row Level Security EXPLICITLY disabled (not merely
-/// never enabled) and never correctly restored — either nobody wrote a matching re-enable at
-/// all, or the migration's own re-enable statement targeted a DIFFERENT object (the D4
-/// wrong-table copy-paste typo). Unlike [`RULE_RLS_ENABLED`], this fires independent of
-/// exposed-schema scoping: an explicit disable that is never restored is a
-/// security-relevant authoring defect in its own right, not a PostgREST-reachability question
-/// — see the module doc and [`check_disabled_not_restored`] for the full rationale.
-pub const RULE_RLS_DISABLED_NOT_RESTORED: &str = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1";
 
-const RULE_IDS: &[&str] = &[
-    RULE_RLS_ENABLED,
-    RULE_RLS_NO_POLICY,
-    RULE_RLS_POLICY_DISABLED,
-    RULE_RLS_DISABLED_NOT_RESTORED,
-];
+const RULE_IDS: &[&str] = &[RULE_RLS_ENABLED, RULE_RLS_NO_POLICY];
 
 /// The Supabase settings file is still needed (it drives `exposed_schemas` for the three
 /// PostgREST-exposure-scoped rules above), but SQL discovery itself is `**/*.sql` — NOT
-/// scoped to `supabase/`. [`RULE_RLS_DISABLED_NOT_RESTORED`]'s defect (an explicit RLS
+/// scoped to `supabase/`. [`check_disabled_not_restored`]'s defect (an explicit RLS
 /// disable that is never correctly restored) is general Postgres, not a Supabase/PostgREST
 /// concept, exactly like `SUPABASE-FUNC-SEARCH-PATH-1`'s own breadth widening (see
 /// `search_path_checker.rs` and the cycle-2 queue-hardening notes §W1) — a
@@ -100,7 +90,7 @@ impl ArchChecker for SupabaseRlsChecker {
             }
         }
 
-        // RULE_RLS_DISABLED_NOT_RESTORED replays over a SEPARATE, general-SQL timeline
+        // RULE_RLS_ENABLED replays over a SEPARATE, general-SQL timeline
         // (`**/*.sql`, not just `supabase/migrations|schemas/*.sql`) — its defect is general
         // Postgres, not Supabase/PostgREST-exposure-specific, so it must see migration
         // layouts the Supabase-scoped `timeline` above never looks at. A single migration
@@ -115,8 +105,49 @@ impl ArchChecker for SupabaseRlsChecker {
             }
         }
 
-        violations
+        one_finding_per_table(violations)
     }
+}
+
+/// Keep one finding of [`RULE_RLS_ENABLED`] for each table: the most severe, and among equals the
+/// one that says most. Policies that are ignored come before an explicit disable (that text names
+/// the statement as well), and both before "never switched on". A table is known by its name inside
+/// one Supabase project, because two projects in a repository can each have a table of that name.
+fn one_finding_per_table(violations: Vec<ArchViolation>) -> Vec<ArchViolation> {
+    fn rank(v: &ArchViolation) -> (usize, usize) {
+        let severity = [SEVERITY_CRITICAL, SEVERITY_MEDIUM, SEVERITY_INFO];
+        let says_most = ["You wrote access rules", "was explicitly disabled"];
+        let place = |list: &[&str], hit: &dyn Fn(&str) -> bool| {
+            list.iter().position(|x| hit(x)).unwrap_or(list.len())
+        };
+        (
+            place(&severity, &|s| v.severity == s),
+            place(&says_most, &|text| v.message.contains(text)),
+        )
+    }
+    let mut out: Vec<ArchViolation> = Vec::new();
+    for v in violations {
+        let same_table = out.iter_mut().find(|o| {
+            v.rule_id == RULE_RLS_ENABLED
+                && o.rule_id == v.rule_id
+                && v.object.is_some()
+                && o.object == v.object
+                && project_of(&o.file) == project_of(&v.file)
+        });
+        match same_table {
+            Some(kept) if rank(&v) < rank(kept) => *kept = v,
+            Some(_) => {}
+            None => out.push(v),
+        }
+    }
+    out
+}
+
+/// The Supabase project a `.sql` file belongs to, or `None` outside every project.
+fn project_of(path: &str) -> Option<String> {
+    ["supabase/migrations/", "supabase/schemas/"]
+        .iter()
+        .find_map(|marker| project_dir(path, marker))
 }
 
 /// The distinct Supabase project directories in the repo: each is the `…supabase/` directory of a
@@ -250,7 +281,7 @@ fn is_platform_owned(state: &TableState) -> bool {
 /// For every table OTHER than a platform-owned one, this is unconditionally `true` — i.e. no
 /// behavior change from before this fix: a repo-created table that's never been enabled, or an
 /// unknown-origin table in some ordinary (non-managed) schema, is read exactly as it always
-/// was (see `RULE_RLS_ENABLED`'s and `RULE_RLS_POLICY_DISABLED`'s own long-standing severity
+/// was (see `RULE_RLS_ENABLED`'s own long-standing severity
 /// rules, and the `policy_on_a_non_exposed_schema_table_does_not_crash_and_is_scoped_correctly`
 /// test, which deliberately keeps `internal.audit_log` — a NON-managed, non-repo-created schema
 /// — at full CRITICAL severity).
@@ -277,7 +308,7 @@ fn has_positive_disable_evidence(
 
 /// C4-R1: the capped, informational finding for a platform-owned table this repo adds
 /// policies to but never `CREATE TABLE`s or explicitly disables — the SAFE counterpart to
-/// `RULE_RLS_POLICY_DISABLED`'s critical finding. Cites the first policy's own location
+/// `RULE_RLS_ENABLED`'s critical finding. Cites the first policy's own location
 /// (never an empty path/line 0 — see `report_export::build_report_json`'s null-location
 /// invariant, which this also satisfies directly rather than relying on as a backstop) so the
 /// finding still points somewhere concrete even though nothing was "established" about RLS
@@ -301,7 +332,7 @@ fn platform_owned_info_finding(state: &TableState, name: &str) -> ArchViolation 
     };
     ArchViolation {
         grade: ViolationGrade::Defect,
-        rule_id: RULE_RLS_POLICY_DISABLED.to_string(),
+        rule_id: RULE_RLS_ENABLED.to_string(),
         file,
         line,
         object: Some(format!("{}.{}", state.schema, state.table)),
@@ -455,7 +486,7 @@ fn check_table(
             .collect();
         out.push(ArchViolation {
             grade: ViolationGrade::Defect,
-            rule_id: RULE_RLS_POLICY_DISABLED.to_string(),
+            rule_id: RULE_RLS_ENABLED.to_string(),
             file: est_file.clone(),
             line: est_line,
             object: Some(format!("{}.{}", state.schema, state.table)),
@@ -472,7 +503,7 @@ fn check_table(
     out
 }
 
-/// `RULE_RLS_DISABLED_NOT_RESTORED`: mint a security-tier finding, independent of
+/// `RULE_RLS_ENABLED`: mint a security-tier finding, independent of
 /// exposed-schema scoping and independent of any other rule that happens to
 /// touch the same lines, when a table's replayed end-state is RLS-disabled AND that disabled
 /// state traces to an EXPLICIT `ALTER TABLE ... DISABLE ROW LEVEL SECURITY` statement (not
@@ -553,7 +584,7 @@ fn check_disabled_not_restored(
 
     Some(ArchViolation {
         grade: ViolationGrade::Defect,
-        rule_id: RULE_RLS_DISABLED_NOT_RESTORED.to_string(),
+        rule_id: RULE_RLS_ENABLED.to_string(),
         file: loc.file.clone(),
         line: loc.line,
         object: Some(format!("{}.{}", state.schema, state.table)),
@@ -579,6 +610,41 @@ mod tests {
             .into_iter()
             .map(|(p, c)| (p.to_string(), c.to_string()))
             .collect()
+    }
+
+    /// One table is one problem: the three checks behind the rule can all be true for a table, and
+    /// the report then has one row, the one that names the policies and the statement.
+    #[test]
+    fn a_table_with_policies_that_was_switched_off_gives_one_finding() {
+        let f = files(vec![(
+            "supabase/migrations/20240101000000_init.sql",
+            "create table public.notes (id uuid primary key);\n\
+             alter table public.notes enable row level security;\n\
+             create policy own on public.notes for select using (true);\n\
+             alter table public.notes disable row level security;\n",
+        )]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+        assert_eq!(vs[0].line, 4);
+        assert!(
+            vs[0].message.contains("You wrote access rules"),
+            "{}",
+            vs[0].message
+        );
+    }
+
+    /// Two Supabase projects in one repository can each have a table of the same name.
+    #[test]
+    fn tables_of_one_name_in_two_projects_stay_two_findings() {
+        let sql = "create table public.notes (id uuid primary key);\n\
+                   alter table public.notes disable row level security;\n";
+        let f = files(vec![
+            ("apps/a/supabase/migrations/1_init.sql", sql),
+            ("apps/b/supabase/migrations/1_init.sql", sql),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        assert_eq!(vs.len(), 2, "{vs:#?}");
     }
 
     #[test]
@@ -675,18 +741,12 @@ mod tests {
              create policy p1 on public.orders for select using (true);",
         )]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        // Both the bare missing-RLS finding AND the sharper policy-disabled finding fire —
-        // deliberately over-telling rather than hiding the (also true) simpler fact.
-        assert_eq!(vs.len(), 2, "{vs:#?}");
-        let rule_ids: Vec<&str> = vs.iter().map(|v| v.rule_id.as_str()).collect();
-        assert!(rule_ids.contains(&RULE_RLS_ENABLED));
-        assert!(rule_ids.contains(&RULE_RLS_POLICY_DISABLED));
-        let disabled = vs
-            .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
-            .unwrap();
-        assert_eq!(disabled.severity, SEVERITY_CRITICAL);
-        assert!(disabled.message.contains("p1"));
+        // The table has no Row Level Security and its policies are ignored: one problem, told with
+        // the policies' names.
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].rule_id, RULE_RLS_ENABLED);
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+        assert!(vs[0].message.contains("p1"));
     }
 
     #[test]
@@ -751,21 +811,15 @@ mod tests {
              alter table public.accounts disable row level security;",
         )]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        // Two findings now co-exist by design: the exposure-scoped RULE_RLS_ENABLED (unchanged
-        // by this test's own history) AND RULE_RLS_DISABLED_NOT_RESTORED — this scenario IS an
-        // explicit disable that is never restored, which is exactly that rule's positive case.
-        assert_eq!(vs.len(), 2, "{vs:#?}");
+        assert_eq!(vs.len(), 1, "{vs:#?}");
         assert_eq!(vs[0].rule_id, RULE_RLS_ENABLED);
         assert_eq!(vs[0].object.as_deref(), Some("public.accounts"));
         assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
-        let restored = vs
-            .iter()
-            .find(|v| v.rule_id == RULE_RLS_DISABLED_NOT_RESTORED)
-            .expect(
-                "explicit disable under the renamed name must also mint the security-tier finding",
-            );
-        assert_eq!(restored.object.as_deref(), Some("public.accounts"));
-        assert_eq!(restored.severity, SEVERITY_CRITICAL);
+        assert!(
+            vs[0].message.contains("explicitly disabled"),
+            "{}",
+            vs[0].message
+        );
     }
 
     #[test]
@@ -779,19 +833,11 @@ mod tests {
             ),
         ]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        // RLS is off (no ALTER ... ENABLE anywhere) and a policy exists -> POLICY-DISABLED-1
-        // fires regardless of exposure (that rule isn't exposure-scoped); the bare
-        // RLS-ENABLED-1 finding is present but INFORMATIONAL because `internal` isn't exposed.
-        let enabled = vs.iter().find(|v| v.rule_id == RULE_RLS_ENABLED).unwrap();
-        assert_eq!(
-            enabled.severity, SEVERITY_INFO,
-            "non-exposed schema stays informational even with a policy present"
-        );
-        let disabled = vs
-            .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
-            .unwrap();
-        assert_eq!(disabled.severity, SEVERITY_CRITICAL);
+        // Policies that are ignored say that the protection was meant, so the finding is critical
+        // although the API doesn't expose `internal`. The milder note about the schema gives way.
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+        assert!(vs[0].message.contains("p1"));
     }
 
     // ── D4: wrong-table re-enable narrative ─────────────────────────────────────────
@@ -866,31 +912,19 @@ mod tests {
              alter table public.profiles disable row level security;",
         )]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        // RULE_RLS_ENABLED (the exposure-scoped bare finding) AND
-        // RULE_RLS_DISABLED_NOT_RESTORED (this explicit disable was never restored) both fire —
-        // deliberate over-telling, not a regression of this test's original assertions below.
-        assert_eq!(vs.len(), 2, "{vs:#?}");
-        assert_eq!(vs[0].rule_id, RULE_RLS_ENABLED);
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+        assert_eq!(vs[0].object.as_deref(), Some("public.profiles"));
+        // The table was protected once, so the row must not say that nothing was ever enabled.
         assert!(
-            vs[0].message.contains("No evidence of RLS being enabled"),
+            !vs[0].message.contains("No evidence of RLS being enabled"),
             "{}",
             vs[0].message
         );
         assert!(
             !vs[0].message.to_lowercase().contains("wrong-table"),
-            "no re-enable was attempted anywhere — must not fabricate a wrong-table claim: {}",
+            "no re-enable was attempted anywhere: {}",
             vs[0].message
-        );
-        let restored = vs
-            .iter()
-            .find(|v| v.rule_id == RULE_RLS_DISABLED_NOT_RESTORED)
-            .expect("an explicit disable with no re-enable anywhere must mint the security-tier finding");
-        assert_eq!(restored.severity, SEVERITY_CRITICAL);
-        assert_eq!(restored.object.as_deref(), Some("public.profiles"));
-        assert!(
-            !restored.message.to_lowercase().contains("wrong-table"),
-            "no re-enable was attempted anywhere — must not fabricate a wrong-table claim: {}",
-            restored.message
         );
     }
 
@@ -922,7 +956,7 @@ mod tests {
     #[test]
     fn wrong_table_reenable_is_narrated_on_the_policy_disabled_finding_too() {
         // Same wrong-table shape, but this time `profiles` also has a policy written for it —
-        // exercising RULE_RLS_POLICY_DISABLED's own message, not just RULE_RLS_ENABLED's.
+        // the message about ignored policies tells it as well.
         let f = files(vec![(
             "supabase/migrations/20240101000000_init.sql",
             "create table public.profiles (id uuid primary key);\n\
@@ -935,7 +969,7 @@ mod tests {
         let vs = SupabaseRlsChecker.check(&view(&f));
         let disabled = vs
             .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
+            .find(|v| v.rule_id == RULE_RLS_ENABLED)
             .expect("policy-disabled finding must still fire");
         assert!(
             disabled.message.to_lowercase().contains("wrong-table")
@@ -971,7 +1005,7 @@ mod tests {
         );
     }
 
-    // ── C3-2: RULE_RLS_DISABLED_NOT_RESTORED — deterministic, security-tier, independent of
+    // ── C3-2: an explicit disable that is never restored — deterministic, security-tier, independent of
     // exposure scoping and of any co-located rule's own severity ─────────────────────────────
     //
     // A migration that disables row-level protection and never restores it must mint a
@@ -981,7 +1015,7 @@ mod tests {
 
     fn restored_findings(vs: &[ArchViolation]) -> Vec<&ArchViolation> {
         vs.iter()
-            .filter(|v| v.rule_id == RULE_RLS_DISABLED_NOT_RESTORED)
+            .filter(|v| v.rule_id == RULE_RLS_ENABLED)
             .collect()
     }
 
@@ -1059,12 +1093,10 @@ mod tests {
     }
 
     #[test]
-    fn severity_is_independent_of_a_co_located_lower_severity_finding_on_the_same_lines() {
-        // `internal` is NOT an exposed schema, so RULE_RLS_ENABLED — the OTHER rule that also
-        // fires over these exact same lines/object — is downgraded to SEVERITY_INFO (see
-        // `non_exposed_schema_emits_info_not_a_defect`). RULE_RLS_DISABLED_NOT_RESTORED must
-        // still conclude SEVERITY_CRITICAL for the identical object: a security conclusion must
-        // never inherit, or be shadowed by, a co-located rule's own (lower) severity.
+    fn an_explicit_disable_stays_critical_in_a_schema_the_api_does_not_expose() {
+        // A table in `internal` that never had protection is only a note (see
+        // `non_exposed_schema_emits_info_not_a_defect`). Switching protection off and leaving it
+        // off is critical there too, and the milder note must not win.
         let f = files(vec![
             ("supabase/config.toml", "[api]\nschemas = [\"public\"]\n"),
             (
@@ -1075,18 +1107,11 @@ mod tests {
             ),
         ]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        let enabled = vs.iter().find(|v| v.rule_id == RULE_RLS_ENABLED).expect(
-            "the co-located, lower-severity rule must still fire for this test to prove anything",
-        );
-        assert_eq!(
-            enabled.severity, SEVERITY_INFO,
-            "sanity check: the co-located rule really is lower severity here"
-        );
         let restored = restored_findings(&vs);
         assert_eq!(restored.len(), 1, "{vs:#?}");
         assert_eq!(
             restored[0].severity, SEVERITY_CRITICAL,
-            "the security rule's own severity must not be shadowed by the co-located rule's info-tier verdict"
+            "the milder note about the schema must not win"
         );
         assert_eq!(restored[0].object.as_deref(), Some("internal.secrets"));
     }
@@ -1119,7 +1144,7 @@ mod tests {
     // Regression: a repo that only ADDS POLICIES to a table it never `CREATE TABLE`s (the
     // normal shape for `storage.objects`/`auth.users`) was being read as "RLS disabled" purely
     // because no CREATE TABLE and no ENABLE statement existed anywhere in the repo — firing
-    // `RULE_RLS_POLICY_DISABLED` at CRITICAL with an EMPTY path and line 0 as the "established
+    // `RULE_RLS_ENABLED` at CRITICAL with an EMPTY path and line 0 as the "established
     // at" evidence. A platform-managed table's baseline is "enabled by the platform," not
     // "disabled," absent POSITIVE evidence (an explicit DISABLE statement, or — for a table the
     // repo itself created — a CREATE TABLE with no subsequent ENABLE).
@@ -1147,7 +1172,7 @@ mod tests {
         let vs = SupabaseRlsChecker.check(&view(&f));
         let disabled = vs
             .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
+            .find(|v| v.rule_id == RULE_RLS_ENABLED)
             .expect("a repo-created table with a policy and no enable must still fire critical");
         assert_eq!(disabled.severity, SEVERITY_CRITICAL);
         assert_eq!(disabled.file, "supabase/migrations/20240101000000_init.sql");
@@ -1216,7 +1241,7 @@ mod tests {
         let vs = SupabaseRlsChecker.check(&view(&f));
         let info = vs
             .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
+            .find(|v| v.rule_id == RULE_RLS_ENABLED)
             .expect("the platform-managed table gets its informational finding");
         assert!(
             info.message.contains(
@@ -1247,7 +1272,7 @@ mod tests {
         let vs = SupabaseRlsChecker.check(&view(&f));
         let disabled = vs
             .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
+            .find(|v| v.rule_id == RULE_RLS_ENABLED)
             .expect("an explicit disable on a platform table is positive evidence — must fire");
         assert_eq!(disabled.severity, SEVERITY_CRITICAL);
         assert!(!disabled.file.is_empty());
@@ -1267,7 +1292,7 @@ mod tests {
         let vs = SupabaseRlsChecker.check(&view(&f));
         let disabled = vs
             .iter()
-            .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
+            .find(|v| v.rule_id == RULE_RLS_ENABLED)
             .expect("a non-platform-schema table must keep its existing critical behavior");
         assert_eq!(disabled.severity, SEVERITY_CRITICAL);
     }

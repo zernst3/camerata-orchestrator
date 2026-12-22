@@ -83,7 +83,8 @@ pub struct ArchitectureConfig {
     pub inferred: bool,
 }
 
-/// `[db]` — arms `ARCH-STRICT-LAYERING-1` and hardens `ARCH-HANDLER-NO-DB-1`.
+/// `[db]` — arms the call and import checks of `ARCH-STRICT-LAYERING-1` and makes its
+/// handler check certain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DbConfig {
     /// Receiver-name markers that identify a DB-handle call (`db`, `pool`, `conn`, ...).

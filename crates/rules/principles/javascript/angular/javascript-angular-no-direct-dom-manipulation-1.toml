@@ -1,38 +1,108 @@
 id = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
-version = 5
-title = "DOM is not manipulated directly; Renderer2 and property bindings are used instead"
+version = 6
+title = "Angular code doesn't change by hand what a template controls and keeps browser objects out of server rendering"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
+# Severity cap. Both faults show a wrong or missing screen and expose no data. User content written
+# into the page as markup belongs to the security rule on HTML sinks.
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to Angular components, directives and services. The fault is limited to two cases: a direct change to something a binding or a block also controls, and `document` or `window` used in code that runs during server rendering. Focus, scrolling, measuring, outside libraries and directives that style their own element use the DOM directly and are no fault. Writing user content into `innerHTML` is a security matter and covered by SEC-NO-UNSAFE-HTML-SINK-1."
 
 [[sources]]
 url = "https://angular.dev/guide/components/dom-apis"
-title = "Angular: DOM APIs and Renderer2"
+title = "Angular: Using DOM APIs (Renderer2 and native DOM APIs, render callbacks)"
 
 [[sources]]
-url = "https://angular.dev/guide/ssr#why-use-server-side-rendering"
-title = "Angular SSR: server-safe DOM abstraction rationale"
+url = "https://angular.dev/guide/ssr#authoring-server-compatible-components"
+title = "Angular: Server and hybrid rendering: Authoring server-compatible components"
+
+[[sources]]
+url = "https://angular.dev/api/core/afterEveryRender"
+title = "Angular API: afterEveryRender"
+
+[[sources]]
+url = "https://angular.dev/best-practices/security"
+title = "Angular: Security (how innerHTML bindings are cleaned)"
 
 [decision]
-question = "How do Angular components read or change DOM elements?"
+question = "Does Angular code change page elements by hand that a template controls, or use browser objects while rendering on the server?"
 default = "dom-is-not-manipulated-directly-renderer2-and-bin"
-why = "Direct DOM manipulation using document.querySelector(), .innerHTML, .className, or .style bypasses Angular's rendering system and creates a mismatch between the Angular model and the actual DOM. When the component re-renders or change detection runs, Angular's view may be out of sync with the directly-modified DOM, leading to bugs where the component state and the rendered view diverge. Direct manipulation also makes server-side rendering (SSR) impossible; it is not safe for web workers or other non-browser environments. Angular provides safe patterns that integrate with its rendering system: property bindings in the template ([property]='value', [style.color]='value', [class.active]='value'), the Renderer2 service (for imperative DOM changes that cannot be expressed in a template), and (since Angular 16+) the afterRender and afterNextRender lifecycle hooks, which are now the more idiomatic place to run imperative DOM-touching code safely, because they guarantee the callback runs after Angular has finished rendering (and, unlike a raw constructor/ngOnInit body, are SSR-safe by construction: framework-provided phases like read/write let code that must inspect layout or touch the DOM opt out of running during server-side rendering rather than requiring the author to guard it manually). Renderer2 remains valid, especially for imperative element mutation itself (setStyle, addClass, setProperty) and non-browser rendering targets; afterRender/afterNextRender solve a different but related problem: safely timing when DOM-touching code (including Renderer2 calls) runs relative to a render, particularly in standalone components. The rule is: do not use document.querySelector(), .innerHTML, .style, or .className directly; use template bindings, Renderer2, and, for render-timed imperative work, afterRender/afterNextRender instead. Accessing the DOM via ViewChild and manipulating it must use Renderer2, not direct properties."
+why = """
+Angular writes to the page what the template says. When other code changes the same text, class or
+element, two parties write to one place. Angular doesn't know about the foreign change and
+overwrites it or leaves it standing at the wrong time. The second trap is server rendering: the
+server has no `document` or `window`, so code that uses them there ends with an error. Outside
+these two cases direct access is normal. Angular's own guide uses it for focus, measuring and
+scrolling, and says that apart from styles and animations there is no difference between
+`Renderer2` and the native functions of the browser.
+"""
 
 [[option]]
 id = "dom-is-not-manipulated-directly-renderer2-and-bin"
-label = "DOM is not manipulated directly; Renderer2, property bindings and afterRender/afterNextRender are used instead"
-directive = "DOM manipulation uses one of these patterns: (1) template bindings for declarative updates ([property]='value', [style.property]='value', [class.name]='condition'); (2) Renderer2 service for imperative DOM changes (Renderer2.setStyle, Renderer2.addClass, Renderer2.setProperty); and (3) for code that must run imperative, DOM-touching logic safely relative to a render (measuring layout, integrating a non-Angular DOM library, focus management), the afterRender or afterNextRender lifecycle hooks (Angular 16+), which are SSR-safe and the current idiomatic choice for this timing concern, typically calling Renderer2 or native DOM APIs from within the hook's callback. Direct calls to document.querySelector(), .innerHTML, .style, .className or any direct property assignment on DOM elements outside these patterns are forbidden. When accessing elements via ViewChild or ElementRef, only Renderer2 methods or property bindings are used to modify the DOM."
-remediation = """
-Replace the direct document.querySelector/.innerHTML/.style manipulation with a template binding ([property], [style.x], [class.x]) or, where an imperative change is unavoidable, the Renderer2 service. Verify by confirming the component no longer references the global document object or raw DOM APIs directly.
+label = "What a template controls is changed only through bindings and blocks, and browser objects are used only in the browser"
+directive = """
+What a template controls is changed through that template. The fault has two forms. In the first,
+code changes by hand the very text, class, style, attribute or children that a binding, `@if` or
+`@for` in the template also controls, for example through
+`document.querySelector(...).textContent` or `nativeElement.classList`. Angular doesn't see the
+change, so the screen shows a wrong state. In the second, an app with server rendering uses the
+global `document` or `window` in a constructor, a field, `ngOnInit` or another place that also
+runs on the server, where they don't exist and the page fails. The finding is medium when a user
+meets the error and low otherwise.
+These are correct and not a fault: focus, selection, scrolling and measuring through
+`nativeElement`; `IntersectionObserver`, `ResizeObserver` and similar; handing an element to a
+chart, map or editor library; a directive that styles its own host element; `Renderer2`; an
+element that the code itself created; a class, a style or an attribute that no binding on that
+element touches; changes to `<html>`, `<body>` or `<head>` for a theme, a scroll lock or a title;
+an injected `DOCUMENT`; browser objects in `afterNextRender`, `afterEveryRender`, an event handler
+or behind `isPlatformBrowser`; `document` and `window` in an app without server rendering; an
+`[innerHTML]` binding, which Angular cleans; tests.
+Native functions in place of `Renderer2` are no fault by themselves. When it isn't visible whether
+a template also controls the element or whether the app renders on the server, the answer is "not
+determined" and no fault is asserted.
 """
-why = "Property bindings and Renderer2 keep Angular's model and the DOM in sync, enable SSR and alternative rendering targets, and prevent desynchronization bugs. afterRender/afterNextRender add the render-timing guarantee that older code often approximated with setTimeout(0) or manual SSR guards, and are the more current recommendation for scheduling DOM-touching work. They don't replace Renderer2's role as the DOM-abstraction/mutation mechanism itself."
+remediation = """
+For something a template also controls, replace the direct change with a binding, such as
+`[class.active]`, `[style.width.px]`, `[value]` or an `@if` block, and delete the direct change in
+the same step, so that only one of them writes. For text use `{{ value }}`: it shows markup as
+plain text, so check first whether the old code showed formatted text. If so, use `[innerHTML]`,
+which cleans the content and don't turn that cleaning off.
+For code that reaches for `document` or `window` in an app rendered on the server, move it into
+`afterNextRender`, which runs only in the browser, or inject `DOCUMENT` where the server needs it
+too. In an older Angular version without it, check `isPlatformBrowser` first. Leave focus,
+scrolling, measuring and outside libraries as they are when they already run in the browser only.
+Verify by using the screen, including going away and coming back, and with server rendering run
+the production build on a test copy and load the page directly by its address.
+"""
+effort = "medium"
+why = "With one party writing to each element, the screen always shows the state the component holds, and the page can be rendered on the server."
 
 [[option]]
 id = "direct-dom-manipulation-using-documentqueryselec"
-label = "Direct DOM manipulation"
-directive = "direct DOM manipulation is performed using document.querySelector, .innerHTML, .style and .className assignments to modify the DOM without going through Angular's rendering system"
-why = "Direct DOM manipulation via document.querySelector, .innerHTML, or .style bypasses Angular's rendering system, creating a mismatch between the Angular model and the actual DOM: when change detection runs, Angular may overwrite the direct change, causing state/view divergence. Direct manipulation also makes server-side rendering impossible and breaks the component in non-browser environments (web workers, Angular Universal), which limits rendering targets and deployment options."
+violates = true
+label = "Code changes by hand what a template also controls or uses browser objects while rendering on the server"
+directive = """
+Code changes the very text, class, style, attribute or children that a binding or a block of the
+template also controls, or an app with server rendering uses the global `document` or `window` in
+code that also runs on the server.
+"""
+remediation = """
+For something a template also controls, replace the direct change with a binding, such as
+`[class.active]`, `[style.width.px]`, `[value]` or an `@if` block, and delete the direct change in
+the same step, so that only one of them writes. For text use `{{ value }}`: it shows markup as
+plain text, so check first whether the old code showed formatted text. If so, use `[innerHTML]`,
+which cleans the content and don't turn that cleaning off.
+For code that reaches for `document` or `window` in an app rendered on the server, move it into
+`afterNextRender`, which runs only in the browser, or inject `DOCUMENT` where the server needs it
+too. In an older Angular version without it, check `isPlatformBrowser` first. Leave focus,
+scrolling, measuring and outside libraries as they are when they already run in the browser only.
+Verify by using the screen, including going away and coming back, and with server rendering run
+the production build on a test copy and load the page directly by its address.
+"""
+effort = "medium"
+why = "Angular doesn't see the change and overwrites it or leaves it standing at the wrong time, so users see a wrong state. In server rendering the missing browser object stops the page with an error."

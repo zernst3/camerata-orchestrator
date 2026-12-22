@@ -1,14 +1,18 @@
 id = "UI-UTC-DATES-1"
-version = 6
-title = "Store timestamps in UTC, centralize rendering in one helper and display in the user's local timezone"
+version = 7
+title = "Times are shown in a time zone chosen on purpose, and a plain date is never moved to another day"
 domain = "ui"
 layer = "universal"
 enforcement = "architectural"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+# Kind: which clock people see and where the formatting stands are free choices. Three things are
+# faults under all of them and are marked. Severity ceiling: a wrong day or hour on the screen;
+# how a column stores a time is reported by SQL-TIMESTAMPTZ-1.
+max_severity = "medium"
 default = true
 verification = "policy"
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: it requires a custom AST/static-analysis CI gate. A project-configured ESLint no-restricted-syntax / no-restricted-properties rule (or stack equivalent) that forbids platform locale-aware date formatting in feature code (toLocaleString, toLocaleDateString, Intl.DateTimeFormat without an explicit timeZone resolution, strftime with no timezone) and routes all date rendering through the single project-level helper. no-restricted-syntax is a generic AST-matcher with no built-in rule-id for this; the patterns and the helper exemption are hand-written per project, so it is a bespoke check rather than a citable off-the-shelf rule. Conformance holds when that gate runs in CI and a feature file formatting a date inline without the helper fails the build; it fails when no rule blocks inline formatting and call sites can format dates with an implicit timezone."
+qualifies = "Applies to code that shows dates and times to people and to the times that a server and a page exchange. Which clock people see (their own, UTC, that of a place) and whether one helper, a translation library or each screen formats is a free choice. The faults are a plain date that is moved to another day by a time zone, a time that is sent without its zone and text that a server formats with its own clock. How a database column stores a time is covered by SQL-TIMESTAMPTZ-1, and the types inside the server by ARCH-UTC-TIMESTAMPS-1. No lint rule checks this."
 
 
 [[sources]]
@@ -19,42 +23,108 @@ relevance = "Supports storing and transmitting timestamps in UTC: section 4.1 st
 [[sources]]
 url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat"
 title = "MDN Web Docs: Intl.DateTimeFormat"
-relevance = "Documents the locale-aware formatting API and its timeZone option, the mechanism a central display helper uses to convert a stored UTC value to the viewer's local time (or to keep it in UTC for the display-everything-in-utc option)."
+relevance = "Documents the timeZone option. Without it the zone of the machine that runs the code is used."
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date"
+title = "MDN: Date: a date without a time is read as UTC, and a date with a time and no offset as local time"
+
+[[sources]]
+url = "https://nextjs.org/docs/messages/react-hydration-error"
+title = "Next.js: Text content does not match server-rendered HTML: ways to render a value that only the browser knows, and that suppressHydrationWarning leaves the server text in place"
+
 [decision]
-question = "How are timestamps stored, and where and in which timezone are they rendered for users?"
+question = "Whose clock does the app show a time in, and does a plain date stay on its day?"
 default = "store-utc-render-local-centralized-formatting"
-why = "Two separate decisions are easy to conflate here: (1) where formatting logic lives, and (2) what timezone is shown to the user. On (1), centralizing all date rendering behind one project-level helper is unambiguously good regardless of the timezone policy: it means a future timezone or locale policy change is one edit, not many, and it is the mechanism that makes (2) enforceable at all. On (2), the standard, well-established pattern is to STORE timestamps in UTC (in the database and over the API) as the one unambiguous source of truth, but RENDER them converted to the viewing user's local timezone in the UI: a consumer expects to see '3:00 PM', not '19:00 UTC'. Storing in UTC while always displaying in UTC conflates the storage guarantee with the display policy and produces a UI that reads wrong to ordinary users; UTC-only display is a legitimate, narrower choice for admin/ops tooling and log viewers where the audience spans timezones and unambiguous absolute time matters more than local readability, but it is the wrong default for consumer-facing product surfaces. Formatting dates inline at each call site lets every site drift on timezone handling, and the mismatch is invisible until SSR fires a hydration warning or a user notices a wrong displayed time. Rendering dates client-only via a post-mount effect loses SSR for that content and shifts the rendering cost to client paint; layout shift becomes the new failure mode. Relying on the platform to pick a timezone means the default-locale behavior varies by browser, OS, region, and even browser version, so the rule's outcome becomes 'whatever the platform happened to decide today' rather than a deliberate choice."
+why = "A moment, such as when an order was paid, is the same everywhere and looks different on each clock. Sent with its zone, usually in UTC, it can be shown in any of them. Which one is a choice: the viewer's own clock for customers, UTC for a team that compares logs, the clock of the place for a departure. A plain date, such as a birthday, has no clock. Read as midnight UTC and converted, it becomes the day before for everyone west of Greenwich. Code on a server uses the server's clock when no zone is given, and that is rarely the clock of the person who reads the page. With server rendering the server doesn't know the viewer's zone, so the text needs a zone the app has stored, or it is made in the browser. One place for the formatting keeps the screens alike and makes a later change easy."
 
 [[option]]
 id = "store-utc-render-local-centralized-formatting"
-label = "Store timestamps in UTC; centralize rendering in one helper; display in the user's local timezone"
-directive = "Timestamps are stored and transmitted in UTC (database columns, API payloads) as the single unambiguous source of truth. A future event agreed in local time, such as an appointment, is the exception: it is stored as its local time together with its time zone name (for example Europe/Berlin), because a UTC value alone goes wrong when the zone's rules change. All date and time rendering in the UI goes through one project-level helper/module; that helper is the only place timezone conversion happens. The helper converts the stored UTC value to the viewing user's local timezone (the browser's resolved timezone, or an explicit user preference) before display, so users see times in their own clock (e.g. '3:00 PM'), not the raw stored UTC value. Direct calls to the platform's locale-aware formatting (toLocaleString, strftime with no tz, Intl.DateTimeFormat with no timeZone resolution) in feature code are forbidden and lint-enforced; every call site goes through the helper."
+label = "Times are sent with their zone and shown on the viewer's own clock, through one shared helper or library"
+directive = "A moment (when something was created, paid or sent) is sent with its zone, in UTC or with an offset, and shown on a clock that the code chooses on purpose: the viewer's own for customers, or UTC with the zone named for a team that compares logs. Three things are reported as a fault. A plain date is moved by a time zone: `new Date('2000-05-01').toLocaleDateString()` shows April 30 to everyone west of Greenwich. A time is sent or read without its zone: `2026-05-01T09:00:00` with no `Z` means another moment on each machine. Text is formatted on the server with no time zone given, so people see the server's clock. The same kind of time formatted differently on several screens is low severity and only a matter of upkeep. These are correct and not a fault: `toLocaleString` or `Intl.DateTimeFormat` in code that runs only in the browser, which uses the viewer's clock by itself; a call that names its time zone; the date functions of a translation library with a time zone set (`useFormatter` of next-intl, `FormattedDate` of react-intl); a plain date (a birthday, a due date, an invoice date) that is stored as a date and shown as it is; a time that belongs to a place, such as a departure or opening hours, shown on the clock of that place with the zone named; a future appointment that is stored as its local time with the name of its zone; a number of milliseconds or seconds since 1970; a time that is made in the browser after loading, with a placeholder before. When the code doesn't show where it runs or what the value holds, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the timestamp's storage and API representation to UTC (for a future event agreed in local time, store the local time and the time zone name), and route its display through the single project-level date-formatting helper instead of formatting it inline at the call site with locale-aware APIs or a post-mount client effect. Verify by confirming the stored/transmitted value follows that and every rendering of it goes through the one helper, which converts to the viewer's local timezone.
+First find out what the value at <path> is. A plain date (a birthday, a due date) has no zone: keep
+it as text such as `2000-05-01`, show it as it is or format it with `timeZone: 'UTC'`, and don't
+convert it. A time that belongs to a place is shown on the clock of that place, with the zone named.
+A future appointment is stored as its local time with the name of its zone.
+
+A moment is sent in UTC with a `Z` or with its offset. Add that where the server writes the answer,
+and look at every page, mobile app and partner that reads the field first, because one that adds an
+offset itself would now be wrong by hours. Existing rows need care: find out on which clock they
+were written before you change any, make a backup and try the change on a copy. A blind conversion
+moves every old time by hours.
+
+Show the moment through one shared helper or your translation library. With server rendering the
+server doesn't know the viewer's clock. Use a zone that is stored for the user, or let the browser
+make this text, with a placeholder of the same size before. Don't rely on `suppressHydrationWarning`
+alone: it hides the warning, and the server's time stays on the page.
+
+Verify in a test environment with the browser set to New York and then to Tokyo: a birthday shows
+the same day in both, and an order shows the same moment on each clock.
 """
 effort = "medium"
-why = "Storing in UTC keeps the source of truth unambiguous across services and regions, while rendering in the user's local timezone matches what a consumer-facing user actually expects to see. Centralizing the conversion in one helper means the storage format and the display policy can each evolve independently without touching call sites, and gives SSR/CSR a single place to agree on timezone resolution instead of drifting per call site."
+why = "The viewer reads the time on their own clock, and one shared place keeps all screens alike."
 
 [[option]]
 id = "display-everything-in-utc"
-label = "Display all dates in UTC, with no local-timezone conversion (admin/ops tooling, logs)"
-directive = "All date and time rendering, routed through the same centralized helper, displays the raw stored UTC value with no conversion to the viewer's local timezone. Every user, regardless of location, sees the same absolute timestamp string."
-why = "For internal admin dashboards, ops tooling, and log viewers used by teams spread across timezones, always-UTC display avoids the 'whose timezone is this?' ambiguity that local-time display would introduce when multiple people compare the same event. This is a legitimate, narrower choice for that audience, but it is the wrong default for consumer-facing product surfaces, where users think in their own local clock and a raw UTC timestamp reads as a foreign, unfamiliar time."
+label = "Times are shown in UTC for everyone, with the zone named"
+directive = "Every time is shown in UTC, with the zone named beside it, and nobody sees a converted one."
+why = "A legitimate choice for internal dashboards, logs and tools for a team in several time zones, because everyone compares the same clock. Customers usually expect their own."
 
 [[option]]
 id = "feature-code-formats-dates-inline-at-each-call-s"
-label = "Format dates inline with locale-aware APIs"
-directive = "feature code formats dates inline at each call site using the platform's locale-aware formatting (toLocaleString, strftime, Intl.DateTimeFormat) without going through a project-level helper that pins the timezone"
-why = "Inline formatting lets every site drift on timezone handling; the mismatch is invisible until SSR fires a hydration warning or a user notices a wrong displayed time."
+label = "Each screen formats times itself, in the browser or with the time zone named"
+directive = "Screens call `toLocaleString`, `Intl.DateTimeFormat` or a date library themselves, in code that runs only in the browser or with the time zone named, and there is no shared helper."
+why = "A legitimate choice for an app with few dates. The times are right, but the same kind of date can look different from screen to screen."
 
 [[option]]
 id = "feature-code-renders-dates-only-on-the-client-vi"
-label = "Render dates client-side via post-mount effect"
-directive = "feature code renders dates only on the client via a post-mount effect, with the server rendering a placeholder until the client picks up the value"
-why = "Client-only rendering via a post-mount effect loses SSR for that content and shifts the rendering cost to client paint; layout shift becomes the new failure mode."
+label = "Server-rendered pages show a placeholder, and the browser fills in the time after loading"
+directive = "The server sends a placeholder, and the browser puts in the time on the viewer's clock after the page has loaded."
+why = "A legitimate choice with server rendering, because only the browser knows the viewer's zone. A placeholder of the same size keeps the page from jumping. The time is missing for a moment and for readers without scripts."
 
 [[option]]
 id = "feature-code-calls-the-platform-s-date-formattin"
-label = "Call date-formatting APIs without a timezone"
-directive = "feature code calls the platform's date-formatting APIs without specifying a timezone, letting the platform's default locale and timezone control the result at each site"
-why = "Platform-default timezone varies by browser, OS, region and browser version; the rule's outcome becomes 'whatever the platform happened to decide today'."
+violates = true
+label = "Text that a server formats shows the time on the server's clock"
+directive = "Code that runs on a server (a page rendered there, an email, a PDF) formats a time with no time zone given, so the server's own setting decides."
+remediation = """
+Give the call at <path> a time zone. Use the one that is stored for the user or that belongs to the
+place, or let the browser make this text after loading, with a placeholder of the same size before.
+If nothing is known about the viewer, show UTC and name it. Don't rely on `suppressHydrationWarning`
+alone: it hides the warning, and the server's time stays on the page. Verify in a test environment
+with the server and the browser set to different time zones.
+"""
+effort = "medium"
+why = "People see the time on the server's clock, usually UTC, with nothing that says so. An order paid at 8 in the evening in New York shows the next day. In a server-rendered page the browser may then make another text, which causes a hydration error."
+
+[[option]]
+id = "a-plain-date-is-moved-by-a-time-zone"
+violates = true
+label = "A plain date, such as a birthday or a due date, is converted between time zones"
+directive = "A date without a time is read as a moment, often as midnight UTC, and shown or stored after a conversion to another time zone."
+remediation = """
+Keep the value as text such as `2000-05-01` from the input to the database and back, in a `date`
+column. Show it without a conversion, or format it with `timeZone: 'UTC'` when it was read with `new
+Date('2000-05-01')`. If dates were already saved after a conversion, some may be one day off. Don't
+move them all: find out which ones were written by the faulty code, make a backup and correct those
+on a copy first. Verify in a test environment with the browser set to New York and then to Tokyo:
+the date stays the same when it is shown and after it is saved again.
+"""
+effort = "medium"
+why = "The date shows the day before for everyone west of Greenwich. Birthdays and due dates are then wrong for some people and right for others, and if the form is saved again, the wrong day is stored."
+
+[[option]]
+id = "a-moment-is-sent-without-its-zone"
+violates = true
+label = "A time is sent or read without its time zone"
+directive = "A moment is sent or read as text with a time and no `Z` and no offset, so each reader takes it as local time."
+remediation = """
+Send the moment in UTC with a `Z` or with its offset. Find out first on which clock the value is
+written today, and look at every page, mobile app and partner that reads the field, because one that
+corrects the time itself would then be wrong by hours. Don't change stored rows in the same step. If
+they have to change, make a backup and try it on a copy first. Verify in a test environment with the
+server and the browser set to different time zones: both show the same moment.
+"""
+effort = "medium"
+why = "Each machine reads the time on its own clock, so the same order shows a different moment to people in different places. It looks right as long as the developer, the server and the user are in one time zone."

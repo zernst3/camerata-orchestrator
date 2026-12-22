@@ -1,6 +1,6 @@
 id = "SEC-NO-VENDOR-TOKEN-1"
-version = 5
-title = "Vendor credential tokens (AWS, GitHub, Slack, Stripe, Google, Anthropic, Supabase) are never hardcoded; they live in a secrets manager or environment variables"
+version = 6
+title = "Secret keys and tokens of AWS, GitHub, Slack, Stripe, Google, Anthropic and Supabase are never written into the source code"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
@@ -9,83 +9,96 @@ inspectable = true
 cwe = ["CWE-798"]
 default = true
 verification = "grounded"
-
-[[sources]]
-url = "docs/ENFORCEMENT.md"
-title = "docs/ENFORCEMENT.md: RULE_REGISTRY §SEC-NO-VENDOR-TOKEN-1 (enforced gate rule)"
+qualifies = "Applies to every committed file. A deterministic search finds the known shapes: AWS access key ids, GitHub personal access tokens, Slack tokens, Stripe live secret keys, Google API keys, Anthropic API keys, Supabase sb_secret_ keys, Supabase service_role tokens (recognized by the role inside the token) and Supabase database addresses with a password. It can't tell whether a value still works or whether a Google key is meant for the browser, so a match has to be checked against the directive. Keys that belong in the browser are not a fault. Keys of other vendors belong to SEC-NO-HARDCODED-SECRETS-1."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/798.html"
 title = "CWE-798: Use of Hard-coded Credentials"
 
 [[sources]]
+url = "https://docs.stripe.com/keys"
+title = "Stripe documentation: API keys: publishable keys may be exposed, secret and restricted keys may not"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/api/api-keys"
+title = "Supabase documentation: API keys: which keys may be exposed, and replacing a leaked secret key"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/connecting-to-postgres"
+title = "Supabase documentation: Connecting to Postgres: direct and pooler addresses contain the database password"
+
+[[sources]]
+url = "https://firebase.google.com/docs/projects/api-keys"
+title = "Firebase documentation: API keys: restrict them, and never allow the Gemini Developer API on a key that is publicly accessible"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/googlemaps/js-api-loader/main/README.md"
+title = "Google Maps JavaScript API loader: the API key is set in the code of the page"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/awsdocs/iam-user-guide/main/doc_source/id_credentials_access-keys.md"
+title = "AWS IAM documentation: access key id and secret access key are needed together"
+
+[[sources]]
 url = "https://docs.github.com/en/code-security/secret-scanning/about-secret-scanning"
 title = "GitHub Docs: About secret scanning"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/api/api-keys"
-title = "Supabase docs: API keys: service_role bypasses RLS; new sb_secret_ secret-key format; never expose either publicly"
-
-[[sources]]
-url = "https://supabase.com/docs/guides/database/connecting-to-postgres"
-title = "Supabase docs: Connecting to Postgres: direct connection string shape (postgres(ql)://postgres:<password>@db.<ref>.supabase.co:5432/postgres)"
-
-[[sources]]
-url = "https://firebase.google.com/docs/projects/api-keys"
-title = "Firebase docs: Learn about using and managing API keys for Firebase"
+url = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository"
+title = "GitHub Docs: Removing sensitive data from a repository: revoke or rotate the secret first, after that rewriting the history is generally not needed"
 
 [decision]
-question = "Where do vendor API tokens and credentials live?"
+question = "Where do the secret keys and tokens of AWS, GitHub, Slack, Stripe, Google, Anthropic and Supabase live?"
 default = "env-or-secrets-manager"
 why = """
-Vendor tokens (AWS AKIA/ASIA access key IDs, GitHub personal access tokens, Slack bot/app tokens,
-Stripe live secret keys, Google API keys, Anthropic API keys, Supabase secret keys) are high-value
-credentials that grant access to production systems. The token shapes covered have near-zero
-false-positive rates: each is anchored to a known vendor-specific prefix plus a fixed-length
-alphanumeric body. A hardcoded vendor token is a publicly-accessible credential the moment the file
-is pushed; automated credential scanners index GitHub continuously. The only correct location is a
-secrets manager (Vault, AWS Secrets Manager, Azure Key Vault) or environment variable injected at
-runtime.
-
-Supabase secret shapes added to the match-set (confirmed against the live Supabase API-keys docs):
-  (a) sb_secret_ new-format secret keys. A fixed literal prefix (sb_secret_) followed by an
-      opaque body; near-zero FP, matched the same way AWS AKIA/ASIA prefixes are.
-  (b) Legacy service_role JWTs: Supabase's pre-sb_secret_ format is a standard three-part JWT
-      whose PAYLOAD (the base64 middle segment) decodes to a claims object containing
-      "role":"service_role". A bare regex cannot see inside a JWT's base64 payload, so this arm
-      decodes the matched token's middle segment at match time and checks for that claim: the
-      same decode-at-match-time technique this rule already uses for the SafeLoader/FullLoader
-      carve-out precedent in SEC-NO-UNSAFE-DESERIALIZATION-1. A JWT decoding to
-      "role":"anon" or "role":"authenticated" is NOT flagged. Those are the intentionally-public
-      anon/publishable keys (see SUPABASE-KEY-SERVICE-ROLE-CLIENT-1's qualifies for why the anon
-      key's mere presence must never be flagged).
-  (c) Supabase Postgres connection strings with an inline password: postgres(ql)?://[^@]+:[^@]+@
-      db.<project-ref>.supabase.co(:5432)?/postgres. The project's direct-connection URI embeds the
-      database password in the URI itself (confirmed against Supabase's own "Connecting to
-      Postgres" docs, whose example is literally
-      postgresql://postgres:[YOUR-PASSWORD]@db.<ref>.supabase.co:5432/postgres): a hardcoded copy
-      of this string is a hardcoded database password, not merely an API credential.
-This is a match-set EXTENSION to an already-`grounded` floor rule. No new rule id, no change to
-the rule's tier or its enforcement status; it remains `AUDIT_RULES`-enforced exactly as before.
+A vendor's secret key opens the account it belongs to: files, payments, customer data, a bill for AI
+usage. In the source code it is readable by everyone who can read the repository and it stays in the
+version history. Vendors give their keys a recognizable shape, so they can be found reliably, by you
+and by others. But the shape doesn't say whether a key is secret: Stripe's publishable key,
+Supabase's publishable or anon key and a Google Maps key for the browser are sent to every visitor
+on purpose.
+Supabase needs three shapes: (a) the newer secret keys that begin with sb_secret_; (b) the older
+service_role key, a signed token whose role is readable inside it, while a token with the role anon
+is meant to be public; (c) database addresses with a password in them, for the direct host
+db.<ref>.supabase.co on port 5432 or 6543 and for the pooler host, which ends in
+pooler.supabase.com. The documentation shows such an address with [YOUR-DATABASE-PASSWORD], which is
+a placeholder and no password.
 """
 
 [[option]]
 id = "env-or-secrets-manager"
-label = "Vendor tokens in env vars or a secrets manager, never source"
-directive = "AWS access key IDs, GitHub PATs, Slack tokens, Stripe live keys, Google API keys, Anthropic API keys, Supabase sb_secret_/service_role keys and Supabase Postgres connection strings with an inline password are never written into source files, config files or any file committed to the repository. Tests that require a vendor token use a test-doubles pattern (recorded cassettes, mocked HTTP, stub services) or retrieve a short-lived token from the secrets manager at test startup. The gate enforces this by matching known vendor token shapes (including a decode-at-match-time check for service_role JWTs) and denying any write that includes them. The anon/publishable Supabase key is explicitly NOT matched: it is designed to be public, and its downstream risk is RLS quality, not its own presence (see the supabase/rls/* rule group). The apiKey inside a Firebase web configuration is not matched either: it identifies the project to Firebase and may sit in client code as long as it is restricted to Firebase services. A Google API key that is allowed to call the Gemini Developer API stays a secret."
+label = "Vendors' secret keys and tokens come from environment variables or a secrets manager and never stand in the source code"
+directive = "A secret key or token of AWS, GitHub, Slack, Stripe, Google, Anthropic or Supabase never stands in a committed file. The fault is a value with which someone can act on the account: an AWS access key with its secret, a GitHub, Slack or Anthropic token, a Stripe secret or restricted live key (sk_live_ or rk_live_), a Google key used on a server, such as one for Gemini, a Supabase key that begins with sb_secret_ or carries the role service_role, or a Supabase database address with its password, for the direct host or the pooler. Everyone who can read the repository can use it. These are correct and not a fault: a reference to an environment variable; keys made for the browser, such as Stripe's publishable key (pk_live_ and pk_test_), Supabase's publishable or anon key, the apiKey of a Firebase web configuration and a Google Maps key used by the page itself; a placeholder, such as `sk_live_...` or `[YOUR-DATABASE-PASSWORD]`; the example keys from a vendor's own documentation; an obviously made-up value in a test; the keys and the login of a local Supabase project that runs on the developer's machine. Whether a Google browser key is restricted to the site and to certain services can't be seen in the code, so that is a note and no fault. A Google key that may call the Gemini Developer API must never be in the browser. Low at most: a Stripe test secret key (sk_test_) and an AWS access key id without its secret, which can't sign in alone. When the code doesn't show what a key is for, the answer is \"not determined\". Whether a key still works is never tried out. One value is reported once: keys of other vendors are covered by the convention on hardcoded credentials."
 remediation = """
-Remove the hardcoded vendor credential (an AWS key, GitHub PAT, Slack token, Stripe key, Google API key, Anthropic API key, Supabase key or a Postgres connection string with an inline password) from the source or config file and load it from an environment variable or secrets manager instead. Rotate the exposed token, since it was committed to version control. Verify by searching the codebase for the literal token value and confirming it no longer appears, while the integration still authenticates using the externally-loaded value.
+Create the new key before you switch the old one off, or everything that uses it stops. Create a
+second key with the vendor, put it into the settings of every place that uses it (hosting, CI,
+scheduled jobs, each developer's own machine), change the code to read it from there and release.
+Check that the integration works, then switch the old key off. If the repository is public or a
+stranger had access, do all of this right away and look through the vendor's usage log for calls
+that aren't yours.
+With Supabase, create a new secret key and replace the old service_role key everywhere before you
+deactivate the older keys. That step can also switch off the older anon key, so move the browser and
+mobile apps to the publishable key first. An app version that people have installed keeps its old
+key until they update. A new database password ends every connection that uses the old one: prepare
+the new setting everywhere, change the password at a quiet time and restart the app right after.
+Then remove the value from the code. A key that no longer works may stay in the version history.
+Rewriting the history is optional and disturbs everyone who works on the repository. In tests use a
+made-up value or a stand-in for the service. Verify by searching the code for the old value and by
+using the integration once in a test environment.
 """
 effort = "low"
-finding_headline = "Your `<path>` file contains a live <secret-kind>."
+finding_headline = "Your `<path>` file contains a <secret-kind>."
 finding_detail = """
-Anyone with read access to this code (including anyone who has ever cloned this repository) can use this key to act as your application, which can mean full access to whatever service it authenticates against. The key was found in `<path>`, which is <gitignore-status> and is <history-status>. Rotate the key with the vendor immediately, then remove it from the repository and its git history.
+Anyone who can read this code, including everyone who has ever cloned the repository, may be able to
+use this key to act as your application at the service it belongs to. The key was found in `<path>`,
+which is <gitignore-status> and is <history-status>. Create a new key, release the app with it,
+switch the old one off with the vendor and then remove it from the code.
 """
-why = "Vendor tokens in source are immediately exposed on push. Automated scanning services index public GitHub in near-real time; rotations after an exposure are slower than the attacker's first request. The Supabase additions close a gap the original AWS/GitHub/Slack/Stripe/Google/Anthropic match-set didn't cover: a service_role JWT or an inline-password connection string is exactly as damaging as any other vendor secret, but neither has the fixed-length-alphanumeric-after-a-prefix shape the other vendors share, which is why the JWT arm needs the decode step and the connection-string arm needs its own dedicated pattern."
+why = "A key outside the code can be replaced without a code change, can differ between test and production and is seen only by those who need it."
 
 [[option]]
 id = "commit-vendor-tokens-as-test-fixtures"
 violates = true
-label = "Commit vendor token shapes as test fixtures"
-directive = "Vendor token shapes that match real prefixes are committed for test assertions, clearly documented as non-functional fixtures"
-why = "Rejected: the gate cannot verify a token is non-functional without calling the vendor API. A 'non-functional fixture' that is accidentally a real token is undetectable at commit time. Use a dedicated fake-token shape (e.g. a prefix not used by any vendor) for unit-test assertions."
+label = "Tokens that look real are committed as test data"
+directive = "Tests contain values with the full shape of a vendor's secret key or token, with a note that they don't work."
+why = "Nobody can see from the value whether it works, so a real key among the test data goes unnoticed. It also sets off the secret checks of code hosts and vendors. A value that is obviously made up does the same job in a test."

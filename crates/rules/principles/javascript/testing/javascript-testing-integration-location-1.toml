@@ -1,43 +1,58 @@
 id = "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
-version = 5
-title = "Integration tests live in a dedicated __tests__/integration/ or tests/integration/ directory, not co-located"
+version = 6
+title = "Integration tests of one project are placed and named in one way"
 domain = "javascript:testing"
 layer = "language"
 enforcement = "structured"
+# Pure habit: no place for a test file is a fault, so no option is marked.
 kind = "decision"
 inspectable = true
+# Only a mix can be reported, and a mix costs a little searching and nothing else.
+deviation_ceiling = "low"
 default = true
-qualifies = "No single ESLint rule enforces integration-test directory placement. The convention is structural: integration tests span multiple modules and therefore cannot have a canonical 'next to source' location. The Jest testPathIgnorePatterns or Vitest exclude option can isolate integration tests from unit test runs. Enforcement is via project convention (PR review + CI test-script split), not a linter gate."
+qualifies = "Applies to integration tests in JavaScript and TypeScript: tests that use several real modules together and often need a database, a server or a queue. Where they are placed is a team habit, and no test runner asks for one place. Only a mix within one project is worth a note. End-to-end tests are another kind of test and may have their own folder. A small project whose tests all run together is fine as it is."
 verification = "grounded"
 
 [[sources]]
-url = "https://jestjs.io/docs/configuration#testpathignorepatterns-arraystring"
-title = "Jest configuration: testPathIgnorePatterns"
-
-[[sources]]
-url = "https://jestjs.io/docs/configuration#projects-arraystring--projectconfig"
-title = "Jest configuration: projects (split unit vs integration)"
-
-[[sources]]
 url = "https://vitest.dev/config/include"
-title = "Vitest configuration: include/exclude for project-level splits"
+title = "Vitest: include (the default pattern finds tests in any folder; the example splits unit and e2e tests into projects)"
+
+[[sources]]
+url = "https://vitest.dev/guide/learn/testing-in-practice"
+title = "Vitest: Testing in Practice (there's no single right way to organize tests, consistency across the project is important)"
+
+[[sources]]
+url = "https://jestjs.io/docs/configuration"
+title = "Jest: Configuring Jest (testMatch, testPathIgnorePatterns and projects)"
 
 [decision]
-question = "Where do integration test files live relative to unit tests and source code?"
+question = "Where are the integration tests of the project placed, and how are they told apart from unit tests?"
 default = "integration-tests-live-in-dedicated-integration-directory"
-why = "An integration test exercises multiple modules working together (e.g. a service + repository + real database), so it cannot be associated with any single source file. Placing such tests next to a source file implies false ownership and misleads readers into thinking the test is scoped to that module. A dedicated tests/integration/ (or __tests__/integration/) directory makes the distinction explicit, allows the CI pipeline to run unit tests (fast, no external dependencies) and integration tests (slower, requires infra) in separate steps using testPathIgnorePatterns or distinct Jest project configurations, and signals clearly that the cost model of running these tests differs. No test runner asks for this placement: it is this library's own recommendation. Moving a file separates nothing by itself, because the default patterns of Jest and Vitest find tests in tests/integration/ too, until the unit-test run excludes that directory."
+why = "Integration tests are often slower than unit tests and need a database or a server. A folder or a file ending of their own lets the team run them separately. Which of the two it is makes no difference to the result. Jest and Vitest find tests in any folder, so neither way separates anything until the settings or a script do. One way in the whole project saves searching."
 
 [[option]]
 id = "integration-tests-live-in-dedicated-integration-directory"
-label = "Integration tests live in a dedicated __tests__/integration/ or tests/integration/ directory"
-directive = "Integration tests (tests that span more than one real module and may require a database, HTTP server or message queue) are placed in a dedicated tests/integration/ (or __tests__/integration/) directory at the project root or the package root. They are excluded from the default unit-test Jest/Vitest run via testPathIgnorePatterns or a separate project config entry. A separate CI step or npm script (test:integration) invokes them explicitly."
+label = "Integration tests are in a folder of their own"
+directive = "Integration tests are in a folder of their own, such as `tests/integration/`, `__tests__/integration/` or `test/integration/`, at the root of the project or of a package. The name of the folder is free. No place is a fault. Only a mix is worth a note, and a low one: some integration tests of the same package in such a folder and others of the same kind next to the source, with no reason to see. These are no mix: end-to-end tests in `e2e/`, `cypress/` or `playwright/` next to integration tests elsewhere; unit tests next to the source; packages of one repository that each have their own way. When it isn't visible whether a test is a unit test or an integration test, the answer is \"not determined\"."
 remediation = """
-Move the integration test (one that spans more than one real module or needs a database, HTTP server or queue) into the dedicated tests/integration/ (or __tests__/integration/) directory, out of the unit-test tree. Verify by confirming the fast unit-test run excludes this file and a separate integration-test command picks it up.
+Nothing is broken, so do this only when it saves the team time. Choose the way that most of the
+integration tests already follow and change the others. After moving a file, correct its relative
+imports, the relative paths in `jest.mock` or `vi.mock` and its fixtures, and move its `.snap` file
+along. If you separate the integration tests from the fast run, first add their own command to the
+CI pipeline and only then exclude them from the fast one, or nobody runs them any more. Verify
+that both commands together run as many tests as before.
 """
-why = "Integration tests have a different cost model (slower, require infra), need to be runnable independently, and cannot be owned by a single source file."
+effort = "low"
+why = "A folder shows at once which tests need more than the code itself, and one path in the settings selects them."
 
 [[option]]
 id = "integration-tests-co-located-with-test-suffix"
-label = "Integration tests are co-located with source using a .integration.test.ts suffix"
-directive = "Integration tests live next to the source under test, distinguished from unit tests by a .integration.test.ts (or .e2e.test.ts) suffix and excluded from the fast unit-test run via a glob filter on that suffix."
-why = "Co-locating integration tests with source using a suffix keeps all tests near the module under test, which reduces navigation cost; a glob filter on the suffix can still exclude them from the fast unit-test run. The cost is that co-location implies ownership by the adjacent source file, which is false for an integration test that exercises multiple modules, and the unit/integration boundary becomes blurry enough that the CI split between fast and slow test runs is harder to maintain consistently."
+label = "Integration tests have a file ending of their own, such as .integration.test.ts"
+directive = "Integration tests are told apart by the file name, for example `orders.integration.test.ts` or `orders.int.spec.ts`, and may be placed next to the source."
+why = "A legitimate choice: the test stays near the code, and a pattern on the file name selects it."
+
+[[option]]
+id = "integration-tests-are-not-kept-apart-from-unit-tests"
+label = "Integration tests and unit tests are kept and run together"
+directive = "The project makes no difference between unit tests and integration tests: they share the same folders and names, and one command runs all of them."
+why = "A legitimate choice for a small project or a fast test run, where a split would only add settings."

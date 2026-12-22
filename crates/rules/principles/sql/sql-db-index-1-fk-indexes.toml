@@ -1,5 +1,5 @@
 id = "SQL-DB-INDEX-1"
-version = 6
+version = 7
 title = "A foreign key that queries or deletes go through has an index"
 domain = "sql"
 layer = "universal"
@@ -9,7 +9,7 @@ inspectable = true
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to the final schema after all migrations. The fault is a foreign-key column with no index on a table that can grow, although the code joins or filters on it or deletes the rows it points to. Not a fault: a primary key, unique constraint or index that starts with the column, an index from any other migration, an index that the framework or the database makes, a small table that doesn't grow, and a column that no query uses and whose parent rows are never deleted. When the repository doesn't hold the whole schema, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to the final schema after all migrations. The fault is a foreign-key column with no index on a table that can grow, although the code joins or filters on it or deletes the rows it points to. Not a fault: a primary key, unique constraint or index that starts with the column, an index from any other migration, an index that the framework or the database makes, a small table that doesn't grow, and a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
@@ -47,7 +47,7 @@ why = "PostgreSQL and SQLite don't index a foreign key by themselves. Without an
 [[option]]
 id = "every-foreign-key-column-gets-an-index-in-the-same-migration"
 label = "A foreign key that queries or deletes go through has an index"
-directive = "A foreign-key column has an index when queries or deletes go through it. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id needs an index of its own); a partial index that fits the queries; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
+directive = "A foreign-key column has an index when queries or deletes go through it. The fault is a foreign-key column with no index in the final schema, after all migrations, although the code joins or filters on it or deletes the rows it points to, and the table can grow: every such query or delete then reads the whole table. Name the query or the delete. These are correct and not a fault: a primary key, unique constraint or index whose first column is the foreign key (in a join table keyed on (order_id, product_id), order_id is covered and only product_id needs an index of its own); a partial index that fits the queries; an index that another migration adds, also a later one, such as a build with CONCURRENTLY in a migration of its own; an index that the framework or the database makes on its own, as with Django's ForeignKey, Rails' `references`, MySQL's InnoDB or MariaDB; a small table that doesn't grow; a reference to a short fixed list, such as a status or a currency, that no query filters by alone; a column that no query uses and whose parent rows are never deleted; a missing index for which the migration gives a reason that fits the code. When the repository doesn't hold the whole schema, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Add the index on `<table>.<column>` in a new migration, and don't edit one that has been applied.
 For a new or small table a plain CREATE INDEX is fine. It blocks writes until it is done, so on a

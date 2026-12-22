@@ -1,51 +1,69 @@
 id = "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1"
-version = 6
-title = "HTTP requests are made through typed services, not directly from components"
+version = 7
+title = "Angular HTTP requests: made in services, or directly in components"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
 kind = "decision"
 inspectable = true
-# Deviation-ceiling escape hatch, INHERITED from ARCH-STRICT-LAYERING-1: severity must describe
-# the PROBLEM, not which rule happened to fire. Without this, an Angular repo caps the identical
-# architectural defect at medium while an unmirrored stack reaches high under the general rule.
-#
-# This rule mirrors ARCH-STRICT-LAYERING-1 because it re-litigates that boundary in Angular's
-# vocabulary, and the corpus says so in its own words: this rule's `why` states "The pattern
-# parallels the Express backend rule: route handlers delegate to a service layer; Angular
-# components delegate to a service layer" — and JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1 is already a
-# matched mirror. Its rejected option ("components inject HttpClient and make HTTP requests
-# directly, handling the request, response, and error in the component") is the spine rule's own
-# rejected "DB access can happen from any layer regardless of role" with the presentation layer
-# doing its own data access.
-deviation_ceiling = "high"
 default = true
 verification = "grounded"
+qualifies = "Applies to Angular apps that load data over HTTP. Angular recommends services and says that components can also call HttpClient directly, so a direct call is no fault. Worth a note is a component that repeats a request the app already has in a service. Whether the server checks who is asking is covered by other rules."
 
 [[sources]]
 url = "https://angular.dev/guide/http/making-requests"
-title = "Angular HttpClient: Making requests: use reusable injectable services"
+title = "Angular HttpClient: Making requests (HttpClient can be used in components, reusable services are recommended)"
 
 [[sources]]
 url = "https://angular.dev/guide/http/http-resource"
-title = "Angular: Reactive data fetching with httpResource (for reads, not for mutations)"
+title = "Angular: Reactive data fetching with httpResource (for reads, not for changes)"
 
 [decision]
-question = "Where in the Angular application are HTTP requests made?"
+question = "Where in the Angular app are HTTP requests made?"
 default = "http-requests-are-made-through-typed-services"
-why = "HTTP requests are a data-access concern; making them directly from a component mixes transport concerns into the presentation layer. When a component calls HttpClient.get() or HttpClient.post() directly, the HTTP logic is embedded in the component, unreachable by other routes or services that might need the same data, and difficult to test without mocking HttpClient. A service (often called a 'data service' or 'API service') wraps the HTTP calls, maps the response to domain types, and exposes Observable methods that components can call. Services handle the HTTP layer; components inject the service and call its methods. The pattern parallels the Express backend rule: route handlers delegate to a service layer; Angular components delegate to a service layer. The service is testable, reusable across the app, and the component focuses on presentation and coordination. The rule is: HttpClient is injected only into services, never into components. A component that needs data calls a service that returns an Observable or, for a read, an httpResource; the service handles the HTTP request, response parsing and error translation."
+why = """
+A service that holds the requests gives every screen the same address, parameters and error
+handling, and a change of the API is made in one place. A request written in the component is less
+code when only one screen needs it. Angular's guide says that `HttpClient` can be used directly in
+components and generally recommends reusable services. The trouble starts when the same request
+exists twice, because one copy gets the next fix and the other doesn't. The type given to a
+request is only a promise of the programmer in either case, because nothing checks the answer
+against it.
+"""
 
 [[option]]
 id = "http-requests-are-made-through-typed-services"
-label = "HTTP requests are made through typed services, not directly from components"
-directive = "All HTTP requests (GET, POST, PUT, DELETE) are made through typed services that wrap HttpClient. Services inject HttpClient, define methods that call it (with proper return types and error handling) and expose typed domain objects to components, as Observables or, for reads, as an httpResource (stable from Angular 22). The type argument of a request is an assertion that nothing checks at runtime. Components never inject HttpClient or call it directly; they call service methods. A component that needs to fetch data injects a data service and reads its httpResource, uses the async pipe or subscribes to its Observable. Direct HttpClient.get() or HttpClient.post() calls from within a component are forbidden."
-remediation = """
-Move the direct HttpClient call out of the component and into a typed service that returns an Observable or, for a read, an httpResource (stable from Angular 22) of a typed domain object, and have the component call the service instead. Verify by confirming the component no longer injects HttpClient directly and the service's method signature declares its return type.
+label = "Requests are made in services with typed results, and components call the services"
+directive = """
+Requests stand in services that return typed results, and components call those services. This is
+Angular's recommendation and a matter of upkeep, not of safety. Worth a note is a component that
+repeats a request to an address for which the app already has a service method, because the two
+copies drift apart. It is low, and medium when the copies already differ, for example in an error
+case or a parameter.
+These are correct and not a fault: a single request in the one component that needs it; an
+`httpResource` in a component; a query library such as TanStack Query or Apollo used in a
+component, with `HttpClient` inside its query function; generated API clients and vendor libraries
+such as Supabase or Firebase; a service that belongs to one feature or one component; loading a
+static file or a translation; results given as an observable, a promise or a signal; tests.
+A missing service method is no fault when only one place makes the request.
 """
-why = "Services decouple the HTTP layer from presentation, making the logic reusable and testable. The component becomes a thin view layer."
+remediation = """
+Move the request into the service that already covers this address, or make one when a second
+screen needs it. Keep the method, the address, the parameters, the headers and the timing exactly
+as they are and compare the two copies first: when they differ, find out which one is right. Keep
+what the component does on an error, while loading and when the user leaves the page. If the
+service saves results, make sure the screen doesn't show old data. Use `httpResource` only for
+reading and keep `HttpClient` for everything that changes data. Verify in the network panel of the
+browser that the same request is sent as before and only once, and on a test copy that saving and
+an error still behave the same.
+"""
+why = "Each request exists once, so a change of the API or a fix in the error handling reaches every screen."
 
 [[option]]
 id = "components-call-httpclient-directly-for-data-fetc"
-label = "Components call HttpClient directly"
-directive = "components inject HttpClient and make HTTP requests directly, handling the request, response and error in the component"
-why = "Injecting HttpClient directly into a component embeds transport concerns in the presentation layer: the HTTP logic is reachable only through the component, cannot be reused by another route or service that needs the same data, and requires mocking HttpClient in every component test rather than providing a stub service. Two components that need the same API call must duplicate the request, response parsing, and error handling, which drifts out of sync over time."
+label = "Components make their requests themselves"
+directive = """
+Components inject `HttpClient` and make the requests they need. Angular allows this and it is no
+fault.
+"""
+why = "A request used on one screen can be read right there, with no extra file. When a second screen needs the same data, the request is easily copied and the copies drift apart."

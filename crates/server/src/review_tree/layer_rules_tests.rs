@@ -45,7 +45,7 @@ fn five_layer_rules_at_one_place_leave_one_row_under_the_first_of_the_order() {
         row("ARCH-SERVICE-DI-1", 12, "medium"),
         row("ARCH-REPO-RETURNS-DOMAIN-1", 12, "medium"),
         row("ARCH-REPO-PER-AGGREGATE-1", 12, "medium"),
-        row("ARCH-HANDLER-NO-DB-1", 12, "high"),
+        row("ARCH-STRICT-LAYERING-1", 12, "high"),
         row("ARCH-STRICT-LAYERING-1", 12, "medium"),
     ]);
     assert_eq!(at(&rows), vec![("ARCH-STRICT-LAYERING-1", 12)]);
@@ -65,7 +65,7 @@ fn the_order_decides_when_the_first_rule_is_silent() {
 #[test]
 fn a_row_about_the_whole_function_and_one_about_the_call_in_it_are_one_place() {
     let rows = collapsed(vec![
-        over("ARCH-HANDLER-NO-DB-1", 10, 40),
+        over("ARCH-STRICT-LAYERING-1", 10, 40),
         row("ARCH-STRICT-LAYERING-1", 31, "medium"),
     ]);
     assert_eq!(at(&rows), vec![("ARCH-STRICT-LAYERING-1", 31)]);
@@ -90,7 +90,7 @@ fn two_places_of_one_rule_are_never_made_one_by_a_row_that_covers_both() {
 #[test]
 fn layer_rules_at_different_places_stay_apart() {
     let rows = collapsed(vec![
-        over("ARCH-HANDLER-NO-DB-1", 10, 20),
+        over("ARCH-STRICT-LAYERING-1", 10, 20),
         row("ARCH-STRICT-LAYERING-1", 45, "medium"),
     ]);
     assert_eq!(rows.len(), 2);
@@ -107,7 +107,7 @@ fn an_authorization_rule_at_the_same_place_keeps_its_own_row() {
 
 #[test]
 fn a_held_layer_row_is_never_folded_into_an_asserted_one() {
-    let mut held = row("ARCH-HANDLER-NO-DB-1", 12, "medium");
+    let mut held = row("ARCH-STRICT-LAYERING-1", 12, "medium");
     held.needs_review = true;
     let rows = collapsed(vec![held, row("ARCH-STRICT-LAYERING-1", 12, "medium")]);
     assert_eq!(rows.len(), 2);

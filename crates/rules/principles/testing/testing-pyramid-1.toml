@@ -1,56 +1,76 @@
 id = "TESTING-PYRAMID-1"
-version = 5
-title = "Test pyramid: many unit tests, fewer integration tests, few end-to-end tests"
+version = 6
+title = "Logic with many cases is tested below the browser, and browser tests cover the important journeys"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-kind = "default_with_exceptions"
+# The shapes of a suite are equal choices. The fault under all of them is complicated logic that
+# only slow browser tests reach. Low at most: the logic is tested, slowly.
+kind = "decision_with_floor"
 inspectable = true
+max_severity = "low"
 default = true
 verification = "grounded"
+qualifies = "Applies to how a project spreads its tests. Mostly unit tests, mostly integration tests and no written rule are all accepted, and so is a mix of them. The only fault is logic with many cases that is tested through the browser alone in a suite of many browser tests. A small app with a few browser tests and nothing else is accepted. No share or number is required. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://martinfowler.com/articles/practical-test-pyramid.html"
-title = "Ham Vocke / Martin Fowler: The Practical Test Pyramid"
+title = "Ham Vocke (martinfowler.com): The Practical Test Pyramid"
 
 [[sources]]
 url = "https://martinfowler.com/bliki/TestPyramid.html"
-title = "Martin Fowler: TestPyramid (bliki)"
+title = "Martin Fowler: Test Pyramid: tests through the user interface are brittle, expensive and slow; when high level tests are fast, reliable and cheap, lower ones aren't needed"
 
 [[sources]]
-url = "https://www.mountaingoatsoftware.com/blog/the-forgotten-layer-of-the-test-automation-pyramid"
-title = "Mike Cohn (Mountain Goat Software): The Forgotten Layer of the Test Automation Pyramid (the pyramid originates in Cohn's 'Succeeding with Agile', 2009, not xUnit Test Patterns)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch11.html"
+title = "Software Engineering at Google, chapter 11, Testing Overview: every team's mix is a little different; the ice cream cone as an antipattern"
 
 [decision]
-question = "How should test effort be distributed across the unit / integration / end-to-end spectrum?"
+question = "At which level does the project test most of its behavior?"
 default = "pyramid-many-unit-fewer-integration-few-e2e"
-why = "Unit tests are fast, cheap to write, precise in their failure signal and require no external infrastructure. Integration tests catch wiring bugs that units miss but cost more to write and run. End-to-end tests validate real user journeys but are the slowest, most brittle and most expensive to maintain. Inverting the pyramid (many E2E, few unit) produces suites that are slow, flaky, and costly to debug, because every failure implicates the entire stack rather than a single function. The shape is a practical guideline, not a hard count ratio: the point is that most confidence should come from the fast, isolated layer where failures are cheapest to diagnose."
+why = "A unit test is quick and points to the mistake. An integration test shows whether the parts fit together, which is where many mistakes of a data-driven app are. A browser test shows a whole journey, and it is the slowest and breaks most easily. The right mix depends on the app. It goes wrong when a rule with many cases is tried out only by clicking through the browser: that takes minutes, so most of the cases are never tested."
 
 [[option]]
 id = "pyramid-many-unit-fewer-integration-few-e2e"
-label = "Many unit tests, fewer integration tests, few end-to-end tests (the pyramid)"
-directive = "Write tests at the lowest level that gives meaningful confidence: unit tests for pure logic, integration tests for component boundaries and I/O contracts, end-to-end tests only for critical user journeys. The bulk of the suite lives at the unit level; integration and E2E layers supplement, not replace, it. Avoid the 'ice cream cone' anti-pattern (many manual / E2E tests and few units)."
+label = "Most tests are unit tests, with fewer integration tests and a few browser tests"
+directive = "Behavior is tested at the lowest level that shows whether it works, and browser tests cover the important journeys. The shape of the suite is a choice and no fault. The fault is logic with many cases (prices, permissions, parsing, dates) that is tested only through the browser, in a suite that consists mostly of browser tests: each case takes seconds, so most cases stay untested, and a failure doesn't point to the cause. These are correct and not a fault: mostly unit tests; mostly integration tests against a test database or through the routes, as in many apps built on Next.js, Supabase, Django or FastAPI; tests of components; a mix without a written rule; a small app with a few browser tests or a few unit tests and nothing else; browser tests that are quick and reliable; a repository that holds only the end-to-end tests of another one; no browser tests at all. No share, number or written policy is required. Logic that no test reaches belongs to the convention on tests for new logic. When the other tests may live elsewhere, the answer is \"not determined\"."
 remediation = """
-Move the logic currently tested only through a slow end-to-end or integration test down to a unit test if it's pure logic with no real I/O dependency, reserving integration tests for component boundaries and E2E tests for critical user journeys only. Verify by confirming the suite's test count is weighted toward fast unit tests, with integration and E2E tests limited to what genuinely needs a wider boundary.
+Start with the one rule at <path> that is expensive when it is wrong, such as a price, a
+permission or an import. Move its logic into a function of its own without changing what it does,
+and test that function directly with the usual case, the edges and a refused case. Compare the new
+results with what the app does today before you deploy, because a small difference changes prices
+or access for existing customers. Keep the browser tests for the most important journeys, and
+delete another one only when a test below covers what it checked. No fixed share of each kind is
+needed. Verify by making the rule wrong on your own machine, confirming that the new test fails
+within seconds and undoing the change.
 """
-why = "Fast, precise feedback at the unit layer drives short feedback loops; higher layers add proportionally less confidence per test-minute invested."
+why = "Unit tests are quick and point to the mistake. This shape fits an app with much logic of its own."
 
 [[option]]
 id = "inverted-pyramid-heavy-e2e"
 violates = true
-label = "Heavy E2E / integration bias (inverted pyramid)"
-directive = "Rely primarily on end-to-end and integration tests to give confidence that the system works as a whole; write unit tests sparingly."
-why = "The suite is slow to run, brittle to infrastructure changes and expensive to debug: every failure implicates the whole stack rather than a single function, and the feedback cycle stretches from seconds to minutes. Heavy end-to-end testing does catch integration bugs unit tests miss, but at that price."
+label = "Logic with many cases is tested only through the browser, in a suite of mostly browser tests"
+directive = "Prices, permissions, parsing or similar logic with many cases is tested through browser tests alone, and most of the suite consists of them."
+remediation = """
+Start with the one rule at <path> that is expensive when it is wrong, such as a price, a
+permission or an import. Move its logic into a function of its own without changing what it does,
+and test that function directly with the usual case, the edges and a refused case. Compare the new
+results with what the app does today before you deploy, because a small difference changes prices
+or access for existing customers. Keep the browser tests for the most important journeys, and
+delete another one only when a test below covers what it checked. No fixed share of each kind is
+needed. Verify by making the rule wrong on your own machine, confirming that the new test fails
+within seconds and undoing the change.
+"""
+why = "Each case takes seconds in the browser, so most of the cases are never tried. A failure may come from the page, the network or the logic, and somebody has to find out which. The suite gets slow, and people stop waiting for it."
 
 [[option]]
 id = "no-explicit-distribution-policy"
-violates = true
-label = "No explicit distribution policy; write tests at whichever layer feels natural"
-directive = "Let developers choose test layer freely with no prescribed distribution."
-why = "Over time the suite drifts into the ice-cream-cone antipattern: developers reach for integration and end-to-end tests because they feel more reassuring, until the suite is slow, brittle and expensive to maintain with no fast unit base underneath."
+label = "Tests are written at the level that fits each case, with no written rule"
+directive = "Whoever writes a test chooses the level that shows best whether the behavior works. Logic with many cases is still tested below the browser."
+why = "A legitimate and very common choice, above all in a small team. It needs a look now and then at how long the suite takes."
 
 [[option]]
 id = "honeycomb-trophy-more-integration-fewer-unit"
-label = "Honeycomb / testing trophy: more integration tests, fewer pure unit tests"
-directive = "Shift the bulk of test investment to integration/service-level tests that exercise a component through its real boundaries (API request in, DB write out, with only true externalities like other services stubbed), keep a thin layer of unit tests for complex pure logic and edge cases and keep end-to-end tests rare. Favor this shape for applications whose value is mostly in wiring together I/O (APIs, DB-backed services, ORMs, framework routing) rather than in complex pure computation."
-why = "For CRUD-shaped and API-heavy applications, most defects live at the seams (serialization, query correctness, routing, middleware, auth) that pure unit tests around individual functions don't exercise, so a classic pyramid's large unit base can rack up test count without catching the bugs that actually ship. An integration/service test that hits a real (or realistically faked, e.g. an in-memory or containerized) DB and asserts on the HTTP response catches more of these per test written, and better tolerates refactoring because it doesn't couple to internal function boundaries. This is the shape behind Kent C. Dodds' 'testing trophy' and Spotify's 'honeycomb' model. The trade-off is real: integration tests are slower and more expensive to run and debug than unit tests, a failure implicates a wider slice of the system, and pure algorithmic logic (parsers, pricing math, complex validation) still benefits more from fast, precise unit tests than from being folded into a service test. This is a legitimate alternative shape for I/O-heavy applications, not a wholesale replacement for unit testing complex logic."
+label = "Most tests are integration tests, with unit tests for complicated logic and a few browser tests"
+directive = "Most tests send a request to the app or use a component as a user would, with a real test database and prepared answers for outside services. Complicated logic has unit tests, and browser tests are few."
+why = "A legitimate choice for an app that mostly connects a database, routes and pages, because its mistakes are often between the parts. These tests are slower than unit tests, and a failure takes a little longer to place."

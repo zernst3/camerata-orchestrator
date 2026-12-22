@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! END-TO-END: Pass 4c's two config-gated call-site AST checkers — the PRODUCTION
-//! `ARCH-HANDLER-NO-DB-1` (`camerata_checks::handler_no_db_checker::HandlerNoDbChecker`) and
+//! `ARCH-STRICT-LAYERING-1` (`camerata_checks::handler_no_db_checker::HandlerNoDbChecker`) and
 //! the `ARCH-STRICT-LAYERING-1` CALL facet
 //! (`camerata_checks::strict_layering_call_checker::StrictLayeringCallChecker`) — driven
 //! through the REAL deterministic scan entry point (`onboard::audit_repos`), mirroring
@@ -32,7 +32,7 @@ use camerata_checks::arch_checker::RepoView;
 use camerata_server::ai_audit::ScanMode;
 use camerata_server::onboard::{self, read_local_repo_files, ExtractedRepo, SelectedRule};
 
-const RULE_HANDLER_NO_DB: &str = "ARCH-HANDLER-NO-DB-1";
+const RULE_HANDLER_NO_DB: &str = "ARCH-STRICT-LAYERING-1";
 const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 const RULE_NO_CROSS_BOUNDARY_IMPORTS: &str = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1";
 const RULE_API_DTOS: &str = "ARCH-API-DTOS-1";

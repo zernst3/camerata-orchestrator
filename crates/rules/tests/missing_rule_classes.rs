@@ -163,7 +163,7 @@ async fn only_the_effect_cleanup_rule_claims_a_deterministic_check() {
         } else {
             assert!(!ci, "{}: no detector, so not CI-tier", e.id);
             assert!(
-                r.summary.contains("no deterministic check"),
+                r.summary.contains("Coverage is by review of the code; there is no "),
                 "{}: `qualifies` must say coverage is the semantic read",
                 e.id
             );

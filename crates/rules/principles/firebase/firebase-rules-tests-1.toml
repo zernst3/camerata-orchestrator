@@ -1,6 +1,6 @@
 id = "FIREBASE-RULES-TESTS-1"
-version = 3
-title = "The security rules have unit tests that run against the emulator"
+version = 4
+title = "Security rules that let clients reach data are tested against the emulator"
 domain = "firebase"
 layer = "platform"
 enforcement = "structured"
@@ -19,22 +19,48 @@ title = "Build unit tests"
 url = "https://firebase.google.com/docs/rules/insecure-rules"
 title = "Avoid insecure rules"
 
+[[sources]]
+url = "https://firebase.google.com/docs/emulator-suite/connect_firestore"
+title = "Connect your app to the Cloud Firestore Emulator: demo projects have the demo- prefix and no live resources"
+
 [decision]
-question = "Are the security rules covered by tests?"
+question = "Are the security rules that let clients reach data covered by tests?"
 default = "security-rules-have-unit-tests"
 why = "Rules are code that decides who can read and write every document, and a small edit can open a collection without anything failing. Firebase provides a library to run rules against the emulator and assert what succeeds and what fails, and its guide to insecure rules ends by asking you to test your rules."
 
 [[option]]
 id = "security-rules-have-unit-tests"
-label = "Security rules have unit tests that run against the emulator"
-directive = "The project depends on the rules unit testing library and tests its rules against the emulator: each collection has a case an owner can do, a case a stranger cannot and a case an unauthenticated caller cannot. The tests run in CI, so a rules change that opens access fails the build."
-remediation = "Add `@firebase/rules-unit-testing` as a dev dependency and write tests with `initializeTestEnvironment`, `assertSucceeds` and `assertFails` for each collection: one the owner can do, one a stranger cannot, one an unauthenticated caller cannot. Run them with `firebase emulators:exec` in CI so a rules change that opens access fails the build."
+label = "Security rules that let clients reach data have tests that run against the emulator"
+directive = "Security rules that let clients reach data are tested against the Firebase emulator before they are deployed, for example with `@firebase/rules-unit-testing`. Good tests cover what an owner may do and, where the rules restrict it, what another signed in user and an unauthenticated caller may not. The fault is a project whose deployed rules let clients read or write data and that has no test of those rules at all: a small edit can then open a collection and nothing fails. It is always low, because untested rules can still be right. These are correct and not a fault: tests with another library or with the client of another platform, such as a Flutter integration test that uses the emulator and expects a refusal; tests in a folder or package of their own; tests that aren't run in CI; rules that refuse everything because all access goes through a server; a public collection with no test for a refused read; tests that cover only some of the collections. When the repository says that its rules or their tests are kept somewhere else, the answer is \"not determined\"."
+remediation = """
+Add tests that run the project's rules file against the Firebase emulator. In a JavaScript or
+TypeScript project use `@firebase/rules-unit-testing` with `initializeTestEnvironment`,
+`assertSucceeds` and `assertFails`. In an app on another platform, add a small Node.js test folder
+for the rules, or use the platform's own client against the emulator. Use a project id that starts
+with `demo-`, so that no test can reach live data. Begin with the collections that hold private
+data and test for each one what its owner may do, what another signed in user may not and what a
+caller without sign in may not. Then run them in CI with `firebase emulators:exec` before the rules
+are deployed. A test that fails may have found an open rule: correct the rule and not the test.
+Verify by opening one rule in a scratch branch and confirming that a test fails.
+"""
 effort = "medium"
 why = "A failing test is the first sign of a rules mistake, instead of a stranger reading the data."
 
 [[option]]
 id = "security-rules-are-untested"
 violates = true
-label = "Security rules are deployed without tests"
-directive = "Deploy security rules without tests that exercise them."
-why = "A change to the rules can open access to every collection without any check failing, so the first sign of a mistake is a stranger reading the data."
+label = "Security rules that let clients reach data are deployed without any test"
+directive = "The project deploys rules that let clients read or write data and has no test that exercises them."
+remediation = """
+Add tests that run the project's rules file against the Firebase emulator. In a JavaScript or
+TypeScript project use `@firebase/rules-unit-testing` with `initializeTestEnvironment`,
+`assertSucceeds` and `assertFails`. In an app on another platform, add a small Node.js test folder
+for the rules, or use the platform's own client against the emulator. Use a project id that starts
+with `demo-`, so that no test can reach live data. Begin with the collections that hold private
+data and test for each one what its owner may do, what another signed in user may not and what a
+caller without sign in may not. Then run them in CI with `firebase emulators:exec` before the rules
+are deployed. A test that fails may have found an open rule: correct the rule and not the test.
+Verify by opening one rule in a scratch branch and confirming that a test fails.
+"""
+effort = "medium"
+why = "A change to the rules can open a collection without any check failing, so the first sign of a mistake is a stranger reading the data."

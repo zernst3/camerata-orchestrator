@@ -1,5 +1,5 @@
 id = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
-version = 6
+version = 7
 title = "Imports keep to the module boundaries that the project itself declares"
 domain = "api-layer"
 layer = "universal"
@@ -7,7 +7,7 @@ enforcement = "architectural"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Applies only where the repository itself says which modules may import which: an import rule in its linter, the configuration of a tool that checks imports or a written architecture rule that names the modules. The fault is an import that this statement forbids. A repository that states no boundary is not at fault, and neither is one that has no check for it in CI. A call to the database past the app's data layer is reported under ARCH-STRICT-LAYERING-1 or ARCH-HANDLER-NO-DB-1 and not here."
+qualifies = "Applies only where the repository itself says which modules may import which: an import rule in its linter, the configuration of a tool that checks imports or a written architecture rule that names the modules. The fault is an import that this statement forbids. A repository that states no boundary is not at fault, and neither is one that has no check for it in CI. A call to the database past the app's data layer is reported under ARCH-STRICT-LAYERING-1 and not here."
 verification = "grounded"
 
 [[sources]]
@@ -26,7 +26,7 @@ why = "A project that declares its boundaries relies on them: a team changes the
 [[option]]
 id = "modules-import-only-across-declared-allowed-boundaries"
 label = "Imports keep to the module boundaries that the project itself declares"
-directive = "Where the repository itself says which modules may import which, its imports keep to that. Such a statement is an import rule in a linter, the configuration of a tool that checks imports (dependency-cruiser, Import Linter, ArchUnit) or a written architecture rule in the repository that names the modules. The fault is an import that this statement forbids: a change inside one module then breaks another that was never meant to use it. Name the statement and the import. All imports that break the same statement are one problem. These are correct and not a fault: any import in a repository that states no such boundary, however its folders are named; an import that the statement allows or lists as an exception; an import in a test or in the file that puts the app together, unless the statement names those too; a statement that no check in CI enforces. A call to the database past the app's data layer is covered by the conventions on strict layering and on handlers without database access and not by this one. When the statement is unclear, or the part it names can't be seen, the answer is \"not determined\" and no fault is asserted."
+directive = "Where the repository itself says which modules may import which, its imports keep to that. Such a statement is an import rule in a linter, the configuration of a tool that checks imports (dependency-cruiser, Import Linter, ArchUnit) or a written architecture rule in the repository that names the modules. A folder that is marked as private counts too: it is named `internal`, or it has one public entry file that at least two thirds of its importers use. The fault is an import that this statement forbids: a change inside one module then breaks another that was never meant to use it. Name the statement and the import. All imports that break the same statement are one problem. These are correct and not a fault: any import in a repository that states no such boundary, however its folders are named, except `internal`; an import that the statement allows or lists as an exception; an import in a test or in the file that puts the app together, unless the statement names those too; a statement that no check in CI enforces. A call to the database past the app's data layer is covered by the conventions on strict layering and on handlers without database access and not by this one. When the statement is unclear, or the part it names can't be seen, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Remove the import at <path> that the project's own statement forbids. Take what is needed through
 the module that the statement allows, or move the shared code to a place that both sides may

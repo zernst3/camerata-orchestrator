@@ -1,5 +1,5 @@
 id = "ARCH-SERVER-ENFORCED-RULES-1"
-version = 1
+version = 2
 title = "Limits and business rules hold on the server, not only on the screen"
 domain = "api-layer"
 layer = "universal"
@@ -12,12 +12,17 @@ default = true
 cwe = ["CWE-602"]
 verification = "grounded"
 applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.go", "**/*.rs", "**/*.java", "**/*.kt", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.rb", "**/*.sql"] }
-qualifies = "Applies to an app with a server or a database that enforces rules and a browser or mobile front end: a plan limit, a deadline, who is eligible or which step is allowed, checked in the front end and accepted by the server or the database without a check. A check in both places is correct. When the server code or the database policy that receives the request was not seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to an app with a server or a database that enforces rules and a browser or mobile front end: a plan limit, a deadline, who is eligible or which step is allowed, checked in the front end and accepted by the server or the database without a check. A check in both places is correct, and so is a rule on the screen that protects nobody but the user. When the server code or the database policy that receives the request was not seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 # Source note: a server that relies on the client for a protection can be bypassed, and the check belongs on the server too. Opened 2026-12-22.
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/602.html"
 title = "CWE-602: Client-Side Enforcement of Server-Side Security"
+
+# Source note: 2.2.2 (a client-side check must not be relied upon as a security control), 2.3.1 (steps in the expected order) and 2.3.2 (business logic limits). Opened 2026-12-22.
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x11-V2-Validation-and-Business-Logic.md"
+title = "OWASP ASVS 5.0.0: V2 Validation and Business Logic: checks belong in a trusted service layer, steps happen in order and business limits are enforced"
 
 [decision]
 question = "If someone sends the request without the page, does the limit still hold?"
@@ -26,10 +31,18 @@ why = "Anyone can send a request to the server without using the page. A limit t
 
 [[option]]
 id = "rules-are-checked-on-the-server"
-label = "Each rule that matters is checked on the server or in the database"
-directive = "A business rule that matters is checked where the user cannot skip it. Reported: a plan limit, a deadline, an eligibility rule or an allowed step that the front end checks and that the server or the database accepts with no check of its own. Each finding names the check on the screen and the code or policy that accepts the request. Not reported: a check in both places, a hint or a disabled button that is only about comfort, a rule enforced by a database constraint, trigger or row level security policy. Prices and amounts belong to ARCH-SERVER-COMPUTED-AMOUNT-1, the shape of input to ARCH-BOUNDARY-VALIDATION-1 and who may do an action to ARCH-SERVER-AUTHZ-1 and the other authorization rules, which report alone. When you have not seen the server code, function or policy that receives the request, the answer is \"not determined\"."
+label = "Each business rule that matters is checked on the server, in the database or by the provider that carries out the action"
+directive = "A business rule that matters is checked where the user cannot skip it. The fault is a plan limit, a deadline, an eligibility rule or an allowed step that the front end checks and that the server or the database accepts with no check of its own: whoever sends the request without the page gets more than was paid for, acts too late or skips a step. In an app that writes to Supabase or Firebase straight from the page, the policies and rules of the database are the server; a policy that checks only whose row it is does not check a plan limit. Each finding names the check on the screen and the code or policy that accepts the request. It is high when the skipped rule is worth money or harms other users, and medium otherwise. These are correct and not a fault: a check in both places; a check in shared middleware, in a function the handler calls, in a database constraint, trigger, function or row level security policy, in Firebase security rules or at the provider that carries out the action; a hint, a warning, a confirmation or a disabled button that is only about comfort; a rule whose skipping touches nobody but the user, such as the order of the steps of a welcome tour; hiding an unfinished feature; a limit on how often a button can be pressed. Prices and amounts belong to ARCH-SERVER-COMPUTED-AMOUNT-1, the shape of input to ARCH-BOUNDARY-VALIDATION-1, two requests that pass a server check at the same moment to ARCH-ATOMIC-UPDATE-1 and who may do an action to ARCH-SERVER-AUTHZ-1 and the other authorization rules, which report alone. When you have not seen the server code, function or policy that receives the request, the answer is \"not determined\"."
 remediation = """
-At <path> check the same rule on the server or in the database before the change is saved, and keep the check on the screen for comfort. Verify by sending the request directly, without the page, past the limit: the server refuses it.
+At <path> check the same rule on the server or in the database before the change is saved, with the
+plan, the counts and the time taken from the server and not from the request. Keep the check on the
+screen for comfort, and make the page show the server's refusal in clear words. Look for every way to
+the same change, such as an import, a mobile app or a direct call to the database. Before the release,
+count the customers who are already over the limit. Refuse only new entries for them, and don't delete
+or lock what they have. When the check is a database policy, try it in a test project first, because a
+wrong policy can block every user. Work that your own server does with a service key passes by
+policies, so check the rule there as well. Verify with a test account by sending the request directly,
+without the page, past the limit: the server refuses it, and a request within the limit still works.
 """
 effort = "medium"
 why = "The limit holds for every request, also one that never saw the page."
@@ -37,10 +50,18 @@ why = "The limit holds for every request, also one that never saw the page."
 [[option]]
 id = "rules-only-on-the-screen"
 violates = true
-label = "A limit or business rule is checked only in the front end"
+label = "A plan limit, a deadline, an eligibility rule or an allowed step is checked only in the front end"
 directive = "The front end checks a limit or rule and the server or the database accepts the request without checking it."
 remediation = """
-At <path> check the same rule on the server or in the database before the change is saved, and keep the check on the screen for comfort. Verify by sending the request directly, without the page, past the limit: the server refuses it.
+At <path> check the same rule on the server or in the database before the change is saved, with the
+plan, the counts and the time taken from the server and not from the request. Keep the check on the
+screen for comfort, and make the page show the server's refusal in clear words. Look for every way to
+the same change, such as an import, a mobile app or a direct call to the database. Before the release,
+count the customers who are already over the limit. Refuse only new entries for them, and don't delete
+or lock what they have. When the check is a database policy, try it in a test project first, because a
+wrong policy can block every user. Work that your own server does with a service key passes by
+policies, so check the rule there as well. Verify with a test account by sending the request directly,
+without the page, past the limit: the server refuses it, and a request within the limit still works.
 """
 effort = "medium"
 why = "The limit is only on the screen. A request sent without the page passes it, so a user can get more than the plan allows, act after a deadline or skip a step."

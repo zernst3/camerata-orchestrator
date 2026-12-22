@@ -110,6 +110,22 @@ fn golden_block(id: &str) -> String {
     rest[..end].to_string()
 }
 
+/// Many rules hand a fault to a neighbor ("belongs to ..."). A project can leave the neighbor out,
+/// or its files can be outside this part, and the fault must not fall between the two.
+#[test]
+fn a_fault_of_a_rule_that_is_not_on_the_list_is_reported_under_the_rule_being_read() {
+    for text in [made_up_checklist().render(), indexed().render()] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains(
+                "leave it out only when that other rule is on this list. Otherwise report it \
+                 under the rule you are reading, at the severity the fault deserves."
+            ),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn with_the_setting_off_there_are_no_rule_files_and_no_index() {
     let list = made_up_checklist();

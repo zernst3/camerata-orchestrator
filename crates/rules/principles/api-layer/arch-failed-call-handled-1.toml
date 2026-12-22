@@ -1,6 +1,6 @@
 id = "ARCH-FAILED-CALL-HANDLED-1"
-version = 1
-title = "A call that can fail is checked for failure and started work is waited for"
+version = 2
+title = "The failure of a call to a service or the database is noticed, and started work is waited for or reports its failure"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -11,7 +11,7 @@ default = true
 cwe = ["CWE-252", "CWE-754"]
 verification = "grounded"
 applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.go", "**/*.rs", "**/*.java", "**/*.kt", "**/*.kts", "**/*.scala", "**/*.groovy", "**/*.clj", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.fs", "**/*.vb", "**/*.php", "**/*.ex", "**/*.exs", "**/*.erl", "**/*.swift", "**/*.dart", "**/*.lua", "**/*.pl", "**/*.pm", "**/*.c", "**/*.cc", "**/*.cpp", "**/*.cxx", "**/*.rb"] }
-qualifies = "Applies to code in any language that calls another service, a database or a queue. The problem is a failure that nothing looks at: an HTTP error status that is never checked, an error returned as a value that is never read, started work that nothing waits for or an Angular subscription with no error path. Not a problem: a failure that reaches a shared handler which shows or logs it, or a call that says in a comment why its failure does not matter. Where a language rule reports the same place, that rule reports alone. When the code does not show what a shared client or wrapper does with a failure, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code in any language that calls another service, a database or a queue. The problem is a failure that nothing looks at: an HTTP error status that is never checked, an error returned as a value that is never read, started work that nothing waits for or an Angular subscription with no error path. Not a problem: a failure that reaches a shared handler which shows or logs it, a missing result that the code itself treats as a failure or a refusal, or a call that harms nobody when it fails. Where a language rule reports the same place, that rule reports alone. When the code does not show what a shared client or wrapper does with a failure, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch"
@@ -46,6 +46,10 @@ url = "https://docs.python.org/3/library/asyncio-task.html"
 title = "Python documentation: asyncio: keep a reference to a task and await it, or its exception is never retrieved"
 
 [[sources]]
+url = "https://www.python-httpx.org/quickstart/"
+title = "HTTPX documentation: Quickstart: raise_for_status raises an exception for an error status"
+
+[[sources]]
 url = "https://cwe.mitre.org/data/definitions/252.html"
 title = "CWE-252: Unchecked Return Value"
 
@@ -60,10 +64,19 @@ why = "Every call over a network fails some of the time. When the code never loo
 
 [[option]]
 id = "every-failed-call-is-noticed"
-label = "The failure of each call to a service or the database is checked and each started task is waited for"
-directive = "A call to another service, a database or a queue is checked for failure, and work that is started is waited for. Reported: an HTTP answer whose status is never looked at before its body is used or success is reported, with a client that hands back an error status as an ordinary answer (fetch, Go's net/http, requests, reqwest, HttpClient.GetAsync in .NET and the standard clients of Java and Ruby). Reported: an error that comes back as a value and is never read, such as the error of a Supabase query. Reported: a task, promise, future, thread or goroutine that makes such a call, that nothing waits for and that has no handler for its failure. Reported: an Angular subscription to an HTTP call with no error callback and no catchError on the way. Not reported: a failure that reaches a shared handler which shows or logs it (an interceptor, error middleware or a global exception handler), an exception that is left to travel up to a caller or to the framework, a client that throws on an error status by default or by its settings (axios, Angular's HttpClient, GetStringAsync in .NET), a best effort call with a comment that says why its failure does not matter and work handed to a queue or a background task runner that records its failures. A shared handler for exceptions does not cover a status or an error value that no code turns into an exception. Where one of these rules is in your list and fits the same place, only that rule reports it: JAVASCRIPT-ASYNC-REJECTION-HANDLED-1, JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1, GO-ERRORS-MUST-BE-CHECKED-1, ARCH-OBSERVABILITY-SILENT-FAILURE-1, CSHARP-NO-SWALLOWED-EXCEPTIONS-1, JAVA-EXCEPTION-HANDLING-1, PYTHON-NO-BARE-EXCEPT-1 and RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1. Forgotten work on a serverless platform is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone. A change shown on screen before it is saved is reported by UI-OPTIMISTIC-UNDO-1 alone. When the code does not show what a shared client or wrapper does with a failure, the answer is \"not determined\" and no fault is asserted."
+label = "The failure of a call to a service or the database is noticed, and started work is waited for or has a handler for its failure"
+directive = "Code notices when a call to another service, a database or a queue fails, and work that is started is waited for. The fault is one of these. An HTTP answer whose status is never looked at before its body is used or success is reported, with a client that hands back an error status as an ordinary answer (fetch, requests, httpx, Go's net/http, reqwest, HttpClient.GetAsync in .NET and the standard clients of Java and Ruby). An error that comes back as a value and is never read, such as the error of a Supabase query, while the code goes on as if the call had worked. A task, promise, future, thread or goroutine that makes such a call, that nothing waits for and that has no handler for its failure. An Angular subscription to an HTTP call with no error callback and no catchError on the way. It is high when a write, a payment or a message is taken as done, medium when wrong or partial data is used and low when a failed read only shows an empty list. These are correct and not a fault: a failure that reaches a shared handler which shows or logs it (an interceptor, error middleware or a global exception handler); an exception that is left to travel up to a caller or to the framework; a client that throws on an error status by default or by its settings (axios, Angular's HttpClient, GetStringAsync in .NET, an SDK of a provider that throws, a Supabase query with `.throwOnError()`); a missing result that the code treats as a failure or a refusal, such as `if (!user) redirect('/login')` after reading only the user, or `if (!data) throw`; a body that is checked for the expected fields before it is used, so that an error body is refused; a call that harms nobody when it fails, such as analytics, a log line, a metric or warming a cache, with or without a comment; a best effort call with a comment that says why its failure does not matter; a started task with a .catch or a done callback that logs; work handed to a queue or a background task runner that records its failures. A shared handler for exceptions does not cover a status or an error value that no code turns into an exception. Where one of these rules is in your list and fits the same place, only that rule reports it: JAVASCRIPT-ASYNC-REJECTION-HANDLED-1, JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1, GO-ERRORS-MUST-BE-CHECKED-1, ARCH-OBSERVABILITY-SILENT-FAILURE-1, CSHARP-NO-SWALLOWED-EXCEPTIONS-1, JAVA-EXCEPTION-HANDLING-1, PYTHON-NO-BARE-EXCEPT-1 and RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1. Forgotten work on a serverless platform is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone. A change shown on screen before it is saved is reported by UI-OPTIMISTIC-UNDO-1 alone. When the code does not show what a shared client or wrapper does with a failure, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-At <path> check the result of the call before using it: response.ok after fetch, raise_for_status with requests, EnsureSuccessStatusCode or IsSuccessStatusCode in .NET, the status code in Go and Java, the error value of the database client. Show the user what failed, report it to your logging or pass it to the caller. Wait for started work or give it a handler for its failure. Verify by making the service answer with a 500 in a test: the code reports the failure and does not report success.
+At <path> check the result of the call before using it: response.ok after fetch, raise_for_status with
+requests and httpx, the error value of a Supabase query, EnsureSuccessStatusCode or
+IsSuccessStatusCode in .NET, the status code in Go and Java. Decide what each failure means before you
+let it stop the code: a 404 can be an ordinary answer, and one failed item should not end a job that
+handles a thousand. Show the user what failed, report it to your logging or pass it to the caller.
+Don't send a payment, a message or another write again by itself after a timeout, because the first
+one may have worked. Wait for started work or give it a handler for its failure; in Python keep a
+reference to the task as well. After the release the logs may show failures that were there all along.
+Verify in a test by making a stand-in for the service answer with a 500: the code reports the failure
+and does not report success.
 """
 effort = "medium"
 why = "A failure is seen where it happens, so the user is told the truth and someone can fix it."
@@ -71,10 +84,19 @@ why = "A failure is seen where it happens, so the user is told the truth and som
 [[option]]
 id = "failed-calls-go-unnoticed"
 violates = true
-label = "The result of a call to a service or the database is used without checking whether it failed"
-directive = "Calls to services or the database are made and their failures or error answers are ignored, or work is started and never waited for."
+label = "The result of a call to a service or the database is used without checking whether it failed, or started work can fail unseen"
+directive = "Calls to services or the database are made and their failures or error answers are ignored, or work is started that nothing waits for and that has no handler for its failure."
 why = "When the call fails, the code carries on as if it had worked. The user sees wrong or empty data, or is told that something was saved, sent or paid when it was not, and no record of the failure is left."
 remediation = """
-At <path> check the result of the call before using it: response.ok after fetch, raise_for_status with requests, EnsureSuccessStatusCode or IsSuccessStatusCode in .NET, the status code in Go and Java, the error value of the database client. Show the user what failed, report it to your logging or pass it to the caller. Wait for started work or give it a handler for its failure. Verify by making the service answer with a 500 in a test: the code reports the failure and does not report success.
+At <path> check the result of the call before using it: response.ok after fetch, raise_for_status with
+requests and httpx, the error value of a Supabase query, EnsureSuccessStatusCode or
+IsSuccessStatusCode in .NET, the status code in Go and Java. Decide what each failure means before you
+let it stop the code: a 404 can be an ordinary answer, and one failed item should not end a job that
+handles a thousand. Show the user what failed, report it to your logging or pass it to the caller.
+Don't send a payment, a message or another write again by itself after a timeout, because the first
+one may have worked. Wait for started work or give it a handler for its failure; in Python keep a
+reference to the task as well. After the release the logs may show failures that were there all along.
+Verify in a test by making a stand-in for the service answer with a 500: the code reports the failure
+and does not report success.
 """
 effort = "medium"

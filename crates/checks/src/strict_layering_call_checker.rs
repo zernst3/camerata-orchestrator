@@ -32,9 +32,8 @@
 //! `ARCH-STRICT-LAYERING-1` is answered by BOTH this checker (call facet) and
 //! `ImportBoundaryChecker` (import facet) — `arch_checker::all_checkers()` runs every
 //! registered checker and unions their findings, so two checkers legitimately sharing one rule
-//! id is not a conflict (unlike `ARCH-HANDLER-NO-DB-1`, which this pass supersedes down to
-//! exactly one owner — that rule's own history is different, see `handler_no_db_checker`'s
-//! module doc). The `config_unsatisfied_for` PER-CHECKER gate means `checker_rule_ids_for_repo`
+//! id is not a conflict. A third one, `HandlerNoDbChecker`, looks at request handlers and answers the
+//! same rule since ARCH-HANDLER-NO-DB-1 was merged into it. The `config_unsatisfied_for` PER-CHECKER gate means `checker_rule_ids_for_repo`
 //! excludes `ARCH-STRICT-LAYERING-1` from the LLM-advisory prompt as soon as EITHER checker is
 //! satisfied for a repo — the same "config presence, not per-facet" coarsening
 //! `ImportBoundaryChecker` already documents for `ARCH-API-DTOS-1`.
@@ -391,14 +390,14 @@ allowed_in = []
     // ── registry wiring ────────────────────────────────────────────────────────
 
     #[test]
-    fn checker_is_registered_and_shares_the_rule_id_with_import_boundary_checker() {
+    fn checker_is_registered_and_shares_the_rule_id_with_two_others() {
         let owners: usize = crate::arch_checker::all_checkers()
             .iter()
             .filter(|c| c.rule_ids().contains(&RULE_STRICT_LAYERING))
             .count();
         assert_eq!(
-            owners, 2,
-            "ARCH-STRICT-LAYERING-1 must be answered by exactly two checkers (import facet + call facet)"
+            owners, 3,
+            "ARCH-STRICT-LAYERING-1 is answered by the import, the call and the handler check"
         );
     }
 }

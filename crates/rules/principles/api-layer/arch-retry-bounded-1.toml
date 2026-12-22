@@ -1,5 +1,5 @@
 id = "ARCH-RETRY-BOUNDED-1"
-version = 1
+version = 2
 title = "A repeated try has a limit and waits longer each time"
 domain = "api-layer"
 layer = "universal"
@@ -13,7 +13,7 @@ min_severity = "low"
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to code that tries a failed call to another service again. The fault is trying again without an end, trying again at once or repeating a request after an answer that will never change. Not a fault: a small number of tries with a wait, a library or a queue that does this itself and one more try after something was put right. When the code that decides about the next try isn't there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code that tries a failed call to another service again. The fault is trying again without an end, trying again and again with no wait or repeating a request after an answer that will never change. Not a fault: a small number of tries with a wait, one single retry at once for a call that can run twice without harm, a library or a queue that does this itself and one more try after something was put right. When the code that decides about the next try isn't there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://raw.githubusercontent.com/jd/tenacity/main/doc/source/index.rst"
@@ -31,6 +31,14 @@ title = "MDN: 429 Too Many Requests: a Retry-After header says how long to wait 
 url = "https://raw.githubusercontent.com/celery/celery/v5.5.0/docs/userguide/tasks.rst"
 title = "Celery 5.5 documentation: Tasks: retry_backoff and max_retries keep retries from overwhelming the other service"
 
+[[sources]]
+url = "https://learn.microsoft.com/en-us/azure/architecture/best-practices/transient-faults"
+title = "Azure Architecture Center: Transient fault handling: one immediate retry can help and never more than one, 429 and 5xx are typical candidates and an endless retry is never right"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/sindresorhus/ky/main/readme.md"
+title = "ky documentation: retry: the default repeats 408, 413, 429, 500, 502, 503 and 504"
+
 [decision]
 question = "When the other service is down for an hour, how often does the code call it?"
 default = "retries-end-and-wait-longer"
@@ -39,15 +47,18 @@ why = "Trying again is right when a failure can pass. Trying again at once isn't
 [[option]]
 id = "retries-end-and-wait-longer"
 label = "A failed call is tried a few times with a growing wait, and only when it can still succeed"
-directive = "Code that tries a failed call to another service again has an end, waits between the tries and repeats only what can still succeed. The fault is code that goes on without an end, that tries again at once or that repeats a request after an answer that will never change, such as 400, 401, 403 or 404. It can be a loop, a function that calls itself, a retry setting or a failed message that is handed straight back to its queue. A plain `@retry` of Tenacity is such code: it tries forever without a wait. One loop is one problem. These are correct and not a fault: a small number of tries with a wait, also one that stays the same; a wait that the answer names (`Retry-After`); a library or a provider's package that tries again itself (`got`, `ky`, Stripe's, `boto3`), with the settings it comes with; a queue, a scheduler or a workflow tool with its own number of tries; a job on a schedule that takes up at its next run what is still open; one more try after something was put right, such as a new token after a 401; a transaction that is repeated a few times after a conflict in the database; a loop that isn't a repeated failure, such as a worker that waits for the next message, a question for a status with a wait and an end, a start that waits for the app's own database or a live connection that is opened again after a wait. When the code doesn't show what decides about the next try (a helper or a setting that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. A charge, an email or an order that is repeated without a key is covered by the convention on idempotency keys, not by this one."
+directive = "Code that tries a failed call to another service again has an end, waits between the tries and repeats only what can still succeed. The fault is code that goes on without an end, that tries again and again with no wait or that repeats a request after an answer that will never change, such as 400, 401, 403 or 404. It can be a loop, a function that calls itself, a retry setting or a failed message that is handed straight back to its queue. A plain `@retry` of Tenacity is such code: it tries forever without a wait. One loop is one problem. These are correct and not a fault: a small number of tries with a wait, also one that stays the same; one single retry at once for a read or for another call that can run twice without harm; a wait that the answer names (`Retry-After`); a library or a provider's package that tries again itself (`got`, `ky`, Stripe's, `boto3`), with the settings it comes with; a queue, a scheduler or a workflow tool with its own number of tries; a job on a schedule that takes up at its next run what is still open; one more try after something was put right, such as a new token after a 401; a transaction that is repeated a few times after a conflict in the database; a loop that isn't a repeated failure, such as a worker that waits for the next message, a question for a status with a wait and an end, a start that waits for the app's own database or a live connection that is opened again after a wait. When the code doesn't show what decides about the next try (a helper or a setting that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. A charge, an email or an order that is repeated without a key is covered by the convention on idempotency keys, not by this one."
 remediation = """
-Give the repeated call at <path> an end and a growing wait: three to five tries, a wait that
-doubles each time and a little chance in it, so that many callers don't come back at the same
-moment. Repeat only what can pass (no connection, a time limit reached, 429, 502, 503 or 504) and
-wait as long as a `Retry-After` header says. Stop at once at an answer that stays the same, such
-as 400, 401, 403 or 404. After the last try, note the failure and tell the person or hand the work
-to a queue. Where the provider's own library tries again itself, use that and remove the loop.
-Give a repeated charge, order or email an idempotency key. Verify by calling a test server that
+Give the repeated call at <path> an end and a growing wait: three to five tries, a wait that doubles
+each time and a little chance in it, so that many callers don't come back at the same moment. While
+a person waits, two or three short tries are enough, because all tries and waits together have to
+fit in the time that the person and the platform allow. Repeat only what can pass (no connection, a
+time limit reached, 408, 429, 500, 502, 503 or 504) and wait as long as a `Retry-After` header says.
+Stop at once at an answer that stays the same, such as 400, 401, 403 or 404. After a lost connection
+or a 500 the other side may have done the work, so repeat a charge, an order or an email only with
+the same idempotency key as the first try, and look it up when there is no such key. After the last
+try, note the failure and tell the person or hand the work to a queue. Where the provider's own
+library tries again itself, use that and remove the loop. Verify by calling a test server that
 always fails and confirming that the calls end, that the waits grow and that a 403 is asked for
 once.
 """
@@ -57,16 +68,19 @@ why = "A few tries with a growing wait get past a short failure and leave a serv
 [[option]]
 id = "retries-never-end-or-never-wait"
 violates = true
-label = "A failed call is tried again at once, without an end or after an answer that will never change"
-directive = "The code tries a failed call to another service again without an end, with no wait in between or after an answer that will never change."
+label = "A failed call is tried again without an end, again and again with no wait or after an answer that will never change"
+directive = "The code tries a failed call to another service again without an end, more than once with no wait in between or after an answer that will never change."
 remediation = """
-Give the repeated call at <path> an end and a growing wait: three to five tries, a wait that
-doubles each time and a little chance in it, so that many callers don't come back at the same
-moment. Repeat only what can pass (no connection, a time limit reached, 429, 502, 503 or 504) and
-wait as long as a `Retry-After` header says. Stop at once at an answer that stays the same, such
-as 400, 401, 403 or 404. After the last try, note the failure and tell the person or hand the work
-to a queue. Where the provider's own library tries again itself, use that and remove the loop.
-Give a repeated charge, order or email an idempotency key. Verify by calling a test server that
+Give the repeated call at <path> an end and a growing wait: three to five tries, a wait that doubles
+each time and a little chance in it, so that many callers don't come back at the same moment. While
+a person waits, two or three short tries are enough, because all tries and waits together have to
+fit in the time that the person and the platform allow. Repeat only what can pass (no connection, a
+time limit reached, 408, 429, 500, 502, 503 or 504) and wait as long as a `Retry-After` header says.
+Stop at once at an answer that stays the same, such as 400, 401, 403 or 404. After a lost connection
+or a 500 the other side may have done the work, so repeat a charge, an order or an email only with
+the same idempotency key as the first try, and look it up when there is no such key. After the last
+try, note the failure and tell the person or hand the work to a queue. Where the provider's own
+library tries again itself, use that and remove the loop. Verify by calling a test server that
 always fails and confirming that the calls end, that the waits grow and that a 403 is asked for
 once.
 """

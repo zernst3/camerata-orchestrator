@@ -355,15 +355,10 @@ impl Family {
 
 /// Every rule that declares `applies_to`, with its family.
 const REVIEWED: &[(&str, Family)] = &[
-    (
-        "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-        Family::SqlStatements,
-    ),
     ("SUPABASE-RLS-ENABLED-1", Family::SqlStatements),
     ("SUPABASE-RLS-INITPLAN-1", Family::SqlStatements),
     ("SUPABASE-RLS-NO-POLICY-1", Family::SqlStatements),
     ("SUPABASE-RLS-PERMISSIVE-TRUE-1", Family::SqlStatements),
-    ("SUPABASE-RLS-POLICY-DISABLED-1", Family::SqlStatements),
     ("SUPABASE-RLS-USER-METADATA-1", Family::SqlStatements),
     ("SUPABASE-RLS-VIEW-INVOKER-1", Family::SqlStatements),
     ("SUPABASE-EXPOSURE-MATVIEW-1", Family::SqlStatements),
@@ -380,7 +375,6 @@ const REVIEWED: &[(&str, Family)] = &[
     ("SUPABASE-FUNC-SEARCH-PATH-1", Family::SqlStatements),
     ("SUPABASE-STORAGE-OBJECT-POLICY-1", Family::SqlStatements),
     ("SUPABASE-AUTH-SESSION-LIFETIME-1", Family::SupabaseConfig),
-    ("SUPABASE-AUTH-REDIRECT-ALLOWLIST-1", Family::SupabaseConfig),
     ("SUPABASE-EXPOSURE-SCHEMAS-1", Family::SupabaseConfig),
     ("CICD-PIN-THIRD-PARTY-ACTIONS-1", Family::CiPipelines),
     ("CICD-LEAST-PRIVILEGE-TOKEN-1", Family::CiPipelines),

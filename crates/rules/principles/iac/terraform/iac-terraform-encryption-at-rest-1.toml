@@ -1,6 +1,6 @@
 id = "IAC-TERRAFORM-ENCRYPTION-AT-REST-1"
-version = 2
-title = "Databases and disk volumes defined in Terraform are encrypted at rest"
+version = 3
+title = "Amazon RDS databases and Amazon EBS volumes defined in Terraform are encrypted at rest"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
@@ -17,73 +17,143 @@ min_severity = "medium"
 max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to resources whose provider default is unencrypted storage: Amazon RDS instances and clusters, Amazon EBS volumes and the root and data volumes of instances and launch templates. Amazon S3 buckets are outside the rule because Amazon S3 encrypts every new object by default. An account level `aws_ebs_encryption_by_default` resource satisfies the rule for EBS volumes in that account and region. That default can also be turned on outside the repository, so a finding on an EBS volume states that an account level encryption default could not be seen from the Terraform files. A read replica or a database restored from a snapshot inherits the encryption of its source, so it is judged by its source. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to Amazon RDS instances and clusters, to Amazon EBS volumes and to the disks of instances and launch templates. Amazon S3, Google Cloud and Azure storage are outside the rule because those services encrypt stored data by default. An account setting can encrypt every new EBS volume without a trace in the repository, so a volume with no `encrypted` argument is not determined and only a written `false` is a fault. Aurora clusters created since February 18, 2026 are encrypted by default. Read replicas and restored databases are judged by their source, cluster instances by their cluster. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html"
-title = "Amazon RDS User Guide: Encrypting Amazon RDS resources"
+title = "Amazon RDS User Guide: Encrypting Amazon RDS resources (encrypting an unencrypted DB instance)"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Overview.Encryption.html"
+title = "Amazon Aurora User Guide: Encrypting Amazon Aurora resources (new clusters are encrypted by default since February 18, 2026)"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/ebs/latest/userguide/ebs-encryption.html"
+title = "Amazon EBS User Guide: Amazon EBS encryption (existing volumes can't be encrypted directly)"
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
-title = "AWS Security Hub controls for Amazon RDS: RDS.3, RDS DB instances should have encryption at-rest enabled (maps to CIS AWS Foundations Benchmark v3.0.0 recommendation 2.3.1)"
+title = "AWS Security Hub controls for Amazon RDS: RDS.3, RDS DB instances should have encryption at-rest enabled"
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html"
-title = "AWS Security Hub controls for Amazon EC2: EC2.7, EBS default encryption should be enabled (maps to CIS AWS Foundations Benchmark v3.0.0 recommendation 2.2.1)"
+title = "AWS Security Hub controls for Amazon EC2: EC2.7, EBS default encryption should be enabled"
 
 [[sources]]
-url = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
-title = "NIST SP 800-53 Rev. 5, Security and Privacy Controls for Information Systems and Organizations: control SC-28, Protection of Information at Rest"
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/db_instance.html.markdown"
+title = "Terraform AWS provider: aws_db_instance (storage_encrypted defaults to false)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/internal/service/rds/instance.go"
+title = "Terraform AWS provider source: aws_db_instance (a change of storage_encrypted forces a new resource)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/internal/service/ec2/ebs_volume.go"
+title = "Terraform AWS provider source: aws_ebs_volume (a change of encrypted forces a new resource)"
+
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/ebs_encryption_by_default.html.markdown"
+title = "Terraform AWS provider: aws_ebs_encryption_by_default"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/311.html"
 title = "CWE-311: Missing Encryption of Sensitive Data"
 
 [decision]
-question = "Is the stored data of every database and disk volume this Terraform configuration creates encrypted?"
+question = "Is the stored data of the Amazon RDS databases and Amazon EBS volumes in this Terraform configuration encrypted?"
 default = "databases-and-volumes-encrypted-at-rest"
 why = """
 Encryption at rest protects the copies of data that leave the running system: snapshots, automated
-backups, replicas and the underlying disks. Without it, a snapshot shared with the wrong account
-or a backup copied to the wrong place is readable as it stands. For Amazon RDS and Amazon EBS the
-provider default is unencrypted, so a resource that says nothing is unencrypted. The setting is
-also hard to change later: an existing unencrypted RDS instance cannot be switched in place and
-has to be rebuilt from an encrypted copy of a snapshot. That makes it far cheaper to set when the
-resource is first written than after it holds production data.
+backups, replicas and the disks underneath. Without it, a snapshot shared with the wrong account
+can be read as it stands. An Amazon RDS instance created through Terraform is unencrypted unless
+the configuration says otherwise. The setting is hard to change later, because an existing
+database or volume can't be encrypted in place and its data has to move to an encrypted copy. It
+costs one line when the resource is first written.
 """
 
 [[option]]
 id = "databases-and-volumes-encrypted-at-rest"
-label = "Every database and disk volume is declared with encryption at rest turned on"
+label = "Amazon RDS databases are declared with encryption at rest and no Amazon EBS volume turns it off"
 directive = """
-Every database and disk volume declared in Terraform is encrypted at rest. `aws_db_instance` and
-`aws_rds_cluster` resources set `storage_encrypted = true`. `aws_ebs_volume` resources and the
-`root_block_device` and `ebs_block_device` blocks of instances and launch templates set
-`encrypted = true`, or the account declares `aws_ebs_encryption_by_default` with `enabled = true`.
-Other clouds follow the same commitment wherever the provider lets encryption be turned off. A
-customer managed key is named where the data is sensitive enough to need its own key policy.
+Amazon RDS databases and Amazon EBS volumes declared in Terraform are encrypted at rest. The fault
+is an `aws_db_instance` with `storage_encrypted` not set or `false`, because the default is
+unencrypted, an `aws_rds_cluster` with `storage_encrypted = false`, a cluster with an engine other
+than Aurora that doesn't set it, or an `aws_ebs_volume`, `root_block_device` or `ebs_block_device`
+with `encrypted = false`. A leaked snapshot, or one shared with the wrong account, can then be
+read as it stands. It is high for a production database with customer data and medium otherwise.
+These are correct and not a fault: a read replica (`replicate_source_db` or
+`replication_source_identifier`) or a database restored from a snapshot (`snapshot_identifier`)
+without the argument, which are judged by their source; an `aws_rds_cluster_instance`, which
+follows its cluster; an Aurora cluster of the `serverless` engine mode without the argument, where
+the default is encrypted; a volume in a configuration that declares
+`aws_ebs_encryption_by_default` for the same region, also without its own `encrypted`; a volume
+created from an encrypted snapshot; encryption with the key AWS manages in place of a customer
+managed key; Amazon S3, Google Cloud and Azure storage, which is encrypted by default; a resource
+marked as development, test or disposable.
+For an EBS volume without an `encrypted` argument the answer is "not determined", because an
+account setting that can't be seen in the repository may encrypt every new volume. For an Aurora
+cluster of any other engine mode without `storage_encrypted` it is also "not determined", because
+AWS encrypts clusters created since February 18, 2026 by default. The same holds when the value
+comes from outside the visible files or the source of a replica or snapshot isn't visible.
 """
 remediation = """
-Set `storage_encrypted = true` on the database, or `encrypted = true` on the volume, in `<path>`.
-For an existing unencrypted RDS instance, take a snapshot, copy the snapshot with encryption turned
-on and restore the instance from the encrypted copy, because encryption cannot be added in place.
-Verify by running `terraform plan` and confirming the argument is set, then confirm the resource
-reports encrypted storage in the provider console or command line.
+If the database or volume in `<path>` holds data, don't apply `storage_encrypted = true` or
+`encrypted = true` to it: Terraform deletes it and creates an empty one. The data has to move to
+an encrypted copy first. The argument can go straight into the code only for a resource that
+doesn't exist yet or holds nothing.
+For an Amazon RDS instance, take a snapshot and keep it. Then create an encrypted copy with a
+blue/green deployment that names a KMS key or with an encrypted read replica in the same region
+that you promote. Both follow the live database until you switch. Copying the snapshot with
+encryption on and restoring from it also works, but everything written after the snapshot is lost,
+so stop the app's writes before you take it. Switch in a quiet hour, point the app at the new
+database when its address has changed and check that recent rows are there. A provisioned Aurora
+cluster is restored from its snapshot with a KMS key, also with the writes stopped.
+For an EBS volume, stop what writes to it, take a snapshot, create an encrypted volume from it in
+the same availability zone and attach it in place of the old one. For the disk an instance starts
+from, stop what writes to it, build a new instance from an encrypted copy of its image, check that
+its files are complete and move the traffic to it.
+Only then set the argument and the new name in `<path>` and make Terraform's state point to the
+new resource with `terraform state rm` for the old one and an import for the new one. Apply only
+when the plan shows nothing to destroy or replace. Keep the old database or volume until
+everything has run for some days, then delete it with its unencrypted snapshots. Never delete the
+KMS key that is in use, because the data can't be read without it. Verify in the console that the
+storage shows as encrypted.
 """
-effort = "medium"
-why = "Encrypted storage keeps snapshots, backups and disks unreadable to anyone who obtains a copy without also holding the key."
+effort = "high"
+why = "Encrypted storage keeps snapshots, backups and disks unreadable to anyone who obtains a copy without the right to use the key."
 
 [[option]]
 id = "database-or-volume-stored-unencrypted"
 violates = true
-label = "A database or disk volume is declared without encryption at rest"
-directive = "A database or disk volume is declared with encryption at rest turned off or left at an unencrypted provider default."
-remediation = """
-Set `storage_encrypted = true` on the database, or `encrypted = true` on the volume, in `<path>`.
-For an existing unencrypted RDS instance, take a snapshot, copy the snapshot with encryption turned
-on and restore the instance from the encrypted copy, because encryption cannot be added in place.
-Verify by running `terraform plan` and confirming the argument is set, then confirm the resource
-reports encrypted storage in the provider console or command line.
+label = "An Amazon RDS database is declared without encryption at rest or an Amazon EBS volume turns it off"
+directive = """
+An `aws_db_instance` that is neither a replica nor restored from a snapshot has
+`storage_encrypted` not set or `false`, an `aws_rds_cluster` sets it to `false`, a cluster with an
+engine other than Aurora doesn't set it, or an EBS volume or block device sets `encrypted =
+false`.
 """
-effort = "medium"
-why = "The data, its snapshots and its backups are stored in readable form, so a snapshot shared with the wrong account or a copied backup exposes every record with no further barrier. Most security reviews and regulatory frameworks also treat unencrypted production data as a failed control."
+remediation = """
+If the database or volume in `<path>` holds data, don't apply `storage_encrypted = true` or
+`encrypted = true` to it: Terraform deletes it and creates an empty one. The data has to move to
+an encrypted copy first. The argument can go straight into the code only for a resource that
+doesn't exist yet or holds nothing.
+For an Amazon RDS instance, take a snapshot and keep it. Then create an encrypted copy with a
+blue/green deployment that names a KMS key or with an encrypted read replica in the same region
+that you promote. Both follow the live database until you switch. Copying the snapshot with
+encryption on and restoring from it also works, but everything written after the snapshot is lost,
+so stop the app's writes before you take it. Switch in a quiet hour, point the app at the new
+database when its address has changed and check that recent rows are there. A provisioned Aurora
+cluster is restored from its snapshot with a KMS key, also with the writes stopped.
+For an EBS volume, stop what writes to it, take a snapshot, create an encrypted volume from it in
+the same availability zone and attach it in place of the old one. For the disk an instance starts
+from, stop what writes to it, build a new instance from an encrypted copy of its image, check that
+its files are complete and move the traffic to it.
+Only then set the argument and the new name in `<path>` and make Terraform's state point to the
+new resource with `terraform state rm` for the old one and an import for the new one. Apply only
+when the plan shows nothing to destroy or replace. Keep the old database or volume until
+everything has run for some days, then delete it with its unencrypted snapshots. Never delete the
+KMS key that is in use, because the data can't be read without it. Verify in the console that the
+storage shows as encrypted.
+"""
+effort = "high"
+why = "The data and its snapshots are stored in readable form, so a snapshot shared with the wrong account or a copied backup gives away every record with no further barrier."

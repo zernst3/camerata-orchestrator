@@ -87,16 +87,6 @@ async fn a_name_written_differently_is_reported_here_and_not_as_a_repeated_value
     );
 }
 
-#[tokio::test]
-async fn the_check_of_governed_runs_stays_opt_in_and_this_rule_reports() {
-    let corpus = shipped().await;
-    let older = "INTEGRATION-EVENT-WIRING-1";
-    assert!(corpus.get_by_id(older).unwrap().is_opt_in_only());
-    let text = "bus.on(\"order.paid\", ship);\nbus.emit(\"order.refunded\", order);\n";
-    RULE.reports_beside_a_rule_that_only_describes_a_choice(older, older, "src/orders.ts", text, 2)
-        .await;
-}
-
 /// A run in two parts: the sender is in one, the other part is `other`, and the joining step
 /// answers with `joined`. Gives the rows and what the joining step was handed.
 async fn read_in_two_parts(other: &str, joined: Vec<Value>) -> (Vec<Finding>, String) {

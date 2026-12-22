@@ -1,34 +1,56 @@
 id = "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1"
-version = 4
-title = "Reducers are pure; side effects live in thunks or middleware"
+version = 5
+title = "Redux reducers only compute the next state and start nothing else"
 domain = "javascript:redux"
 layer = "library"
 enforcement = "structured"
-kind = "decision"
+kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
 
 [[sources]]
 url = "https://redux.js.org/style-guide/#reducers-must-not-have-side-effects"
-title = "Redux Style Guide: Reducers Must Not Have Side Effects (Priority A: Essential)"
+title = "Redux Style Guide: Reducers Must Not Have Side Effects (Priority A: Essential), with console.log as a gray area"
+
+[[sources]]
+url = "https://redux.js.org/toolkit/api/createSlice"
+title = "Redux Toolkit: createSlice: prepare callbacks for ids and times, and thunks declared inside a slice"
 
 [decision]
 question = "Where do side effects such as API calls and random value generation happen relative to Redux reducers?"
 default = "reducers-are-pure-side-effects-live-in-thunks-or"
-why = "A reducer is required to be a pure function of (state, action): same inputs produce the same output, with no side effects and no dependence on anything outside its arguments. The whole framework leans on this. Reducers are re-run during time-travel and action replay, so any side effect inside one (an API call, a dispatch, reading the clock, generating a random id, writing to storage) fires again on every replay, producing duplicate requests and non-reproducible state. A reducer that calls an async API also cannot return the result synchronously, so it tends to return stale or undefined state and wire the real update through a back channel, defeating the single-source-of-truth model. Side effects belong in the layer built for them: thunks (createAsyncThunk / RTK Query) or custom middleware, which sit between dispatch and the reducer, perform the I/O, and dispatch plain result actions that the pure reducer folds into state. Doing the fetch inside the reducer because that is where the triggering action arrives couples the state transition to the effect and makes both untestable in isolation; splitting them keeps the reducer a trivially testable pure function and puts the effect somewhere it runs exactly once."
+why = "Redux expects a reducer to compute the next state from the current state and the action, and nothing else. A request inside a reducer can't put its result into the state, because the reducer has returned long before the answer arrives. Redux refuses a dispatch from a reducer with an error. Developer tools run reducers again with old actions, so an effect inside one happens again. Requests, storage and generated values belong in the code that sends the action or in a middleware."
 
 [[option]]
 id = "reducers-are-pure-side-effects-live-in-thunks-or"
-label = "Reducers are pure; side effects live in thunks or middleware"
-directive = "Reducers are pure functions of (state, action) with no side effects: no API calls, no dispatching, no I/O, no reading the clock, no random or unique-id generation, no logging. All side effects and async work live in thunks (createAsyncThunk or RTK Query) or custom middleware, which perform the effect and dispatch plain result actions that the reducer folds into state. Non-deterministic inputs an action needs (timestamps, generated ids) are computed in the action creator or thunk and passed in via the payload, not produced inside the reducer."
+label = "Reducers only compute the next state; requests, storage and generated values happen outside them"
+directive = "A Redux reducer computes the next state from the current state and the action and starts nothing else. The fault is a reducer that sends a request, writes to localStorage or another store, starts a timer, dispatches an action, changes a variable outside itself or is an async function: the result of a request can't reach the state from there, an async reducer puts a promise into the state, Redux refuses a dispatch with an error, and developer tools that run old actions again repeat the effect. Reading the clock or making a random id in a reducer breaks the same rule and is low, because it only shows when actions are run again. These are correct and not a fault: requests in thunks, createAsyncThunk, RTK Query, a listener middleware, sagas, epics or middleware of the app's own; requests in components or through another data library, such as TanStack Query, in an app that uses Redux for other state; thunks declared inside createSlice through `create.asyncThunk`; ids and times made in a prepare callback, a thunk, a component or the code that dispatches; reducers that call pure helper functions; changes to the draft in createSlice, createReducer and Immer's produce; console output in a reducer. Actions of a Zustand, Pinia or MobX store and reducers for React's useReducer aren't Redux reducers and don't belong here. When a helper that the reducer calls isn't visible, the answer is \"not determined\"."
 remediation = """
-Move the API call, dispatch, I/O, clock read or id generation out of the reducer and into a thunk (createAsyncThunk or RTK Query) or middleware, leaving the reducer as a pure function of state and action. Verify by confirming the reducer produces the same output for the same state and action every time it's called, with no external effect as a side channel.
+Move the effect out of the reducer at <path>. A request goes into a thunk, RTK Query or a listener
+middleware that dispatches an action with the result, and the reducer stores that result. A generated
+id or a time goes into the action, for example through a prepare callback in createSlice. A write to
+localStorage goes into a listener or a subscription to the store. Keep the key and the format of what
+is stored, or signed-in users lose their saved settings. Look for every place that dispatches the
+action, because each of them started the effect until now, and make sure that it still starts once
+and not twice. Verify on a test copy by using the feature and confirming in the network view that
+each request is sent once and that the state holds its result.
 """
-why = "Reducers are re-run during replay and time-travel, so a side effect inside one fires again on every replay producing duplicate requests and non-reproducible state; effects belong in thunks or middleware that run exactly once."
+effort = "medium"
+why = "The reducer gives the same result for the same input, and the effect sits where its result and its errors can be handled."
 
 [[option]]
 id = "reducers-perform-side-effects-such-as-api-calls"
-label = "Side effects performed directly in reducers"
-directive = "reducers perform side effects such as API calls, dispatching or id generation directly when the triggering action arrives there, rather than confining all effects to thunks and middleware and keeping reducers pure"
-why = "Performing side effects such as API calls or id generation directly inside a reducer couples the state transition to the effect and makes both untestable in isolation: a reducer with an API call fires again on every time-travel replay, producing duplicate requests and non-reproducible state. An async reducer also cannot return the result synchronously, so it tends to return stale or undefined state and wire the real update through a back channel, defeating the single-source-of-truth model."
+violates = true
+label = "Reducers send requests, write to storage or dispatch actions"
+directive = "A reducer does more than compute the next state: it sends a request, writes to storage, starts a timer, dispatches an action or is an async function."
+why = "The answer of a request that starts in a reducer can't get into the state from there, and a failure is easily lost. A dispatch from a reducer ends in an error. When developer tools run old actions again, the request or the write happens again."
+remediation = """
+Move the effect out of the reducer at <path>: a request into a thunk, RTK Query or a listener
+middleware that dispatches an action with the result, a generated id or a time into the action, and a
+write to storage into a listener. Keep the key and the format of what is stored. Look for every place
+that dispatches the action and make sure that the effect starts once and not twice. Verify on a test
+copy by using the feature and confirming that each request is sent once and that the state holds its
+result.
+"""
+effort = "medium"

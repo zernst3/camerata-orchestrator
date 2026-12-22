@@ -514,7 +514,10 @@ macro_rules! checklist_steps {
              file with that rule's id as its `label`. For a rule that describes a choice, a place \
              that only uses another accepted way is no problem: write none. If you do write one and \
              see no harm at the place, add `only_another_way: true` to it. Never add it to a \
-             problem that names a harm or a missing safeguard.\n\n"
+             problem that names a harm or a missing safeguard. When a rule says that a fault \
+             belongs to another rule or convention, leave it out only when that other rule is on \
+             this list. Otherwise report it under the rule you are reading, at the severity the \
+             fault deserves.\n\n"
     };
 }
 

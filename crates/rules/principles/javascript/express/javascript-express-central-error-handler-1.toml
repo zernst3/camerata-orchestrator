@@ -1,10 +1,10 @@
 id = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
-version = 5
-title = "Errors flow to one central error-handling middleware; async handlers forward via next"
+version = 6
+title = "An error in an Express route always ends in an answer, through one shared error handler where the app has one"
 domain = "javascript:express"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
 # Deviation-ceiling escape hatch, INHERITED from ARCH-STRUCTURED-ERRORS-1: severity must describe
 # the PROBLEM, not which rule happened to fire. Without this, a repo on this stack caps the
@@ -17,29 +17,60 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://expressjs.com/en/advanced/best-practice-performance.html"
-title = "Express.js: Production best practices: error handling (async/await + next(err))"
+url = "https://expressjs.com/en/guide/error-handling/"
+title = "Express.js: Error Handling: which errors reach Express on their own, the four arguments of an error handler, its place after the routes and answers that have already started"
 
 [[sources]]
-url = "https://expressjs.com/en/guide/error-handling.html"
-title = "Express.js: Error Handling: four-argument (err, req, res, next) error middleware"
+url = "https://expressjs.com/en/guide/migrating-5/"
+title = "Express.js: Migrating to Express 5: rejected promises from middleware and handlers are forwarded to the error handler"
+
+[[sources]]
+url = "https://nodejs.org/api/cli.html"
+title = "Node.js documentation: Command-line API: --unhandled-rejections: by default an unhandled rejection is raised as an uncaught exception"
 
 [decision]
 question = "How do Express route handlers report errors, and where are those errors turned into responses?"
 default = "errors-flow-to-one-central-error-handling-middleware"
-why = "Express has one built-in mechanism for handling errors: the error-handling middleware, a function with the four-argument (err, req, res, next) signature, registered last. Routes signal a failure by throwing (in sync code) or calling next(err) (in async code), and Express routes it there. The async-rejection hazard is version-specific: in Express 4 and earlier, a Promise rejection inside an async route handler is NOT caught automatically, so an un-wrapped async handler that rejects leaves the request hanging until it times out, with no response and no error logged, unless the handler is wrapped (a manual try/catch calling next(err), an asyncHandler wrapper or the express-async-errors package). Express 5 (released 2024) removes this hazard: rejected promises returned from async route handlers and middleware are automatically caught and forwarded to the error-handling middleware, with no wrapper required. Each route inventing its own try/catch that formats and sends an error response produces inconsistent status codes and bodies across the API and scatters the logging, regardless of Express version. Centralizing means one place decides the error response shape, the status mapping and the logging. Ad-hoc per-route error handling trades that single consistent contract for N partial reimplementations, and the gaps surface as a route that returns a 200 with an error body, or (on Express 4) one that hangs forever on a rejected promise."
+why = "Express has one mechanism for errors: a middleware with four arguments (err, req, res, next), registered after the routes. Code that throws or calls next(err) ends there, and one place decides the status, the answer and the log entry. What reaches it by itself depends on the version. Express 5 forwards the rejected promise of an async handler. Express 4 doesn't: the rejection stays unhandled, the caller gets no answer and current Node.js versions end the whole process by default. Handling errors in each route works too when every failure is caught and the answers look the same. It only means more code to keep in step."
 
 [[option]]
 id = "errors-flow-to-one-central-error-handling-middleware"
-label = "Errors flow to one central error-handling middleware; async handlers forward via next"
-directive = "The app registers a single error-handling middleware with the (err, req, res, next) signature, last in the middleware chain, which owns the error response shape, status-code mapping and error logging. Route handlers signal failure by throwing (sync) or forwarding to next(err) (async), never by formatting and sending error responses ad hoc. On Express 5, an async handler's rejected promise is forwarded to the central handler automatically: no wrapper needed. On Express 4 and earlier, async handlers must be wrapped so their rejections reach the central handler (an asyncHandler wrapper, the express-async-errors package or manual try/catch + next(err)); a bare async route whose rejection can escape is forbidden on that version."
+label = "Errors flow to one central error-handling middleware that is registered after the routes"
+directive = "Every error in an Express route ends in an answer to the caller. The fault is an error that gets lost: on Express 4, an async handler or async middleware whose rejected promise nobody catches, so the caller waits for nothing and current Node.js versions end the process by default; on any version, a promise that is started but neither awaited, returned nor caught, a throw inside a timer or an event callback, a catch block that only logs and sends no answer, an error handler with three arguments (Express treats it as normal middleware) and an error handler that is registered before the routes it should serve. These are correct and not a fault: a throw in normal, synchronous handler code on any version; on Express 5, a bare `async (req, res) => {...}` with no try/catch and no wrapper; on Express 4, a try/catch that calls next(err) or sends an answer, a wrapper such as asyncHandler, a router that handles promises or the express-async-errors package loaded before the routes; a local try/catch that turns an expected failure into its own answer (404, 409, 422, a declined card), cleans up or adds context; several error handlers one after the other, one for each router or one of an error reporting service before the app's own; an error handler that calls next(err) because the answer has already started; a small app with no error handler of its own, since Express then answers by itself. Read the Express version from package.json or the lock file. When neither shows it, or when the wrapper stands in code that you can't see, the answer is \"not determined\". Where JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 or ARCH-NO-LEAKY-ERROR-DETAILS-1 already names the same place, it is one problem and isn't reported twice."
 remediation = """
-Remove the route's local try/catch error formatting and instead forward the error via next(err) (or let it throw, for a wrapped async handler) so it reaches the single central error-handling middleware. Confirm that middleware is registered last in the chain and owns the response shape and status-code mapping. Verify by triggering the error in this route and confirming the response matches the shape the central handler produces for other routes.
+Look up the Express version first. On Express 4, wrap the async handler at <path> so that a rejected
+promise calls next(err): with a small wrapper function, or with try/catch and next(err). On Express 5
+no wrapper is needed, only a promise that is awaited or returned. An error in a timer or an event
+callback has to be caught there and passed to next(err). In a catch block that only logs, add
+next(err) or an answer. Give the error handler four arguments, register it after all routes and let
+it call next(err) when `res.headersSent` is true. Keep the status codes and the fields that existing
+clients read, and keep local catch blocks that answer an expected failure or undo work that is half
+done. Don't upgrade Express only for this: version 5 changes other things too. Verify on a test copy
+by making a call inside the route fail and confirming that the caller gets an error answer, that the
+next request still works and that a normal request is unchanged.
 """
-why = "Express routes thrown and next(err) errors to the four-argument error middleware. Express 5 auto-catches async rejections and forwards them there directly; Express 4 does not, and needs an explicit wrapper. Either way, one central handler gives uniform error responses and guarantees rejections are not lost to a hung request."
+effort = "medium"
+why = "One handler after the routes gives every failure an answer, one shape and one log entry, and new routes get it without extra code."
 
 [[option]]
 id = "each-route-handles-its-own-errors-with-local-try"
-label = "Local try/catch per route handler"
-directive = "each route handles its own errors with local try/catch blocks that format and send their own error responses, rather than forwarding to a single central error-handling middleware via throw or next(err)"
-why = "Each route inventing its own try/catch and error-response logic produces inconsistent status codes and response shapes across the API, scatters logging, and still misses the async-rejection case unless every handler remembers its async wrapper. The result is N partial reimplementations of the same error contract, with the gap surfacing as a 200 with an error body or a request that hangs forever on a rejected promise."
+label = "Each route catches its own errors and answers in the same shape as the others"
+directive = "Each route catches its errors itself and sends the answer, with the same shape and the same status codes across the app. No failure is left without an answer. That is more code than one shared handler and isn't a fault. Answers with a different shape for each route are covered by ARCH-STRUCTURED-ERRORS-1."
+why = "A legitimate choice for a small app or for routes with very different failures. Every new route has to repeat it, which is why a shared handler is the usual default."
+
+[[option]]
+id = "errors-in-a-route-leave-the-request-without-an-answer"
+violates = true
+label = "An error in a route is lost: nothing catches it or the caller gets no answer"
+directive = "An error in an Express route reaches no error handler and no answer is sent: an async handler on Express 4 with nothing that catches its rejection, a promise that is started and left alone, a catch block that only logs, or an error handler that Express never calls because it has three arguments or stands before the routes."
+why = "When the database or another service fails, the caller gets no answer and waits until the connection times out. On Express 4 a rejected promise that nobody catches also ends the Node.js process by default, so one failing request can interrupt everyone who is using the app at that moment. It doesn't show while everything works."
+remediation = """
+Look up the Express version first. On Express 4, wrap the async handler at <path> so that a rejected
+promise calls next(err). On Express 5, await or return the promise. In a timer or an event callback,
+catch the error there and pass it to next(err). In a catch block that only logs, add next(err) or an
+answer. Give the error handler four arguments, register it after all routes and let it call
+next(err) when `res.headersSent` is true. Keep the status codes and fields that existing clients
+read. Verify on a test copy by making a call inside the route fail and confirming that the caller
+gets an error answer and that the next request still works.
+"""
+effort = "medium"

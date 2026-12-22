@@ -607,10 +607,10 @@ pub(crate) const PIPELINE_SELECTED_DOMAINS: &[&str] = &["universal", "agentic"];
 /// Corpus domains implied by the presence of `api-layer` — i.e. any repo with a backend API
 /// surface:
 /// - `permissions` — an app with an API almost certainly enforces authorization.
-/// - `integration` — consumer/producer seams (route shapes, event wiring, the UI-affordance →
-///   guarded-endpoint map) only exist where there IS an API surface. Note the single-repo case
-///   is real: `INTEGRATION-AUTH-SEAM-1` and `INTEGRATION-EVENT-WIRING-1` are intra-repo seams.
-pub(crate) const API_SURFACE_DOMAINS: &[&str] = &["permissions", "integration"];
+///
+/// Whether the two sides of a call, an event or a guarded action agree (formerly the domain
+/// `integration`) is asked by rules of `api-layer` and `permissions` since December 2026.
+pub(crate) const API_SURFACE_DOMAINS: &[&str] = &["permissions"];
 
 /// LANGUAGE → corpus domains. The `<lang>:testing` domain is added separately by
 /// [`testing_domain_for_language`] (kept apart because it is keyed on the same label but is a
@@ -1456,7 +1456,6 @@ mod tests {
         ("fullstack", &[("src/app.js", "")]),
         ("api-layer", &[("src/app.js", "")]),
         ("permissions", &[("src/app.js", "")]),
-        ("integration", &[("src/app.js", "")]),
         (
             "ui",
             &[("src/app.jsx", ""), ("package.json", r#"{"dependencies":{"react":"18.2.0"}}"#)],
@@ -2791,21 +2790,37 @@ mod tests {
         }
     }
 
-    /// req_a6: `integration` rides on having an API surface, not on repo count —
-    /// `INTEGRATION-AUTH-SEAM-1` and `INTEGRATION-EVENT-WIRING-1` are intra-repo seams. A
-    /// docs-only repo must NOT get them (H1: "a rule that does not run because it is
-    /// irrelevant to the scanned stack is CORRECT").
-    #[test]
-    fn req_a6_integration_rides_on_an_api_surface_not_on_repo_count() {
-        let api = detect_stack("acme/api", &files(&[("src/server.js", "")]));
-        assert!(domains_for_stack(&api).iter().any(|d| d == "integration"));
-
-        let docs = detect_stack("acme/docs", &files(&[("README.md", "")]));
-        let docs_domains = domains_for_stack(&docs);
-        assert!(
-            !docs_domains.iter().any(|d| d == "integration"),
-            "a repo with no API surface has no consumer/producer seam: {docs_domains:?}"
-        );
+    /// The rules on whether the two sides of a call agree come with the API surface, whatever the
+    /// number of repos, and a docs-only repo gets none of them (H1: "a rule that does not run
+    /// because it is irrelevant to the scanned stack is CORRECT").
+    #[tokio::test]
+    async fn the_rules_on_both_sides_of_a_call_come_with_an_api_surface() {
+        let ids = [
+            "ARCH-APP-SERVER-AGREE-1",
+            "ARCH-MESSAGE-BOTH-ENDS-1",
+            "ARCH-SERVER-AUTHZ-1",
+        ];
+        let offered = |path: &'static str| async move {
+            let stack = detect_stack("acme/app", &files(&[(path, "")]));
+            propose_corpus_rules(&[("acme/app".to_string(), domains_for_stack(&stack))]).await
+        };
+        for path in ["src/server.js", "src/server.ts", "app/main.py"] {
+            let rules = offered(path).await;
+            for id in ids {
+                let rule = rules
+                    .iter()
+                    .find(|r| r.id == id && !r.repos.is_empty())
+                    .unwrap_or_else(|| panic!("{id} must be offered for {path}"));
+                assert!(rule.is_auto_recommended, "{id} must be on by default");
+            }
+        }
+        let docs = offered("README.md").await;
+        for id in ids {
+            assert!(
+                !docs.iter().any(|r| r.id == id && !r.repos.is_empty()),
+                "{id} has nothing to compare in a repo of documents"
+            );
+        }
     }
 
     /// Guards the no-false-positive direction of the new framework detectors: a plain

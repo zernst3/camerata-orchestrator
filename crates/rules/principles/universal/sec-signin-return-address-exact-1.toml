@@ -1,0 +1,88 @@
+id = "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1"
+version = 1
+title = "After a login, people return only to exact addresses of the app"
+domain = "universal"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+cwe = ["CWE-601"]
+default = true
+verification = "grounded"
+qualifies = "Applies to the list of return addresses at a login service (Supabase, Auth0, Cognito, Keycloak, Better Auth and others), in settings files, Terraform or code, and to a login server of the app's own. The fault is a pattern in the list of the live app, or a comparison that accepts more than the registered address. Not a fault: full addresses, patterns for `localhost` or for a project that only serves previews, and an app link. A redirect that takes its target from the request belongs to SEC-NO-OPEN-REDIRECT-1. When nothing shows that the list is the live one, the answer is \"not determined\". Coverage is by review of the code."
+
+[[sources]]
+url = "https://www.rfc-editor.org/rfc/rfc9700.txt"
+title = "RFC 9700: Best Current Practice for OAuth 2.0 Security, section 2.1: redirect URIs are compared by exact text, except for the port of localhost in native apps"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/redirect-urls"
+title = "Supabase documentation: Redirect URLs: patterns are for local development and previews, and the exact path is recommended in production"
+
+[[sources]]
+url = "https://auth0.com/docs/get-started/applications/wildcards-for-subdomains"
+title = "Auth0 documentation: Subdomain URL placeholders: wildcards for subdomains should not be used in production applications"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/better-auth/better-auth/main/docs/content/docs/reference/options.mdx"
+title = "Better Auth documentation: Options: trustedOrigins takes exact origins and wildcard patterns"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/601.html"
+title = "CWE-601: URL Redirection to Untrusted Site"
+
+[decision]
+question = "To which addresses can the login service send people, together with proof of their login?"
+default = "exact-return-addresses"
+why = "At the end of a login, the login service sends the browser back to the app and gives it a code or a token that stands for the login. Whoever receives it can be logged in as that user. So the service has a list of addresses to which it may send people. When the list holds a pattern such as `https://*.vercel.app/**`, it also covers pages of strangers, and a prepared login link delivers the token to them. The OAuth standard for security therefore asks for a comparison of the exact text. Patterns are handy for previews, whose address changes each time, and belong to a project that has no real users."
+
+[[option]]
+id = "exact-return-addresses"
+label = "The live app lists each return address in full"
+directive = "The login service of a live app sends people back only to addresses that are listed in full, such as `https://app.example.com/auth/callback`. The fault is a pattern in the list of the live app: `additional_redirect_urls` in Supabase (`uri_allow_list` in Terraform, one text with commas), `callbacks` or `allowed_logout_urls` in Auth0, `redirectUris` in Keycloak, `trustedOrigins` in Better Auth and the same setting elsewhere, in a file, in Terraform or in code. It is high when the pattern is in the host and can match more than the pages of this app, a stranger's page or a forgotten or customer's subdomain: `*`, `https://*`, `https://*.vercel.app/**`, `https://*.example.com`. `https://*-<team>.vercel.app/**` and `https://**--<site>.netlify.app/**` are high too, although hosting guides show them for previews: `**` in Supabase also matches dots and slashes, so `https://stranger.example/x--<site>.netlify.app/` fits the second, and a stranger may be able to take a project name that ends like the first. It is low when the host is exact and only the path is open (`https://app.example.com/**`). It is the same fault, and high, when the app is a login server itself and compares `redirect_uri` by its beginning, a part of it or a pattern in place of the whole text. A pattern that stands only in a list of addresses for after the logout is low, because no code and no token goes there. The list of one app is one problem. These are correct and not a fault: any number of full addresses; in Supabase an open path on the host of `site_url`, because Supabase accepts every path of that host anyway; patterns for `localhost` or `127.0.0.1`; another port for `localhost` in a desktop or mobile app; patterns in a project, a tenant or a client that only serves previews or tests; a link that opens the app (`com.example.app://login-callback/`); placeholders of Auth0 such as `{organization_name}`, which only registered names fill; a list of origins without a path where the service asks for origins or domains, as Better Auth and Firebase do; a list that is put together from settings, when each entry is a full address. A redirect whose target comes from the request belongs to SEC-NO-OPEN-REDIRECT-1. For Supabase the file counts when a script or a workflow runs `supabase config push`, a `[remotes.<name>]` entry names the live project, or Terraform sets it. When nothing shows that a list belongs to the live app, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Collect the addresses that are really in use first: the live site with and without `www`, a staging
+site, the mobile app, older versions of the app and links in emails that were already sent. The log
+of the login service shows them. An address that is missing from the list afterwards breaks the
+login there, and in Supabase the user then lands on the main page without an error.
+
+Then list each address of the live app in full, with its path, such as
+`https://app.example.com/auth/callback` and take the pattern out. When the app sends people back to
+different pages, keep one return address and remember the page elsewhere, for example in a cookie,
+and check it before you use it. Previews get a project or a client of their own at the login
+service, with test data, and keep their pattern there. In code that compares addresses itself,
+compare the whole text with the registered address and don't use the beginning, a part or a pattern.
+Only the port may differ for `localhost` in desktop and mobile apps.
+
+Verify with a test user that each way to log in works: password reset, magic link, every provider,
+the mobile app. Then ask for a return to an address on another host that isn't on the list and confirm that no code
+and no token arrives there.
+"""
+effort = "medium"
+why = "The proof of a login goes only to pages that the app has named itself."
+
+[[option]]
+id = "return-address-pattern-in-the-live-app"
+violates = true
+label = "The live app accepts return addresses by a pattern"
+directive = "The list of return addresses of the live app holds a pattern, or a login server of the app's own compares only a part of the address."
+remediation = """
+Collect the addresses that are really in use first: the live site with and without `www`, a staging
+site, the mobile app, older versions of the app and links in emails that were already sent. The log
+of the login service shows them. An address that is missing from the list afterwards breaks the
+login there, and in Supabase the user then lands on the main page without an error.
+
+Then list each address of the live app in full, with its path, such as
+`https://app.example.com/auth/callback` and take the pattern out. When the app sends people back to
+different pages, keep one return address and remember the page elsewhere, for example in a cookie,
+and check it before you use it. Previews get a project or a client of their own at the login
+service, with test data, and keep their pattern there. In code that compares addresses itself,
+compare the whole text with the registered address and don't use the beginning, a part or a pattern.
+Only the port may differ for `localhost` in desktop and mobile apps.
+
+Verify with a test user that each way to log in works: password reset, magic link, every provider,
+the mobile app. Then ask for a return to an address on another host that isn't on the list and confirm that no code
+and no token arrives there.
+"""
+effort = "medium"
+why = "A login link can lead people to a page that matches the pattern and isn't the app's, and the code or the token of their login goes there. They log in on the real page, so nothing looks wrong."

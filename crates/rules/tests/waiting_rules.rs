@@ -212,9 +212,10 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
     );
     for gone in REMOVED {
         assert!(r.options.iter().all(|o| o.id != gone), "{gone} is removed");
-        assert!(
-            r.resolved_option(Some(gone)).is_none(),
-            "{gone} resolves to no other option by accident"
+        assert_eq!(
+            r.resolved_option(Some(gone)).map(|o| &o.id),
+            r.resolved_option(None).map(|o| &o.id),
+            "{gone} reads as no choice made: the rule's default, never another option"
         );
     }
 }

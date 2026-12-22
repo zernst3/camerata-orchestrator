@@ -488,7 +488,7 @@ async fn headless_inspect_discloses_when_the_commodity_taint_pass_does_not_run()
         .expect("json/inspection.json summary must carry a failed_passes array");
     // The exact rule id(s) the commodity taint layer claims to cover for a Python repo (a
     // universal id like `SEC-NO-RAW-SQL-CONCAT-1`, a Python-specific one like
-    // `PYTHON-PARAMETERIZED-SQL-1`, or both, depending on the stack-exception mechanism —
+    // `SEC-NO-RAW-SQL-CONCAT-1`, or both, depending on the stack-exception mechanism —
     // see `crates/rules/principles/universal/sec-no-raw-sql-concat-1.toml`'s
     // `stack_exceptions`) isn't this test's concern; what matters is that AT LEAST ONE
     // semgrep-covered rule discloses the pass never ran, for EVERY such rule selected this

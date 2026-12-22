@@ -1,0 +1,123 @@
+id = "ARCH-WORKFLOW-ONE-PATH-1"
+version = 1
+title = "A workflow that the app already has a function for is not done again with other steps somewhere else"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "decision_with_floor"
+inspectable = true
+default = true
+verification = "grounded"
+qualifies = "Applies to server code of any framework in which a workflow already has a function of its own: in a service, on a model, in a manager, a repository or a serializer. The fault is a handler, a view, a job or a task that does the same work itself and leaves out or changes a step. Where logic lives, how long handlers are and whether there is a service layer are free choices. Coverage is by review of the code; there is no mechanical check."
+
+[decision]
+question = "Where do the workflows of the app live, and does every way into a workflow run the same steps?"
+default = "workflows-live-in-functions-that-handlers-call"
+why = "Frameworks leave open where logic goes. Their own tutorials write queries into the handlers, and in a small app that is the clearest way. A function without a request pays off when a second caller appears: a job, a command or another endpoint can call it, and a test needs no web server. Harm begins when a workflow has such a function and another place does the same work with its own, shorter copy. An order placed there takes no stock, or a refund goes through that the function would refuse, and no error shows it."
+
+[[option]]
+id = "workflows-live-in-functions-that-handlers-call"
+label = "Workflows live in functions, such as services or model methods, that handlers and jobs call"
+directive = "A workflow that the app already has a function for (a service, a model or manager method, a repository, a serializer's `create()`) runs through that function wherever it is needed. The fault is a handler, a controller, a view, a job or a task that does the same work with steps of its own and leaves out or changes something the function does, such as checking a limit or a state, taking stock or writing a second record: the result then depends on which way the user came in, and nothing fails. The finding names the function and what is left out. It is high when that is a check on money, stock or access. All places that go around one function are one problem. Where logic lives is otherwise a habit of the team and no fault. These are correct and not a fault: an app that keeps its logic and its queries in the handlers everywhere; an app organized by feature; a handler that reads, creates, changes or deletes a record itself, or holds a short business rule, when the app has no function for that same task, also where other and larger workflows have one; generic views and serializers that save their records, nested ones included, as their framework's documentation shows; logic in models, managers, forms, signals, guards, pipes or interceptors; checks of the input or of the caller's rights, sorting and formatting in the handler; a call to an outside service from the handler; a command or query handed to a bus; a webhook handler that checks the signature and reads the event; a health check; a service function that uses the framework's own context for its settings; an admin action, an import, a migration or a test that writes records directly on purpose. Long handlers and missing layers are style and aren't reported. Calls that go around the database layer belong to ARCH-STRICT-LAYERING-1, and a rule written twice with the same steps belongs to ARCH-SINGLE-SOURCE-LOGIC-1. A place that breaks one of them too is one problem and isn't reported twice. When you can't see the function, or the code doesn't show whether the two do the same task or whether the difference is on purpose, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Compare the code at <path> with the existing function step by step: who may do it, which states are
+allowed, default values, what else is written, which messages are sent and the transaction. Where
+they differ, find out which behavior is right, because customers rely on what the app does today.
+Then let the code call the function. Move a check that only this place had into the function if
+every other caller should have it too, and otherwise keep it, above all the check of who may do this: another endpoint that calls the function doesn't pass through this handler and needs a check of its own.
+
+Keep the status codes and response fields that existing clients read. Make sure that a message or a
+charge isn't sent twice, once by the function and once by its caller. Check which of the two
+commits: a function that relies on its caller for the commit saves nothing when the caller no longer
+does it.
+
+Records that were made or changed without the step stay as they are. List them and repair them
+separately, after a backup. Don't run the whole function again for them, or messages and charges go
+out twice. Verify on a test copy, with email and payment replaced by test doubles: a case that the
+function refuses is refused here too, a normal request gives the same answer as before, and all
+callers leave the same records behind.
+"""
+effort = "medium"
+why = "One function gives every caller the same steps, and it can be called from a job or a command and tested without a request."
+
+[[option]]
+id = "logic-in-the-handlers"
+label = "Handlers hold the logic and the queries themselves"
+directive = "Handlers read and write records and apply their rules in place, and each of them checks who may see or change the record. When a second handler or a job needs the same workflow, it moves into a function that both call."
+why = "The least code to read in a small app: one file shows all that a route does. It gets harder to test and reuse as the app grows."
+
+[[option]]
+id = "logic-with-the-data"
+label = "Rules live with the data, in model methods, managers or serializers"
+directive = "Rules about one record are methods of its model, and records are created and changed in managers or serializers. Work that spans several models is easier to follow in a function outside them. When a command or a job needs the steps of a serializer, they move into a function that the serializer calls."
+why = "The rule stands next to the data it is about, and every caller finds it there."
+
+[[option]]
+id = "code-goes-around-the-workflow"
+violates = true
+label = "A handler or a job does the work of an existing workflow function with steps that differ"
+directive = "The app has a function for a workflow, and a handler, a view, a job or a task does the same work itself and leaves out or changes a step that matters."
+remediation = """
+Compare the code at <path> with the existing function step by step: who may do it, which states are
+allowed, default values, what else is written, which messages are sent and the transaction. Where
+they differ, find out which behavior is right, because customers rely on what the app does today.
+Then let the code call the function. Move a check that only this place had into the function if
+every other caller should have it too, and otherwise keep it, above all the check of who may do this: another endpoint that calls the function doesn't pass through this handler and needs a check of its own.
+
+Keep the status codes and response fields that existing clients read. Make sure that a message or a
+charge isn't sent twice, once by the function and once by its caller. Check which of the two
+commits: a function that relies on its caller for the commit saves nothing when the caller no longer
+does it.
+
+Records that were made or changed without the step stay as they are. List them and repair them
+separately, after a backup. Don't run the whole function again for them, or messages and charges go
+out twice. Verify on a test copy, with email and payment replaced by test doubles: a case that the
+function refuses is refused here too, a normal request gives the same answer as before, and all
+callers leave the same records behind.
+"""
+effort = "medium"
+why = "The same action has different results depending on where it was started. A booking, a refund or a cancellation that the app is supposed to refuse goes through on one way, or a second record is missing. No error appears, so the wrong records are found later or not at all."
+
+[[sources]]
+url = "https://www.cosmicpython.com/book/chapter_04_service_layer.html"
+title = "Cosmic Python (Percival and Gregory), Chapter 4: Service Layer, with its trade-offs: a pure web app can keep its use cases in the view functions, and the layer is better introduced when orchestration creeps in"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/sql-databases/"
+title = "FastAPI Tutorial: SQL Databases: small endpoints that work with the session directly"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/misc/design-philosophies/"
+title = "Django documentation: Design philosophies: models include all relevant domain logic"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/misc/design-philosophies/"
+title = "Django documentation: Design philosophies: Include all relevant domain logic (models)"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/topics/db/managers/"
+title = "Django documentation: Managers: extra manager methods are the preferred way to add table-level functionality"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/encode/django-rest-framework/main/docs/api-guide/serializers.md"
+title = "Django REST Framework documentation: Serializers: Saving instances, and Handling saving related instances in model manager classes"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/tutorial/blog/"
+title = "Flask tutorial: Blog Blueprint: routes with their queries in place"
+
+[[sources]]
+url = "https://martinfowler.com/eaaCatalog/serviceLayer.html"
+title = "Martin Fowler: Patterns of Enterprise Application Architecture: Service Layer: logic that is written separately for each interface is duplicated"
+
+[[sources]]
+url = "https://docs.nestjs.com/providers"
+title = "NestJS documentation: Providers: controllers handle HTTP requests and delegate more complex tasks to providers"
+
+[[sources]]
+url = "https://docs.nestjs.com/recipes/cqrs"
+title = "NestJS documentation: CQRS: commands and queries that a bus passes to their handlers"
+
+[[sources]]
+url = "https://docs.nestjs.com/reliability/terminus"
+title = "NestJS documentation: Terminus: health checks run in the controller"

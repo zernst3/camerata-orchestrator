@@ -1,51 +1,73 @@
 id = "ORCH-PREREVIEW-1"
-version = 3
-title = "Every change carries an AI reviewer's verdict into the human review queue"
+version = 4
+title = "A person decides on an agent's change before it is merged, with or without an AI review first"
 domain = "agentic"
 layer = "universal"
 enforcement = "structured"
-kind = "decision"
+# `policy`, not `grounded`: the sources support review before a merge and approval of high-impact
+# actions. That an AI review comes first is a working habit and nothing more. Medium at most: the
+# missing look is a risk and not a fault in the code itself.
+kind = "decision_with_floor"
 inspectable = true
+max_severity = "medium"
 default = true
-qualifies = "Not enforceable by any off-the-shelf linter: this is a pipeline-topology commitment (an AI reviewer agent gating the human queue), enforced by the orchestration system and branch-protection config, not by a third-party tool with a citable rule-id. Codified and verified at pipeline-config time: an AI reviewer step is wired into the change pipeline as a pre-merge hook, a CI job, or a bot on the pull request, such that a change cannot reach the human merge gate without an approval status from the reviewer agent. Conformance holds when the pipeline configuration shows that required reviewer status and an unreviewed change is blocked from the human queue; it fails when AI-authored changes flow to human review with no enforced reviewer-agent verdict gating them."
-# `policy`, not `grounded`: the only outside source is rated low authority and supports pre-merge review generally; the AI-reviewer gate is this project's own pipeline decision.
 verification = "policy"
+qualifies = "Applies to a project whose workflow files let an agent write or merge code. An AI review before the person's look is a habit that saves time, and a project without one has no fault. The fault is automation that approves and merges whatever an agent writes, with no limit on files or kinds of change. Merging a narrow class automatically is accepted. Whether an approval is required stands in the settings of the platform and not in the files. Coverage is by review of the workflow files; there is no mechanical check."
 
 [[sources]]
-url = "AGENTS.md"
-title = "AGENTS.md: ORCH-PREREVIEW-1 (every change carries an AI reviewer's verdict)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch09.html"
+title = "Software Engineering at Google, chapter 9, Code Review: a check by another engineer that a change is appropriate and does what its author claims"
 
 [[sources]]
-url = "docs/decisions/2026-06-15_cross_agent_integration_gate.md"
-title = "Decision: Cross-agent rules: the integration gate (pipeline: execute → integrate → cross-agent gate → push/PR → human QA)"
+url = "https://raw.githubusercontent.com/dora-team/dora.dev/main/hugo/content/capabilities/streamlining-change-approval/index.md"
+title = "DORA: Capabilities: Streamlining change approval: peer review during development, supported by automated tests"
 
 [[sources]]
-url = "https://research.google/pubs/modern-code-review-a-case-study-at-google/"
-title = "Sadowski et al.: Modern Code Review: A Case Study at Google"
-relevance = "Authority note (author-facing): low — supports pre-merge review generally, not an AI-reviewer-specific mandate"
+url = "https://raw.githubusercontent.com/OWASP/www-project-top-10-for-large-language-model-applications/main/2_0_vulns/LLM06_ExcessiveAgency.md"
+title = "OWASP Top 10 for LLM Applications 2025: LLM06 Excessive Agency: a person confirms high-impact actions before they are taken"
 
 [decision]
-question = "How should AI-authored changes flow toward the human review gate?"
+question = "Who looks at a change written by an agent before it is merged?"
 default = "ai-pre-review-then-human-review"
-why = "Human reviewers are the scarcest resource in any AI-orchestrated workflow; if every routine output reaches them raw, the queue saturates and review quality drops. An AI reviewer reading against the codified commitments catches the common drift cases cheaply, so the human review pool sees a sharper, smaller queue. The review agent also acts as a forcing function on the codified commitments themselves: commitments that cannot be checked from the diff alone get surfaced and rewritten upstream, which strengthens the commitment library over time. Human-only review works at small scale but saturates the human review pool at AI-orchestrated throughput, where the volume of AI-authored changes routinely exceeds the human pool's capacity to review them carefully. Replacing the human merge gate with AI review entirely cuts the human bottleneck but cedes the final architectural call to a system that cannot be held accountable for the call, which is unacceptable for one-way-door changes regardless of model strength. Batching human review on a fixed cadence with no AI pre-review lets the queue grow faster than batches clear and becomes lossy at scale, because urgent items wait for the next batch and reviewers triage rather than read carefully when the queue is deep."
+why = "An agent can write more changes than people can read with care. An AI review first can catch simple mistakes, so that the person reads a better change. That is a habit that saves time, and many healthy projects work without it. What matters is that a person decides about code that handles sign-in, payments or customer data, because an automatic approval leaves nobody who has looked at it."
 
 [[option]]
 id = "ai-pre-review-then-human-review"
-label = "AI pre-review then human review"
-directive = "Code changes authored by autonomous agents pass through an AI review step. A reviewer agent reads the diff against the project's codified architectural commitments and either approves the change, requests specific changes or escalates the change as out of scope. The human review queue contains only changes the reviewer agent has cleared or has explicitly flagged for human attention. The reviewer step is wired into the change pipeline (a pre-merge hook, a CI job, a bot on the pull request or equivalent) such that the change cannot reach the human merge gate without an approval status from the reviewer agent."
+label = "An AI review comes first and a person then decides on the merge"
+directive = "A change written by an agent is seen by a person before it goes into the main branch, or it belongs to a narrow class that the team lets merge automatically. An AI review before the person's look is a helpful habit and no requirement: a project without one has no fault. The fault is automation that approves and merges whatever an agent writes, with no limit on files or kinds of change: a workflow that approves the agent's pull requests and turns on automatic merging for all of them, or an agent's job that pushes application code of any kind to the main branch. Code for sign-in, payments or customer data then goes live although nobody looked at it. These are correct and not a fault: review by people only; an AI review followed by a person's merge; a person who works alone and merges the agent's pull requests; an agent that only comments or opens issues or pull requests; automatic merging of dependency updates, formatting, translations, generated files or another class that the workflow limits; a release bot that commits a version number and a change log; automatic merging that waits for an approval, such as `gh pr merge --auto` with no step that approves. Whether an approval is required stands in the settings of the platform. When the files show automatic merging and no automatic approval, or don't show who writes the changes, the answer is \"not determined\"."
 remediation = """
-Add an AI review step between an autonomous agent's change and the human review queue: a reviewer agent reads the diff against the project's codified architectural commitments and either approves it, requests specific changes or flags it as out of scope. Configure the human queue to receive only changes the reviewer agent cleared or explicitly escalated, not every raw diff. Verify by confirming a sampled change in the human queue carries a reviewer-agent verdict attached to it.
+Decide which kinds of change may be merged without a person, such as formatting or patch updates
+of dependencies. Remove the step at <path> that approves an agent's pull requests, and limit
+automatic merging to those kinds by author and by changed files. An agent that pushes to the main
+branch opens a pull request instead. Turn automatic merging off for each pull request of the agent
+that is open now, because it stays on when only the workflow changes. When two or more people work
+on the project, also require one approval for the main branch in the settings of the platform. A
+person who works alone leaves that setting off, or nobody could give the approval, and merges each
+pull request by hand. An AI review before that is optional. Verify with a harmless change by the
+agent, such as a comment in a text file, and confirm that it stays open until a person merges it.
 """
-why = "An AI pre-review step catches common drift cases cheaply so the human review pool sees a sharper, smaller queue; the review agent also acts as a forcing function that surfaces commitments that cannot be checked from the diff alone, strengthening the commitment library over time."
+why = "The person reads a change whose simple mistakes are already gone. It costs one more step and some false remarks."
 
 [[option]]
 id = "human-only-review"
-label = "human-only review"
-directive = "AI-authored changes flow directly to the human review queue with no AI reviewer step in between"
-why = "Human-only review works at small scale but saturates the human review pool at AI-orchestrated throughput, where the volume of AI-authored changes routinely exceeds the human pool's capacity to review each one carefully."
+label = "A person reviews an agent's change with no AI review before it"
+directive = "Changes written by an agent go straight to a person, who reads them and decides on the merge."
+why = "A legitimate choice and the most common one. It is simple and works well as long as there are no more changes than the people can read with care."
 
 [[option]]
 id = "ai-review-replaces-human-review"
-label = "AI review replaces human review"
-directive = "the AI reviewer replaces the human merge gate entirely; the AI reviewer's approval is the final word and changes merge without a human approval step"
-why = "Replacing the human merge gate with AI review entirely cedes the final architectural call to a system that cannot be held accountable for the call, which is unacceptable for one-way-door changes regardless of model strength."
+violates = true
+label = "Automation approves and merges every change an agent writes, and no person looks at it"
+directive = "A workflow approves and merges an agent's changes, or an agent pushes them to the main branch, with no limit on files or kinds of change."
+remediation = """
+Decide which kinds of change may be merged without a person, such as formatting or patch updates
+of dependencies. Remove the step at <path> that approves an agent's pull requests, and limit
+automatic merging to those kinds by author and by changed files. An agent that pushes to the main
+branch opens a pull request instead. Turn automatic merging off for each pull request of the agent
+that is open now, because it stays on when only the workflow changes. When two or more people work
+on the project, also require one approval for the main branch in the settings of the platform. A
+person who works alone leaves that setting off, or nobody could give the approval, and merges each
+pull request by hand. An AI review before that is optional. Verify with a harmless change by the
+agent, such as a comment in a text file, and confirm that it stays open until a person merges it.
+"""
+why = "Nobody has looked at the code that goes live. A mistake or a planted instruction in the agent's input can change sign-in, payments or the handling of customer data, and the approval that is on record was given by a program."

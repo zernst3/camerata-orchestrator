@@ -24,7 +24,7 @@ use camerata_core::{Role, RuleId};
 
 const RULE_RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
 const RULE_RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
+const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-ENABLED-1";
 
 fn role_armed_with_rls_family() -> Role {
     Role {

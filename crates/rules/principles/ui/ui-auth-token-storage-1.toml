@@ -1,5 +1,5 @@
 id = "UI-AUTH-TOKEN-STORAGE-1"
-version = 6
+version = 7
 title = "The app's own code never puts a login token or a secret key where any script on the page can read it"
 domain = "ui"
 layer = "universal"
@@ -8,7 +8,7 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Decided by reading the code that runs in the browser and the code that sets session cookies: is an access token, refresh token, session id or secret key written by the app's own code via localStorage.setItem or sessionStorage.setItem, persisted into IndexedDB or set through document.cookie (which can never carry HttpOnly, because only a Set-Cookie response header can set it)? Conformance holds when the server sets the session in a Set-Cookie header with HttpOnly, Secure and an explicit SameSite value and no code of the app copies a token into a store that scripts can read. It fails for each place where the app's own code writes a token there in any form (a wrapper object included) or puts a secret key there. An auth library that keeps the login in the browser by its documented default (for example Supabase's browser client or Firebase Authentication) is one low severity problem for the whole app and not one for each place. A setting that moves the login to a less safe place than the library's default fails."
+qualifies = "Decided by reading the code that runs in the browser and the code that sets session cookies: is an access token, refresh token, session id or secret key written by the app's own code via localStorage.setItem or sessionStorage.setItem, persisted into IndexedDB or set through document.cookie (which can never carry HttpOnly, because only a Set-Cookie response header can set it)? Conformance holds when the server sets the session in a Set-Cookie header with HttpOnly, Secure and an explicit SameSite value and no code of the app copies a token into a store that scripts can read. It fails for each place where the app's own code writes a token there in any form (a wrapper object included) or puts a secret key there. An auth library that keeps the login in the browser by its documented default (for example Supabase's browser client or Firebase Authentication) is one low severity problem for the whole app and not one for each place. A setting that moves the login out of memory into a store that scripts can read fails. A short-lived access token in memory, tokens for mobile or server clients and values that sign nobody in are fine."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/522.html"
@@ -37,6 +37,18 @@ title = "Firebase docs: Manage User Sessions: a refresh token expires only when 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"
 title = "OWASP Cross-Site Request Forgery Prevention Cheat Sheet: SameSite does not replace a proper defense against forged requests in most deployments"
+
+[[sources]]
+url = "https://datatracker.ietf.org/doc/html/draft-ietf-oauth-browser-based-apps"
+title = "IETF OAuth working group: OAuth 2.0 for Browser-Based Applications: tokens kept only in memory, and tokens in localStorage that any script of the origin can read"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/entra/msal/javascript/browser/caching"
+title = "Microsoft: Caching in MSAL.js: sessionStorage by default; the encryption in localStorage is not meant as additional security"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/security/rotate-leaked-api-keys"
+title = "Supabase docs: Rotate a leaked or compromised API key: the order of the steps, and that retiring a service_role key also deactivates the anon key"
 
 [decision]
 question = "Where does the login live in the browser: in a cookie that the server sets with HttpOnly, in the place an auth library uses by default, or in a store that the app's own code writes and any script can read?"
@@ -74,15 +86,23 @@ between requests, a distinct storage-location question from how it travels in an
 id = "httponly-secure-samesite-cookie-only"
 label = "The server sets the session in an HttpOnly, Secure, SameSite cookie, and no code of the app copies a token to where scripts can read it"
 directive = """
-When the app's own server issues the session, it sets access tokens, refresh tokens and session identifiers only through
-a Set-Cookie response header with HttpOnly (so that no script on the page can read the value), Secure (HTTPS only) and an
-explicit SameSite value (Lax for most apps, Strict where the cost for the user is acceptable; a cross-site app uses
-SameSite=None). It then checks the origin or a token on every request that changes something, because the browser
-attaches the cookie by itself. No code of the app calls localStorage.setItem, sessionStorage.setItem or an
-IndexedDB write with a token value or sets one through document.cookie, which cannot carry HttpOnly. No secret key (a
-Supabase secret or service_role key, a payment or email provider's secret key) reaches the browser at all. Breaking
-this is usually high severity, because any script that gets into the page can then use the login or the key elsewhere.
-If the page only needs to know that somebody is signed in, it keeps a plain flag and never the token.
+When the app's own server issues the session, every token or session identifier that must survive a page reload goes to
+the browser only through a Set-Cookie response header with HttpOnly (so that no script on the page can read the value),
+Secure (HTTPS only) and an explicit SameSite value (Lax for most apps, Strict where the cost for the user is acceptable;
+a cross-site app uses SameSite=None). No code of the app calls localStorage.setItem, sessionStorage.setItem or an
+IndexedDB write with such a token (one that signs somebody in) or sets one through document.cookie, which cannot carry
+HttpOnly. No secret key (a Supabase secret or service_role key, a payment or email provider's secret key) reaches the
+browser at all. Breaking this is usually high severity, because any script that gets into the page can then use the
+login or the key elsewhere. A cookie that has HttpOnly and Secure and only lacks an explicit SameSite value is low
+severity.
+
+These are correct and not a fault: a short-lived access token that is kept only in a variable in memory; tokens returned
+to a mobile app, a command line tool or another server; a session cookie that an auth library sets on the server; Secure
+switched off only for local development (`secure: process.env.NODE_ENV === 'production'`); a value that signs nobody in,
+such as the token of a push notification, a request forgery token in a readable cookie or an invitation code; a plain
+flag that says that somebody is signed in. Whether requests are protected against forgery is covered by
+SEC-CSRF-SERVER-RENDERED-FORMS-1 and not reported here. When the code doesn't show who sets the cookie or what the
+stored value is, the answer is "not determined" and no fault is asserted.
 
 An auth library that keeps the login in the browser by its documented default is a smaller matter, for example
 Supabase's browser client (`createClient` from @supabase/supabase-js keeps it in localStorage) or Firebase
@@ -95,21 +115,34 @@ cookies of @supabase/ssr are not HttpOnly either, because the browser needs the 
 documented (`createBrowserClient`, and `createServerClient` with its `setAll` cookie handler) is the same low severity
 case.
 
-This covers only what the library itself does. A setting that moves the login to a less safe place than the library's
-default is the app's own choice and is the serious case, for example `cacheLocation: "localstorage"` for the browser
-client of Auth0, which keeps the login in memory by default. Code of the app that takes the token out, for example from
+This covers only what the library itself does. A setting that moves the login out of memory into a place that scripts can
+read is the app's own choice and is the serious case, for example `cacheLocation: "localstorage"` for the browser client
+of Auth0, which keeps the login in memory by default. Microsoft's MSAL is different: scripts on the page can read its
+default, sessionStorage, as well, so its documented localStorage setting is the same low severity case. Code of the app that takes the token out, for example from
 `supabase.auth.getSession()` or `user.getIdToken()`, and writes it to localStorage, sessionStorage or document.cookie is
 the serious case above. Sending the token along with a request is not storing it. The publishable or anon key of
 Supabase and the apiKey of a Firebase web configuration are made for the browser and are not secret keys.
 """
 remediation = """
-If the app's own code writes a token to localStorage, sessionStorage, IndexedDB or document.cookie, remove that write.
-Where the app's own server issues the session, let the server set it in a Set-Cookie response header with HttpOnly,
-Secure and an explicit SameSite value, and let the browser attach it to requests. Then check the origin or a token on
-every request that changes something. SameSite alone is not enough for that. Where an auth library holds the login,
-ask the library for the token when a request needs it and store no copy, and remove a setting that moves the login to
-a less safe place than the library's default. Move a secret key to the server and replace it
-with a new one, because the old one has been public.
+If the app's own server issues the session and the app's code stores the token, change it in this order so that nobody
+is locked out. First let the server set the session in a Set-Cookie response header with HttpOnly, Secure and an
+explicit SameSite value, and let it accept the cookie as well as the old header. In the same step check the origin or
+a token on every request that changes something, because the browser now attaches the login by itself. SameSite alone
+is not enough for that. Then release the page that relies on the cookie, stores no token and deletes the stored one
+when it loads. People who are signed in sign in once more, unless the server exchanges their old token for a cookie.
+Mobile apps go on using the header. When the old pages are gone, end the old tokens. If the API is on another site
+than the page, the cookie needs SameSite=None and the API must allow exactly that origin with credentials.
+
+Where an auth library holds the login, ask the library for the token when a request needs it, store no copy and delete
+the copy that the app stored, not the library's own entry, when the page loads. If a setting moved the login from
+memory into localStorage, remove it. People may then have to sign in again, also after a reload, so test that first.
+
+If a secret key reached the browser, move the calls that use it to the server, behind a check of who is asking and what
+that person may do, and replace the key at once, because the old one has been public. Create the new key, give it to
+every server that uses it, check that they work and then end the old one. If somebody is already misusing the old key,
+end it first, even if parts of the app stop until the new one is in place. With an old Supabase service_role key, first move the browser and
+mobile clients to the publishable key, because switching off the old keys ends the anon key too. Then revoke the old
+JWT secret as Supabase's guide describes.
 
 If the only point is that an auth library keeps the login in the browser by default, keep the library's handling and
 lower the risk around it: render no unsafe HTML, add a content security policy and keep the number of outside scripts
@@ -117,7 +150,7 @@ small. With Firebase Authentication, end the logins of an account on the server 
 device is lost or a login may be stolen. Moving a Supabase app to @supabase/ssr lets the server read the login as well, but its cookies are not HttpOnly,
 so a script that gets into the page can still read them.
 
-Verify by signing in and looking for the token in the browser's storage and in document.cookie: a session that the
+Verify in a test environment by signing in and looking for the token in the browser's storage and in document.cookie: a session that the
 app's own server issued must not be there, and with an auth library only the library's own entry may be.
 """
 effort = "medium"
@@ -128,6 +161,15 @@ id = "store-token-in-local-or-session-storage"
 violates = true
 label = "The app's own code stores the access or refresh token in localStorage or sessionStorage and attaches it to each request"
 directive = "After login the app's own code writes the access token (and often the refresh token) to localStorage or sessionStorage, and its request code reads it from there to attach as an Authorization header on each outgoing request."
+remediation = """
+Let the server set the session in a Set-Cookie response header with HttpOnly, Secure and an explicit
+SameSite value, and let it accept the cookie as well as the old header while pages change over.
+Check the origin or a token on every request that changes something. Then release the page that
+stores no token and deletes the stored one when it loads, and end the old tokens afterwards. If an
+auth library holds the login, ask it for the token when a request needs it and store no copy. Verify
+in a test environment that no token of the app is left in the browser's storage after signing in.
+"""
+effort = "medium"
 why = "Rejected: any script that runs on the page can read Web Storage, so a single cross-site scripting flaw or one bad dependency hands the attacker a session token that works from any other machine until it expires. The app's own code put it there, so the app can also stop doing it."
 
 [[option]]
@@ -135,4 +177,12 @@ id = "cookie-set-via-client-side-javascript-no-httponly"
 violates = true
 label = "Set the session cookie via client-side JavaScript (document.cookie) rather than a server Set-Cookie header"
 directive = "After receiving a token from the login response body, client-side JavaScript sets it as a cookie via document.cookie, rather than the server setting it directly via a Set-Cookie response header."
+remediation = """
+Let the server set the cookie in a Set-Cookie response header with HttpOnly, Secure and an explicit
+SameSite value, and remove the write to document.cookie. A script can't delete or replace the new
+cookie, so let the server end the session at sign-out. Check the origin or a token on every request
+that changes something. Verify in a test environment that the session can't be seen in
+document.cookie after signing in and that signing out works.
+"""
+effort = "medium"
 why = "Rejected: a cookie set via document.cookie can never carry the HttpOnly attribute (only a server's Set-Cookie response header can set it) so this pattern produces a cookie that LOOKS like the safer storage mechanism while remaining exactly as JS-readable (and therefore XSS-exfiltrable) as localStorage. The token must be set directly by the server's response header to actually gain HttpOnly's protection."

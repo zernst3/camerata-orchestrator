@@ -3545,7 +3545,7 @@ pub async fn audit_repos_with_llm_controlled(
                             // W5: that silence is honest ONLY when nothing was ever shipped for
                             // this id. A rule a REAL checker answers but that didn't produce a
                             // credited verdict for THIS repo (config-gated,
-                            // `.camerata/architecture.toml` absent — `ARCH-HANDLER-NO-DB-1`,
+                            // `.camerata/architecture.toml` absent — `ARCH-STRICT-LAYERING-1`,
                             // `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`,
                             // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today) must NOT silently read
                             // the same as an ordinary prose-only rule once the semantic phase
@@ -4539,7 +4539,7 @@ pub async fn audit_repos_with_llm_controlled(
     // Client-report fix (2026-10-07 grading pass): a rule declaring mechanical/architectural
     // enforcement with no wired detector is deliberately NOT folded in here per-rule anymore.
     // `rule_disclosure` used to be called once per such rule, each becoming its own
-    // internal-vocabulary `FailedPass` ("PYTHON-PARAMETERIZED-SQL-1 declares mechanical
+    // internal-vocabulary `FailedPass` ("ARCH-NO-PAN-STORAGE-1 declares mechanical
     // enforcement but has no wired detector...") — a corpus with 19 such rules shipped 19 of
     // these bullets to the CLIENT, duplicated across the executive summary and methodology
     // (`report_export::build_report_json` renders `failed_passes` in both sections). The full
@@ -5898,7 +5898,7 @@ mod tests {
             "PROCESS-BRANCH-NAMING-1",
             "SEC-NO-HARDCODED-SECRETS-1",
             "SUPABASE-RLS-ENABLED-1",
-            "ARCH-HANDLER-NO-DB-1",
+            "ARCH-STRICT-LAYERING-1",
             "UI-UTC-DATES-1",
             "RUBY-FROZEN-STRING-LITERAL-1",
         ];
@@ -6644,8 +6644,6 @@ mod tests {
             "SUPABASE-RLS-NO-POLICY-1",
             "SUPABASE-RLS-INITPLAN-1",
             "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-            "SUPABASE-RLS-POLICY-DISABLED-1",
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
             "SUPABASE-RLS-USER-METADATA-1",
             "SUPABASE-RLS-VIEW-INVOKER-1",
             "SUPABASE-AUTH-EDGE-JWT-1",
@@ -6666,7 +6664,7 @@ mod tests {
             "SUPABASE-EXPOSURE-MATVIEW-1",
             "SUPABASE-EXPOSURE-SCHEMAS-1",
             "SUPABASE-AUTH-ANON-SIGNIN-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
+            "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
             "SUPABASE-AUTH-SESSION-LIFETIME-1",
             "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
             "SUPABASE-AUTH-PASSWORD-POLICY-1",
@@ -6792,14 +6790,12 @@ mod tests {
         );
     }
 
-    /// P7: the real onboarding path (detect_stack -> domains_for_stack -> propose_corpus_rules
-    /// against the real corpus) must NOT recommend JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 for a
-    /// Next.js repo — it is opt-in only (its option set conflates route organization with auth
-    /// enforcement; see the corpus audit) — even though it's grounded and this repo's stack
-    /// matches its domain exactly. It must still be LISTED (present in the payload) so the
-    /// architect can deliberately opt in.
+    /// The real onboarding path (detect_stack -> domains_for_stack -> propose_corpus_rules against
+    /// the real corpus) recommends and pre-checks JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 for a Next.js
+    /// repo (owner, 2026-12-22; it was opt-in only while its options mixed up route organization
+    /// and access checks).
     #[tokio::test]
-    async fn propose_corpus_rules_never_recommends_the_opt_in_next_route_placement_rule() {
+    async fn propose_corpus_rules_recommends_the_next_route_placement_rule_for_a_next_repo() {
         let files = vec![
             (
                 "app/page.tsx".to_string(),
@@ -6826,19 +6822,13 @@ mod tests {
         let rule = proposed
             .iter()
             .find(|r| r.id == "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1")
-            .expect("the rule must still be LISTED for the architect to opt into manually");
+            .expect("the rule must be proposed for a Next.js repo");
         assert!(
             rule.repos.contains(&"acme/web".to_string()),
-            "it must still be domain-matched to this Next.js repo: {rule:?}"
+            "it must be domain-matched to this Next.js repo: {rule:?}"
         );
-        assert!(
-            !rule.recommended,
-            "an opt-in-only rule must never be pre-recommended, even when stack-matched: {rule:?}"
-        );
-        assert!(
-            !rule.is_auto_recommended,
-            "an opt-in-only rule must never be pre-checked, even when grounded: {rule:?}"
-        );
+        assert!(rule.recommended, "must be recommended: {rule:?}");
+        assert!(rule.is_auto_recommended, "must be pre-checked: {rule:?}");
     }
 
     #[tokio::test]

@@ -465,7 +465,7 @@ async fn firebase_ownership_says_why_a_printed_example_is_still_a_fault() {
 /// only Supabase's own public recommendation to use the exact redirect URL in production.
 #[tokio::test]
 async fn redirect_allowlist_reports_any_wildcard_in_the_host() {
-    let rule = rule("SUPABASE-AUTH-REDIRECT-ALLOWLIST-1").await;
+    let rule = rule("SEC-SIGNIN-RETURN-ADDRESS-EXACT-1").await;
     let required = required(&rule);
     assert_says(
         &required,

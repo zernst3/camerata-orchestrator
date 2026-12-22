@@ -1,50 +1,99 @@
 id = "ARCH-SERVER-AUTHZ-1"
-version = 5
-title = "Authorization on the server; UI renders permission hints"
+version = 7
+title = "The server decides who may do an action, and the page only shows or hides it"
 domain = "permissions"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "The fault is an action with no check on the server. A UI that reads a role or permission only to show or hide controls, while the server enforces the same rule, is not a fault. When the server side of the action isn't in the inspected code, the answer is \"not determined\" and no fault is asserted. Conformance holds when every action that changes or returns protected data checks the caller's role or permission on the server, whatever the UI shows. Permission flags that the server sends with a resource are advice and not a condition. The same goes for a lint rule that keeps permission logic out of client code (ESLint no-restricted-imports or no-restricted-syntax, or the stack equivalent): no off-the-shelf rule knows the project's own helper names, so a project that wants one configures it itself."
+qualifies = "The fault is an action that the app means to limit and that the server performs with no check of its own. Not a fault: a UI that reads a role only to show or hide controls while the server enforces the same rule, a row policy under which the browser's own call runs, a check that the record belongs to the caller, a login check where every logged in user may act and an address that has to work without a login. When the server side of the action isn't in the inspected code, the answer is \"not determined\" and no fault is asserted. A check that looks only at the login while the right depends on the record belongs to ARCH-FETCH-THEN-AUTHORIZE-1. Permission flags that the server sends with a resource are advice and not a condition."
 verification = "grounded"
 
 [[sources]]
-url = "CONVENTIONS.md"
-title = "CONVENTIONS.md: §ARCH-SERVER-AUTHZ-1 (authorization on the server; UI renders permission hints)"
-
-[[sources]]
-url = "https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md"
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md"
 title = "OWASP ASVS 5.0.0: V8 Authorization, 8.3.1: authorization rules are enforced at a trusted service layer and not by controls an untrusted consumer could manipulate, such as client-side JavaScript"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
 title = "OWASP Authorization Cheat Sheet: client-side checks may improve the user experience and are never the decisive factor; access control checks are performed server-side"
 
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/data-security"
+title = "Next.js documentation: Data security: a Server Action is reachable by a direct POST request, and a check on the page does not extend to the actions defined in it"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+title = "Supabase documentation: Row Level Security: a policy is executed every time the table is accessed, like a condition added to every query"
+
 [decision]
-question = "Where are authorization decisions made, and how does the UI learn what the user may do?"
+question = "What happens when someone calls the server directly, without the page that hides the button?"
 default = "authorization-on-the-server-ui-renders-permission-hints"
-why = "A check in the browser can be skipped: anyone can call the server directly, with any role the page would have hidden the button from. So the check that protects an action runs on the server, on every request. A UI may still read a role or permission to show or hide a control, because nothing depends on that check. The two can drift apart as they evolve, which confuses users and opens nothing as long as the server decides. Permission flags that the server computes and sends with each resource keep them in step."
+why = "A check in the browser can be skipped: anyone can call the server directly, whatever the page would have hidden. So the check that protects an action runs on the server, or in the database when the browser talks to it directly. A page may still read a role to show or hide a control, because nothing depends on that check. The two can drift apart, which confuses users and opens nothing as long as the server decides."
 
 [[option]]
 id = "authorization-on-the-server-ui-renders-permission-hints"
-label = "Authorization on the server; UI renders permission hints"
-directive = "Every action that changes or returns protected data checks the caller's role or permission on the server, on every request. The UI reads a role or permission only to show or hide controls and never as the check that protects the action. Permission flags computed by the server and carried on the resource response (e.g. _can: { manage: true }) are the advised way to keep the UI in step with the server."
+label = "The server or the database checks who may do an action, and the page only shows or hides controls"
+directive = "Who may do an action that changes or returns protected data is checked on the server or in the database on each request, and the page only shows or hides controls. The fault is an action that the app means to limit and that the server performs with no check of its own: the page hides the button from other roles while the endpoint behind it does the work for anyone, the endpoint checks only the login although the page asks for a role or a permission, or an endpoint that changes or returns private data asks for no login at all. A check on the page that shows a form doesn't protect the endpoint or the Server Action behind it. It is critical when protected data can be read or changed without a login, high when any logged in user can do it and medium when only a feature of a paid plan is open. One endpoint is one problem. These are correct and not a fault: a check of a role or a permission, also one that is stricter than the page or has another name, when it covers the same right; a check that the record belongs to the caller or their team, with no role, unless the page asks for a role inside the team; a check of the login alone, where every logged in user may do the action; a database function that checks the caller; a row policy or a security rule in the database, under which the browser's own call runs (`supabase.from('todos').delete().eq('id', id)` with a policy that compares the owner, Firebase security rules), but not for a column that people must not set in their own row, such as a role, a plan, a balance or an approval: such a policy decides about rows and not about columns, so it is a fault when nothing else refuses that column; a check in a middleware, a guard, a decorator, a dependency, a route group or a gateway that the request passes; an address that has to work without a login, such as a sign-up, a sign-in, a password reset, a public page or list, a contact form or a health check; a webhook that checks a signature; a scheduled call that checks a secret; an address that the code or its documentation names as public; an answer of 404 instead of 403; a control that is hidden for another reason, such as a feature flag, the size of the screen or a step in a form; an action that changes only the display in the browser; a page that reads a role to show or hide a control, when the server checks too. Permission flags that the server sends with a record are a good way to keep the page in step, and their absence is no fault. An action that checks the login but not whether the record belongs to the caller belongs to ARCH-FETCH-THEN-AUTHORIZE-1. When the server side of the action, the middleware or the database's policies aren't in the code, as in a repository that holds only the front end, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add the check to the server endpoint or function that performs the action: take the caller's
-identity from the session, look up the role or permission there and refuse the request when it is
-missing. Keep the check in the UI only for showing or hiding the control. To keep the two in step,
-the server can send permission flags with the resource (for example _can: { manage: true }). Verify
-by calling the endpoint directly as a user without the permission and confirming that it is
-refused.
+When the action is open to people who aren't signed in, do this today. First look who calls the
+address at <path>: the page, older app versions, jobs, webhooks and other services. A job without a
+signed-in user needs a way in of its own, such as a secret, before the check goes live or it stops.
+Look also whether the existing users have the role in the data that the check will read, or they are
+locked out.
+
+Then add the check to the endpoint, the function or the Server Action that performs the action,
+before anything is read or changed. Take the caller from the verified session and the role from the
+database or a signed claim, never from the request. Keep the check on the page only to show or hide
+the control.
+
+Where the browser calls the database directly, the check is a row policy on the table: one for each
+of read, insert, update and delete that the app uses. A row policy doesn't protect a single column. Keep a role, a plan, a balance or an approval in a table of its own that this login can't write, or set it in server code. Taking away the right to the column is the last choice, and then for both ways: `revoke insert, update` on the table, then `grant insert (<columns>), update (<columns>)`. Turning row level security on with no policy shuts every user out, so write and test the policies on a copy first and switch them on together in
+one migration.
+
+If the action was open to everyone, look in the log for calls that shouldn't have happened. Verify
+on a test copy by calling the address directly: without a login, as a user without the right and as
+a user with it. Only the last one gets through, nothing has changed for the others, and each job
+still runs. Only if the owner of the product decides that everyone may do this, remove the condition
+on the page instead and say so in a comment at the route.
 """
 effort = "medium"
-why = "Only a check on the server holds against a caller who skips the page, so it decides. Hiding a control in the UI is a courtesy to the user, and flags computed by the server keep that courtesy in step with the decision."
+why = "Only a check on the server or in the database holds against a caller who skips the page. Hiding a control is a courtesy to the user."
 
 [[option]]
 id = "the-ui-inspects-raw-permission-codes-or-role-mem"
 violates = true
 label = "The only role or permission check for an action runs in the browser"
-directive = "the UI inspects permission codes or role membership in browser code to decide whether the user may perform an action, and the server performs that action without a check of its own"
-why = "The server performs the action for anyone who calls it directly, so the hidden button protects nothing: a signed-in user without the role reaches the action by sending the request the page would have sent."
+directive = "The page looks at a role or a permission to decide whether the user may do something, and the server performs that action without a check of its own or checks only the login."
+why = "The server performs the action for anyone who calls it directly, so the hidden button protects nothing: a user without the role sends the request that the page would have sent."
+remediation = """
+When the action is open to people who aren't signed in, do this today. First look who calls the
+address at <path>: the page, older app versions, jobs, webhooks and other services. A job without a
+signed-in user needs a way in of its own, such as a secret, before the check goes live or it stops.
+Look also whether the existing users have the role in the data that the check will read, or they are
+locked out.
+
+Then add the check to the endpoint, the function or the Server Action that performs the action,
+before anything is read or changed. Take the caller from the verified session and the role from the
+database or a signed claim, never from the request. Keep the check on the page only to show or hide
+the control.
+
+Where the browser calls the database directly, the check is a row policy on the table: one for each
+of read, insert, update and delete that the app uses. A row policy doesn't protect a single column. Keep a role, a plan, a balance or an approval in a table of its own that this login can't write, or set it in server code. Taking away the right to the column is the last choice, and then for both ways: `revoke insert, update` on the table, then `grant insert (<columns>), update (<columns>)`. Turning row level security on with no policy shuts every user out, so write and test the policies on a copy first and switch them on together in
+one migration.
+
+If the action was open to everyone, look in the log for calls that shouldn't have happened. Verify
+on a test copy by calling the address directly: without a login, as a user without the right and as
+a user with it. Only the last one gets through, nothing has changed for the others, and each job
+still runs. Only if the owner of the product decides that everyone may do this, remove the condition
+on the page instead and say so in a comment at the route.
+"""
+effort = "medium"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/Top10/master/2021/docs/en/A01_2021-Broken_Access_Control.md"
+title = "OWASP Top 10:2021: A01 Broken Access Control: access control works only in trusted server-side code"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/602.html"
+title = "CWE-602: Client-Side Enforcement of Server-Side Security: checks made in the client are repeated on the server"

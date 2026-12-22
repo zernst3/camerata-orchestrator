@@ -730,9 +730,9 @@ async fn deterministic_finding_with_real_location_exports_high_confidence_and_an
 /// has already had its say, never before it.
 #[test]
 fn deterministic_finding_downgraded_to_informational_is_not_high() {
-    let unlocated = finding("SUPABASE-RLS-POLICY-DISABLED-1", "", 0, "critical");
+    let unlocated = finding("SUPABASE-RLS-ENABLED-1", "", 0, "critical");
     assert_eq!(unlocated.confidence, None, "never calibrated");
-    let report = report_with(vec![unlocated], vec!["SUPABASE-RLS-POLICY-DISABLED-1"]);
+    let report = report_with(vec![unlocated], vec!["SUPABASE-RLS-ENABLED-1"]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
@@ -2426,3 +2426,42 @@ fn citation_join_labels_preview_finding_by_its_real_tool() {
 }
 
 // ── What's-healthy derivation ──────────────────────────────────────────────
+
+/// A rule can leave the choice open (no default) and still mark one fault. A defect of such a rule
+/// gets the fix of that fault, and no fix is made up for a finding of another kind.
+#[tokio::test]
+async fn a_defect_of_a_rule_without_a_default_gets_the_fix_of_its_marked_fault() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    for id in [
+        "ARCH-API-DTOS-1",
+        "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1",
+    ] {
+        let rule = corpus.get_by_id(id).expect("the rule is in the corpus");
+        assert!(rule.default_option.is_none(), "{id}");
+        assert!(rule.only_marked_option().is_some(), "{id}");
+        let mut f = finding(id, "src/app.ts", 3, "high");
+        assert_eq!(resolve_fix(id, Some(&corpus), &f, None), None, "{id}");
+        f.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+        let fix = resolve_fix(id, Some(&corpus), &f, None).expect("a defect has a fix");
+        assert!(fix.contains("src/app.ts"), "{id}: {fix}");
+    }
+}
+
+/// A saved project keeps the option ids of the rules as they were. An id that the rule no longer
+/// has must not leave the finding without a fix.
+#[tokio::test]
+async fn an_option_id_the_rule_no_longer_has_reads_as_its_default() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    let id = "ARCH-WORKFLOW-ONE-PATH-1";
+    let f = finding(id, "src/app.ts", 3, "medium");
+    let standard = resolve_fix(id, Some(&corpus), &f, None);
+    assert!(standard.is_some());
+    assert_eq!(
+        resolve_fix(id, Some(&corpus), &f, Some("an-option-of-the-old-rule")),
+        standard
+    );
+}

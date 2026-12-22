@@ -1,6 +1,6 @@
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
-version = 5
-title = "A view in an exposed schema must set security_invoker = true so it does not bypass base-table RLS"
+version = 6
+title = "A view that the API exposes doesn't show or change rows that the policies of its tables keep from the caller"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "structured"
@@ -11,14 +11,13 @@ inspectable = true
 # SQL files and migration folders, and also inside TypeORM / Knex / Alembic / Rails / sqlx migrations in
 # other languages, which the `contains_any` markers catch wherever the file sits.
 applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/migration/**", "**/db/**", "**/database/**", "**/schema/**", "**/schemas/**", "**/seeds/**", "**/*seed*", "**/alembic/**", "**/supabase/**", "**/*.psql", "**/*.pgsql", "**/*.ddl"], contains_any = ["create policy", "alter policy", "drop policy", "row level security", "security definer", "security invoker", "create or replace function", "create function", "create or replace procedure", "create procedure", "create view", "create or replace view", "create materialized view", "grant ", "alter table", "storage.objects", "auth.users", "search_path"] }
-# Severity floor. Rationale: a view without security_invoker executes as its owner, who on
-# Supabase is typically privileged, so it reads straight through the RLS on its base tables —
-# the tables are locked and the view beside them is not, with nothing in the migration diff
-# signalling it. Splinter's 0010. High.
-min_severity = "high"
+# Severity floor. A view that hands out private rows past the policies of its tables is high or
+# critical. A view that lets a visitor see a few columns too many is less. Views that are narrow on
+# purpose are no fault. Medium, with no ceiling.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-granular scan of CREATE VIEW statements in exposed schemas (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse): a view lacking the `security_invoker = true` WITH-option (available Postgres 15+) executes with its OWNER's privileges by default, which silently bypasses the RLS policies on its underlying base tables. Conformance holds when every view in an exposed schema explicitly sets security_invoker = true, or is a security-barrier view intentionally curated as a controlled, narrower surface over a locked-down base table (a legitimate exception the finding should name, not silently allow)."
+qualifies = "Applies to views in a schema that the API exposes (`public` by default). A view reads with its owner's rights unless `security_invoker` is set, and past the policies of its tables. The fault is a view without it that shows `anon` or `authenticated` rows or columns that aren't meant for them, or that lets them write to the table underneath. Not a fault: `security_invoker` set when the view is created or later, a view closed to both roles, a view that filters by the caller and a view that shows only columns meant for everyone and can only be read. Materialized views belong to SUPABASE-EXPOSURE-MATVIEW-1 and views over `auth.users` to SUPABASE-AUTH-USERS-EXPOSED-1."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/database-advisors?lint=0010_security_definer_view"
@@ -27,57 +26,76 @@ linter = "splinter: security_definer_view"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/sql-createview.html"
-title = "PostgreSQL docs: CREATE VIEW: the security_invoker option"
+title = "PostgreSQL documentation: CREATE VIEW: security_invoker, and simple views are automatically updatable"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-alterview.html"
+title = "PostgreSQL documentation: ALTER VIEW: options of an existing view"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+title = "Supabase docs: Row Level Security: views bypass it by default, and how to expose a view safely"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html"
+title = "PostgreSQL documentation: ALTER DEFAULT PRIVILEGES: privileges for tables include views"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/postgres/postgres/master/src/backend/commands/view.c"
+title = "PostgreSQL source: CREATE OR REPLACE VIEW replaces the existing options, even with an empty list"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/api/securing-your-api"
+title = "Supabase docs: Securing your API: which rights older projects give anon and authenticated on new objects"
 
 [decision]
-question = "Must every view in an API-exposed schema explicitly set security_invoker = true?"
+question = "Does a view that the API exposes show or change rows that the policies of its tables keep from the caller?"
 default = "flag-views-without-security-invoker"
-why = """
-By default, a Postgres view executes queries against its underlying tables using the VIEW OWNER's
-privileges, not the querying user's. This is documented CREATE VIEW behavior, and the
-security_invoker WITH-option (Postgres 15+) is the switch that makes a view instead check
-privileges (including RLS) against the actual invoking role. Because Supabase table owners are
-typically a privileged role, an exposed view with no security_invoker silently reads through any
-RLS policy on its base tables: the base tables are locked, but the view sitting next to them is
-not. This is Splinter's security_definer_view lint (0010, confirmed against the live
-database-advisors page: the lint name mirrors the pre-Postgres-15 SECURITY DEFINER-equivalent
-default behavior of views, not a literal `SECURITY DEFINER` keyword, which views do not use).
-
-The match-set is a per-statement fact: does a CREATE VIEW statement targeting an exposed schema
-carry `WITH (security_invoker = true)`? No cross-file replay is required for the flag itself,
-though the "is this view intentionally curated as a narrower, reviewed surface" judgment (e.g. a
-view deliberately excluding sensitive columns for read convenience) is a legitimate exception the
-finding should surface by name rather than silently skip. The report names the view and asks
-whether the wider access was deliberate.
-"""
+why = "A view reads its tables with the rights of its owner, and on Supabase the owner bypasses Row Level Security. With `security_invoker` it uses the rights and policies of the caller. That is right for most views. A view that shows a few safe columns of a locked table on purpose needs the owner's rights, and with `security_invoker` it would be empty. So the question is what the view shows and whether it can be written through."
 
 [[option]]
 id = "flag-views-without-security-invoker"
-label = "Every view in an API-exposed schema sets security_invoker = true"
-directive = """
-Views in an API-exposed schema are created `WITH (security_invoker = true)`. Without it, Postgres
-runs a view's underlying queries with the VIEW OWNER's privileges rather than the querying user's,
-and because Supabase table owners are typically a privileged role, that means the view reads
-straight through whatever RLS policies guard its base tables. The tables are locked; the view
-sitting beside them is not, and nothing in the migration diff says so.
-
-`security_invoker` (Postgres 15+, which Supabase runs) makes the view re-check privileges, RLS
-included, against the actual invoking role, which costs nothing and removes the bypass. Where a
-view is deliberately meant to be a narrower curated surface over a locked-down base table (a
-reviewed read-convenience view excluding sensitive columns) that is a real design, but it is one
-the project states and reviews rather than one that arises from leaving the option off.
-"""
+label = "Views that the API exposes respect the policies of their tables or show only what everyone with access may see"
+directive = "A view reads its tables with the rights of its owner, which on Supabase bypass Row Level Security, unless `security_invoker` is set. The fault is a view in an API-exposed schema (`public` unless the settings say otherwise) that `anon` or `authenticated` can read, that doesn't have `security_invoker` and that shows rows or columns that aren't meant for everyone with that role, such as all orders or customers of a table whose policies limit each user to their own. A second fault is a simple view over one table through which these roles can write: PostgreSQL passes an insert, update or delete on to the table, past its policies. These are correct and not a fault: `security_invoker` set to `true`, `on`, `yes` or `1`, in `CREATE VIEW` or later with `ALTER VIEW ... SET`; a view whose rights are revoked from `anon` and `authenticated`; a view in a schema that the API doesn't expose; a view that filters by the caller itself (`where user_id = (select auth.uid())`); a view that shows only columns meant for everyone, such as a name and picture from a locked profiles table, when these roles can only select from it. The state at the end of the migrations counts: `CREATE OR REPLACE VIEW` without the option removes it again. Older Supabase projects gave `anon` and `authenticated` every right on new tables and views in `public`, so a view there counts as readable unless the code revokes the rights or switches these defaults off. On those projects a simple view can also be written through, unless the right to write is revoked. When the code doesn't show whether the columns are private, or whether the roles may write, the answer for that part is \"not determined\". Materialized views and views over `auth.users` are covered by the conventions on those and not by this one."
 remediation = """
-Add `ALTER VIEW <view> SET (security_invoker = true);` (or recreate the view with
-`WITH (security_invoker = true)`) in a new migration, so it re-checks the RLS policies of the
-tables it reads instead of running with the view owner's privileges. Verify by confirming a
-request that RLS would deny on the underlying table is now also denied through `<view>`.
+First decide what callers should see in `<view>`. If each user should see only what the policies on
+its tables allow, run `alter view <view> set (security_invoker = true);` in a new migration. From
+then on callers need the right to select from the tables underneath and a policy there, or the view
+is empty or refused, so check that first. If the view shows a few safe columns of a table that
+callers may not read, don't set the option and don't open the table. Keep the view and run `revoke
+all on <view> from public, anon, authenticated;` and then `grant select on <view> to authenticated;`
+in the same migration, with `anon` added if visitors may see it. That stops writes through the view.
+If only the server uses the view, revoke the rights and grant none back to these roles. If the view
+shows private rows to others today, revoke first and accept that pages which read it show an error
+until this is done. Repeat `with (security_invoker = true)` in every later `create or replace view`,
+and set the rights again whenever a migration drops and creates the view. No data is changed by
+this. Verify on a test copy, as a visitor and as two different users, that the view shows each one
+only what they may see, that the pages which use it still work and that an update through it is
+refused where nobody should write.
 """
-why = "A view with no security_invoker executes as its owner by default and is the single most common way an otherwise-correct RLS setup is silently bypassed. The base tables are locked, the view reading them is not, and nothing in the migration diff signals that to a reviewer."
+effort = "medium"
+why = "A view with `security_invoker` follows the policies of its tables, and a view that is narrow on purpose shows and allows only what was decided for it."
 
 [[option]]
 id = "allow-owner-privileged-views-for-convenience"
 violates = true
-label = "Views built for internal reporting or aggregation omit security_invoker and run with the owner's privileges"
-directive = "Views whose purpose is internal reporting or aggregation rather than direct end-user data access are created without `security_invoker`, running with the view owner's privileges on the basis that internal tooling does not need row-level scoping."
-why = "Rejected: 'internal dashboard' is not a property a static scan (or a reviewer, months later) can verify at the view definition site: the same view is routinely later exposed through PostgREST once someone builds a customer-facing feature against it, at which point the owner-privileged default silently reintroduces the bypass with no code change to flag. The security_invoker default (Postgres 15+, which Supabase runs) costs nothing and removes the failure mode entirely."
+label = "A view that the API exposes reads its tables past their policies and shows or changes what isn't meant for the caller"
+directive = "A view in an API-exposed schema that `anon` or `authenticated` can use has no `security_invoker` and shows them private rows or columns of its tables or lets them write to a table past its policies, for example because it was meant for internal reports."
+why = "The tables are locked, but the view next to them isn't: anyone who can call the API reads other people's rows through it, and through a simple view they may even change them."
+remediation = """
+First decide what callers should see in `<view>`. If each user should see only what the policies on
+its tables allow, run `alter view <view> set (security_invoker = true);` in a new migration. From
+then on callers need the right to select from the tables underneath and a policy there, or the view
+is empty or refused, so check that first. If the view shows a few safe columns of a table that
+callers may not read, don't set the option and don't open the table. Keep the view and run `revoke
+all on <view> from public, anon, authenticated;` and then `grant select on <view> to authenticated;`
+in the same migration, with `anon` added if visitors may see it. That stops writes through the view.
+If only the server uses the view, revoke the rights and grant none back to these roles. If the view
+shows private rows to others today, revoke first and accept that pages which read it show an error
+until this is done. Repeat `with (security_invoker = true)` in every later `create or replace view`,
+and set the rights again whenever a migration drops and creates the view. No data is changed by
+this. Verify on a test copy, as a visitor and as two different users, that the view shows each one
+only what they may see, that the pages which use it still work and that an update through it is
+refused where nobody should write.
+"""
+effort = "medium"

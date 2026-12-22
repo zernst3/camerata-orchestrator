@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 //! Hermetic end-to-end integration tests for the Layer-2 Governed Development write-time
-//! gate's Pass 4c call-site AST checkers — the PRODUCTION `ARCH-HANDLER-NO-DB-1`
+//! gate's Pass 4c call-site AST checkers — the PRODUCTION `ARCH-STRICT-LAYERING-1`
 //! (`HandlerNoDbChecker`) and the `ARCH-STRICT-LAYERING-1` CALL facet
 //! (`StrictLayeringCallChecker`). Mirrors `import_boundary_checker_gov_dev_loop_e2e.rs`'s
 //! convention for Pass 4b-2's `ImportBoundaryChecker`.
@@ -18,7 +18,7 @@ use std::path::Path;
 use camerata_checks::runner_for_worktree;
 use camerata_core::{Role, RuleId};
 
-const RULE_HANDLER_NO_DB: &str = "ARCH-HANDLER-NO-DB-1";
+const RULE_HANDLER_NO_DB: &str = "ARCH-STRICT-LAYERING-1";
 const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 
 const ARCHITECTURE_TOML: &str = r#"

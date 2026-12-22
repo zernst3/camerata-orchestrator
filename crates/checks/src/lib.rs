@@ -113,7 +113,7 @@ pub mod python_testing;
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §4.
 pub mod ui_dates;
 
-/// Pass 4c — the PRODUCTION AST checker for `ARCH-HANDLER-NO-DB-1`: classifies handler
+/// Pass 4c — the PRODUCTION AST checker for `ARCH-STRICT-LAYERING-1`: classifies handler
 /// functions structurally (a `.camerata/architecture.toml` `"handlers"` layer, or a route
 /// attribute/decorator/registration marker, or — weakest — a name marker) and flags a direct
 /// `[db].handles` call inside one. Supersedes the Pass 4a interim lexical promotion (deleted);

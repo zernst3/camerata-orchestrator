@@ -208,9 +208,7 @@ fn capture_token_for(rule_id: &str) -> Option<&'static str> {
     use camerata_checks::supabase::{dynamic_sql_exec_checker, rls_checker, search_path_checker};
     match rule_id {
         id if id == rls_checker::RULE_RLS_ENABLED
-            || id == rls_checker::RULE_RLS_NO_POLICY
-            || id == rls_checker::RULE_RLS_POLICY_DISABLED
-            || id == rls_checker::RULE_RLS_DISABLED_NOT_RESTORED =>
+            || id == rls_checker::RULE_RLS_NO_POLICY =>
         {
             Some("table")
         }
@@ -541,8 +539,6 @@ mod tests {
         let expected = [
             ("SUPABASE-RLS-ENABLED-1", "table"),
             ("SUPABASE-RLS-NO-POLICY-1", "table"),
-            ("SUPABASE-RLS-POLICY-DISABLED-1", "table"),
-            ("SUPABASE-RLS-DISABLED-NOT-RESTORED-1", "table"),
             ("SUPABASE-FUNC-SEARCH-PATH-1", "function-name"),
         ];
         for (id, token) in expected {

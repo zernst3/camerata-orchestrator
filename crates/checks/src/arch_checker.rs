@@ -622,7 +622,6 @@ mod tests {
         for expected in [
             "SUPABASE-RLS-ENABLED-1",
             "SUPABASE-RLS-NO-POLICY-1",
-            "SUPABASE-RLS-POLICY-DISABLED-1",
             "SUPABASE-FUNC-SEARCH-PATH-1",
             "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
             "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
@@ -645,7 +644,7 @@ mod tests {
         }
         // ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 / ARCH-API-DTOS-1 / ARCH-STRICT-LAYERING-1
         // (`ImportBoundaryChecker` + Pass 4c's `StrictLayeringCallChecker`) and
-        // ARCH-HANDLER-NO-DB-1 (Pass 4c's production `HandlerNoDbChecker`) don't opt into
+        // `HandlerNoDbChecker` don't opt into
         // `advisory_coexisting` (they're fully deterministic once configured, per-repo), so
         // this STATIC set — which has no per-repo config awareness — still contains them. The
         // PER-REPO D3 gate lives in `config_unsatisfied_for` / `checker_rule_ids_for_repo`
@@ -654,7 +653,6 @@ mod tests {
             "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
             "ARCH-API-DTOS-1",
             "ARCH-STRICT-LAYERING-1",
-            "ARCH-HANDLER-NO-DB-1",
         ] {
             assert!(
                 ids.contains(gated),
@@ -814,7 +812,6 @@ mod tests {
             "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
             "ARCH-API-DTOS-1",
             "ARCH-STRICT-LAYERING-1",
-            "ARCH-HANDLER-NO-DB-1",
         ] {
             assert!(
                 static_set.contains(gated),
@@ -880,24 +877,23 @@ allowed_in = ["repositories"]
 
     // ── `any_registered_checker_answers` / `ledger_detector_rule_ids_for_repo` ──────────
     //
-    // The five corpus ids a real scan misclassified as "no wired detector" even though each
-    // has a registered checker: `ARCH-HANDLER-NO-DB-1`, `ARCH-API-DTOS-1`,
+    // The corpus ids a real scan misclassified as "no wired detector" even though each
+    // has a registered checker: `ARCH-API-DTOS-1`,
     // `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` (all config-gated — their
     // checkers answer nothing without `.camerata/architecture.toml`) and
     // `ARCH-RESOURCE-LIFECYCLE-1` (not config-gated at all — its checker always runs; it was
     // excluded from ledger credit only because the ledger reused the wrong set).
 
-    const FIVE_REAL_DETECTOR_RULES: [&str; 5] = [
-        "ARCH-HANDLER-NO-DB-1",
-        "ARCH-API-DTOS-1",
+    const REAL_DETECTOR_RULES: [&str; 4] = [
         "ARCH-STRICT-LAYERING-1",
+        "ARCH-API-DTOS-1",
         "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
         "ARCH-RESOURCE-LIFECYCLE-1",
     ];
 
     #[test]
-    fn any_registered_checker_answers_is_true_for_every_one_of_the_five_real_detector_rules() {
-        for id in FIVE_REAL_DETECTOR_RULES {
+    fn any_registered_checker_answers_is_true_for_every_one_of_the_real_detector_rules() {
+        for id in REAL_DETECTOR_RULES {
             assert!(
                 any_registered_checker_answers(id),
                 "{id} has a registered checker in all_checkers() — any_registered_checker_answers must be true"
@@ -918,8 +914,7 @@ allowed_in = ["repositories"]
     }
 
     #[test]
-    fn ledger_detector_rule_ids_for_repo_still_excludes_the_four_config_gated_rules_when_unconfigured(
-    ) {
+    fn ledger_detector_rule_ids_for_repo_still_excludes_the_config_gated_rules_when_unconfigured() {
         // Unlike `advisory_coexisting`, `config_unsatisfied_for` IS still respected here — a
         // genuinely config-gated checker that emits nothing without its config must NOT be
         // ledger-credited just because this function stops filtering on advisory_coexisting.
@@ -934,7 +929,6 @@ allowed_in = ["repositories"]
             "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
             "ARCH-API-DTOS-1",
             "ARCH-STRICT-LAYERING-1",
-            "ARCH-HANDLER-NO-DB-1",
         ] {
             assert!(
                 !ledger_ids.contains(gated),
@@ -990,7 +984,7 @@ allowed_in = ["repositories"]
             highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let ledger_ids = ledger_detector_rule_ids_for_repo(&repo);
-        for id in FIVE_REAL_DETECTOR_RULES {
+        for id in REAL_DETECTOR_RULES {
             assert!(
                 ledger_ids.contains(id),
                 "{id} must be ledger-credited once this repo's architecture config satisfies \

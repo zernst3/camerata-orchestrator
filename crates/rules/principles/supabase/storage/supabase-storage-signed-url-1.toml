@@ -1,80 +1,86 @@
 id = "SUPABASE-STORAGE-SIGNED-URL-1"
-version = 5
-title = "Signed download URLs use the shortest expiry the use case allows and are never persisted into a readable column"
+version = 6
+title = "A signed link to a private file expires soon after its use and isn't kept as the file's permanent address"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
 inspectable = true
+# Severity ceiling. The cases run from a saved link that simply stops working, which is low, to a
+# link that opens a private document for years, which is high.
+max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Prose check. Mechanical evidence feeds the judgment cheaply: the literal `expiresIn` seconds argument at every `createSignedUrl(path, expiresIn)` call site is a plain number to extract, and a subsequent write of the returned `signedUrl` value into a database column (an INSERT/UPDATE whose value expression is the variable the `createSignedUrl` call assigned) is detectable from the same file's control flow. Whether a given expiry is EXCESSIVE for the content being shared is a judgment call relative to the use case (a one-time invoice download and a long-lived public-facing asset link have legitimately different needs), so this routes to prose with both the expiry value and the call site's surrounding code as evidence. Conformance holds when the expiry is scoped to the actual viewing window the feature needs and the URL string itself is never written to a column read back later; it fails when the expiry is day-or-longer-scale with no stated reason, or when the signed URL is stored for reuse rather than re-signed on each access."
+qualifies = "Applies to `createSignedUrl` and `createSignedUrls`. The fault is a signed URL to a private file that is valid for months or years with no feature that needs it, or one that is saved and used as the file's permanent address. Not a fault: an expiry that fits the use, a cached URL that is made anew when it expires and is given only to people who may open the file, a share link that is the feature itself, a file that anyone may see. Whether the caller may have the file at all is SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1."
 
 [[sources]]
-url = "https://supabase.com/docs/reference/javascript/storage-from-createsignedurl"
-title = "Supabase JS client reference: storage.createSignedUrl(path, expiresIn): expiresIn is the URL's validity window in seconds"
+url = "https://supabase.com/docs/guides/storage/serving/downloads"
+title = "Supabase docs: Serving assets from Storage: individual signed URLs can't be revoked, and all of them end when the URL signing key is rotated and the previous key is revoked"
 
 [[sources]]
-url = "https://cwe.mitre.org/data/definitions/1463.html"
-title = "CWE-1463: Insufficient Session Timeout Value: a signed URL is a time-limited bearer credential; the same expiration-discipline concern applies to it directly"
+url = "https://supabase.com/docs/guides/storage/security/access-control"
+title = "Supabase docs: Storage access control: a download through a signed URL is allowed until it expires, without a policy check"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/storage/security/signing-keys"
+title = "Supabase docs: URL signing keys: signed URLs stay valid until they expire whatever happens to the Auth keys, and revoking the signing key ends them"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/storage/cdn/smart-cdn"
+title = "Supabase docs: Smart CDN: a cached response can still be served for the same signed URL after its token has expired"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/supabase-js/master/packages/core/storage-js/src/packages/StorageFileApi.ts"
+title = "Supabase JS library: createSignedUrl and createSignedUrls take the number of seconds until the URL expires"
 
 [decision]
-question = "Is every signed storage URL's expiry scoped to the actual use case rather than left generously long, and is the generated URL string kept out of any readable, durable column rather than cached for reuse?"
+question = "Do signed links to private files end soon after their use, and does the database keep the file's path instead of the link?"
 default = "short-ttl-never-persisted"
-why = """
-A Supabase signed URL is a bearer credential: whoever holds the URL string can download the object
-until it expires, with no further authentication check. `createSignedUrl`'s `expiresIn` argument is
-the entire lifetime of that credential, in seconds: functionally the same property CWE-1463
-(Insufficient Session Timeout Value) describes for a session token, just applied to a storage object
-instead of a login session. The expiry should be scoped to how long the recipient genuinely needs to
-be able to open the link (a page load, an email click, a short download window), not set generously
-long "to be safe" against the link expiring too soon for a legitimate user: a generous expiry mostly
-just extends how long a leaked or forwarded link keeps working for anyone who intercepts it.
-
-The second, independent failure mode is persistence: writing the generated `signedUrl` string into a
-database column (e.g. a `receipt_url` field, so the app doesn't have to re-sign on every page load)
-creates a SECOND, durable copy of that bearer credential. Once it is in a column, the URL's own
-expiry no longer bounds its real exposure window. The column is covered by whatever RLS policy and
-backup/export/replica pipeline the table is subject to, none of which was designed with "this value
-stops being valid at time T" in mind. A short `expiresIn` chosen for the live-signing path does
-nothing to protect a cached copy that outlives it; conversely, a long `expiresIn` chosen
-specifically to make a cached copy "not expire too soon" compounds both problems in the same call
-site. The correct pattern re-signs on every access: store the object's PATH in the database (not a
-secret), and call `createSignedUrl` fresh each time a client needs to download it.
-"""
+why = "A signed URL opens the file for whoever has it, with no sign-in and no further check, until it expires. One link can't be called back on its own. So the expiry is the only thing that limits a link that was forwarded, logged or left in a browser's history. Saving the link in the database works against that: it stops working one day, unless it was given years, and then it opens the file for years. The path is no secret, and signing a fresh link from it costs one call."
 
 [[option]]
 id = "short-ttl-never-persisted"
-label = "Signed URLs expire within the real viewing window, and only the object path is ever stored"
-directive = """
-A signed URL is a bearer credential: whoever holds the string can download the object until it
-expires, with no further authentication. `createSignedUrl`'s `expiresIn` is that credential's
-entire lifetime, so it is scoped to how long the recipient genuinely needs (a page load, an email
-click, a short download window) rather than set generously long against the risk of expiring too
-soon. A long expiry mostly extends how long a forwarded or intercepted link keeps working. Where
-a deliberately long-lived share link IS the feature, the value reads as a decision, with the
-reason beside it.
-
-The generated URL string is never written to a database column. Persisting it creates a second,
-durable copy of the credential in a place designed to hold data, not secrets: its real exposure
-is then governed by that table's policies, backups, replicas and export paths, none of which know
-the value is supposed to stop working at a given time. What gets stored is the object's PATH,
-which is not a secret, and `createSignedUrl` is called fresh each time a client needs to download.
-"""
+label = "Signed links to private files expire soon after their use, and the database keeps the file's path as its address"
+directive = "A signed URL lets whoever has it download the file until it expires, with no sign-in, and a single one can't be revoked. There are two faults, both for files that are meant only for certain people and both also with `createSignedUrls`. One: the URL is valid for months or years (`createSignedUrl(path, 60 * 60 * 24 * 365)`) and no feature needs that, so a link that is forwarded or logged goes on opening the file. Two: the URL is saved in the database and used as the file's permanent address. Either it was given a very long life for that, or it stops working when it expires and nothing makes a new one. A long link to a private document is high, and a saved link that only breaks is low. These are correct and not a fault: an expiry that fits the use, from seconds to hours for a page or a download and up to some weeks for a link that is sent to someone; a saved or cached URL that is made anew once it expires and is given only to people who may open the file, such as a row with the URL and its expiry time or a query cache that is shorter than the expiry; a link that lives long because that is the feature, such as a share link; a long link to a file that anyone may see; a URL in the answer of a request or in the state of a page; the file's path in a column, which is no secret. When the code doesn't show the expiry, what kind of file it is or whether a saved URL is renewed, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In `<file>`, scope the `createSignedUrl` expiry to how long the recipient actually needs the link to remain valid
-for this feature, rather than a long default. If the generated URL is being written to `<table>.<column>`, change
-that column to store the object's storage PATH instead and call `createSignedUrl` fresh each time a client needs
-to download it, rather than persisting and reusing a single signed URL. Verify by confirming a signed URL generated
-for this feature stops working shortly after the stated use case would reasonably be finished with it, and that no
-table column contains a value matching the signed-URL shape.
+In `<file>` give `createSignedUrl` an expiry that fits the use: minutes to an hour for a page or a
+download, a few days for a link in an email. If the URL is saved in `<table>.<column>`, take a
+backup and add a column for the file's path. Release code that saves the path for new files and fill
+the path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
+before the `?`, URL-decoded. Then release code that signs a fresh URL from the path when a file is
+opened, either with the user's own session, which needs a SELECT policy on `storage.objects`, or on
+the server after a check that this caller may have the file. Drop the old column when no released
+version of the app reads it. Shortening the expiry doesn't reach URLs that were already handed out.
+To end a single one, move the file with the Storage API and save its new path at once. To end them
+all, rotate the URL signing key of the project and then revoke the old one. That ends every signed
+URL of the project, those in sent emails, open pages and waiting uploads included. A copy in the CDN
+can still be served for a while, so purge the cache where your plan has that. Verify on a test
+project with an expiry of one minute: a link that is opened for the first time after that minute is
+refused, and the app still opens the file.
 """
-effort = "low"
-why = "Re-signing on read instead of persisting the URL removes an entire durable copy of a bearer credential from the data model at near-zero engineering cost (one extra call instead of a cache), and scoping the expiry to the real viewing window costs nothing beyond picking the right number at the call site that already exists."
+effort = "medium"
+why = "A link that ends soon after its use limits what a leaked one can do, and the path is enough to make a new one at any time."
 
 [[option]]
 id = "cache-the-signed-url-in-a-column-for-reuse"
 violates = true
-label = "A signed URL is generated once and persisted in a column, and later reads serve the stored value"
-directive = "`createSignedUrl` is called once, typically at upload or first-request time; the resulting URL string is written to a database column, and subsequent requests serve that stored value rather than re-signing."
-why = "Rejected: persisting the signed URL creates a durable secondary copy of a bearer credential in a location, a table column, that was not designed as a secret store. Its exposure now depends on the table's own RLS policy, backups, replicas and any export path, none of which the expiry value accounts for. Engineers choosing this pattern also tend to pick an unusually long expiresIn specifically so the cached value doesn't go stale, which compounds the problem: the one mechanism that bounds a signed URL's lifetime (its expiry) gets weakened at exactly the call site whose output is about to be copied somewhere durable."
+label = "Signed links to private files are valid for months or years, or a signed link is saved as the file's permanent address"
+directive = "`createSignedUrl` or `createSignedUrls` makes a URL to a private file that is valid for months or years with no feature that needs it, or the URL is saved in the database once and served from there with nothing that makes a new one."
+remediation = """
+In `<file>` give `createSignedUrl` an expiry that fits the use: minutes to an hour for a page or a
+download, a few days for a link in an email. If the URL is saved in `<table>.<column>`, take a
+backup and add a column for the file's path. Release code that saves the path for new files and fill
+the path of the existing rows from their old URLs: it's the part after `/object/sign/<bucket>/` and
+before the `?`, URL-decoded. Then release code that signs a fresh URL from the path when a file is
+opened, either with the user's own session, which needs a SELECT policy on `storage.objects`, or on
+the server after a check that this caller may have the file. Drop the old column when no released
+version of the app reads it. Shortening the expiry doesn't reach URLs that were already handed out.
+To end a single one, move the file with the Storage API and save its new path at once. To end them
+all, rotate the URL signing key of the project and then revoke the old one. That ends every signed
+URL of the project, those in sent emails, open pages and waiting uploads included. A copy in the CDN
+can still be served for a while, so purge the cache where your plan has that. Verify on a test
+project with an expiry of one minute: a link that is opened for the first time after that minute is
+refused, and the app still opens the file.
+"""
+effort = "medium"
+why = "Whoever gets hold of the link can open the private file without signing in for as long as the link lives, and a single link can't be called back. A saved link with a short life has the opposite problem: it stops working when it expires, and the file no longer opens in the app."

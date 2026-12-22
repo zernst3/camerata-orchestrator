@@ -1,67 +1,104 @@
 id = "CICD-PRIVILEGED-DEPLOY-GATE-1"
-version = 5
-title = "A production-impacting job (deploy, prod database migration, infra apply) requires a protected environment with required reviewers, never an unconditional push-triggered run"
+version = 6
+title = "Production changes only through code that is merged and has passed its checks, and a step that deletes production data waits for a person"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "architectural"
-kind = "defect"
+# Two equal ways (a person approves, or the checks decide) and one named fault. The rule is checked
+# against the text of the chosen option, so each of the two equal ones names the fault too.
+kind = "decision_with_floor"
 inspectable = true
 default = true
+qualifies = "Applies to pipeline jobs that deploy to production, change the production database or change production infrastructure. A person who approves the last step and checks that decide alone are equal ways. The faults are a production job that runs for code that isn't merged, one that goes on although the checks before it failed, and one that deletes production data or infrastructure with nobody asked. Whether an environment has required reviewers, whether a branch is protected and whether checks are required are settings that the files don't show. Whether staging comes first is ORCH-ENV-GATED-QUALITY-1. Coverage is by review of the workflow files."
 verification = "grounded"
-qualifies = "Deterministically checkable in principle (does a job that deploys to production, runs a migration against a production database, or applies infrastructure changes reference a GitHub Environment (or the equivalent protected-deployment-target concept on another CI platform) configured with required reviewers/wait timer, versus running unconditionally on every push to its trigger branch), but confirming the environment protection rule is actually CONFIGURED (required reviewers added, not merely an environment referenced with no protection rules set) requires reading the platform's repository/environment settings, not only the workflow YAML. The YAML can reference an environment that has no protection configured at all, which looks identical to a correctly-gated job by file inspection alone. This is architectural: Camerata cannot confirm environment-level protection-rule configuration from repository file content; the project verifies it in its own platform settings. Conformance holds when the environment referenced by a privileged job has required reviewers (or an equivalent human gate) actually configured; it fails when no environment is referenced at all, or when one is referenced but has no protection rules configured."
 
 [[sources]]
-url = "https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment"
-title = "GitHub docs: Using environments for deployment: required reviewers, wait timer and deployment branch restrictions as environment protection rules"
+url = "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments"
+title = "GitHub docs: Deployments and environments: required reviewers, and the plans on which they are available for private repositories"
 
 [[sources]]
-url = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
-title = "OWASP CI/CD Security Cheat Sheet"
+url = "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments"
+title = "GitHub docs: Managing environments for deployment: an environment that a workflow names for the first time has no protection rules"
+
+[[sources]]
+url = "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-jobs"
+title = "GitHub docs: Using jobs in a workflow: a job with needs is skipped when a job before it fails, unless a condition makes it continue"
+
+[[sources]]
+url = "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+title = "GitHub docs: Events that trigger workflows: workflow_run starts whatever the result of the earlier run was, and how to run only for a merged pull request"
+
+[[sources]]
+url = "https://martinfowler.com/bliki/ContinuousDelivery.html"
+title = "Martin Fowler: Continuous Delivery: a person decides when to release, or with continuous deployment every change that passes the pipeline goes to production"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/CheatSheetSeries/master/cheatsheets/CI_CD_Security_Cheat_Sheet.md"
+title = "OWASP CI/CD Security Cheat Sheet: recommends a manual approval before a production deployment"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/reference/prisma-cli-reference"
+title = "Prisma docs: CLI reference: migrate reset drops the database and is for development only, db push --accept-data-loss ignores data loss warnings"
 
 [decision]
-question = "Does a job with production impact (deploy, a migration run against a production database, an infrastructure apply) require passing through a protected environment with a configured human-approval gate, or does it run unconditionally whenever its trigger (typically a push) fires?"
+question = "What has to happen before a pipeline job changes production: does a person approve it or do the checks decide?"
 default = "protected-environment-with-required-reviewers"
-why = """
-`ARCH-TRIGGER-ENV-1` establishes WHICH git ref maps to WHICH deploy environment; this rule is about what stands
-between that mapping and an actual production-impacting action running, because the two are not the same question.
-A workflow can have a perfectly correct trigger→environment mapping (a tag push deploys to prod, a release-branch
-push deploys to staging) and still have zero human gate in the path: the moment the triggering ref is pushed (by
-anyone with push access, by an automated process, or by a compromised CI token with write access to tags) the
-privileged job runs to completion with no pause point for a human to catch a mistake before it reaches production
-data or production infrastructure.
-
-A protected environment (GitHub Environments' required-reviewers protection rule, or the equivalent concept on
-another CI platform) inserts exactly that pause: the job is defined to target the protected environment, and the
-platform itself (not application code, not a convention, not a code-review step that happened earlier in the PR
-process) blocks the job from proceeding past that point until one of the designated reviewers approves the specific
-run. This catches failure modes a correct trigger mapping and a correct code review cannot: a tag accidentally
-pushed to the wrong place, a migration that was correct in review but targets the wrong database because of an
-environment-variable misconfiguration discovered only at run time, or a compromised automation credential that can
-push a tag but is not one of the designated human reviewers. The gate is deliberately scoped to PRIVILEGED actions
-specifically (production deploys, production-database migrations, infrastructure applies), gating every CI job
-this way would reintroduce the friction continuous delivery exists to remove, for jobs (linting, running a test
-suite, building an artifact) that have no comparable blast radius if something goes wrong.
-"""
+why = "Both ways are sound. With continuous deployment every merged change that passes its checks goes out, which keeps changes small and suits a team that can go back quickly. With an approval a person decides about the last step, which suits a team whose releases have to fit a moment or whose changes are hard to undo. On GitHub, required reviewers for a private repository need the Enterprise plan, so many small teams can't use them. In both ways the same things go wrong: a job that puts unmerged code into production, a deployment that goes out although the tests failed and a command that deletes data with nobody asked."
 
 [[option]]
 id = "protected-environment-with-required-reviewers"
-label = "Privileged jobs target a GitHub Environment (or platform equivalent) configured with required reviewers; the platform itself blocks the run until approved"
-directive = "Every job that deploys to production, runs a migration against a production database or applies infrastructure changes to a production target is defined against a named environment in the CI platform (a GitHub Environment or equivalent), and that environment has a required-reviewers protection rule actually configured in the platform's own settings (not merely referenced in the workflow YAML with no protection rule attached). The job's trigger (a tag push, a release-branch push) may still fire automatically per ARCH-TRIGGER-ENV-1's mapping, but the job itself pauses at the environment boundary until a designated reviewer approves that specific run. Non-privileged jobs (linting, test execution, building an artifact, deploying to a dev/preview environment) are explicitly NOT required to carry this gate: scoping it to genuinely privileged actions is what keeps the control affordable to maintain."
+label = "A person approves the last step before production"
+directive = "A production job changes production only for merged code that has passed its checks. A person may approve the last step, and checks that decide alone are just as sound. These are the faults: a job that deploys to production, migrates the production database or changes production infrastructure on `pull_request` or on a push to any branch, so unmerged code reaches customers; such a job that runs although the tests before it failed (`if: always()`, `continue-on-error` on the tests, a `workflow_run` start that doesn't look at whether that run succeeded); an automatic production step that deletes data or infrastructure with nobody asked (`prisma migrate reset`, `prisma db push --accept-data-loss`, `supabase db reset` against the live project, `terraform destroy`). These are correct and not a fault: a deployment on each push to main, a release branch or a version tag, with no approval step; `prisma migrate deploy`, `supabase db push` or `alembic upgrade head` in that deployment; `terraform apply -auto-approve` on main; a `pull_request` run of type `closed` that checks that the change was merged; a manually started workflow whose environment accepts only a protected main branch (when it can be started from any branch and the limit of the environment can't be seen, the answer is \"not determined\"); a preview, staging or test environment, also when its database is reset for each run; a hosting platform that deploys main by itself; a named environment, whose reviewers the file can't show; a notice or a cleanup step with `if: always()`. When it isn't clear that the target is production, or when the tests run in another workflow or beside the deployment and may be required before a merge, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Define (or confirm) a named environment in the CI platform for this privileged job's target (production, or a
-production database/infrastructure target) and configure a required-reviewers protection rule on that environment
-in the platform's own settings, not only in the workflow YAML, which can reference an environment with no
-protection rules actually attached. Reference that environment from the privileged job so the platform itself
-blocks the run pending approval. Verify by triggering the job's normal path (e.g. pushing the tag that maps to
-prod) and confirming the run pauses awaiting a reviewer's approval before any production-impacting step executes,
-rather than running to completion unconditionally.
+For the job at <path>, first close the way by which it runs too early. Limit it to the main branch,
+the release branch or version tags, and check beforehand which branch really deploys today, so the
+next release isn't cut off. Let it wait for the tests (`needs: test`) and take out `if: always()` or
+`continue-on-error`. A `workflow_run` start needs the condition that the run before it succeeded. Replace a command that resets the database or accepts data loss with one that
+only applies the migrations. The migration files have to match the live database first: compare the
+two, and mark a first migration for tables that exist already as applied, because otherwise it tries
+to create them again. Take a backup before that. When a deletion is really wanted, start it by hand,
+after a backup. If you want an approval as well, set required reviewers in the settings of the
+environment. The name in the file alone protects nothing, and on GitHub a private repository needs
+the Enterprise plan for reviewers. Without it, on GitHub Pro and Team limit the environment to the protected main branch and start the workflow by hand. A condition in the workflow file isn't enough, because a branch can change that file. A private repository on GitHub Free has neither. Verify with a job that
+only prints a line, in a test repository or against a test environment, that it doesn't run for an
+unmerged branch or after a failed test. Never push to the live branch or tag as a test, because an
+open gate would deploy.
 """
 effort = "medium"
-why = "A correct trigger→environment mapping and a prior code-review step both operate before the moment a privileged job actually runs; an environment-level required-reviewers gate is the only control that pauses at the ACTUAL point of production impact, catching an accidentally-pushed tag, a run-time configuration mistake, or a compromised automation credential that none of the earlier controls are positioned to catch."
+why = "A person decides about the moment and can stop a change that is hard to undo. It costs waiting time and needs someone who is there."
+
+[[option]]
+id = "production-jobs-run-by-themselves-after-their-checks"
+label = "Every merged change goes to production by itself once its checks have passed"
+directive = "Every merged change goes to production by itself once its checks have passed, with no approval step. This is a sound and common choice. These are the faults: a job that deploys to production, migrates the production database or changes production infrastructure on `pull_request` or on a push to any branch, so unmerged code reaches customers; such a job that runs although the tests before it failed (`if: always()`, `continue-on-error` on the tests, a `workflow_run` start that doesn't look at whether that run succeeded); an automatic production step that deletes data or infrastructure with nobody asked (`prisma migrate reset`, `prisma db push --accept-data-loss`, `supabase db reset` against the live project, `terraform destroy`). These are correct and not a fault: an approval for some jobs, such as infrastructure; a `pull_request` run of type `closed` that checks that the change was merged; `prisma migrate deploy`, `supabase db push` or `alembic upgrade head` in the deployment; a manually started rollback; a preview, staging or test environment, also when its database is reset for each run; a hosting platform that deploys main by itself; a notice or a cleanup step with `if: always()`. When it isn't clear that the target is production, or when the tests run in another workflow or beside the deployment and may be required before a merge, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Limit the production job at <path> to the main branch, let it wait for the tests (`needs: test`) and
+require the same tests before a merge in the settings of the repository host. Check beforehand which
+branch really deploys today, so the next release isn't cut off. Write down how to go back to the last
+version, and keep each migration compatible with the version that is still running, because both run
+for a moment. Verify with a job that only prints a line, in a test repository or against a test
+environment, that it doesn't run after a failed test. Don't break a test on the live main branch to
+try this.
+"""
+effort = "medium"
+why = "Changes go out in small steps soon after they are written. It fits a team with tests that it trusts and a quick way back."
 
 [[option]]
 id = "privileged-job-runs-unconditionally-on-its-trigger"
 violates = true
-label = "A production deploy/migration/infra-apply job runs unconditionally whenever its trigger ref is pushed, with no environment protection rule and no human approval gate"
-directive = "A job that deploys to production, migrates a production database or applies production infrastructure changes runs to completion automatically whenever its configured trigger (a tag push, a release-branch push) fires, with no environment-level protection rule and no pause point for human approval."
-why = "Rejected: this collapses the gap between 'the triggering ref was pushed' and 'the privileged action actually ran' to zero, so any mistake upstream of that point (an accidentally pushed tag, a misconfigured environment variable discovered only at run time, a compromised credential with push access) runs straight through to production impact with no opportunity for a human to catch it first. Code review earlier in the process does not substitute for this, because code review approves the CHANGE, not the specific run's actual target and timing."
+label = "A production job runs for unmerged code, goes on after failed checks or deletes production data with nobody asked"
+directive = "A job deploys to production, migrates the production database or changes production infrastructure for code that isn't merged, goes on although the checks before it failed or runs a command that deletes data or infrastructure with nobody asked. A deployment of merged and checked code with no approval step doesn't count."
+why = "Customers get code that nobody has accepted or that is known to fail, or their data is deleted by a pipeline while no one is watching. The deleted data comes back only as far as the last backup reaches."
+remediation = """
+Limit the job at <path> to the main branch, the release branch or version tags, and check beforehand
+which branch really deploys today, so the next release isn't cut off. Let it wait for the tests
+(`needs: test`) and take out `if: always()` or `continue-on-error`. A `workflow_run` start needs the
+condition that the run before it succeeded. Replace a command that resets the
+database or accepts data loss with one that only applies the migrations. The migration files have to
+match the live database first: compare the two, and mark a first migration for tables that exist
+already as applied, because otherwise it tries to create them again. Take a backup before that. When a
+deletion is really wanted, start it by hand, after a backup. Verify with a job that only prints a line,
+in a test repository or against a test environment, that it doesn't run for an unmerged branch or
+after a failed test. Never push to the live branch or tag as a test, because an open gate would deploy.
+"""
+effort = "medium"

@@ -1,62 +1,78 @@
 id = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
-version = 4
-title = "A single request's handling path carries one correlation/request id across every log line it writes and every downstream call it makes"
+version = 5
+title = "Where the logs carry a request id, it is on every line of the request and on calls between the app's own services"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
 # Findings from this rule are capped at Low severity and listed as informational, outside the
 # action buckets, however severe a model rates them.
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Whether a given handler's log lines and downstream calls are missing correlation-id propagation is a repo-relative judgment call about an observability PRACTICE, not a universal defect; it has no detector and is checked by an AI review of the code. This is distinct from ARCH-MIDDLEWARE-FIRST-1's bare mention of 'request ID generation' as one of many cross-cutting concerns that belong in middleware (that rule is about WHERE cross-cutting code lives, not about propagation across a request's full path) and from ARCH-NO-LEAKY-ERROR-DETAILS-1's narrower use of a correlation id specifically in the client-facing error-envelope contract (that rule is about what an ERROR RESPONSE contains, not about every log line and downstream call along the way). Findings from this rule are capped at Low severity and listed as informational, outside the action buckets, regardless of the severity the model proposes."
+qualifies = "A question about how a request can be followed through the logs, checked by an AI review of the code. An app of one service without any request id is fine. The fault is an id that is lost on the way: log lines of a request that lack the id the others carry, or several own services that call each other and share none. ARCH-MIDDLEWARE-FIRST-1 is about where shared code stands, and ARCH-NO-LEAKY-ERROR-DETAILS-1 is about what an error answer contains. Findings from this rule are capped at Low severity and listed as informational, outside the action buckets, regardless of the severity the model proposes."
 
 [[sources]]
 url = "https://www.w3.org/TR/trace-context/"
-title = "W3C Trace Context: a standard header (traceparent) for propagating a single trace/correlation identifier across a request's full call path, including downstream services"
+title = "W3C Trace Context: one trace id is passed from service to service, and a service at the edge of a secure network may start a new one"
+
+[[sources]]
+url = "https://opentelemetry.io/docs/concepts/context-propagation/"
+title = "OpenTelemetry documentation: Context propagation: ignore or clean ids from untrusted sources and consider not sending them to external services"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-title = "OWASP Logging Cheat Sheet: correlating log events across a distributed request path requires a shared identifier attached at the point logs are generated"
+title = "OWASP Logging Cheat Sheet: an interaction identifier links all events of one request, and data from other trust zones is checked before it is logged"
+
+[[sources]]
+url = "https://nodejs.org/api/async_context.html"
+title = "Node.js documentation: Asynchronous context tracking: AsyncLocalStorage keeps a value, such as a request id, for the whole life of a web request"
+
+[[sources]]
+url = "https://docs.python.org/3/library/contextvars.html"
+title = "Python documentation: contextvars: context variables keep state from bleeding into other concurrent code"
 
 [decision]
-question = "Does a single request's handling path carry ONE correlation/request id across every log line it writes and every downstream call it makes, or can the same request's logs/downstream calls show no shared id, or mint a new one partway through?"
+question = "Can one request be followed through the logs by one id, also into the app's other services?"
 default = "one-id-generated-at-the-edge-and-threaded-through"
-why = """
-Without a shared identifier, reconstructing what happened for one specific request means correlating
-log lines by timestamp and content alone, which is fragile the moment two requests interleave (concurrent
-traffic, retried requests, a background job firing around the same time) or a downstream service's own
-logs need to be joined to the originating request. The W3C Trace Context standard exists precisely
-because this is a solved, well-understood problem: generate or extract one id at the edge (the first
-middleware a request passes through), attach it to every log line emitted while handling that request
-(via the logger's structured-context mechanism: MDC, a logging context object or an explicit field
-passed to every call), and forward it on any outbound call the handler makes (as a header, so a
-downstream service's own logs can be joined back to the same originating request). A request path that
-logs without the id, or that drops it on an outbound call, breaks the chain at exactly the point a real
-incident investigation would need it intact.
-"""
+why = "When two requests run at the same time, their log lines are mixed, and time and content alone don't show which line belongs to which request. One id on all of them does. In an app of one service with little traffic that is a comfort. Once several own services call each other, a failure in one can't be matched to the request in the other without a shared id. An id that is on some lines only misleads, because the search for it leaves the others out."
 
 [[option]]
 id = "one-id-generated-at-the-edge-and-threaded-through"
-label = "Generate/extract one correlation id at the request's entry point, attach it to every log line for that request and forward it on every downstream call"
-directive = "A single request's handling path (an HTTP handler, a message consumer, a job's execution path) carries one correlation/request id end to end: (1) it is generated or extracted once at the entry point (the first middleware, or the consumer's own dispatch code) rather than minted ad hoc per-handler; (2) it is attached to the logger's per-request context (MDC, a structured-log field or an explicit argument) so every log line written while handling that request carries it, not just some of them; and (3) it is forwarded as a header (or equivalent) on every outbound HTTP/RPC call the handler makes, so a downstream service's own logs join back to the same originating request. A handler neither logs without the shared id, drops it on an outbound call, nor replaces it with a freshly minted id instead of reusing (or deriving a child span from) the one generated at the edge."
+label = "Each request gets one id at its entry point, and its log lines and the calls to the app's own services carry it"
+directive = "Where the app puts a request id in its logs, the id stays with the request to the end. The fault has two forms. In the first, the app gives requests an id and some log lines that it writes while it handles a request lack it, or a call to another service of its own goes out without it: the search for the id then leaves out the line that explains the failure. In the second, the app consists of several own services that call each other and write logs, and they share no id at all: a failure in one can't be matched to the request in the other. All such places in one app are one problem. These are correct and not a fault: an app of one service with no request id; an id that a tracing library, an error tracker or the hosting platform adds; an entry point that makes its own id for requests from outside and doesn't take over theirs; a call to somebody else's service, such as a payment, an email or an AI provider or Supabase, without the id; log lines outside a request, such as at the start of the program or in a scheduled job; a job that has an id of its own; log lines in the browser. When the code doesn't show whether the logger or a library adds the id, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add (or reuse, if one already exists elsewhere in the repo) a middleware/entry-point step that generates
-a correlation/request id when none is present on the incoming request (or extracts one from a standard
-incoming header, e.g. traceparent/X-Request-Id, when the caller already supplied one), attaches it to the
-logger's per-request context so every subsequent log call in that request's handling path includes it
-automatically and forwards it as a header on every outbound call the handler makes. Verify by triggering
-a request that fans out to a downstream call and confirming every log line across the whole path (the
-entry point, any intermediate handler and the downstream service's own logs, if reachable in the same
-test) carries the identical id.
+Add one step at the entry point of the server, such as a middleware, that gives each request an id.
+Take over an id from outside only when it is short (up to 64 characters) and holds only letters,
+digits and hyphens. Otherwise make a new one, for example with `crypto.randomUUID()` or
+`uuid.uuid4()`. When a tracing library is already in use, take the id from it and don't add a second
+one.
+
+Put the id in the logger's context for this one request (`AsyncLocalStorage` in Node.js,
+`contextvars` in Python, a child logger that is handed on), never in a module variable, because
+requests that run at the same time would then write each other's id. Send it as a header on calls to
+your own services, and let them take it over. Leave it out of calls to other companies' services.
+When the browser itself calls your service with a new header, first allow that header in the
+service's CORS settings, or the browser blocks the call. The id is for searching only: never use it
+as proof of who is calling, and put no email address or customer number in it.
+
+Verify on a test copy: send two requests at the same time that also reach the second service, and
+confirm that every log line of each request carries its own id in both services. Then send a very
+long id with odd characters and confirm that it is replaced.
 """
 effort = "medium"
-why = "The fix is almost always a single middleware addition plus wiring the logger's existing context mechanism (most structured loggers already support per-request context fields); it is a one-time plumbing cost that pays off on every future incident investigation, rather than a per-handler discipline every new handler must remember independently."
+why = "One step at the entry point and one setting of the logger, and then every later search for a failed request finds all of its lines."
 
 [[option]]
 id = "correlate-after-the-fact-by-timestamp-and-content"
-label = "Log without a request-scoped id; correlate related log lines after the fact by timestamp and content"
-directive = "Request handling paths log without attaching any shared correlation/request id, relying on timestamp proximity and message content to reconstruct which log lines belong to the same request during an investigation."
-why = "Rejected: timestamp-and-content correlation degrades exactly when it matters most: under concurrent load, retried requests or once a request fans out to a downstream service with its own independent log stream, there is no reliable way to prove two log lines belong to the same request without a shared identifier linking them."
+label = "The app is one service, and its log lines carry no request id"
+directive = "The app consists of one service, and its log lines carry no request id. Lines of one request are found by their time and content."
+why = "Fine for one service with little traffic, where few requests run at the same time. It gets hard with more traffic or with a second service of the app's own."
+
+[[option]]
+id = "the-request-id-is-lost-on-the-way"
+violates = true
+label = "Some log lines of a request lack the id that the others carry, or the app's own services call each other and share no id"
+directive = "The app gives requests an id that some log lines or calls to its own services leave out, or its own services call each other and log with no shared id."
+why = "A search for the id leaves out the very line that explains the failure, or a failure in one service can't be matched to the request in the other. During an outage that costs the time that matters most."

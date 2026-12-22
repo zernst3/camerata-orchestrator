@@ -8,7 +8,7 @@ use std::path::Path;
 
 use camerata_checks::arch_checker::{all_checkers, RepoView};
 
-const LAYER_RULES: [&str; 2] = ["ARCH-STRICT-LAYERING-1", "ARCH-HANDLER-NO-DB-1"];
+const LAYER_RULES: [&str; 1] = ["ARCH-STRICT-LAYERING-1"];
 
 fn read(dir: &Path, root: &Path, files: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(dir).unwrap() {

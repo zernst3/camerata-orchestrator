@@ -1,6 +1,6 @@
 id = "FIREBASE-STORAGE-RULES-OPEN-1"
-version = 5
-title = "Storage rules let only the owner or an authorized role read and write private files, and public files sit under an explicit public path"
+version = 6
+title = "Cloud Storage rules keep private files to the people they belong to, and nobody can overwrite the files of others"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
@@ -22,22 +22,66 @@ title = "Avoid insecure rules"
 url = "https://firebase.google.com/docs/storage/security/rules-conditions"
 title = "Cloud Storage: Use conditions in Security Rules"
 
+[[sources]]
+url = "https://github.com/firebase/firebase-ios-sdk/blob/main/FirebaseStorage/Sources/StorageReference.swift"
+title = "Firebase iOS SDK source: a download URL is long lived and carries a token that a developer can revoke in the Firebase console"
+
+[[sources]]
+url = "https://github.com/firebase/firebase-tools/blob/master/src/emulator/storage/files.ts"
+title = "Firebase CLI source, Storage emulator: a valid download token skips the security rules"
+
+[[sources]]
+url = "https://firebase.google.com/docs/rules/manage-deploy"
+title = "Manage and deploy Firebase Security Rules: a deploy from the command line overwrites the rules in the console"
+
 [decision]
-question = "Can anyone, or any signed in user, read or write private files in Cloud Storage?"
+question = "Can anyone, or any signed in user, read private files in Cloud Storage or change the files of others?"
 default = "private-files-are-readable-only-by-authorized-users"
-why = "A Storage rule that does not consider request.auth is a public rule, in Firebase's own words, and a signed in only rule is open to anyone who can make an account. Files such as identity documents and private uploads exposed that way can be downloaded by strangers who learn the path. Public assets belong under an explicit public folder with a rule of their own."
+why = "A Storage rule that does not consider request.auth is a public rule, in Firebase's own words, and a signed in only rule is open to anyone who can make an account. Private uploads exposed that way can be downloaded by strangers who learn the path. An open read of files that are meant to be seen, such as profile pictures, is a normal use that Firebase's guide prints itself."
 
 [[option]]
 id = "private-files-are-readable-only-by-authorized-users"
-label = "Storage rules grant reads and writes on private files only to the owner or an authorized role, and public files sit under an explicit public path"
-directive = "Storage rules for private files check the caller against the owner (request.auth.uid == userId) or a role. Files that are meant to be public sit under an explicit public folder with its own rule. Outside that folder no rule writes on an unconditional or signed in only condition, and such a read is a deliberate choice that the project states, such as a public profile picture in a user's folder."
-remediation = "On `<path>`, replace the unconditional or signed in only condition with an owner check (`request.auth.uid == userId`) for the folder that holds per user files and move files that really are public under an explicit public folder with its own rule. Deploy and confirm that an unauthenticated request and a second signed in user cannot fetch or upload to `<path>`."
-effort = "low"
-why = "Owner checks keep private uploads private, and an explicit public folder makes the intent of every open rule visible."
+label = "Storage rules give private files only to their owner, a member or a role, and only files that are meant to be seen by all have an open read"
+directive = "Cloud Storage rules check the caller against the owner (`request.auth.uid == userId`), a member or a role for private files and for every change to a stored file. The fault is a read that is open to everyone, or to every signed in user, on files that the path, the upload code or their use shows to be private, such as identity documents, invoices, medical files or private messages. It is also a fault when everyone, or every signed in user, may replace or delete the files of others, public files included, and when anyone may upload with no sign in and no limit. An open write is high, and critical when it covers the whole bucket. An open read of the whole bucket is high unless the code shows that every file in it is public. These are correct and not a fault: an open read of files that are meant to be seen, such as product images or profile pictures, in any folder, with a write that only the owner or a role may do; a read for every signed in user of files that all account holders share; an upload of new files by signed in users (`allow create`) that can't replace or delete a stored one; a check by a group in a custom claim, by the file's metadata or by a Firestore document; a limit on size or type beside such a check; `if false`, because a server reads and writes the files; a link with a token that the app made for one person. When neither the path, the upload code nor the use of the files shows whether they are private, the answer is \"not determined\". A broad wildcard that overrides stricter rules beneath it is covered by the convention on broad wildcards and not by this one, and a rule that is open only until a date by the one on test mode."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. On `<path>`, decide for each folder
+who may read and who may write. If its files are meant to be public, keep the open read where it
+is, leave the files in place and limit only the write to the owner or a role. If they are private
+and the path holds the user's id, use `request.auth.uid == userId` for both. If the path doesn't
+hold it, don't move files yet: check the owner another way, for example from the file's metadata or
+from a Firestore document (`firestore.get(...)`), or serve the file through your server. Add
+missing metadata to stored files first, because a file without it is refused to everyone. When you
+do move files, copy them, update every stored path and link, and delete the old ones last. A
+stricter rule doesn't end links that were already made with `getDownloadURL()`: their token skips
+the rules. For files that were open and are sensitive, revoke those tokens in the Firebase console
+and make new links for the people who may see them. Verify in the emulator that a request with no
+sign in and a second signed in user can't read, replace or delete the first user's file and that
+the first user can, then deploy.
+"""
+effort = "medium"
+why = "Checks of the owner keep private uploads private, and nobody can replace a file that others rely on."
 
 [[option]]
 id = "private-files-are-publicly-readable-or-writable"
 violates = true
-label = "Private files are readable or writable by anyone, or by any signed in user"
-directive = "Allow reads and writes on stored files without checking which user owns them."
-why = "Anyone with a file's URL can fetch it, and anyone, or any account holder, can upload, replace or delete files under the path. Verification photos, identity documents and private uploads exposed this way are downloadable by strangers; Firebase's guide treats a Storage rule that does not consider the caller as a public rule."
+label = "Private files can be read by anyone or by any signed in user, or files can be replaced or deleted by people they don't belong to"
+directive = "A Storage rule gives access to private files, or lets files be written, without checking who they belong to."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. On `<path>`, decide for each folder
+who may read and who may write. If its files are meant to be public, keep the open read where it
+is, leave the files in place and limit only the write to the owner or a role. If they are private
+and the path holds the user's id, use `request.auth.uid == userId` for both. If the path doesn't
+hold it, don't move files yet: check the owner another way, for example from the file's metadata or
+from a Firestore document (`firestore.get(...)`), or serve the file through your server. Add
+missing metadata to stored files first, because a file without it is refused to everyone. When you
+do move files, copy them, update every stored path and link, and delete the old ones last. A
+stricter rule doesn't end links that were already made with `getDownloadURL()`: their token skips
+the rules. For files that were open and are sensitive, revoke those tokens in the Firebase console
+and make new links for the people who may see them. Verify in the emulator that a request with no
+sign in and a second signed in user can't read, replace or delete the first user's file and that
+the first user can, then deploy.
+"""
+effort = "medium"
+why = "Strangers, or anyone who makes an account, can download the private files under the path or replace and delete files that belong to others. Identity documents and private uploads are exposed this way when the rule never looks at who is asking. Firebase's guide counts a Storage rule that doesn't consider the caller as a public rule."

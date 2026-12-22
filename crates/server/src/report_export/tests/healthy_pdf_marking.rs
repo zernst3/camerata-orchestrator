@@ -1637,6 +1637,33 @@ async fn absence_type_structured_stance_rule_is_informational() {
     );
 }
 
+/// A rule of the kind `defect` describes a fault and no stance, so a finding of it without a line
+/// in the code (a missing check has none) stays an action item in every group of rules.
+#[tokio::test]
+async fn an_absence_type_finding_of_a_defect_rule_stays_an_action_item() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("bundled corpus must load");
+    for id in [
+        "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
+        "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
+        "ARCH-APP-SERVER-AGREE-1",
+    ] {
+        let rule = corpus.get_by_id(id).expect("the rule is in the corpus");
+        assert_eq!(
+            rule.enforcement,
+            camerata_rules::EnforcementKind::Structured
+        );
+        assert!(STANCE_LAYER_DOMAINS.contains(&rule.domain.as_str()), "{id}");
+        let mut f = finding(id, "src/app.ts", 1, "medium");
+        f.located = false;
+        assert!(
+            !is_informational(&f, Disposition::Unresolved, "medium", Some(&corpus), 100),
+            "{id}"
+        );
+    }
+}
+
 // ── D6 ceiling interaction (2026-09-30 cycle-2 queue-hardening) ────────────────
 //
 // R1 (`ai_audit::apply_severity_ceiling_rule`) re-routes a self-hedged finding to
@@ -1858,13 +1885,10 @@ fn build_report_json_routes_info_to_appendix_and_preserves_the_invariant() {
 #[test]
 fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_never_drops_it() {
     let located_critical = finding("SEC-NO-HARDCODED-SECRETS-1", "a.rs", 10, "critical");
-    let unlocated_critical = finding("SUPABASE-RLS-POLICY-DISABLED-1", "", 0, "critical");
+    let unlocated_critical = finding("SUPABASE-RLS-ENABLED-1", "", 0, "critical");
     let report = report_with(
         vec![located_critical, unlocated_critical],
-        vec![
-            "SEC-NO-HARDCODED-SECRETS-1",
-            "SUPABASE-RLS-POLICY-DISABLED-1",
-        ],
+        vec!["SEC-NO-HARDCODED-SECRETS-1", "SUPABASE-RLS-ENABLED-1"],
     );
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
@@ -1881,7 +1905,7 @@ fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_nev
     );
     assert_eq!(
         json.matrix.informational[0].rule_id,
-        "SUPABASE-RLS-POLICY-DISABLED-1"
+        "SUPABASE-RLS-ENABLED-1"
     );
     assert_eq!(
         json.matrix.informational[0].severity, "info",
@@ -1901,8 +1925,7 @@ fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_nev
     // No action tier may ever contain the unlocated finding.
     for tier in [&json.matrix.do_now, &json.matrix.do_next, &json.matrix.plan] {
         assert!(
-            tier.iter()
-                .all(|r| r.rule_id != "SUPABASE-RLS-POLICY-DISABLED-1"),
+            tier.iter().all(|r| r.rule_id != "SUPABASE-RLS-ENABLED-1"),
             "the unlocated finding must never land in an action tier: {tier:?}"
         );
     }

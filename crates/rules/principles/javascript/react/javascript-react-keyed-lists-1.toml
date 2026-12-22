@@ -1,11 +1,14 @@
 id = "JAVASCRIPT-REACT-KEYED-LISTS-1"
-version = 5
-title = "Rendered lists carry a stable key from the data, never the array index"
+version = 6
+title = "Rendered lists carry a stable key from the data; the array index only in a list whose order never changes"
 domain = "javascript:react"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
+# Severity ceiling: the harm is typed text, focus or state on the wrong row. In rows of plain text
+# the output stays right.
+max_severity = "medium"
 default = true
 verification = "grounded"
 
@@ -21,20 +24,26 @@ linter = "react: no-array-index-key"
 [decision]
 question = "What value is used as the key for items in rendered lists?"
 default = "rendered-lists-carry-a-stable-key-from-the-data"
-why = "React reconciles a list by matching the key of each child to the key it saw last render; the key is how it decides which items moved, which are new and which were removed. A key derived from a stable identity in the data (a record id) lets React move existing DOM and preserve each row's component state across reorders, insertions and deletions. Using the array index as the key defeats this: when the list reorders or an item is inserted or removed at the front, every following item's index shifts, so React thinks the data at each position changed and reassigns existing component state and DOM to the wrong rows. The list still renders, which is why this passes casual review, but uncontrolled state tied to position (a focused input, a checkbox, in-progress text, scroll) silently jumps to the wrong row on the first reorder. Omitting the key entirely is a lint error; using the index is the subtler trap because it looks intentional. The index is acceptable only for a list that is static, never reordered, and never inserted into except at the end."
+why = "React uses the key to tell which item is which from one render to the next. An id from the data lets it move a row together with its state. The array index says only where a row stands. When an item is added at the front or removed, every later index shifts, and React gives the state of one row to its neighbor. With no key React uses the index too. A key made during render never matches the last one, so every row is rebuilt. The index is fine in a list whose order never changes or that only grows at its end."
 
 [[option]]
 id = "rendered-lists-carry-a-stable-key-from-the-data"
-label = "Rendered lists carry a stable key from the data, never the array index"
-directive = "Every child rendered from an array carries a key prop derived from a stable identity in the underlying data (a record id or other unique field), not the array index and not a freshly generated value. The array index is acceptable as a key only when the list is provably static: never reordered, never filtered and only ever appended to at the end."
+label = "Rendered lists carry a stable key from the data; the array index only in a list whose order never changes"
+directive = "A list whose items can be inserted, removed, filtered or sorted gives each item a key that belongs to that item: an id from the data or another value that is unique in the list. The fault is a key that is the array index (or contains it), a key that is made during render (`Math.random()`, `crypto.randomUUID()` in the JSX) or no key at all in such a list. React then connects the state of a row with its position, so typed text, a checked box or the focus ends up on another row. A key made during render rebuilds every row each time, and typed text is lost. It is low severity when the rows hold no state, no input and no focus. These are correct and not a fault: the index in a list whose order never changes (placeholders while loading, stars of a rating, the lines of a fixed text, a fixed menu); the index in a list that only grows at its end, such as the messages of a chat; a slug, a name or another text that is unique in the list; an id that is made once, when the item is created, by a counter or `crypto.randomUUID()`; the id that a form library gives its rows. When the code doesn't show whether the list can change, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the key prop on this rendered list from the array index to a stable identifier from the underlying data (a record id or other unique field). Verify by reordering, inserting or removing an item in the list and confirming component state and DOM elements track the correct underlying item rather than the position.
+Use a value that belongs to the item as the key at <path>: its id, or another field that is unique
+in this list. Check that it really is unique, because two rows with the same key are mixed up as
+well. If the items have no id, give each one an id when it is created or once when it is loaded, for
+example with a counter or `crypto.randomUUID()`, and keep it with the item. Don't make it during
+render. Existing data needs no change for this. Verify by typing into one row, then adding a row
+above it and removing one, and confirming that the text stays with its row.
 """
-why = "React reconciles a list by key; an index key reassigns existing component state and DOM to the wrong rows on the first reorder or front-insertion, so position-bound state like focus or in-progress input silently jumps rows while the list still renders."
+effort = "low"
+why = "With a key that belongs to the item, React keeps the state of each row with its item when rows move."
 
 [[option]]
 id = "rendered-lists-use-the-array-index-as-the-key-re"
 violates = true
-label = "Use array index as list key"
-directive = "rendered lists use the array index as the key regardless of whether the list reorders or has items inserted and removed, rather than requiring a key derived from a stable identity in the data"
-why = "Using the array index as the key causes React to reassign existing component state and DOM to the wrong rows on the first reorder or front-insertion, because every following item's index shifts. Position-bound state such as a focused input, a checkbox, in-progress text or scroll position silently jumps to the wrong row while the list still renders, producing a baffling mismatch between data and view that passes casual review because the content appears to change correctly."
+label = "A list whose items can move uses the array index, a value made during render or no key"
+directive = "Lists whose items can be inserted, removed, filtered or sorted use the array index as the key, make the key during render or have none."
+why = "React connects the state of a row with its key. With the index as the key, a new or removed row shifts all rows after it, so typed text, a checked box or the focus lands on the wrong row. The list still looks right, which is why it passes a quick look."

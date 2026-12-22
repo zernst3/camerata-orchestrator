@@ -30,15 +30,7 @@ const CASES: &[Case] = &[
         ext: "config.jsonc",
         allowed: "\"enable_refresh_token_rotation\": true",
         fault: "\"enable_refresh_token_rotation\": false",
-        named: "`enable_refresh_token_rotation` is off",
-    },
-    Case {
-        rule: "SUPABASE-EXPOSURE-SCHEMAS-1",
-        name: "exposed_schemas",
-        ext: "config.jsonc",
-        allowed: "\"graphql_public\"]",
-        fault: "\"billing\"]",
-        named: "Every schema added beyond that default becomes reachable through the API",
+        named: "`enable_refresh_token_rotation = false` (`refresh_token_rotation_enabled` in Terraform) in the `[auth]` settings of a live project",
     },
     Case {
         rule: "SUPABASE-AUTH-EDGE-JWT-1",
@@ -46,15 +38,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "auth: [\"user\", \"secret\"]",
         fault: "auth: \"none\"",
-        named: "or only `withSupabase({ auth: 'none' })`",
-    },
-    Case {
-        rule: "SUPABASE-AUTH-ANON-SIGNIN-1",
-        name: "anon_signin",
-        ext: "sql",
-        allowed: "as restrictive for insert to authenticated",
-        fault: "create policy \"signed in users request payouts\"",
-        named: "none of them reference `is_anonymous` or call a helper that does",
+        named: "`withSupabase({ auth: 'none' })` checks nothing",
     },
     Case {
         rule: "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
@@ -62,7 +46,7 @@ const CASES: &[Case] = &[
         ext: "config.jsonc",
         allowed: "\"enable_confirmations\": true",
         fault: "\"enable_confirmations\": false",
-        named: "The configuration pushed to the remote project keeps `enable_confirmations = false`",
+        named: "`enable_confirmations = false` under `[auth.email]` in the settings of a live project",
     },
     Case {
         rule: "SUPABASE-AUTH-PASSWORD-POLICY-1",
@@ -70,7 +54,7 @@ const CASES: &[Case] = &[
         ext: "config.jsonc",
         allowed: "\"minimum_password_length\": 12",
         fault: "\"minimum_password_length\": 6",
-        named: "sets `minimum_password_length` to at least 8",
+        named: "below 8 in the `[auth]` settings of a live project, such as the 6 that `supabase init` writes",
     },
     Case {
         rule: "SUPABASE-EXPOSURE-MATVIEW-1",
@@ -81,12 +65,12 @@ const CASES: &[Case] = &[
         named: "A `security_invoker` view over it filters no rows",
     },
     Case {
-        rule: "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
+        rule: "SUPABASE-RLS-ENABLED-1",
         name: "rls_restored",
         ext: "sql",
         allowed: "alter table public.invoices enable",
         fault: "alter table public.customers enable",
-        named: "it names the SAME table that was disabled",
+        named: "nothing switched it on again, often because the enable statement names another table",
     },
     Case {
         rule: "SUPABASE-STORAGE-OBJECT-POLICY-1",
@@ -94,7 +78,7 @@ const CASES: &[Case] = &[
         ext: "sql",
         allowed: "= (select auth.jwt()->>'sub')",
         fault: "(storage.foldername(name))[1] = 'uploads'",
-        named: "names a place and not a person",
+        named: "doesn't tie the file to the caller (`true`, only `bucket_id = '...'` or a fixed folder name)",
     },
     Case {
         rule: "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1",
@@ -102,7 +86,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "allowedMimeTypes: [\"image/*\"]",
         fault: "return file.size < 10_000_000",
-        named: "File size and content type are checked only in application code",
+        named: "with neither a size limit nor a list of types, users upload into it directly, and at most a check in the browser or the app looks at the file",
     },
     Case {
         rule: "SUPABASE-AUTH-USERS-EXPOSED-1",
@@ -110,7 +94,7 @@ const CASES: &[Case] = &[
         ext: "sql",
         allowed: "with (security_invoker = on)",
         fault: "create view public.members as",
-        named: "An exposed-schema view without `security_invoker` selects from `auth.users`",
+        named: "selects from `auth.users` without `security_invoker` and without limiting the rows to the caller",
     },
     Case {
         rule: "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1",
@@ -118,7 +102,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "invoice?.owner_id !== userId",
         fault: "const { error } = await admin",
-        named: "construct a client with a secret key or the legacy service_role key and act on it with no check of who is calling",
+        named: "uses a client with a secret key on private data and doesn't check whether this caller may do that",
     },
     Case {
         rule: "SUPABASE-AUTH-GETSESSION-SERVER-1",
@@ -126,15 +110,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "supabase.auth.getClaims()",
         fault: "supabase.auth.getSession()",
-        named: "read the caller's identity from `getSession()` and authorize on it",
-    },
-    Case {
-        rule: "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
-        name: "public_bucket",
-        ext: "config.jsonc",
-        allowed: "\"invoices\": { \"public\": false",
-        fault: "\"invoices\": { \"public\": true",
-        named: "`public` set to true under `storage.buckets.<name>`",
+        named: "a decision on the server that rests on `getSession()`: whether somebody is logged in",
     },
     Case {
         rule: "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1",
@@ -142,7 +118,7 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "payload: { id: ticket.id, status: ticket.status }",
         fault: "payload: ticket,",
-        named: "Broadcast sends the complete entity object",
+        named: "carries the field, or the whole record with it, to a topic whose members must not see it",
     },
     Case {
         rule: "SUPABASE-AUTH-MFA-PRIVILEGED-1",
@@ -150,15 +126,65 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "level?.currentLevel !== \"aal2\"",
         fault: "level?.nextLevel !== \"aal2\"",
-        named: "not its `nextLevel`",
+        named: "`nextLevel` only says that a factor is set up; `currentLevel` counts",
     },
     Case {
-        rule: "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
+        rule: "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
         name: "redirect_allowlist",
         ext: "config.jsonc",
         allowed: "\"https://app.acme.example/**\"",
         fault: "\"https://*.acme.example/**\"",
-        named: "a wildcard on a host segment such as `https://*.ourapp.com`",
+        named: "`https://*.vercel.app/**`, `https://*.example.com`",
+    },
+];
+
+/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// doesn't show enough to judge it. Neither file may be reported.
+struct Silent {
+    rule: &'static str,
+    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    name: &'static str,
+    ext: &'static str,
+    /// Code only the `_right` file has.
+    allowed: &'static str,
+    /// Code only the `_unsafe` file has.
+    other: &'static str,
+    /// The words by which the rule leaves the `_unsafe` file alone.
+    accepted: &'static str,
+    /// What the rule still reports beside it.
+    still_a_fault: &'static str,
+}
+
+const SILENT: &[Silent] = &[
+    // Nothing shows whether the schema was made for the API.
+    Silent {
+        rule: "SUPABASE-EXPOSURE-SCHEMAS-1",
+        name: "exposed_schemas",
+        ext: "config.jsonc",
+        allowed: "\"graphql_public\"]",
+        other: "\"billing\"]",
+        accepted: "When neither the name nor the code shows what a schema is for, the answer is \"not determined\"",
+        still_a_fault: "a schema of the project's own that was made to keep tables or helper functions away from the API, such as `private` or `internal`",
+    },
+    // The policy ties each row to its user.
+    Silent {
+        rule: "SUPABASE-AUTH-ANON-SIGNIN-1",
+        name: "anon_signin",
+        ext: "sql",
+        allowed: "as restrictive for insert to authenticated",
+        other: "create policy \"signed in users request payouts\"",
+        accepted: "a policy that limits everyone to their own rows (`(select auth.uid()) = user_id`), because a guest reaches only what the guest created",
+        still_a_fault: "lets every signed-in user do something the app means for people with an account, and that doesn't check `is_anonymous`",
+    },
+    // Only the name of the bucket says what it holds.
+    Silent {
+        rule: "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
+        name: "public_bucket",
+        ext: "config.jsonc",
+        allowed: "\"invoices\": { \"public\": false",
+        other: "\"invoices\": { \"public\": true",
+        accepted: "The name alone is no evidence in either direction",
+        still_a_fault: "that holds files meant only for certain people: invoices, contracts, identity or medical documents",
     },
 ];
 
@@ -205,6 +231,27 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
     }
 }
 
+#[tokio::test]
+async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
+    let corpus = load_corpus(&corpus_path()).await.expect("the corpus loads");
+    for pair in SILENT {
+        let rule = corpus.get_by_id(pair.rule).expect(pair.rule);
+        for words in [pair.accepted, pair.still_a_fault] {
+            assert!(
+                judged_text(rule).contains(words),
+                "{}: does not say `{words}`",
+                pair.rule
+            );
+        }
+        let right = read(&format!("{}_right.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        assert!(right.contains(pair.allowed), "{}: right", pair.name);
+        assert!(!right.contains(pair.other), "{}: right", pair.name);
+        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+    }
+}
+
 #[test]
 fn every_file_belongs_to_a_case() {
     let mut wanted = vec![
@@ -215,6 +262,10 @@ fn every_file_belongs_to_a_case() {
     for case in CASES {
         wanted.push(format!("{}_right.{}", case.name, case.ext));
         wanted.push(format!("{}_unsafe.{}", case.name, case.ext));
+    }
+    for pair in SILENT {
+        wanted.push(format!("{}_right.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
     }
     let mut found: Vec<String> = std::fs::read_dir(folder())
         .expect("the folder")

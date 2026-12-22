@@ -1,50 +1,81 @@
 id = "SPIRIT-FILE-SIZE-1"
-version = 4
-title = "Files are sized for human reading, not for AI write-cost"
+version = 5
+title = "Source files written by hand stay small enough to find your way around in"
 domain = "universal"
 layer = "universal"
 enforcement = "prose"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
+# A matter of how easily people can work with the code. Nothing breaks for a user.
+max_severity = "low"
 verification = "grounded"
+qualifies = "A recommendation for files that people write and maintain by hand. A file is pointed out when it is very long, over about 1,000 lines of code, and also holds several subjects that could stand alone. No published source sets an exact limit. Length by itself is no fault, and generated files, tests, data, translations and migrations are not covered."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1080.html"
-title = "MITRE CWE-1080: Source Code File with Excessive Number of Lines of Code (an oversized file is harder to maintain)"
+title = "MITRE CWE-1080: Source Code File with Excessive Number of Lines of Code: makes software harder to maintain"
 
 [[sources]]
 url = "https://eslint.org/docs/latest/rules/max-lines"
-title = "ESLint max-lines: enforce a maximum number of lines per file"
+title = "ESLint: max-lines: there is no objective maximum, but most people agree that a file shouldn't have thousands of lines"
 
 [[sources]]
-url = "AGENTS.md"
-title = "Project policy: hand-maintained files are split at sizes a person can read without losing their place; generated files are exempt"
+url = "https://raw.githubusercontent.com/celery/celery/main/docs/userguide/tasks.rst"
+title = "Celery documentation: Tasks: a task without a name of its own is named after its module"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/celery/celery/main/celery/worker/consumer/consumer.py"
+title = "Celery source: a message for a task name that the worker doesn't know is ignored and discarded"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/directives/use-server"
+title = "Next.js documentation: use server: at the top of a file it marks all functions of that file"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/directives/use-client"
+title = "Next.js documentation: use client: stands at the top of the file and applies to the whole module"
 
 [decision]
-question = "How are hand-maintained files sized and split so a human can navigate them?"
+question = "Can a person find their way around in the files that are written by hand?"
 default = "files-are-sized-for-human-reading-not-for-ai-write-cost"
-why = "Pre-AI, splitting had a real writing cost (boilerplate, imports, naming) that made monolithic files a defensible tradeoff. AI removed that cost. The only remaining force keeping hand-written files small is human comprehension, so let it be the deciding axis. Generated artifacts are read tools-first, so the rule doesn't bind them. Letting hand-maintained files grow without a human-reading size guideline fails the human-comprehension axis the rule exists to protect: AI happily extends files, but humans reviewing or debugging those files bog down and lose orientation as the files grow. Applying the same size guideline to auto-generated files fails in the opposite direction, because it forces useless splits in files no person hand-edits and that tooling rewrites wholesale anyway."
+why = "An AI tool can write and extend a file of 3,000 lines without effort. A person who has to find a fault in it can't. If the file holds sign-in, billing and email together, each change means searching, and two people who work on different subjects get in each other's way. Splitting it by subject costs little today. It is a help for the people who maintain the code and changes nothing for the users."
 
 [[option]]
 id = "files-are-sized-for-human-reading-not-for-ai-write-cost"
-label = "Files are sized for human reading, not for AI write-cost"
-directive = "Hand-maintained files are split at sizes a human can navigate without losing their place. AI can generate and read a 2000-line file at no cost; every human who reviews, debugs or maintains it pays full attention price. Auto-generated files (schema dumps, generated entity files, ORM-emitted models, lockfiles) are exempt: a tool maintains them, not a person."
+label = "Files written by hand hold one subject and stay readable for a person"
+directive = "Source files that people maintain by hand hold one subject and stay at a size in which a person finds their way. Point out a file only when both are true: it has more than about 1,000 lines of code, and it holds several subjects that could stand alone, such as sign-in, billing and email in one `utils.ts` or a page component with five separate dialogs. Name the subjects. This is a recommendation and low at most, because nothing breaks for the users. These are correct and not a fault: a file below that size; a long file with one subject, such as a parser, a state machine or a big form; tests and their sample data; lists, tables of data, translations, style sheets and configuration; the one schema file that a tool expects; database migrations; everything that a tool writes, such as types from the database, an API client, lock files and build output; code copied in from a library. One file is one problem. When the code doesn't show whether a tool wrote the file, the answer is \"not determined\" and nothing is reported."
 remediation = """
-Split the oversized hand-maintained file into smaller files sized for a human to navigate without losing their place, leaving auto-generated files (schema dumps, ORM-emitted models, lockfiles) exempt from the same threshold. Verify by confirming the file's line count now falls under the project's human-reading guideline and each resulting file has a coherent, single responsibility.
+Split the file at <path> by subject, one subject for each change, and move code without altering it, so that a
+review can see that nothing else changed. Do it when no large pull request for this file is open. Change all
+imports in the same step, so that each function has one home. Keep one copy of what exists once in the module,
+such as a cache, a connection or a counter. Repeat `'use client'` or `'use server'` at the top of each new
+file that needs it. Look for names that are made from the path of the file. A Celery task without a name of
+its own gets a new name when it moves, and the worker throws away jobs that still wait under the old one, so
+give it its old name explicitly first. The same goes for paths in schedules and in test mocks. Never split or
+edit a migration that has already run. Verify by running the build, the type check and the tests, and by
+clicking through the moved functions on a test copy.
 """
-why = "Pre-AI, splitting had a real writing cost (boilerplate, imports, naming) that made monolithic files a defensible tradeoff."
+effort = "medium"
+why = "People find a subject by the name of its file, and two people can work on two subjects without getting in each other's way."
 
 [[option]]
 id = "hand-maintained-files-are-allowed-to-grow-withou"
 violates = true
-label = "No size guideline for hand-maintained files"
-directive = "hand-maintained files are allowed to grow without a human-reading size guideline, and their size is whatever they end up at"
-why = "Allowing unbounded growth fails the human-comprehension axis the rule exists to protect: AI happily extends files, but humans reviewing or debugging those files bog down and lose orientation as they grow."
+label = "A very long file written by hand holds several subjects that could stand alone"
+directive = "A source file that people maintain by hand has more than about 1,000 lines of code and holds several subjects that could stand alone."
+remediation = """
+Split the file at <path> by subject, one subject for each change, and move code without altering it. Change
+all imports in the same step. Keep one copy of what exists once in the module, repeat `'use client'` or `'use
+server'` where it is needed and keep names that are made from the file's path, such as Celery task names, by
+writing them out first. Verify by running the build, the type check and the tests, and by clicking through the
+moved functions on a test copy.
+"""
+effort = "medium"
+why = "Whoever looks for a fault has to search through subjects that have nothing to do with it, and changes to different subjects collide in one file. The users notice nothing of it."
 
 [[option]]
 id = "the-human-reading-size-guideline-applies-to-auto"
-violates = true
-label = "Size guideline applies to auto-generated files too"
-directive = "the human-reading size guideline applies to auto-generated files (schema dumps, ORM-emitted models, lockfiles) at the same threshold as hand-maintained files"
-why = "Applying the size guideline to auto-generated files forces useless splits in files no person hand-edits and that tooling rewrites wholesale anyway, adding churn with no human-comprehension benefit."
+label = "The size guideline also counts generated files"
+directive = "A size limit, for example in the linter, also covers files that a tool writes, such as database types or an API client."
+why = "Harmless, but it brings warnings that nobody can act on. A generated file that is split by hand comes back whole the next time the tool runs, so such files are better left out of the limit."

@@ -661,7 +661,6 @@ mod tests {
     fn config_gated_opts(root: &Path) -> Options {
         let mut o = opts(root);
         o.rule_ids = [
-            "ARCH-HANDLER-NO-DB-1",
             "ARCH-STRICT-LAYERING-1",
             "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
             "ARCH-API-DTOS-1",
@@ -902,15 +901,14 @@ mod tests {
             "the --config override must make HandlerNoDbChecker deterministic even though the \
              scanned repo itself has no .camerata/architecture.toml: {report:?}"
         );
-        // With an empty `[db].allowed_in`, both the call-site facets over ARCH-HANDLER-NO-DB-1
-        // AND ARCH-STRICT-LAYERING-1 fire for the same `db.query(...)` call site (two distinct
-        // rule ids, by design — see `strict_layering_call_checker`'s own "two owners" note).
+        // With an empty `[db].allowed_in`, the handler check and the call check of
+        // ARCH-STRICT-LAYERING-1 both fire for the same `db.query(...)` call.
         assert_eq!(report.deterministic_count, 2, "{report:?}");
         assert!(
             report
                 .violations
                 .iter()
-                .any(|v| v.rule_id == "ARCH-HANDLER-NO-DB-1"),
+                .any(|v| v.rule_id == "ARCH-STRICT-LAYERING-1"),
             "{report:?}"
         );
     }
@@ -1141,7 +1139,7 @@ mod tests {
         assert!(!render_human(&report).contains("deterministic, advisory"));
     }
 
-    /// A producer-emitted `info` observation (SUPABASE-RLS-POLICY-DISABLED-1's platform-owned
+    /// A producer-emitted `info` observation (SUPABASE-RLS-ENABLED-1's platform-owned
     /// row: "confirm in the dashboard") is never raised by the rule's floor, so it stays advisory
     /// in the gate exactly as it does in the scan.
     #[test]

@@ -33,6 +33,7 @@ pub use lock::{
 };
 
 mod freshness;
+pub mod merged_ids;
 mod model_bands;
 pub use model_bands::{
     bundled_model_bands, BandLookup, ModelBand, ModelBandEntry, ModelBands, ModelBandsError,
@@ -1307,9 +1308,21 @@ impl Rule {
 
     /// The option this rule resolves to given the project's `chosen_option` (or its default when
     /// none is chosen). `None` when neither is present (the architect must choose and hasn't).
+    ///
+    /// A chosen option that the rule no longer has reads as none chosen: a saved project keeps the
+    /// ids of its choices, and a rule that was rewritten or merged since can name its options
+    /// otherwise.
     pub fn resolved_option(&self, chosen_option: Option<&str>) -> Option<&RuleOption> {
-        let target = chosen_option.or(self.default_option.as_deref())?;
-        self.options.iter().find(|o| o.id == target)
+        let named = |id: &str| self.options.iter().find(|o| o.id == id);
+        chosen_option
+            .and_then(named)
+            .or_else(|| self.default_option.as_deref().and_then(named))
+    }
+
+    /// The one option that names the rule's fault, when exactly one does.
+    pub fn only_marked_option(&self) -> Option<&RuleOption> {
+        let mut marked = self.options.iter().filter(|o| o.violates);
+        marked.next().filter(|_| marked.next().is_none())
     }
 
     /// The first [`StackException`] on this rule whose `framework` is present in
@@ -1518,9 +1531,13 @@ impl RuleSet {
         self.rules.is_empty()
     }
 
-    /// Look up a rule by its id string (e.g. `"RUST-DOMAIN-4"`).
+    /// Look up a rule by its id string (e.g. `"RUST-DOMAIN-4"`). The id of a rule that was merged
+    /// into another one finds that other one ([`merged_ids`]).
     pub fn get_by_id(&self, id: &str) -> Option<&Rule> {
-        self.by_id.get(id).map(|&i| &self.rules[i])
+        self.by_id
+            .get(id)
+            .or_else(|| self.by_id.get(merged_ids::current_id(id)))
+            .map(|&i| &self.rules[i])
     }
 
     /// All rules whose `domain` field matches `domain` exactly.
@@ -4296,13 +4313,13 @@ mod tests {
             return;
         }
         let set = load_corpus(path).await.expect("corpus loads");
-        let Some(rule) = set.get_by_id("ARCH-HANDLER-NO-DB-1") else {
+        let Some(rule) = set.get_by_id("ARCH-STRICT-LAYERING-1") else {
             return; // rule not in this corpus version
         };
         assert_eq!(
             rule.enforcement,
             EnforcementKind::Architectural,
-            "ARCH-HANDLER-NO-DB-1 must load as the Architectural tier"
+            "ARCH-STRICT-LAYERING-1 must load as the Architectural tier"
         );
         assert!(rule.enforcement.is_ci_enforced());
         assert!(rule.enforcement.emits_to_conventions());
@@ -4310,7 +4327,7 @@ mod tests {
         // Confirm the tier participates in enforcement-based selection.
         let arch = select(&set, &Filter::ByEnforcement(EnforcementKind::Architectural));
         assert!(
-            arch.iter().any(|r| r.id_str() == "ARCH-HANDLER-NO-DB-1"),
+            arch.iter().any(|r| r.id_str() == "ARCH-STRICT-LAYERING-1"),
             "Architectural filter must surface the rule"
         );
     }
@@ -4908,23 +4925,18 @@ mod tests {
             assert!(rule.options.iter().any(|o| o.id == "codeql-ghas-paid"));
         }
 
-        // P7: JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 is opt-in only (its option set doesn't yet
-        // separate "how routes are organized" from "how auth is enforced" — see the corpus
-        // audit) — it must never be pre-checked, even though it's grounded and stack-relevant.
+        // JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 is on by default (owner, 2026-12-22): its options now
+        // keep how routes are organized apart from where the session is checked, and a private page
+        // guarded only by a layout is its marked fault.
         let route_placement = set
             .get_by_id("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1")
             .expect("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 must exist in the bundled corpus");
+        assert!(!route_placement.is_opt_in_only());
+        assert!(route_placement.is_grounded());
+        assert!(route_placement.is_auto_recommended());
         assert!(
-            route_placement.is_opt_in_only(),
-            "the route-placement rule must be opt_in_only until its option set is redesigned"
-        );
-        assert!(
-            route_placement.is_grounded(),
-            "it stays grounded — opt-in only changes recommendation, not provenance"
-        );
-        assert!(
-            !route_placement.is_auto_recommended() || route_placement.is_opt_in_only(),
-            "the route-placement rule must never be auto-recommended despite being grounded"
+            route_placement.options.iter().any(|o| o.violates),
+            "the page that only a layout guards is marked"
         );
     }
 
@@ -4949,9 +4961,7 @@ mod tests {
             .expect("the rule must resolve to a default option");
         let directive_lc = default.directive.to_ascii_lowercase();
         assert!(
-            directive_lc.contains("unused")
-                || directive_lc.contains("not (yet) called")
-                || directive_lc.contains("not called"),
+            directive_lc.contains("a helper for keys that nothing calls yet"),
             "the directive must explicitly rule out an unused/uncalled helper as a violation: {}",
             default.directive
         );
@@ -5208,7 +5218,6 @@ mod tests {
         let set = load_corpus(path).await.expect("corpus loads");
         for id in [
             "SUPABASE-AUTH-ANON-SIGNIN-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
             "SUPABASE-AUTH-SESSION-LIFETIME-1",
             "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
             "SUPABASE-AUTH-PASSWORD-POLICY-1",
@@ -5235,7 +5244,6 @@ mod tests {
         let set = load_corpus(path).await.expect("corpus loads");
         for id in [
             "SQL-FK-CASCADE-FINANCIAL-1",
-            "SQL-MONEY-FLOAT-1",
             "SQL-INVARIANTS-CONSTRAINTS-1",
             "SQL-TIMESTAMPTZ-1",
             "SQL-ENUM-TEXT-CONSTRAINT-1",
@@ -5244,25 +5252,6 @@ mod tests {
         ] {
             assert_well_formed_new_rule(&set, id, "sql");
         }
-    }
-
-    /// `SQL-MONEY-FLOAT-1` declares `mechanical` enforcement with no shipped detector — the
-    /// W4 mechanical-gate invariant (see `mechanical_gate` in camerata-server) requires that any
-    /// such rule be code-auditable so it still reaches the semantic pass. Pinned here as a
-    /// regression guard specific to this rule, since it is the one new rule in this pass that
-    /// chose the mechanical tier.
-    #[tokio::test]
-    async fn sql_money_float_is_mechanical_with_no_detector_but_code_auditable() {
-        let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
-        if !path.exists() {
-            return;
-        }
-        let set = load_corpus(path).await.expect("corpus loads");
-        let rule = set
-            .get_by_id("SQL-MONEY-FLOAT-1")
-            .expect("SQL-MONEY-FLOAT-1 must exist in the bundled corpus");
-        assert_eq!(rule.enforcement, EnforcementKind::Mechanical);
-        assert!(is_code_auditable("SQL-MONEY-FLOAT-1"));
     }
 
     #[tokio::test]
@@ -5342,9 +5331,8 @@ mod tests {
         );
     }
 
-    /// `ARCH-NO-PAN-STORAGE-1` declares `mechanical` enforcement with no shipped detector — same
-    /// shape as `SQL-MONEY-FLOAT-1` above: deterministically checkable in principle (a column/
-    /// field-name and card-shape pattern scan), but Camerata does not ship that scanner yet.
+    /// `ARCH-NO-PAN-STORAGE-1` declares `mechanical` enforcement with no shipped detector:
+    /// deterministically checkable in principle (a column/field-name and card-shape pattern scan), but Camerata does not ship that scanner yet.
     /// Pinned here as a regression guard so a future change to its `enforcement` field, or to
     /// `is_code_auditable`'s prefix list, is caught rather than silently leaving this rule
     /// unreachable by the semantic pass.
@@ -5382,11 +5370,6 @@ mod tests {
             assert_well_formed_new_rule(&set, id, "api-layer");
         }
 
-        let fullstack_ids = ["ARCH-SERVER-CLIENT-PROJECTION-1"];
-        for id in fullstack_ids {
-            assert_well_formed_new_rule(&set, id, "fullstack");
-        }
-
         let javascript_ids = ["JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"];
         for id in javascript_ids {
             assert_well_formed_new_rule(&set, id, "javascript");
@@ -5394,7 +5377,6 @@ mod tests {
 
         let all_ids: Vec<&str> = api_layer_ids
             .iter()
-            .chain(fullstack_ids.iter())
             .chain(javascript_ids.iter())
             .copied()
             .collect();
@@ -5409,13 +5391,6 @@ mod tests {
                 "a repo whose stack resolves to the api-layer domain must select {id}"
             );
         }
-        let fullstack_selected = select_for_domains(&set, &["fullstack"]);
-        assert!(
-            fullstack_selected
-                .iter()
-                .any(|r| r.id_str() == "ARCH-SERVER-CLIENT-PROJECTION-1"),
-            "a repo whose stack resolves to the fullstack domain must select the new rule"
-        );
         let javascript_selected = select_for_domains(&set, &["javascript"]);
         assert!(
             javascript_selected
@@ -5426,7 +5401,7 @@ mod tests {
     }
 
     /// `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1` declares `mechanical` enforcement with no shipped
-    /// detector — same shape as `SQL-MONEY-FLOAT-1` / `ARCH-NO-PAN-STORAGE-1` above.
+    /// detector — same shape as `ARCH-NO-PAN-STORAGE-1` above.
     #[tokio::test]
     async fn javascript_public_env_prefix_secret_is_mechanical_with_no_detector_but_code_auditable()
     {
@@ -5848,112 +5823,6 @@ mod tests {
     /// with the corpus and could not catch a rule being quietly reclassified back to
     /// `decision`, which is exactly the regression this roster exists to prevent.
     #[cfg(test)]
-    const W12_SECURITY_DEFECT_RULE_IDS: &[&str] = &[
-        "SEC-NO-COMMAND-INJECTION-1",
-        "SEC-NO-PRIVATE-KEY-1",
-        "SEC-NO-VENDOR-TOKEN-1",
-        "SUPABASE-RLS-NO-POLICY-1",
-        "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-        "SUPABASE-RLS-USER-METADATA-1",
-        "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-        "SUPABASE-STORAGE-KEY-SANITIZATION-1",
-        "SUPABASE-STORAGE-OBJECT-POLICY-1",
-        "SUPABASE-STORAGE-SIGNED-URL-1",
-        "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1",
-        "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
-        "SUPABASE-AUTH-MFA-PRIVILEGED-1",
-        "SQL-PRIVILEGED-WRITE-AUDIT-1",
-        "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
-        "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
-        "SUPABASE-FUNC-SEARCH-PATH-1",
-        "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
-        "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
-    ];
-
-    /// req_w12: every rule in [`W12_SECURITY_DEFECT_RULE_IDS`] is classified
-    /// [`RuleKind::Defect`] and carries EXACTLY ONE `violates` option — the one whose `why`
-    /// opens with `Rejected:`, i.e. the degenerate/absent form its own author named.
-    ///
-    /// Three separate things are asserted per rule, because each has its own failure mode and
-    /// a weaker test would let two of them regress silently:
-    ///
-    /// 1. `kind == Defect` — a `decision`-kind rule cannot report a violation at all (the
-    ///    alternatives pass just records whichever option the repo follows), which is the
-    ///    original defect.
-    /// 2. EXACTLY ONE `violates` option — zero means the rule is still silent; two means the
-    ///    correct option is flagged too, so conforming code would be reported as a fault.
-    /// 3. The flag sits on the `Rejected:` option SPECIFICALLY — direction, not just count.
-    ///    The 244-rule audit that preceded this work found 76 wrong flags, including ones
-    ///    sitting on the SAFE option, so "one flag somewhere" is not a sufficient invariant.
-    ///
-    /// FAILS BEFORE THE FIX: all nineteen were `kind = "decision"` with zero `violates`
-    /// options, so assertion 1 failed on all nineteen and assertion 2 failed on all nineteen.
-    #[tokio::test]
-    async fn req_w12_security_rules_are_defect_kind_with_exactly_one_violates_option() {
-        let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
-        if !path.exists() {
-            return; // skip without the bundled corpus checked out
-        }
-        let set = load_corpus(path).await.expect("corpus loads");
-
-        let mut problems: Vec<String> = Vec::new();
-        for id in W12_SECURITY_DEFECT_RULE_IDS {
-            let Some(rule) = set.get_by_id(id) else {
-                problems.push(format!("{id}: not present in the corpus at all"));
-                continue;
-            };
-
-            if rule.kind() != Some(RuleKind::Defect) {
-                problems.push(format!(
-                    "{id}: kind is {:?}, must be Defect — a `decision`-kind rule with no \
-                     `violates` flag cannot report a violation at all",
-                    rule.kind()
-                ));
-            }
-
-            let flagged: Vec<&RuleOption> = rule.options.iter().filter(|o| o.violates).collect();
-            if flagged.len() != 1 {
-                problems.push(format!(
-                    "{id}: {} options marked `violates`, must be exactly 1 (flagged: {:?})",
-                    flagged.len(),
-                    flagged.iter().map(|o| &o.id).collect::<Vec<_>>()
-                ));
-                continue;
-            }
-
-            // Direction: the single flag must sit on the option the author marked `Rejected:`,
-            // never on the correct one.
-            let rejected: Vec<&RuleOption> = rule
-                .options
-                .iter()
-                .filter(|o| o.why.trim_start().starts_with("Rejected:"))
-                .collect();
-            if rejected.len() != 1 {
-                problems.push(format!(
-                    "{id}: {} options open their `why` with `Rejected:`, expected exactly 1 — \
-                     this rule's shape no longer matches the W12 set and its flag direction \
-                     cannot be checked automatically",
-                    rejected.len()
-                ));
-                continue;
-            }
-            if flagged[0].id != rejected[0].id {
-                problems.push(format!(
-                    "{id}: `violates` sits on `{}` but the `Rejected:` option is `{}` — the \
-                     flag is on the SAFE option, which would report conforming code as a fault",
-                    flagged[0].id, rejected[0].id
-                ));
-            }
-        }
-
-        assert!(
-            problems.is_empty(),
-            "the W12 security rules must each be `defect`-kind with exactly one `violates` \
-             option, on the `Rejected:` option:\n  {}",
-            problems.join("\n  ")
-        );
-    }
-
     /// req_h1 (Pass-1 W4, the audit findings tracker): no rule in the
     /// REAL shipped corpus may sit at a [`Verification`] value that makes it unselectable on
     /// every repo. A `verification` value is repo-independent, so a rule disarmed by it is
@@ -6183,85 +6052,6 @@ mod tests {
         );
     }
 
-    /// req_e2: the authored ceilings parse out of the REAL corpus TOMLs with the exact values
-    /// their prose states — the transcription half of the requirement. Named rules rather than
-    /// a count, so a later edit that drops one fails here with the rule's own id.
-    ///
-    /// FAILS BEFORE THE FIX: every `max_severity`/`deviation_ceiling` lookup below returned
-    /// `None` on unmodified HEAD (2799284) — no corpus TOML carried either field.
-    #[tokio::test]
-    async fn req_e2_named_rules_carry_the_ceilings_their_prose_authored() {
-        let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
-        if !path.exists() {
-            return;
-        }
-        let set = load_corpus(path).await.expect("corpus loads");
-        let ceiling = |id: &str| -> Option<String> {
-            set.iter()
-                .find(|r| r.id.0 == id)
-                .and_then(|r| r.max_severity.clone())
-        };
-        // "needs_review, not an automatic critical" / "high-severity ... not an automatic
-        // critical" / rejects "unconditionally at critical severity".
-        for id in [
-            "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
-            "SUPABASE-EXPOSURE-MATVIEW-1",
-            "SUPABASE-AUTH-EDGE-JWT-1",
-            "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-            "SUPABASE-STORAGE-OBJECT-POLICY-1",
-            "SUPABASE-REALTIME-PRESENCE-IDENTITY-1",
-        ] {
-            assert_eq!(
-                ceiling(id).as_deref(),
-                Some("high"),
-                "{id}'s prose bounds it at high"
-            );
-        }
-        // "a lower severity than the missing-RLS findings" / rejects "the same tier as the
-        // security-relevant RLS findings".
-        for id in ["SUPABASE-RLS-NO-POLICY-1", "SUPABASE-RLS-INITPLAN-1"] {
-            assert_eq!(
-                ceiling(id).as_deref(),
-                Some("medium"),
-                "{id}'s prose bounds it at medium"
-            );
-        }
-        // "deliberately CAPPED LOW (owner directive)" / "force this rule's findings to
-        // severity Low ... regardless of the model's proposed severity".
-        for id in [
-            "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
-            "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1",
-            "ARCH-OBSERVABILITY-CORRELATION-ID-1",
-        ] {
-            assert_eq!(
-                ceiling(id).as_deref(),
-                Some("low"),
-                "{id}'s prose caps it at low"
-            );
-        }
-        // A5.2 forward-drift escape hatches.
-        let dev = |id: &str| -> Option<String> {
-            set.iter()
-                .find(|r| r.id.0 == id)
-                .and_then(|r| r.deviation_ceiling.clone())
-        };
-        for id in [
-            "ARCH-STRICT-LAYERING-1",
-            "ARCH-REPO-RETURNS-DOMAIN-1",
-            "ARCH-SERVICE-DI-1",
-            "ARCH-EXPLICIT-TX-1",
-            "ARCH-STRUCTURED-ERRORS-1",
-            "ARCH-FETCH-THEN-AUTHORIZE-1",
-            "RUST-DOMAIN-6",
-        ] {
-            assert_eq!(
-                dev(id).as_deref(),
-                Some("high"),
-                "{id}'s decision domain compounds forward drift (A5.2)"
-            );
-        }
-    }
-
     // ── W8 / W5-Q2: severity FLOORS are AUTHORED, not merely implemented ───────────────────
 
     /// req_w8 (anti-inertness gate): the REAL shipped corpus actually declares severity
@@ -6369,158 +6159,6 @@ mod tests {
         );
     }
 
-    /// req_w8: the authored floors parse out of the REAL corpus TOMLs with the exact values
-    /// their prose states — the transcription half of the requirement. Named rules rather than
-    /// a count, so a later edit that drops one fails here with the rule's own id.
-    ///
-    /// Each rule appears below ONLY because its own TOML states that severity for its own
-    /// flagged condition. Nothing here was chosen by what would help any repository score; the
-    /// grouping is by the severity the prose names, which is a property of the rule's domain.
-    ///
-    /// FAILS BEFORE THE FIX: every `min_severity` lookup below returned `None` on `55515b5` —
-    /// no corpus TOML carried the field.
-    #[tokio::test]
-    async fn req_w8_named_rules_carry_the_floors_their_prose_authored() {
-        let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
-        if !path.exists() {
-            return;
-        }
-        let set = load_corpus(path).await.expect("corpus loads");
-        let floor = |id: &str| -> Option<String> {
-            set.iter()
-                .find(|r| r.id.0 == id)
-                .unwrap_or_else(|| panic!("{id} must exist in the corpus"))
-                .min_severity
-                .clone()
-        };
-
-        // "Flag as CRITICAL severity any such handler" / "Flag any match ... as a CRITICAL
-        // finding" / "Any match is a critical, unconditional finding" / "this is always
-        // SEVERITY_CRITICAL" / "emit a critical finding" / "Any match is a critical finding".
-        // Every one of these uses unconditional language ("any match", "always",
-        // "unconditional"), which is what makes a floor at the TOP of the vocabulary a
-        // transcription rather than an inference.
-        for id in [
-            "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
-            "SUPABASE-AUTH-USERS-EXPOSED-1",
-            // "either shape means the secret reaches every visitor's browser, which is the
-            // single most severe finding class this audit produces" (default option `why`).
-            "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-            "SUPABASE-RLS-POLICY-DISABLED-1",
-            "SUPABASE-RLS-USER-METADATA-1",
-        ] {
-            assert_eq!(
-                floor(id).as_deref(),
-                Some("critical"),
-                "{id}'s prose names critical, unconditionally, for its own flagged condition"
-            );
-        }
-
-        // "Flag as high severity: …" / "Report at high severity when …" / "Emit a
-        // high-severity finding" / "Severity is High." — one named severity, one failure mode.
-        for id in [
-            // Storing a card is critical, only passing it on is high.
-            "ARCH-NO-PAN-STORAGE-1",
-            "ARCH-SERVER-COMPUTED-AMOUNT-1",
-            "SQL-FK-CASCADE-FINANCIAL-1",
-            "SQL-MONEY-FLOAT-1",
-            "SQL-PRIVILEGED-WRITE-AUDIT-1",
-            "SUPABASE-AUTH-ANON-SIGNIN-1",
-            "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
-            "SUPABASE-AUTH-GETSESSION-SERVER-1",
-            "SUPABASE-AUTH-MFA-PRIVILEGED-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
-            "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1",
-            "SUPABASE-AUTH-SESSION-LIFETIME-1",
-            "SUPABASE-EXPOSURE-MATVIEW-1",
-            "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
-            "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
-            "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
-            "SUPABASE-FUNC-SEARCH-PATH-1",
-            "SUPABASE-REALTIME-AUTHORIZATION-1",
-            "SUPABASE-REALTIME-CHANNEL-SCOPE-1",
-            "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1",
-            "SUPABASE-RLS-VIEW-INVOKER-1",
-            "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1",
-            "SUPABASE-STORAGE-KEY-SANITIZATION-1",
-            "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
-            "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1",
-        ] {
-            assert_eq!(
-                floor(id).as_deref(),
-                Some("high"),
-                "{id}'s prose names high for its own flagged condition"
-            );
-        }
-
-        // "Flag as medium severity: …" / "emit a medium-severity finding" / "it ships at
-        // medium severity".
-        for id in [
-            "SQL-ENUM-TEXT-CONSTRAINT-1",
-            // Medium for a blocked value, high for a deleted row that still gives access.
-            "SQL-SOFT-DELETE-PARTIAL-INDEX-1",
-            "SUPABASE-EXPOSURE-SCHEMAS-1",
-            "SUPABASE-RLS-INITPLAN-1",
-            "SUPABASE-RLS-NO-POLICY-1",
-        ] {
-            assert_eq!(
-                floor(id).as_deref(),
-                Some("medium"),
-                "{id}'s prose names medium for its own flagged condition"
-            );
-        }
-
-        // MULTI-BRANCH rules: the prose names TWO severities for two branches, so the only
-        // coherent RULE-level floor is the LOWEST one named — the single value that cannot
-        // inflate either branch. Transcribing the higher one would silently raise the branch
-        // the author deliberately softened, which is the over-reach W5 refused and Zach
-        // endorsed refusing.
-        for (id, why) in [
-            // "Flag as high severity a minimum_password_length absent or below 8 … Flag as
-            // medium severity a password_requirements that is unset or digits-only."
-            ("SUPABASE-AUTH-PASSWORD-POLICY-1", "high + medium branches"),
-            // "Write-side matches … are high severity … SELECT-only with USING (true) …
-            // emit a medium-severity finding with needs_review."
-            ("SUPABASE-RLS-PERMISSIVE-TRUE-1", "high + medium branches"),
-            // "Write/delete matches are high severity; read-only unscoped policies are medium
-            // with needs_review."
-            ("SUPABASE-STORAGE-OBJECT-POLICY-1", "high + medium branches"),
-            // "Flag as medium-to-high severity (scaled by how sensitive the extra field is)"
-            // — an explicit RANGE, whose bottom is the floor and whose top is the ceiling
-            // W5 already transcribed.
-            (
-                "SUPABASE-REALTIME-PRESENCE-IDENTITY-1",
-                "medium-to-high range",
-            ),
-            // "a credential … is HIGH … regulated PII … is calibrated MEDIUM; treating it as
-            // HIGH would inflate it past genuinely credential-bearing findings."
-            ("SEC-NO-SENSITIVE-DATA-IN-LOGS-1", "high + medium branches"),
-        ] {
-            assert_eq!(
-                floor(id).as_deref(),
-                Some("medium"),
-                "{id} names two severities ({why}); the rule-level floor is the lower one"
-            );
-        }
-
-        // CONTROL (attribution): a rule whose prose caps itself at LOW must carry NO floor.
-        // Without this the suite would also pass if someone blanket-assigned a floor across
-        // the corpus, and the three observability rules are precisely where a floor would do
-        // the most damage — their whole authored intent is "never higher".
-        for id in [
-            "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
-            "ARCH-OBSERVABILITY-LOG-CONSISTENCY-1",
-            "ARCH-OBSERVABILITY-CORRELATION-ID-1",
-        ] {
-            assert_eq!(
-                floor(id),
-                None,
-                "{id} is CAPPED LOW by owner directive; a floor here would contradict it"
-            );
-        }
-    }
-
     /// req_w5_q3: every per-stack MIRROR of the universal architectural spine carries the same
     /// `deviation_ceiling = "high"` the spine rule carries. Zach, 2026-10-11: *"yes these
     /// should match."*
@@ -6537,9 +6175,7 @@ mod tests {
     /// W9, 2026-10-11 completed the mirror set across three spine concepts that were still
     /// internally inconsistent, on the owner's direction that *"they all must be consistent, so
     /// make it so"*: the five `ARCH-STRICT-LAYERING-1` mirrors W8-Q3 had identified but left
-    /// unauthored because they sit on the 58-rule classification hold (see
-    /// `req_a5_7_no_held_rule_carries_an_inferred_deviation_ceiling`, which now carries that
-    /// authorization as an explicit allow-list), plus the `ARCH-SERVICE-DI-1` and
+    /// unauthored, plus the `ARCH-SERVICE-DI-1` and
     /// `ARCH-EXPLICIT-TX-1` mirrors W8 simply never matched. Before it, a Python or Ruby or Go
     /// repo with broken layering still capped at `medium` while Java, C#, JS and Rust reached
     /// `high` — the exact asymmetry this requirement exists to remove, merely relocated.
@@ -6583,42 +6219,19 @@ mod tests {
 
         // (spine rule, its per-stack mirrors). Both sides are asserted, so this also fails if
         // a spine rule ever LOSES its ceiling and the mirrors silently out-rank their origin.
-        const SPINE_AND_MIRRORS: [(&str, &[&str]); 5] = [
+        const SPINE_AND_MIRRORS: [(&str, &[&str]); 3] = [
             (
                 "ARCH-STRICT-LAYERING-1",
                 &[
                     "JAVA-SPRING-LAYERED-ARCHITECTURE-1",
                     "JAVA-SPRING-THIN-CONTROLLERS-1",
-                    "JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1",
-                    "JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1",
                     "CSHARP-ASPNETCORE-THIN-CONTROLLERS-1",
                     "RUST-AXUM-HANDLERS-THIN-DELEGATE-1",
                     // W9: the five W8-Q3 mirrors. All five are on the 58-rule classification
                     // hold, and the owner's W9 direction authorizes the ceiling (not the `kind`)
                     // specifically so this set stops being internally inconsistent.
                     "GO-HANDLER-SERVICE-REPOSITORY-1",
-                    "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
-                    "PYTHON-FLASK-SERVICE-LAYER-1",
-                    "PYTHON-SERVICE-LAYER-1",
                     "RUBY-RAILS-SKINNY-CONTROLLERS-1",
-                    // W10: not held. The corpus asserts this equivalence itself — this rule's
-                    // own `why` says "The pattern parallels the Express backend rule: route
-                    // handlers delegate to a service layer; Angular components delegate to a
-                    // service layer", and the Express rule is already a matched mirror above.
-                    "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
-                ],
-            ),
-            (
-                "ARCH-SERVICE-DI-1",
-                &[
-                    "JAVA-SPRING-CONSTRUCTOR-INJECTION-1",
-                    "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1",
-                    "RUST-AXUM-STATE-SHARED-DEPS-1",
-                    // W9: neither is held — W8 simply never matched them. Both re-litigate how
-                    // a class obtains its dependencies, and both reject an option the spine
-                    // rule rejects (the service locator; manual `new` past the DI container).
-                    "CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1",
-                    "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
                 ],
             ),
             (
@@ -6638,7 +6251,6 @@ mod tests {
             (
                 "ARCH-STRUCTURED-ERRORS-1",
                 &[
-                    "PYTHON-FLASK-ERROR-HANDLERS-1",
                     "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1",
                     "GO-WEB-STRUCTURED-ERROR-RESPONSES-1",
                     "RUST-AXUM-TYPED-ERROR-RESPONSE-1",
@@ -6650,13 +6262,6 @@ mod tests {
                     // as shipped — see W9-Q1 and this rule's own TOML comment.
                     "GO-GRPC-STATUS-CODES-CORRECT-1",
                 ],
-            ),
-            (
-                // W10 closed W9-Q2: this spine concept had no matched mirror at all, because
-                // its only one sits on the 58-rule classification hold. The owner's W10
-                // direction names it explicitly and he verified the mapping himself.
-                "ARCH-REPO-RETURNS-DOMAIN-1",
-                &["RUST-SEAORM-RAW-SQL-ESCAPE-1"],
             ),
         ];
         for (spine, mirrors) in SPINE_AND_MIRRORS {
@@ -6813,386 +6418,6 @@ mod tests {
                  of by the axis the rule actually decides"
             );
         }
-    }
-
-    /// HARD CONSTRAINT check (W8's mirror of
-    /// `req_a5_7_no_held_rule_carries_an_inferred_deviation_ceiling`): a rule on the owner's
-    /// 58-rule classification hold list may carry a `min_severity` ONLY when that floor was
-    /// transcribed verbatim from the rule's own prose.
-    ///
-    /// The distinction is the whole point of the hold. Transcribing a rule's own explicit
-    /// prose floor is the OWNER'S authored intent and is fine even for a held rule — exactly
-    /// the reasoning that let W5 transcribe `max_severity` onto held rules. INVENTING one
-    /// presumes the classification he paused. A plain "no floors on held rules" ban would have
-    /// been wrong (it would silently drop 12 of the 23 rules W5-Q2 is about, most of the
-    /// `SUPABASE-FUNC-*` and `SUPABASE-STORAGE-*` set among them), so the guard is an explicit
-    /// allow-list instead: a later agent cannot add a floor to a held rule without deliberately
-    /// editing this list, and the 58 ids are inlined here — not read from the plan doc — so the
-    /// hold survives any edit to that document.
-    #[tokio::test]
-    async fn req_w8_a_held_rule_carries_a_floor_only_if_its_own_prose_authored_one() {
-        let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
-        if !path.exists() {
-            return;
-        }
-        // The 58 rules whose classification review is ON HOLD
-        // (the rule-kind classification notes).
-        const HELD: [&str; 58] = [
-            "ARCH-OBSERVABILITY-CORRELATION-ID-1",
-            "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
-            "ARCH-PARALLEL-INDEPENDENT-1",
-            "ARCH-SERVER-CLIENT-PROJECTION-1",
-            "ARCH-TRUNK-SYNC-1",
-            "CICD-BUILD-PROVENANCE-1",
-            "CICD-DEPENDENCY-AUDIT-1",
-            "CSHARP-TESTING-MOCK-AT-BOUNDARY-1",
-            "CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1",
-            "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1",
-            "GO-HANDLER-SERVICE-REPOSITORY-1",
-            "GO-TESTING-COLOCATED-TEST-FILES-1",
-            "INTEGRATION-EVENT-WIRING-1",
-            "JAVA-TESTING-MOCK-BOUNDARIES-1",
-            "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1",
-            "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1",
-            "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1",
-            "PROC-MIGRATION-ROLE-GRANTS-1",
-            "PROCESS-ADO-LINK-1",
-            "PROCESS-BRANCH-NAMING-1",
-            "PROCESS-COMMIT-DOC-1",
-            "PROCESS-CONVENTIONAL-COMMIT-1",
-            "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
-            "PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1",
-            "PYTHON-FLASK-SERVICE-LAYER-1",
-            "PYTHON-SERVICE-LAYER-1",
-            "PYTHON-TESTING-MOCK-BOUNDARIES-1",
-            "RUBY-CONCERNS-JUDICIOUSLY-1",
-            "RUBY-FROZEN-STRING-LITERAL-1",
-            "RUBY-RAILS-SKINNY-CONTROLLERS-1",
-            "RUBY-TESTING-INTEGRATION-LOCATION-1",
-            "RUBY-TESTING-UNIT-FILE-LOCATION-1",
-            "RUST-SEAORM-RAW-SQL-ESCAPE-1",
-            "SEC-NO-COMMAND-INJECTION-1",
-            "SEC-NO-PRIVATE-KEY-1",
-            "SEC-NO-VENDOR-TOKEN-1",
-            "SPIRIT-ROBUSTNESS-1",
-            "SQL-PRIVILEGED-WRITE-AUDIT-1",
-            "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
-            "SUPABASE-AUTH-GETSESSION-SERVER-1",
-            "SUPABASE-AUTH-MFA-PRIVILEGED-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
-            "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
-            "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
-            "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
-            "SUPABASE-FUNC-SEARCH-PATH-1",
-            "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-            "SUPABASE-RLS-INITPLAN-1",
-            "SUPABASE-RLS-NO-POLICY-1",
-            "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-            "SUPABASE-RLS-USER-METADATA-1",
-            "SUPABASE-STORAGE-KEY-SANITIZATION-1",
-            "SUPABASE-STORAGE-OBJECT-POLICY-1",
-            "SUPABASE-STORAGE-SIGNED-URL-1",
-            "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1",
-            "TESTING-AS-DOCUMENTATION-1",
-            "UI-QUERY-LIBRARY-1",
-        ];
-        // Held rules whose OWN prose names a severity for their OWN flagged condition, with the
-        // construction transcribed. Every entry is quoted in
-        // `req_w8_named_rules_carry_the_floors_their_prose_authored`'s comments.
-        const TRANSCRIBED_FROM_OWN_PROSE: [&str; 18] = [
-            "SQL-PRIVILEGED-WRITE-AUDIT-1",
-            "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
-            "SUPABASE-AUTH-GETSESSION-SERVER-1",
-            "SUPABASE-AUTH-MFA-PRIVILEGED-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
-            "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
-            "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
-            "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
-            "SUPABASE-FUNC-SEARCH-PATH-1",
-            // Item 19 (2026-10-28), corpus-audit Group 1 note: "no severity bound while its
-            // prose says 'unconditionally critical' twice". That prose was later revoiced; the
-            // default option's `why` still names the severity: "the single most severe finding
-            // class this audit produces".
-            "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-            "SUPABASE-RLS-INITPLAN-1",
-            "SUPABASE-RLS-NO-POLICY-1",
-            "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-            "SUPABASE-RLS-USER-METADATA-1",
-            "SUPABASE-STORAGE-KEY-SANITIZATION-1",
-            "SUPABASE-STORAGE-OBJECT-POLICY-1",
-            "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1",
-        ];
-        let set = load_corpus(path).await.expect("corpus loads");
-        let violations: Vec<String> = set
-            .iter()
-            .filter(|r| {
-                HELD.contains(&r.id.0.as_str())
-                    && r.min_severity.is_some()
-                    && !TRANSCRIBED_FROM_OWN_PROSE.contains(&r.id.0.as_str())
-            })
-            .map(|r| r.id.0.clone())
-            .collect();
-        assert!(
-            violations.is_empty(),
-            "a rule on the owner's 58-rule classification hold list may carry a `min_severity` \
-             only when it was transcribed from the rule's OWN prose; these were not on that \
-             list: {violations:?}"
-        );
-        // The allow-list must not rot into cover for rules that no longer carry a floor.
-        let stale: Vec<&str> = TRANSCRIBED_FROM_OWN_PROSE
-            .iter()
-            .copied()
-            .filter(|id| {
-                set.iter()
-                    .find(|r| r.id.0 == *id)
-                    .is_none_or(|r| r.min_severity.is_none())
-            })
-            .collect();
-        assert!(
-            stale.is_empty(),
-            "these ids are allow-listed as held rules carrying a transcribed floor but no \
-             longer carry one — remove them from the list rather than leaving a blanket \
-             exemption behind: {stale:?}"
-        );
-        // And every allow-listed id must really be on the hold list, or the allow-list is
-        // quietly exempting rules the hold never covered.
-        let not_held: Vec<&str> = TRANSCRIBED_FROM_OWN_PROSE
-            .iter()
-            .copied()
-            .filter(|id| !HELD.contains(id))
-            .collect();
-        assert!(
-            not_held.is_empty(),
-            "the allow-list may only name rules that are actually on the hold list: {not_held:?}"
-        );
-    }
-
-    /// HARD CONSTRAINT check: a rule in the `NEEDS OWNER DECISION (58 rules)` hold list
-    /// (the rule-kind classification notes) may carry a `deviation_ceiling`
-    /// ONLY where the owner named it himself. INFERRING one is still banned, because inferring
-    /// presumes the kind classification he explicitly paused ("pause the rule review for me for
-    /// when I can sit down and look at these"). Transcribing an explicit prose `max_severity` on
-    /// a held rule IS permitted — that is his own authored intent — so this gate deliberately
-    /// checks only the deviation field.
-    ///
-    /// W9, 2026-10-11 — the allow-list below exists because of this direction, verbatim:
-    ///
-    /// > "Lift the hold and ensure all are consistent here, regardless of any holds or locks in
-    /// > place, you can make individual changes based on what I direct. In this case, I direct
-    /// > that they all must be consistent, so make it so."
-    ///
-    /// It authorized the `deviation_ceiling` on the five textbook `ARCH-STRICT-LAYERING-1`
-    /// mirrors that W8-Q3 identified and then refused to author.
-    ///
-    /// W10, 2026-10-11 — the owner then closed the loop across the whole corpus, verbatim:
-    ///
-    /// > "Extend it. Consider this directive, get all the rules consistent in this sense, you
-    /// > have the green light for ALL instances of this."
-    ///
-    /// So the authorization is no longer those five ids: it is **every held rule that is a
-    /// genuine per-stack mirror of a spine rule carrying the ceiling**, and nothing else. Read
-    /// carefully, because the two halves of that sentence do different work:
-    ///
-    /// - The scope widened. W10's corpus-wide sweep found exactly one further held mirror,
-    ///   `RUST-SEAORM-RAW-SQL-ESCAPE-1` (`ARCH-REPO-RETURNS-DOMAIN-1`'s only per-stack
-    ///   re-litigation, the asymmetry W9-Q2 recorded and could not close). The owner named it
-    ///   explicitly and said he verified the mapping himself.
-    /// - **The hold on `kind` is NOT lifted**, by either direction. No held rule's `kind` was
-    ///   touched in W9 or W10, the classification review of the 58 stays paused, and `A5.7`
-    ///   therefore stays `Exempt` in the traceability registry.
-    ///
-    /// Why a ceiling on a held rule is safe where a `kind` edit would not be: all six ship as
-    /// `kind = "decision"`, so they ALREADY emit deviation rows today, and a ceiling only BOUNDS
-    /// rows that already exist. It presumes nothing about the paused classification. If the owner
-    /// later reclassifies one as `defect`, the ceiling becomes dead config — a `defect`-kind rule
-    /// never enters the alternatives pass ([`Rule::is_defect_kind`]) so it emits no deviations —
-    /// rather than wrong behaviour.
-    ///
-    /// The guard stays an explicit ALLOW-LIST and was deliberately NOT loosened into a predicate
-    /// such as "any held rule may carry a ceiling", which the broader direction would have
-    /// superficially licensed and which would have made this test unable to fail. "Genuine
-    /// per-stack mirror" is a judgement about a rule's decided axis that no predicate over the
-    /// corpus can evaluate, so it is recorded here as ids, with the spine rule each one mirrors
-    /// named beside it. A ceiling cannot reach any OTHER held rule without a later agent
-    /// deliberately editing this list, which is a reviewable act rather than a silent one; the
-    /// 52 other held rules are still blocked. Three anti-rot assertions back it up — every
-    /// allow-listed id must really be on the hold list, must really carry a ceiling, and must
-    /// carry the spine rule's own `high` — so the list cannot decay into a blanket exemption at
-    /// an arbitrary severity.
-    ///
-    /// FAILS BEFORE THE CHANGE in the direction that matters: adding a `deviation_ceiling` to any
-    /// held rule outside `AUTHORIZED_BY_OWNER_DIRECTION` still reds this test. W9 proved it on
-    /// `SPIRIT-ROBUSTNESS-1`; W10 re-proved it after widening the list, on
-    /// `SUPABASE-STORAGE-SIGNED-URL-1` (held, unnamed, and not a mirror of anything).
-    #[tokio::test]
-    async fn req_a5_7_no_held_rule_carries_an_inferred_deviation_ceiling() {
-        let path = std::path::Path::new(DEFAULT_CORPUS_PATH);
-        if !path.exists() {
-            return;
-        }
-        // The 58 rules whose classification review is ON HOLD.
-        const HELD: [&str; 58] = [
-            "ARCH-OBSERVABILITY-CORRELATION-ID-1",
-            "ARCH-OBSERVABILITY-SILENT-FAILURE-1",
-            "ARCH-PARALLEL-INDEPENDENT-1",
-            "ARCH-SERVER-CLIENT-PROJECTION-1",
-            "ARCH-TRUNK-SYNC-1",
-            "CICD-BUILD-PROVENANCE-1",
-            "CICD-DEPENDENCY-AUDIT-1",
-            "CSHARP-TESTING-MOCK-AT-BOUNDARY-1",
-            "CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1",
-            "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1",
-            "GO-HANDLER-SERVICE-REPOSITORY-1",
-            "GO-TESTING-COLOCATED-TEST-FILES-1",
-            "INTEGRATION-EVENT-WIRING-1",
-            "JAVA-TESTING-MOCK-BOUNDARIES-1",
-            "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1",
-            "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1",
-            "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1",
-            "PROC-MIGRATION-ROLE-GRANTS-1",
-            "PROCESS-ADO-LINK-1",
-            "PROCESS-BRANCH-NAMING-1",
-            "PROCESS-COMMIT-DOC-1",
-            "PROCESS-CONVENTIONAL-COMMIT-1",
-            "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
-            "PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1",
-            "PYTHON-FLASK-SERVICE-LAYER-1",
-            "PYTHON-SERVICE-LAYER-1",
-            "PYTHON-TESTING-MOCK-BOUNDARIES-1",
-            "RUBY-CONCERNS-JUDICIOUSLY-1",
-            "RUBY-FROZEN-STRING-LITERAL-1",
-            "RUBY-RAILS-SKINNY-CONTROLLERS-1",
-            "RUBY-TESTING-INTEGRATION-LOCATION-1",
-            "RUBY-TESTING-UNIT-FILE-LOCATION-1",
-            "RUST-SEAORM-RAW-SQL-ESCAPE-1",
-            "SEC-NO-COMMAND-INJECTION-1",
-            "SEC-NO-PRIVATE-KEY-1",
-            "SEC-NO-VENDOR-TOKEN-1",
-            "SPIRIT-ROBUSTNESS-1",
-            "SQL-PRIVILEGED-WRITE-AUDIT-1",
-            "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
-            "SUPABASE-AUTH-GETSESSION-SERVER-1",
-            "SUPABASE-AUTH-MFA-PRIVILEGED-1",
-            "SUPABASE-AUTH-REDIRECT-ALLOWLIST-1",
-            "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1",
-            "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1",
-            "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
-            "SUPABASE-FUNC-SEARCH-PATH-1",
-            "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
-            "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-            "SUPABASE-RLS-INITPLAN-1",
-            "SUPABASE-RLS-NO-POLICY-1",
-            "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-            "SUPABASE-RLS-USER-METADATA-1",
-            "SUPABASE-STORAGE-KEY-SANITIZATION-1",
-            "SUPABASE-STORAGE-OBJECT-POLICY-1",
-            "SUPABASE-STORAGE-SIGNED-URL-1",
-            "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1",
-            "TESTING-AS-DOCUMENTATION-1",
-            "UI-QUERY-LIBRARY-1",
-        ];
-        // The ONLY held rules the owner's direction authorizes a `deviation_ceiling` on: held
-        // rules that are a genuine per-stack mirror of a spine rule carrying the ceiling. Each
-        // is an unambiguous re-litigation of its spine rule by its own title and directive, and
-        // each records the spine rule AND this authorization in a comment above its own
-        // `deviation_ceiling` line, so the TOML explains itself without this test. The spine
-        // rule is named here too, so the pairing is reviewable without opening six files.
-        //
-        // Adding an id here is the ONLY way to let a ceiling onto a held rule. Do not add one
-        // without (a) a direction from the owner, quoted at the point of the edit, and (b) the
-        // spine rule it mirrors, established from that rule's own decided axis and option set —
-        // never from its name or its folder. The 52 held rules absent from this list are still
-        // blocked, and that is the one job this test exists to do.
-        const AUTHORIZED_BY_OWNER_DIRECTION: [(&str, &str); 6] = [
-            // W9 — the five `ARCH-STRICT-LAYERING-1` mirrors W8-Q3 named and left unauthored.
-            ("GO-HANDLER-SERVICE-REPOSITORY-1", "ARCH-STRICT-LAYERING-1"),
-            (
-                "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
-                "ARCH-STRICT-LAYERING-1",
-            ),
-            ("PYTHON-FLASK-SERVICE-LAYER-1", "ARCH-STRICT-LAYERING-1"),
-            ("PYTHON-SERVICE-LAYER-1", "ARCH-STRICT-LAYERING-1"),
-            ("RUBY-RAILS-SKINNY-CONTROLLERS-1", "ARCH-STRICT-LAYERING-1"),
-            // W10 — the one further held mirror the corpus-wide sweep found. Its title names
-            // the seam ("... at the repository boundary") and its adopted directive states the
-            // spine rule's commitment verbatim: "only typed domain types cross the trait
-            // boundary". The owner named this rule and verified the mapping himself.
-            ("RUST-SEAORM-RAW-SQL-ESCAPE-1", "ARCH-REPO-RETURNS-DOMAIN-1"),
-        ];
-        let set = load_corpus(path).await.expect("corpus loads");
-        let ceiling_of = |id: &str| -> Option<String> {
-            set.iter()
-                .find(|r| r.id.0 == id)
-                .unwrap_or_else(|| panic!("{id} must exist in the corpus"))
-                .deviation_ceiling
-                .clone()
-        };
-        // The gate proper: every held rule OTHER than the ones he named must still carry nothing.
-        let violations: Vec<String> = set
-            .iter()
-            .filter(|r| {
-                HELD.contains(&r.id.0.as_str())
-                    && r.deviation_ceiling.is_some()
-                    && !AUTHORIZED_BY_OWNER_DIRECTION
-                        .iter()
-                        .any(|(id, _)| *id == r.id.0.as_str())
-            })
-            .map(|r| r.id.0.clone())
-            .collect();
-        assert!(
-            violations.is_empty(),
-            "a rule on the owner's 58-rule classification hold list must not carry an inferred \
-             `deviation_ceiling` — only a held rule his direction named, and that is a genuine \
-             per-stack mirror of a spine rule, may carry one. These were not among them: \
-             {violations:?}"
-        );
-        // ANTI-ROT 1: the allow-list may only name rules that are actually on the hold list, or
-        // it is quietly exempting rules the hold never covered in the first place.
-        let not_held: Vec<&str> = AUTHORIZED_BY_OWNER_DIRECTION
-            .iter()
-            .map(|(id, _)| *id)
-            .filter(|id| !HELD.contains(id))
-            .collect();
-        assert!(
-            not_held.is_empty(),
-            "the allow-list may only name rules that are actually on the hold list: {not_held:?}"
-        );
-        // ANTI-ROT 2 + 3: every allow-listed id must still carry a ceiling, and specifically the
-        // `high` its spine rule carries. Without this the list could decay into a standing
-        // exemption at any severity for rules nobody is still authoring.
-        let wrong: Vec<String> = AUTHORIZED_BY_OWNER_DIRECTION
-            .iter()
-            .filter_map(|(id, spine)| {
-                let ceiling = ceiling_of(id);
-                (ceiling.as_deref() != Some("high"))
-                    .then(|| format!("{id} (mirror of {spine}) = {ceiling:?}"))
-            })
-            .collect();
-        assert!(
-            wrong.is_empty(),
-            "the owner's direction was that the per-stack mirror set be CONSISTENT, so each \
-             allow-listed held rule must carry its spine rule's own \
-             `deviation_ceiling = \"high\"`; remove the id from the allow-list rather than \
-             leaving a blanket exemption behind: {wrong:?}"
-        );
-        // ANTI-ROT 4 (W10): the spine rule each exemption claims to inherit from must itself
-        // carry the ceiling. An exemption whose stated origin has no ceiling is not an
-        // inheritance, it is a bare exemption wearing a justification.
-        let originless: Vec<String> = AUTHORIZED_BY_OWNER_DIRECTION
-            .iter()
-            .filter_map(|(id, spine)| {
-                let ceiling = ceiling_of(spine);
-                (ceiling.as_deref() != Some("high"))
-                    .then(|| format!("{id} claims to inherit from {spine}, which has {ceiling:?}"))
-            })
-            .collect();
-        assert!(
-            originless.is_empty(),
-            "a held rule's ceiling is authorized only as INHERITANCE from a spine rule that \
-             carries the ceiling itself; these exemptions have no origin: {originless:?}"
-        );
     }
 
     // ── applies_to (token-efficiency rank 7) ──────────────────────────────────

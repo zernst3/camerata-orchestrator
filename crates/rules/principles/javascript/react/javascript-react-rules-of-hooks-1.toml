@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REACT-RULES-OF-HOOKS-1"
-version = 5
+version = 6
 title = "Hooks are called only at the top level of components or other hooks"
 domain = "javascript:react"
 layer = "framework"
@@ -7,7 +7,7 @@ enforcement = "mechanical"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by the react-hooks/rules-of-hooks rule from eslint-plugin-react-hooks, which fails the lint step on a hook called conditionally, in a loop, after an early return, or from a plain (non-component, non-hook) function. The rule allows the use API in conditions and loops. Conformance holds when the rule is at error severity and a misplaced hook call fails the build; it fails when the plugin is not configured or the rule only warns."
+qualifies = "Checked by the react-hooks/rules-of-hooks rule of eslint-plugin-react-hooks, or by useHookAtTopLevel in Biome. The rule accepts the use API in conditions and loops. Functions that start with use and aren't React hooks (Vue composables, the use function of a test fixture) are not covered."
 verification = "grounded"
 
 [[sources]]
@@ -26,21 +26,29 @@ title = "React docs: use"
 [decision]
 question = "Where in components and custom hooks are hooks called, and can any run conditionally or inside a loop?"
 default = "hooks-are-called-only-at-the-top-level-of-components-or-other-hooks"
-why = "React identifies hook state by call order, not by name: on every render it walks the hooks in the exact sequence they are called and matches each to the slot it allocated on the previous render. A hook placed inside a condition, a loop, or after an early return changes that call order between renders, so React silently associates a useState or useEffect with the wrong slot, and state from one hook leaks into another or an effect's cleanup runs against stale data. The failure does not throw at the offending line; it manifests as corrupted, drifting component state that is extremely hard to trace back to the conditional hook. Calling hooks conditionally because the logic 'only needs the state sometimes' breaks the one invariant React's hook implementation depends on; the correct shape is to call the hook unconditionally at the top level and put the condition inside the hook or around the value it returns. Hooks are also only valid inside React function components and custom hooks (names starting with use), never plain functions or class methods, because only those execution contexts have a React render frame to attach state to."
+why = "React knows the state of a hook by the order of the calls and not by a name. On every render it goes through the hooks in the same order and gives each its state from last time. A hook inside a condition, a loop or after an early return changes that order. React throws when it notices that the number of hooks changed (\"Rendered fewer hooks than expected\"). When it does not notice, one hook gets the state of another. The hook is called every time at the top level, and the condition stands inside it or around the value it returns. Hooks work only in function components and in custom hooks, whose names start with use."
 
 [[option]]
 id = "hooks-are-called-only-at-the-top-level-of-components-or-other-hooks"
 label = "Hooks are called only at the top level of components or other hooks"
-directive = "Every hook (useState, useEffect, useMemo, useContext, custom hooks and the rest) is called at the top level of a function component or a custom hook, unconditionally and in the same order on every render. Hooks are never called inside conditionals, loops, nested functions, try/catch/finally blocks or after an early return. The use API (React 19 and later) is the one exception: it may be called inside conditionals and loops, but not inside a try/catch block. Conditional logic goes inside the hook or around the value it returns, not around the hook call itself."
+directive = "Every React hook (useState, useEffect, useMemo, useContext, custom hooks and the rest) is called at the top level of a function component or a custom hook, in the same order on every render. The fault is a hook call inside a condition, a loop, a nested function or an event handler, inside try, catch or finally, after an early return, in a class component or in a plain function. React matches hooks by their order, so when the order changes the page crashes or a hook gets the state of another one. These are correct and not a fault: the `use` API (React 19 and later) in a condition or a loop, though not inside try or catch; an early return that stands after the last hook; a condition inside the function that is passed to a hook; a hook called in the function that a test passes to `renderHook`; a function whose name starts with `use` and that isn't a React hook, such as a Vue composable or the `use` function of a test fixture."
 remediation = """
-Move the conditionally-called hook to the top level of the component or custom hook, calling it unconditionally on every render and move the condition inside the hook's body instead. A call to use may stay in a condition or a loop, but move it out of a try/catch block. Verify by confirming the eslint-plugin-react-hooks rules-of-hooks lint rule passes and the hook is called in the same order on every render.
+Move the hook call at <path> to the top level of the component, above every early return, and put
+the condition inside the function passed to the hook or around the value it returns. Code that now
+runs before the data is there has to handle the missing value. If the hook isn't yours, use its own
+switch (such as `enabled`), or move the part that needs it into a child component and render that
+child conditionally. For a hook in a loop, make each item a child component that calls the hook
+once. A child that is no longer rendered loses its state, so keep what must survive in the parent. A
+call to `use` may stay in a condition or a loop, but it moves out of try and catch. Verify by
+running the rules-of-hooks lint check and by switching the condition on and off while the page is
+open.
 """
 effort = "medium"
-why = "React identifies hook state by call order, so a hook inside a condition, loop, or early return changes that order between renders and silently associates state with the wrong slot, corrupting component state in ways that are hard to trace."
+why = "React matches hooks by the order of their calls, so the same order on every render keeps each state with its own hook."
 
 [[option]]
 id = "hooks-may-be-called-conditionally-or-inside-loop"
 violates = true
-label = "Call hooks conditionally or inside loops"
-directive = "hooks may be called conditionally or inside loops and branches when the component only needs the state in some cases, rather than always calling every hook other than use unconditionally at the top level in a fixed order"
-why = "Calling hooks conditionally or inside loops changes the hook call order between renders, so React silently associates state from one hook with the slot allocated for another. The failure does not throw at the offending line; it manifests as corrupted, drifting component state that is extremely hard to trace back to the conditional call. A component that only needs state sometimes must still call the hook unconditionally at the top level and put the condition inside or around the value it returns."
+label = "Hooks are called inside conditions, loops, nested functions or after an early return"
+directive = "Hooks are called only when the component needs them, inside a condition, a loop or a nested function or after an early return."
+why = "React matches hooks by the order of their calls. When a condition or a loop changes that order, React throws as soon as it notices that the number of hooks changed, and the page crashes. When it doesn't notice, one hook gets the state of another, and the screen shows wrong values that are hard to trace back."

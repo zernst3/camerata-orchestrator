@@ -436,14 +436,9 @@ exactly one: the scope test of corpus-load GATE 1,
 `options_with_rejected_prose_but_no_violates_flag` (`lib.rs:1923`), where a kind that permits
 the flag stays IN scope and an absent kind deliberately also stays in scope.
 
-**Membership.** `RUST-DOMAIN-6` is the sole `decision_with_floor` rule in the corpus
-(`crates/rules/principles/rust/rust-domain-6-shared-repository-error.toml:6`). That is asserted
-as an EQUALITY, not a lower bound: `req_w17_decision_with_floor_has_exactly_one_member`
-(`crates/rules/tests/w17_decision_with_floor_kind.rs:212`, roster constant at `:53`) fails the
-build if a second rule is added without recording the self-evidence. The candidate sweep that
-produced the population of one is itself pinned by
-`req_w17_the_decision_with_floor_candidate_sweep_still_holds` (`:239`), which asserts the 17
-near-miss `decision` rules stay `decision` and 8 examined-and-rejected rules stay out.
+**Membership.** Which rule has which kind stands in `crates/rules/tests/rule_settings.tsv`,
+together with its severity limits, its default and its marked faults. The test beside it fails on
+any difference, so a change of a setting always shows as a changed line of that table.
 
 **`RuleKind` never reaches a client artifact.** It is not on `RuleOptionView`
 (`onboard.rs:383`), not in `camerata-api-types`, and not in the UI; `RuleAlternatives`
@@ -2148,7 +2143,7 @@ gates, never runtime refusals (a scan must never refuse to run over corpus state
 | `framework_due_report` (`frameworks/due.rs`), printed by `camerata corpus check` + `crates/rules/tests/framework_due_report.rs` | ADVISORY, never build-failing: lists every mapping and `FRAMEWORKS.toml` entry due for reconfirmation within the warning lead (14 days by default) with its id, `confirmed` date and the day it passes its window, plus any already past it or with no usable date; one line when nothing is due | the stale gate above trips on a calendar day on every branch at once; this says which mapping or entry to confirm again before it does (section 3.24) |
 | `corpus_rules_losing_qualifies_text_to_sources` (`lib.rs:2369`) | a rule's authored `qualifies` sits inside `[[sources]]` AND the rule therefore loses its summary | ten `go/` rules shipped with a discarded summary (gotcha 17) |
 | `corpus_rules_with_qualifies_nested_in_sources` + `req_w18_no_corpus_rule_authors_qualifies_inside_a_sources_block` | ANY `[[sources]]` block authors `qualifies`, summary-losing or not | the general shape, which the two narrower gates left a gap in: 19 annotations sat in it as a passing state until W18 gave them `relevance` (gotcha 17) |
-| `req_w17_decision_with_floor_has_exactly_one_member` (`crates/rules/tests/w17_decision_with_floor_kind.rs:212`) | the `decision_with_floor` population differs from the approved roster | adding a rule to the fourth kind is a classification decision with recorded self-evidence, not a drive-by (section 3.6) |
+| `every_rule_has_the_settings_the_table_states` (`crates/rules/tests/rule_settings.rs`) | a rule's kind, severity limits, default or marked faults differ from `rule_settings.tsv` | a setting decides what a client reads, so none may change unnoticed among text edits (section 3.6) |
 | `req_w17_no_corpus_rule_carries_a_tag_field` (`crates/rules/tests/w17_tag_field_deleted.rs:85`) | any rule re-adds `tag` | the field was deleted on measured grounds; the unknown-field gate also rejects it (section 3.18) |
 | `rules_disarmed_by_verification` (`lib.rs:1807`) + `req_h1_...` | any rule's `verification` makes it unarmable everywhere | the A7/A8 class: a repo-independent value disarming a rule forever (gotcha 4) |
 | `rules_with_invalid_severity_ceiling` (`lib.rs:2426`) | `max_severity`/`deviation_ceiling` outside the vocabulary, or `deviation_ceiling` above `max_severity` | the `normalize_severity` low fall-through makes a typo the harshest cap (gotcha 1) |

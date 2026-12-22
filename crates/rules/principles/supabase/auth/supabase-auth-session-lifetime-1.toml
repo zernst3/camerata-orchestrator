@@ -1,31 +1,30 @@
 id = "SUPABASE-AUTH-SESSION-LIFETIME-1"
-version = 6
-title = "JWT expiry and refresh-token rotation are tuned deliberately for the project's risk profile, not left at whichever default was never revisited"
+version = 7
+title = "A stolen Supabase login token doesn't keep working: refresh tokens are replaced at each use, and access tokens are short-lived"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
-# Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
-# Config rule: the subject is a value in supabase/config.jsonc or supabase/config.toml (or the Terraform that sets it); a
-# finding needs the value to be present and wrong.
 applies_to = { paths = ["**/supabase/config.toml", "**/supabase/config.jsonc", "**/supabase/config.json", "**/*.tf", "**/*.hcl"] }
-# Severity floor. Rationale: with rotation off, nothing in the system ever invalidates a leaked
-# refresh token: it mints new access tokens indefinitely, with no bound at all. That is
-# the branch the floor is set for. The jwt_expiry side is a risk-profile judgement with no single
-# correct value, carries no severity of its own, and is routed to review rather than asserted.
-min_severity = "high"
+# Rotation switched off is high at least (see the directive); a very long access token is medium,
+# so the enforced minimum is the lower of the two.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over the supabase/config.jsonc or supabase/config.toml file's `[auth]` section for `jwt_expiry`, `enable_refresh_token_rotation` and `refresh_token_reuse_interval`. `enable_refresh_token_rotation = false` is an unconditional finding (rotation off has no legitimate counter-example once the default is deliberately disabled). `jwt_expiry` set far beyond Supabase's own default (3600s / 1 hour) with no accompanying comment or justification is `needs_review`, since the right value genuinely depends on the application's sensitivity. Conformance holds when refresh-token rotation is enabled and the access-token lifetime is a deliberate, reviewable choice rather than an unexplained outlier."
+qualifies = "Applies to the settings of Supabase Auth in `supabase/config.toml`, `config.jsonc` or Terraform. The fault is `enable_refresh_token_rotation = false`, or an access token (`jwt_expiry`) that lives longer than a day, in settings that reach a live project. Not a fault: a lifetime of up to a day, the default reuse interval, a missing setting, because the defaults are safe, and a file for the local stack. The live values can differ from the file. Logins that the app issues itself belong to ARCH-TOKEN-REFRESH-ROTATION-1. Coverage is by review of the code."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/local-development/cli/config"
-title = "Supabase CLI config reference: auth.jwt_expiry (default 3600s), auth.enable_refresh_token_rotation (default true), auth.refresh_token_reuse_interval (default 10s)"
+title = "Supabase documentation: CLI configuration: the settings of `supabase/config.toml` and their defaults"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/sessions"
-title = "Supabase docs: User sessions: refresh token reuse detection and the reuse interval"
+title = "Supabase documentation: User sessions: refresh tokens are used once, a later reuse ends the session, and more than one hour for the access token is generally discouraged"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/deployment/branching/github-integration"
+title = "Supabase documentation: GitHub integration: on the production branch the configuration is applied only when a `remotes` entry names its project"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1463.html"
@@ -36,60 +35,49 @@ url = "https://cwe.mitre.org/data/definitions/1464.html"
 title = "CWE-1464: Improper Session Invalidation"
 
 [decision]
-question = "Is refresh-token rotation enabled, and is the JWT access-token lifetime a deliberate, reviewable choice rather than an unexplained departure from the default?"
+question = "How long does a stolen login token of this app keep working?"
 default = "rotate-refresh-tokens-and-bound-jwt-expiry"
-why = """
-Supabase ships sane defaults for both knobs: `jwt_expiry = 3600` (a one-hour access token) and
-`enable_refresh_token_rotation = true` (each refresh exchanges the old refresh token for a new one,
-with `refresh_token_reuse_interval` giving a short grace window for in-flight requests). But both
-are project-level settings a team can change, and both directions of change carry a real cost.
-Disabling refresh-token rotation means a single leaked or stolen refresh token remains valid to mint
-new access tokens INDEFINITELY, with no rotation-based detection or invalidation when the legitimate
-holder's own refresh request reuses it; this is CWE-1464 (Improper Session Invalidation), since
-there is no longer any mechanism that bounds the leaked credential's useful life at all. Extending
-`jwt_expiry` well beyond the default has a smaller but related effect: it widens the window during
-which a stolen access token keeps working even after the legitimate session would otherwise be
-forced to re-authenticate.
-
-Neither knob has a single universally-correct value. A low-sensitivity consumer app and a project
-handling financial or health data have different legitimate risk tolerances, which is why this rule
-does not assert a hard numeric ceiling on `jwt_expiry`. What it asserts is that rotation stays on
-(there is no legitimate reason to turn it off; it exists purely as a security improvement with no
-functional downside) and that an unusually long `jwt_expiry` reads as a deliberate decision the
-project can point to a reason for, not a default nobody looked at again after the project scaffolded
-its settings file.
-"""
+why = "Supabase gives each login two tokens. The access token proves who the user is and is meant to be short-lived: one hour is the default. The refresh token gets a new pair and is replaced each time, so when a copy is used again later, Supabase ends the whole session. With replacement switched off, the refresh token never expires. A copy then works until the user signs out, and nothing notices it. A very long access token has a similar effect, because the database accepts it until it expires, even after the user has signed out."
 
 [[option]]
 id = "rotate-refresh-tokens-and-bound-jwt-expiry"
-label = "Refresh-token rotation stays on, and the access-token lifetime is a deliberate, documented choice"
-directive = """
-`enable_refresh_token_rotation` stays `true` in the `supabase/config.jsonc` or
-`supabase/config.toml` file's `[auth]` section. Rotation exchanges the old refresh token on every
-refresh, so the reuse of an old one is detected, apart from a short reuse interval, and ends the
-session; with it off, nothing in the system ever expires that token and it mints new access tokens
-indefinitely. It is a security control with no functional downside, so there is no general-purpose
-reason to turn it off. `jwt_expiry` is a genuine risk-profile judgment (a low-sensitivity consumer
-app and one handling financial or health data differ legitimately) so this project either keeps it
-near Supabase's 3600-second default or records, in a comment beside the setting, why a longer-lived
-access token is right here. A longer expiry widens the window in which a stolen access token keeps
-working, so the number is chosen rather than inherited.
-"""
+label = "Refresh tokens are replaced at each use, and access tokens live for a day at most"
+directive = "A Supabase project replaces refresh tokens at each use and keeps access tokens short-lived. The fault is `enable_refresh_token_rotation = false` (`refresh_token_rotation_enabled` in Terraform) in the `[auth]` settings of a live project: a refresh token then never expires, and nothing notices when a stolen copy is used beside the real one. This is high at least. It is also a fault when `jwt_expiry` (`jwt_exp` in Terraform) is longer than a day (86400 seconds), because the database accepts such a token until it expires, also after the user has signed out. This is medium. An access token that lives for several hours up to a day with no such comment as below is low. A value counts when the code shows that it reaches a live project: a script or a workflow runs `supabase config push`, a `[remotes.<name>]` entry in the file names the live project, or Terraform sets it. These are correct and not a fault: a setting that isn't in the file, because the defaults are safe (rotation on, 3600 seconds); an access token near the default of an hour; one that lives for up to a day, when a comment beside the setting says why renewing the token can't do the job (\"not signing in again\" and work without a connection are no such reasons, because the client library renews it); a `refresh_token_reuse_interval` near the default of 10 seconds, which two tabs and a server that renders pages need; no limit for the length of a session, because that is a choice of the product; a settings file that only serves the local stack or a preview, such as the one `supabase init` writes. A login that the app issues itself, without Supabase, belongs to ARCH-TOKEN-REFRESH-ROTATION-1. When nothing shows that the file reaches a live project, the answer is \"not determined\" and no fault is asserted, because the live settings are often made in the dashboard."
 remediation = """
-In supabase/config.jsonc or supabase/config.toml, set `enable_refresh_token_rotation = true` (the
-Supabase default) unless there is a specific, documented reason your project needs it off: there is
-no general-purpose justification for disabling it. Review `jwt_expiry`: either return it to a value
-close to the 3600-second default, or leave a comment in the config recording why your project's risk
-profile calls for a longer-lived access token. Verify by confirming a refresh token that has already
-been exchanged is rejected when it is used again after the reuse interval, and that the access-token
-lifetime matches what you intended.
+Look at the live value in the Supabase dashboard first, because it can differ from the file. Set `enable_refresh_token_rotation = true` in the settings file that is applied to the live project, also when it is on in the dashboard, because the next push would switch it off there. If it is off in the dashboard, push the file. `supabase config push` applies the whole file and shows the differences before it asks: read them, and stop when it would change something else, such as `site_url` to an address on `localhost`. Before that, look whether anything
+uses one refresh token more than once, such as a script, a second server or a mobile app that keeps
+the old one. It has to store the new token after each refresh, or its login ends.
+
+For the lifetime of the access token, set `jwt_expiry = 3600`, the default, unless there is a reason
+for more. The client library refreshes by itself. Code that stores an access token and never
+refreshes it, such as an older app or a job, stops working after the new time, so find it first.
+Tokens that were already issued keep their old lifetime.
+
+Verify in a test project: refresh three times, wait longer than `refresh_token_reuse_interval`, use
+the first refresh token again and confirm that it is refused. Then confirm that a normal user stays
+logged in.
 """
 effort = "low"
-why = "Refresh-token rotation is a strictly beneficial, no-downside security control that Supabase enables by default. There is no legitimate reason to turn it off, so flagging it unconditionally is correct; the JWT-expiry side genuinely depends on risk profile, so it is scoped to needs_review rather than a hard assertion."
+why = "A copied refresh token is noticed as soon as both holders use it, and a copied access token stops working soon."
 
 [[option]]
 id = "disable-rotation-or-extend-expiry-for-fewer-refreshes"
 violates = true
-label = "Refresh-token rotation is off, or jwt_expiry is set long, so sessions refresh less often"
-directive = "`enable_refresh_token_rotation` is off, or `jwt_expiry` is set well beyond the one-hour default, so client sessions refresh or re-authenticate less frequently, and a stolen refresh or access token stays usable correspondingly longer."
-why = "Rejected: disabling rotation removes the ONLY mechanism that bounds a leaked refresh token's useful life: once off, a stolen refresh token is valid indefinitely, with no event (a legitimate refresh) that would ever invalidate it. Extending jwt_expiry for the same convenience reason widens the exposure window of a stolen access token proportionally. Both trade a real, uncapped security cost for a marginal reduction in how often a client-side refresh call fires, which is not a meaningful problem the rotation/expiry defaults were causing in the first place."
+label = "Refresh tokens are never replaced, or access tokens live longer than a day"
+directive = "The settings of a live project have `enable_refresh_token_rotation = false`, or a `jwt_expiry` of more than 86400 seconds."
+remediation = """
+Look at the live value in the Supabase dashboard first, because it can differ from the file. Set `enable_refresh_token_rotation = true` in the settings file that is applied to the live project, also when it is on in the dashboard, because the next push would switch it off there. If it is off in the dashboard, push the file. `supabase config push` applies the whole file and shows the differences before it asks: read them, and stop when it would change something else, such as `site_url` to an address on `localhost`. Before that, look whether anything
+uses one refresh token more than once, such as a script, a second server or a mobile app that keeps
+the old one. It has to store the new token after each refresh, or its login ends.
+
+For the lifetime of the access token, set `jwt_expiry = 3600`, the default, unless there is a reason
+for more. The client library refreshes by itself. Code that stores an access token and never
+refreshes it, such as an older app or a job, stops working after the new time, so find it first.
+Tokens that were already issued keep their old lifetime.
+
+Verify in a test project: refresh three times, wait longer than `refresh_token_reuse_interval`, use
+the first refresh token again and confirm that it is refused. Then confirm that a normal user stays
+logged in.
+"""
+effort = "low"
+why = "Whoever gets hold of a token, for example from a log or a shared computer, can use the account for a long time, and nobody notices it."

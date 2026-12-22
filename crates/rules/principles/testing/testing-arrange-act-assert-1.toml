@@ -1,43 +1,88 @@
 id = "TESTING-ARRANGE-ACT-ASSERT-1"
-version = 5
-title = "Structure every test as Arrange / Act / Assert with no interleaving"
+version = 7
+title = "A unit test covers one behavior and shows in its order what it sets up, what it does and what it checks"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-kind = "defect"
+# Low at most: the order inside a test is about reading it. The app isn't affected.
+kind = "default_with_exceptions"
 inspectable = true
+max_severity = "low"
 default = true
 verification = "grounded"
+qualifies = "Applies to the content and the order of one test. This is a habit that makes tests easier to read and a failure easier to place, and a test in another form can be right. The number of checks doesn't matter. Two remarks are possible: a unit test that checks several unrelated behaviors, and a test of one behavior in which setup, calls and checks are mixed so that it isn't clear which call a failed check belongs to. Flows with several steps, browser journeys, tests with a slow setup, checks of the starting state and shared setup are accepted. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "http://xunitpatterns.com/Four%20Phase%20Test.html"
-title = "xUnit Test Patterns (Meszaros): Four-Phase Test (Setup / Exercise / Verify / Teardown)"
+url = "https://docs.pytest.org/en/stable/explanation/anatomy.html"
+title = "pytest documentation: Anatomy of a test: arrange, act, assert, cleanup"
 
 [[sources]]
-url = "https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html"
-title = "Google Testing on the Toilet: Tests Too DRY? Make Them DAMP! (2019)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch12.html"
+title = "Software Engineering at Google, chapter 12, Unit Testing: given, when and then; alternating when and then blocks are acceptable for a process with several steps"
 
 [[sources]]
 url = "https://martinfowler.com/bliki/GivenWhenThen.html"
-title = "Martin Fowler: GivenWhenThen (Given / When / Then as the BDD spelling of AAA)"
+title = "Martin Fowler: GivenWhenThen: a reformulation of the Four-Phase Test pattern"
 
 [decision]
-question = "How should the internal structure of an individual test be organized?"
+question = "In which order does a test set up, act and check?"
 default = "arrange-act-assert-no-interleaving"
-why = "A test that mixes setup, action, and assertion is hard to read at a glance: the reader cannot immediately see what is being set up, what the system under test is doing, or what the expected outcome is. Separating the three phases (sometimes marked with blank lines or comments) makes each test a scannable, self-documenting unit. The pattern is universal: it is known as Arrange / Act / Assert (AAA) in the xUnit world, Given / When / Then in BDD, and Setup / Exercise / Verify in Meszaros's Four-Phase Test. The 'no interleaving' constraint is the load-bearing part: interleaved assertions inside a multi-step action sequence obscure causality and make failures harder to attribute."
+why = "Somebody reads a test when it fails, often without having seen it before. When the setup comes first, then the call and then the checks, the reader sees at once what was tried and what was expected. The names differ (Arrange, Act and Assert or Given, When and Then) and the idea is the same. A longer flow repeats the last two parts for each step, which reads just as well."
 
 [[option]]
 id = "arrange-act-assert-no-interleaving"
-label = "Arrange / Act / Assert with no interleaving of phases"
-directive = "Each test has exactly one setup block (Arrange), one action block (Act) and one assertion block (Assert), in that order, with no assertion before the action and no additional action after the first assertion. Separate blocks with a blank line or a comment when it aids readability. The BDD equivalents (Given / When / Then) are accepted spellings of the same structure. This is a constraint on each individual test's own body, not a ban on shared fixture code: genuinely common preconditions (test data builders, a before-each hook that sets up a database connection or an authenticated user) belong in shared setup rather than being re-typed in every test, following Google's Testing on the Toilet 'DAMP over DRY' guidance (Descriptive And Meaningful Phrases over Don't Repeat Yourself): shared setup is fine as long as it doesn't obscure what a given test is actually arranging. When the specific values matter to what the test is verifying, stating them inline in that test's Arrange block (even if it duplicates a value used elsewhere) is preferable to burying them in a shared fixture the reader has to go find."
+label = "A test reads as setup, action and check, and a longer flow repeats action and check for each step"
+directive = "A unit test covers one behavior, with as many checks as that behavior needs, and reads in this order: setup, action, check (Arrange, Act, Assert or Given, When, Then). This is a habit that helps the reader and helps to place a failure, and breaking it is no fault in the app. The fault is narrow and has two forms. A unit test runs several behaviors that have nothing to do with each other, such as creating a user, computing a tax and formatting a date in one test: the first failure hides the others. Or a test of one behavior mixes setup, calls and checks so that a reader can't tell which call a failed check belongs to. These are correct and not a fault: several checks of one result, such as the status, the body and the headers of a response; a result and its side effect, such as a stored order and the mail that was sent; a short test that needs no phases, such as `expect(add(1, 2)).toBe(3)`; a check of the starting state before the action; a flow whose steps build on each other, each followed by its checks, such as a browser journey, create, read, change and delete of one record, a token used twice or the same webhook sent twice; setup that a later step of such a flow needs; an integration test with a slow setup; soft checks that report all failures; exactly one check for each test; action and check in one statement, such as `expect(() => f()).toThrow()`, `with pytest.raises(...)`, `assert a and b` or a chain of `supertest`; an expectation set on a mock before the call; waiting for the page before the next click; one function called with several inputs, each with its check; a table of cases or a loop over them; setup in `beforeEach` or a fixture; cleanup at the end. The number of checks and missing comments or blank lines are never the reason. A test that checks nothing belongs to TESTING-MEANINGFUL-ASSERTION-1. When a helper that can't be seen does the steps, or it isn't clear whether the behaviors belong together, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Restructure the test into one setup block (Arrange), one action block (Act) and one assertion block (Assert), in that order, with no assertion before the action and no further action after the first assertion. Verify by confirming the test reads top to bottom as setup, then a single action, then assertions, with no interleaving.
+Reorder the test at <path> so that the setup comes first, then the call and then the checks on its
+result. Move lines only, and keep every check. A test that covers several unrelated behaviors
+becomes several tests. A flow whose steps build on each other stays one test, with the checks of
+each step right after it. Verify by running the test, then making the app's result wrong on your own
+machine, confirming that the test fails at the right check and undoing the change.
+
+When the test covers several unrelated behaviors, split it into one test for each behavior, and give
+each a name that says what it expects. Move the shared setup into a helper or a fixture that creates
+fresh data for each test, so that no test depends on another. Keep every check. Leave a flow
+together when its steps build on each other or when its setup is slow. Verify that the same checks
+as before run and that each new test also passes alone. Then make one of the behaviors wrong on your
+own machine, confirm that only its test fails and undo the change.
 """
-why = "A consistent three-phase shape makes every test a self-documenting, scannable unit; interleaving phases obscures which action caused which outcome. This is about the internal ordering of one test's body, not about how much setup code is shared across tests: reasonable shared fixtures are compatible with AAA as long as each test's own Arrange/Act/Assert reads clearly."
+why = "A reader who has never seen the test finds the call and the expected result without searching."
 
 [[option]]
 id = "freeform-no-required-structure"
 violates = true
-label = "No required internal structure; write tests in whatever order is natural"
-directive = "Tests may freely interleave setup, action and assertion in whatever order the author finds clearest for the scenario."
-why = "Setup, action and assertion are mixed in ways that obscure causality. When the test fails, a reader must trace through interleaved code to find which action produced the failing assertion, instead of scanning three visually distinct blocks."
+label = "Setup, calls and checks of one behavior are mixed so that it isn't clear which call a failed check belongs to"
+directive = "A test of one behavior mixes setup, calls and checks, and a reader can't tell which call a failed check belongs to."
+remediation = """
+Reorder the test at <path> so that the setup comes first, then the call and then the checks on its
+result. Move lines only, and keep every check. A test that covers several unrelated behaviors
+becomes several tests. A flow whose steps build on each other stays one test, with the checks of
+each step right after it. Verify by running the test, then making the app's result wrong on your
+own machine, confirming that the test fails at the right check and undoing the change.
+"""
+why = "When this test fails, the reader has to work out which of several calls led to the failed check. The app isn't affected. The search for the cause takes longer."
+
+[[option]]
+id = "no-assertion-count-constraint"
+violates = true
+label = "One unit test covers several behaviors that have nothing to do with each other"
+directive = "A single unit test runs and checks several unrelated behaviors one after the other."
+remediation = """
+Split the test at <path> into one test for each behavior, and give each a name that says what it
+expects. Move the shared setup into a helper or a fixture that creates fresh data for each test, so
+that no test depends on another. Keep every check. Leave a flow together when its steps build on
+each other or when its setup is slow. Verify that the same checks as before run and that each new
+test also passes alone. Then make one of the behaviors wrong on your own machine, confirm that only
+its test fails and undo the change.
+"""
+effort = "low"
+why = "The test stops at the first failed check, so the other behaviors aren't checked until that one is repaired. Its name doesn't say which behavior broke. The app isn't affected."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/microsoft/playwright/main/docs/src/best-practices-js.md"
+title = "Playwright documentation: Best Practices: soft assertions let a test go on after a failed check and report all failures"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
+title = "Django documentation: Writing and running tests: an example that acts and checks twice in one test"

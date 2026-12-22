@@ -1,103 +1,98 @@
 id = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
-version = 5
-title = "Every bucket that accepts user uploads declares a file-size limit and a content-type allowlist at the bucket level"
+version = 6
+title = "A bucket meant for one kind of file doesn't take files of every kind and size from its users"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
-# Severity floor. Rationale: both fields default to unset, so an upload-accepting bucket missing
-# either lets a caller push files up to the project wide limit (storage cost, quota exhaustion) or a file of
-# any content type — an executable, HTML or SVG disguised as an image and later served back to
-# other users from the same origin, the textbook CWE-434 shape. High for either field's absence.
-min_severity = "high"
+# Severity ceiling. Only people who may upload can use the gap, the project wide size limit still
+# applies, the type list compares only the stated type and Supabase doesn't serve HTML or SVG as
+# active content. What is left is storage cost and unexpected files. A floor of high reported that
+# as if any visitor could run code.
+max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over bucket-creation statements (`createBucket(name, { ... })` in application code `insert into storage.buckets (...)` / `update storage.buckets set ...` in migrations and the `storage.buckets.<name>` settings in supabase/config.jsonc or supabase/config.toml) for the presence of both `fileSizeLimit`/`file_size_limit` and `allowedMimeTypes`/`allowed_mime_types`. Conformance holds when a bucket that application code uploads user-supplied content into declares both fields with a finite, non-default value, in any of these places and with a type pattern such as `image/*` counted as an allowlist; it fails when a write-accepting bucket is created with neither field set (only the project wide size limit then applies and any type is accepted), or with only one of the two. A bucket that is read-only from the application's perspective (no upload call site writes to it) is out of scope for this rule."
+qualifies = "Applies to buckets that the code creates and that users upload into directly, for a feature with a known kind of file. The fault is a bucket with neither a size limit nor a list of types, so that only the client checks. Not a fault: one of the two is set, the bucket is meant for any kind of file, only a server or admins write to it. A bucket made in the dashboard can't be seen in the code."
 
 [[sources]]
-url = "https://supabase.com/docs/reference/javascript/storage-createbucket"
-title = "Supabase JS client reference: storage.createBucket: fileSizeLimit and allowedMimeTypes bucket options"
-
-[[sources]]
-url = "https://github.com/supabase/supabase-js/blob/master/packages/core/storage-js/src/packages/StorageBucketApi.ts"
-title = "Supabase JS library: createBucket: without allowedMimeTypes a bucket allows files of every MIME type, without fileSizeLimit it has no size limit of its own"
+url = "https://supabase.com/docs/guides/storage/buckets/creating-buckets"
+title = "Supabase docs: Creating buckets: allowedMimeTypes and fileSizeLimit are additional settings, Storage rejects uploads that don't meet them, and updateBucket needs the current public value"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/uploads/file-limits"
-title = "Supabase docs: Storage upload limits: a global file size limit applies to all buckets, with smaller limits per bucket"
+title = "Supabase docs: Storage upload limits: a global limit applies to all buckets, with smaller limits per bucket as needed"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/supabase-js/master/packages/core/storage-js/src/packages/StorageFileApi.ts"
+title = "Supabase JS library: an upload of raw bytes is sent as text/plain unless contentType is set"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/storage/master/src/storage/uploader.ts"
+title = "Supabase Storage source: the type that the upload states is compared with the bucket's list"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/storage/master/SECURITY.md"
+title = "Supabase Storage security policy: HTML is served as plain text and SVG as a download, and each bucket can restrict types and size"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/local-development/cli/config"
-title = "Supabase CLI config reference: storage.file_size_limit, storage.buckets.<name>.file_size_limit and allowed_mime_types"
-
-[[sources]]
-url = "https://cwe.mitre.org/data/definitions/434.html"
-title = "CWE-434: Unrestricted Upload of File with Dangerous Type"
+title = "Supabase CLI config reference: storage.buckets.<bucket_name>.file_size_limit and allowed_mime_types"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html"
-title = "OWASP File Upload Cheat Sheet: validate file size and content type server-side, not just in the client"
+title = "OWASP File Upload Cheat Sheet: set a file size limit, and the Content-Type is trivial to spoof but gives a quick check"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/770.html"
+title = "CWE-770: Allocation of Resources Without Limits or Throttling"
 
 [decision]
-question = "Does every bucket that accepts user uploads declare a file-size limit and a content-type allowlist as bucket-level configuration, rather than relying on application-code validation alone?"
+question = "Does a bucket that users upload one kind of file into limit the size or the type itself?"
 default = "declare-both-constraints-at-bucket-creation"
-why = """
-Supabase's `createBucket` API exposes `fileSizeLimit` and `allowedMimeTypes` as first-class bucket
-options, and `storage.buckets` carries the matching `file_size_limit` / `allowed_mime_types`
-columns. The settings file can declare the same two limits under `storage.buckets.<name>`. Both
-default to unset (only the project wide size limit applies and any MIME type is accepted) unless the
-bucket declares otherwise. An upload-accepting bucket with neither constraint lets any authenticated
-(or, with a public-write policy, any anonymous) caller push a file as large as the project wide
-limit allows, or a file of any content type, into storage: an attacker can fill the bucket with
-files of that size to run up storage cost or exhaust quota, or upload an executable/HTML/SVG file
-disguised as an image that gets served back to other users from the same origin. The textbook
-CWE-434 shape (Unrestricted Upload of File with Dangerous Type).
-
-The reason this belongs at the BUCKET level, not only in application-code validation before the
-upload call: a bucket-level constraint is enforced by the Storage API itself on every write to that
-bucket, regardless of which code path performs the upload. Application-only validation is bypassable
-the moment a second call site (a bulk import script, an admin tool, a future endpoint) writes to the
-same bucket without re-implementing the same check. The constraint has to be re-derived and
-re-applied at every call site instead of being a property of the bucket itself.
-"""
+why = "A check in the upload form holds only for people who use the form. Whoever may upload to the bucket can also call Storage directly, and then only the bucket's own limits and the project's global size limit count. Both bucket limits are off until they are set. The type list is a filter for honest mistakes and not proof of what is in a file, because it compares the type that the upload states."
 
 [[option]]
 id = "declare-both-constraints-at-bucket-creation"
-label = "Every bucket that accepts uploads declares both a file-size limit and a content-type allowlist"
-directive = """
-Any bucket the application uploads user-supplied content into declares both `fileSizeLimit` and
-`allowedMimeTypes` at creation (or the `file_size_limit` / `allowed_mime_types` columns in a
-`storage.buckets` migration or the same two names under `storage.buckets.<name>` in
-`supabase/config.jsonc` or `supabase/config.toml`) scoped to what the feature actually needs, for
-example `{ fileSizeLimit: '10MB', allowedMimeTypes: ['image/png', 'image/jpeg'] }`. A type pattern
-such as `image/*` counts as an allowlist, though it admits SVG files too. Both default to unset,
-which leaves only the project wide size limit and accepts any MIME type, and declaring one without
-the other leaves the matching half of the problem open.
-
-These belong on the bucket rather than only in the code before the upload call, because the Storage
-API enforces a bucket-level constraint on every write to that bucket no matter which path performs
-it. An application-layer check only protects the one call site that implements it: a bulk import
-script, an admin tool or a future endpoint writing to the same bucket bypasses it, and a client-side
-check is bypassed by any direct API call. Without the limits, a caller pushes files as large as the
-project wide limit allows to run up storage cost or uploads an executable, HTML or SVG file
-disguised as an image that the app later serves back to other users from its own origin.
-"""
+label = "Buckets that users upload one kind of file into limit the size or the type of a file themselves"
+directive = "A bucket that users upload into directly, for a feature that takes a known kind of file such as pictures or PDFs, has limits of its own. The fault is such a bucket that the code creates with neither a size limit (`fileSizeLimit`, `file_size_limit`) nor a list of types (`allowedMimeTypes`, `allowed_mime_types`), so that at most the form in the client checks. Whoever may upload can then skip the form and store any kind of file up to the project's own size limit, which costs storage and traffic and shows other people files that the app doesn't expect. It's low, or medium when people without an account may upload too. Don't call it a way to run code in the app: the list compares only the type that the upload states, and Supabase serves HTML as plain text and SVG as a download. Directly means from the browser or an app with the user's own session or with a signed upload URL. These are correct and not a fault: a bucket with both limits or with one of them, in any place that sets them (`createBucket`, `updateBucket`, a migration, `storage.buckets.<name>` in the settings file), a pattern such as `image/*` included; a bucket meant for any kind of file, such as attachments or a file drive; a bucket that only the app's server writes to, with no INSERT policy for users; a bucket that only admins or scripts fill. When the code uploads to a bucket but doesn't show how it was created, which is often done in the dashboard, or doesn't show what the bucket is for, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add `fileSizeLimit`/`file_size_limit` and `allowedMimeTypes`/`allowed_mime_types` to the `<bucket>`
-bucket's creation statement (or an `update storage.buckets` migration for an existing bucket, or its
-entry under `storage.buckets` in the settings file), scoped to what the feature actually needs (e.g.
-`{ fileSizeLimit: '10MB', allowedMimeTypes: ['image/png', 'image/jpeg'] }`), rather than leaving
-either unset. Verify by attempting an upload that exceeds the size limit or uses a disallowed
-content type and confirming the Storage API itself rejects it, not just your application's own
-pre-upload validation.
+First look at what is in `<bucket>` and what every upload call sends: the kinds of file, the largest
+size and the `contentType`. Upload calls that send raw bytes without a `contentType` go out as
+`text/plain` and are refused once a type list exists, so fix and release those first. Think of
+formats that phones send, such as `image/heic`. Then set both limits on the bucket, for example with
+a migration: `update storage.buckets set file_size_limit = 10485760, allowed_mime_types =
+array['image/png', 'image/jpeg'] where id = '<bucket>'`, and the same in the settings file if the
+bucket is declared there. With `updateBucket` in JavaScript read the bucket with `getBucket` first
+and pass its current `public` value back. The size can't be higher than the project's own limit.
+Name the exact types, because `image/*` lets SVG files in too. The list compares only the type that
+the upload states. Where the content itself matters, check it on a server before other people see
+the file. Files that are in the bucket already stay as they are. Verify on a test project that the
+app's own uploads still work and that a direct upload that is too large or of another type is
+refused by Storage.
 """
 effort = "low"
-why = "Both constraints are declared once at the bucket level and then enforced by the Storage API on every call site forever, which is strictly more robust than re-implementing the same size/type checks in application code at each place a file might be uploaded, and the two knobs are set in the same bucket-configuration statement, so there is no reason to enforce one without the other."
+why = "Storage applies the limits of a bucket to every upload, whichever client or script sends it."
 
 [[option]]
 id = "validate-size-and-type-in-application-code-only"
 violates = true
-label = "File size and content type are checked only in application code, with the bucket's own limits left unset"
-directive = "A pre-upload check in the application's request handler (reading Content-Length and Content-Type, or inspecting the File object client-side) is the only thing rejecting oversized or disallowed uploads; the bucket's `fileSizeLimit` and `allowedMimeTypes` are unset."
-why = "Rejected: an application-layer check only runs for the specific call site that implements it. The Storage API itself still accepts anything once called directly: a different endpoint, an admin script, a bulk-import job or simply a future developer who adds a new upload path without copying the same validation, bypasses the constraint entirely. A client-side-only check is also trivially bypassed by any direct API call that skips the browser altogether. The bucket-level fields exist precisely so the constraint is a property of the bucket, enforced once, rather than a duty every future call site has to remember to re-implement correctly."
+label = "Users upload directly into a bucket with no limits of its own, and only the client checks size and type"
+directive = "The code creates a bucket for a known kind of file with neither a size limit nor a list of types, users upload into it directly, and at most a check in the browser or the app looks at the file."
+remediation = """
+First look at what is in `<bucket>` and what every upload call sends: the kinds of file, the largest
+size and the `contentType`. Upload calls that send raw bytes without a `contentType` go out as
+`text/plain` and are refused once a type list exists, so fix and release those first. Think of
+formats that phones send, such as `image/heic`. Then set both limits on the bucket, for example with
+a migration: `update storage.buckets set file_size_limit = 10485760, allowed_mime_types =
+array['image/png', 'image/jpeg'] where id = '<bucket>'`, and the same in the settings file if the
+bucket is declared there. With `updateBucket` in JavaScript read the bucket with `getBucket` first
+and pass its current `public` value back. The size can't be higher than the project's own limit.
+Name the exact types, because `image/*` lets SVG files in too. The list compares only the type that
+the upload states. Where the content itself matters, check it on a server before other people see
+the file. Files that are in the bucket already stay as they are. Verify on a test project that the
+app's own uploads still work and that a direct upload that is too large or of another type is
+refused by Storage.
+"""
+effort = "low"
+why = "Anyone who may upload can call Storage directly and skip the check in the form. They can fill the bucket with files up to the project's own size limit, which costs storage and traffic, and store kinds of files that the app doesn't expect and then shows to other users."

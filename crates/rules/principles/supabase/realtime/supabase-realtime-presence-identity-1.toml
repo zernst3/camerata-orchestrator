@@ -1,79 +1,74 @@
 id = "SUPABASE-REALTIME-PRESENCE-IDENTITY-1"
-version = 4
-title = "A Presence payload carries only the identity a feature genuinely needs, not a user's email, full name or other PII broadcast to every channel subscriber"
+version = 5
+title = "A Presence payload carries no personal data that the feature doesn't use"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
 inspectable = true
-# Severity bounds. Rationale: the harm here scales with WHICH field rode along, so this rule is
-# deliberately a range rather than a point. A raw email address or full legal name broadcast to
-# everyone in the room tops out at high; an internal id or role field with no direct PII value
-# sits at the medium floor. A point severity would misreport one end or the other.
-max_severity = "high"
+# Severity bounds. The harm depends on which field rode along. An email address, a phone number or a
+# session's tokens sent to everyone in the room top out at high; a personal field with little value
+# to others sits at the medium floor. A user id or a name that the feature uses is no fault at all.
 min_severity = "medium"
+max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Whether a Presence payload includes more identity than the feature genuinely needs is a judgment call over what the UI consuming the presence state actually does with it, not a pattern match, so this rule routes to prose: the object passed to `channel.track(...)` and the UI code reading `presenceState()` are fed to Claude with the question: does this feature need the fields included (an avatar/display name for a 'who's online' list), or does it include more identity than that (a raw email address, a full legal name, an internal user id meant to stay server-side) for no functional reason? Conformance holds when the tracked payload is limited to what the consuming UI displays or needs; it fails when a payload includes PII the feature never renders or uses, broadcast to every other subscriber on the channel merely because it was convenient to pass the whole user object to track()."
+qualifies = "Applies to what is passed to `channel.track(...)` and to the Presence `key`. The fault is personal or secret data that the feature doesn't use, usually because a whole user, profile or session object is passed. Not a fault: a user id, the name, picture or role that the screen shows, status, times, a position and an email address where the screen shows it to the same people. Who may join the channel is SUPABASE-REALTIME-AUTHORIZATION-1."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/realtime/presence"
-title = "Supabase docs: Presence: track() broadcasts an arbitrary payload to every subscriber on the channel as part of the merged presence state; the documentation does not itself restrict payload content, leaving what to include entirely to the caller"
+title = "Supabase docs: Presence: track() sends state to all subscribers, the samples carry a user id, a status and a time, and the key is passed to every join and leave handler"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/users"
+title = "Supabase docs: Users: the user object holds the email address, the phone number, sign-in times, metadata and identities"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/supabase-js/master/packages/core/auth-js/src/lib/types.ts"
+title = "Supabase JS library, auth types: a session holds the access token, the refresh token and the user"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/200.html"
 title = "CWE-200: Exposure of Sensitive Information to an Unauthorized Actor"
 
 [decision]
-question = "Does a channel's Presence payload carry only the identity fields the consuming feature actually displays or uses, rather than whatever fields were convenient to pass to track()?"
+question = "Do Presence payloads and keys carry only data that the feature uses?"
 default = "presence-payload-scoped-to-what-the-feature-needs"
-why = """
-Presence exists to answer a narrow question (who else is here, and what is their minimal visible status, such as online, typing or viewing this document), and Supabase broadcasts whatever payload `track()` is called with to every other
-subscriber on the channel, merged into a shared state object every client receives in full. The documentation
-places no restriction on payload content; it is entirely the caller's choice what goes in. The common shortcut this
-rule targets is passing an existing user/session object straight into `track()` because it was already in scope
-(`channel.track(currentUser)`) rather than constructing a minimal payload purpose-built for presence, which
-quietly broadcasts whatever that object happens to carry (an email address, a full legal name, an internal role
-field, anything else the session object holds) to every other person subscribed to the same channel, independent
-of whether the UI displaying 'who's online' ever renders any of it. This is CWE-200 (Exposure of Sensitive
-Information to an Unauthorized Actor): other channel members receive identity data the feature never asked for and
-the user never consented to share with strangers on the same document/room, merely because it rode along inside a
-convenient object.
-
-The fix is a minimal, purpose-built payload: whatever the consuming UI actually displays (a display name or
-pseudonymous handle, an avatar URL, a status flag) and nothing else, resisting the temptation to pass an entire
-user/session object to `track()` just because it is already available in scope.
-"""
+why = "Presence answers who else is here and what they are doing. Everything passed to `track()` reaches every other client on the channel. The usual slip is to pass the user object that is already at hand, and with it go the email address, the phone number and the sign-in data of everyone in the room. The screen shows only a name and a picture, so nobody notices. Passing a session is worse, because its tokens let others act as that user."
 
 [[option]]
 id = "presence-payload-scoped-to-what-the-feature-needs"
-label = "Presence payloads carry only the fields the consuming UI displays, never a whole user or session object"
-directive = """
-The object passed to `channel.track(...)` is built for presence specifically: a display name or
-pseudonymous handle, an avatar URL and whatever status the feature shows (online, typing, viewing).
-Nothing else. An existing user or session object is never passed straight through because it was
-already in scope: `channel.track(currentUser)` is the shortcut this avoids.
-
-Presence broadcasts whatever it is given to every other subscriber on the channel, merged into a
-shared state object each of them receives in full. So a field that rode along inside a convenient
-object (a raw email address, a full legal name, an internal id or role) reaches everyone else in
-the same room or document, whether or not any interface ever renders it, and whether or not the
-user would have agreed to share it with the strangers alongside them. The exposure is at broadcast
-time, so what the receiving UI chooses to display does not bound it.
-"""
+label = "Presence payloads and keys carry only fields that the feature uses"
+directive = "What `channel.track(...)` sends and the Presence `key` reach every client on the channel. The fault is personal or secret data in them that the feature doesn't use, such as an email address, a phone number, sign-in data or tokens. It usually comes from passing a whole object (`track(user)`, `track({ ...user })`, `track(session)`) or from an email address as the key. The user object of Supabase Auth holds the email address and phone number, and a session also holds the tokens with which others can act as that user, which is the worst case and high. That the receiving screen doesn't show the data is no protection. These are correct and not a fault: the user's id, also as the key, because other clients need it to tell people apart; the name, a full name included, the picture, the color or the role that the screen shows or uses; a status, a time, a cursor or a page; an email address where the screen shows it to the same people, as in a team tool; a small object made for Presence, whatever it's called, `track(currentUser)` included when the code shows that it holds only such fields. Whether the channel is private is covered by the convention on private channels and not by this one. When the code doesn't show what the passed object holds or what the other clients do with it, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Replace the object passed to `track()` at `<call site>` with a minimal payload constructed specifically for
-presence: a display name or pseudonymous handle, an avatar URL and whatever status field the feature needs
-(typing, viewing, online), rather than passing the full user/session object. Verify by joining the channel as a
-second user and confirming the received presence state for the first user contains only the fields your UI
-actually displays, not the full set of fields on that user's underlying record.
+In `<file>` pass an object with named fields to `track()`: the user's id and what the other people's
+screens show, such as the name, the picture and the status. Use the user's id, or leave the default,
+for the Presence `key`. First look at what the other clients read from `presenceState()` and in the
+`join` and `leave` handlers and keep those field names, or their lists stay empty. Tabs that are
+still open go on sending the old object until they are reloaded. If a whole session was sent, treat
+its tokens as known to others: after the release sign the affected users out everywhere, so that
+they sign in again. An access token that was already sent works until it expires. Verify on a test
+project: join the channel as a second test user and confirm that the state and the keys of the first
+one hold only the fields you named.
 """
 effort = "low"
-why = "A purpose-built presence payload costs one small object-literal change at the track() call site and removes PII fan-out to every other subscriber entirely, whereas passing a convenient full user object broadcasts whatever that object happens to carry regardless of what the feature was ever designed to show."
+why = "An object with named fields sends what the feature uses and nothing that happens to be in the user object, now or later."
 
 [[option]]
 id = "pass-the-full-user-object-to-track-for-convenience"
 violates = true
-label = "The full user or session object is passed to track(), with the receiving UI rendering only what it needs"
-directive = "`channel.track(currentUser)` (or an equivalent full user or session object already in scope) is passed straight through instead of a minimal presence-specific payload, and the receiving client's UI selects which of those fields to render."
-why = "Rejected: every OTHER subscriber's client receives the full payload over the wire the instant it's tracked, regardless of what that client's UI chooses to render: a client-side rendering choice provides zero protection against the data already having been transmitted to, and readable by, every other participant (via dev tools, a modified client or simply reading the merged presence state object directly in application code). The exposure happens at broadcast time, not at render time, so scoping the fix to the UI layer leaves the actual leak fully intact."
+label = "Presence sends a whole user or session object, or another personal field the feature doesn't use, to everyone on the channel"
+directive = "`track()` receives a whole user, profile or session object, or the payload or the Presence key holds a personal field that no client uses."
+remediation = """
+In `<file>` pass an object with named fields to `track()`: the user's id and what the other people's
+screens show, such as the name, the picture and the status. Use the user's id, or leave the default,
+for the Presence `key`. First look at what the other clients read from `presenceState()` and in the
+`join` and `leave` handlers and keep those field names, or their lists stay empty. Tabs that are
+still open go on sending the old object until they are reloaded. If a whole session was sent, treat
+its tokens as known to others: after the release sign the affected users out everywhere, so that
+they sign in again. An access token that was already sent works until it expires. Verify on a test
+project: join the channel as a second test user and confirm that the state and the keys of the first
+one hold only the fields you named.
+"""
+effort = "low"
+why = "Every client on the channel receives the data as soon as it's tracked: email addresses, phone numbers or sign-in data of the people in the room. It can be read in the browser even though the screen shows only a name and a picture."

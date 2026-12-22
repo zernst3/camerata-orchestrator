@@ -1479,6 +1479,8 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
         "ARCH-NO-SECRETS-IN-URL-1",
         "ARCH-FETCH-THEN-AUTHORIZE-1",
         "ARCH-SERVER-AUTHZ-1",
+        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
+        "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
         "CSHARP-ASPNETCORE-CORS-EXPLICIT-1",
         "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
         "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
@@ -1502,7 +1504,6 @@ fn p1_finding_class_generic_hygiene_rules_stay_hygiene() {
         "ARCH-MIDDLEWARE-FIRST-1",
         "ARCH-CURSOR-PAGINATION-1",
         "ARCH-MONOLITH-FIRST-1",
-        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         "RUST-TESTING-1",
         "TESTING-PYRAMID-1",
         "GO-TESTING-TABLE-DRIVEN-T-RUN-1",
@@ -1516,6 +1517,18 @@ fn p1_finding_class_generic_hygiene_rules_stay_hygiene() {
             "{rule_id} must classify as Hygiene"
         );
     }
+}
+
+/// A private Next.js page guarded only by its layout is an access fault, so it shares the merge
+/// category of ARCH-SERVER-AUTHZ-1: the two can speak about the same place.
+#[test]
+fn next_route_placement_shares_the_category_of_server_authorization() {
+    let authz = categorize_rule_id("ARCH-SERVER-AUTHZ-1");
+    assert_eq!(authz.as_deref(), Some("authorization"));
+    assert_eq!(
+        categorize_rule_id("JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"),
+        authz
+    );
 }
 
 /// The floor's private-key and vendor-token rules get NO category from the rule-id map, and
@@ -1635,10 +1648,9 @@ fn categorize_rule_id_positive_cases_across_every_category_still_match() {
         ("SEC-NO-RAW-SQL-CONCAT-1", "injection"),
         ("SEC-NO-QUERY-GRAMMAR-INJECTION-1", "injection"),
         ("SEC-NO-UNSAFE-DESERIALIZATION-1", "injection"),
-        ("PYTHON-FLASK-PARAMETERIZED-SQL-1", "injection"),
         ("SUPABASE-AUTH-GETSESSION-SERVER-1", "authentication"),
         ("SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1", "authorization"),
-        ("JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1", "input-validation"),
+        ("ARCH-BOUNDARY-VALIDATION-1", "input-validation"),
         ("RUST-NO-UNWRAP-1", "error-handling"),
         (
             "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1",

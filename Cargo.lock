@@ -854,6 +854,7 @@ dependencies = [
  "camerata-core",
  "camerata-fleet",
  "camerata-liveness",
+ "camerata-rules",
  "camerata-worktracker",
  "chrono",
  "serde",

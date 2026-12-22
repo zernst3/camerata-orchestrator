@@ -38,6 +38,7 @@ const RULES: &[&str] = &[
     "ARCH-NO-BLOCKING-IN-ASYNC-1",
     "ARCH-FAILED-CALL-HANDLED-1",
     "ARCH-APP-DATABASE-AGREE-1",
+    "ARCH-APP-SERVER-AGREE-1",
     "ARCH-DESTRUCTIVE-MIGRATION-1",
     "ARCH-SERVER-ENFORCED-RULES-1",
 ];
@@ -99,4 +100,108 @@ async fn each_language_is_handed_the_cross_language_rules_or_the_table_says_why_
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// One plain repository for each stack that lost a rule of its own to a merge (December 2026).
+type Stack = (&'static str, &'static [(&'static str, &'static str)]);
+
+const EXPRESS: Stack = (
+    "src/routes/orders.js",
+    &[("package.json", r#"{"dependencies":{"express":"4.19.0"}}"#)],
+);
+const NEST: Stack = (
+    "src/orders.controller.ts",
+    &[(
+        "package.json",
+        r#"{"dependencies":{"@nestjs/core":"10.0.0"}}"#,
+    )],
+);
+const DJANGO: Stack = ("shop/views.py", &[("requirements.txt", "Django==5.1\n")]);
+const FLASK: Stack = ("app/views.py", &[("requirements.txt", "Flask==3.0\n")]);
+const PYTHON: Stack = ("app/main.py", &[("requirements.txt", "")]);
+const JAVASCRIPT: Stack = ("src/app.js", &[("package.json", "{}")]);
+const SUPABASE: Stack = (
+    "supabase/migrations/0001_init.sql",
+    &[("supabase/config.toml", "project_id = \"acme\"\n")],
+);
+const SQL: Stack = ("db/migrations/0001_init.sql", &[("package.json", "{}")]);
+
+/// The merged rule and the stack whose repositories it was offered to.
+const MERGED_REACH: &[(&str, Stack)] = &[
+    ("ARCH-HANDLER-NO-DB-1", JAVASCRIPT),
+    ("ARCH-HANDLER-NO-DB-1", PYTHON),
+    ("ARCH-SERVER-CLIENT-PROJECTION-1", JAVASCRIPT),
+    ("INTEGRATION-API-CONTRACT-1", JAVASCRIPT),
+    ("INTEGRATION-AUTH-SEAM-1", JAVASCRIPT),
+    ("INTEGRATION-EVENT-WIRING-1", JAVASCRIPT),
+    ("JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1", EXPRESS),
+    ("JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1", EXPRESS),
+    ("JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1", NEST),
+    ("JAVASCRIPT-TESTING-DETERMINISTIC-1", JAVASCRIPT),
+    ("JAVASCRIPT-TESTING-NAMING-1", JAVASCRIPT),
+    ("PYTHON-DJANGO-FAT-MODEL-SERVICE-1", DJANGO),
+    ("PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1", DJANGO),
+    ("PYTHON-DJANGO-ORM-PARAMETERIZED-1", DJANGO),
+    ("PYTHON-DJANGO-SELECT-RELATED-1", DJANGO),
+    ("PYTHON-DJANGO-SETTINGS-FROM-ENV-1", DJANGO),
+    ("PYTHON-FLASK-CONFIG-FROM-ENV-1", FLASK),
+    ("PYTHON-FLASK-PARAMETERIZED-SQL-1", FLASK),
+    ("PYTHON-FLASK-REQUEST-VALIDATION-1", FLASK),
+    ("PYTHON-FLASK-SERVICE-LAYER-1", FLASK),
+    ("PYTHON-ORM-EAGER-LOAD-1", PYTHON),
+    ("PYTHON-PARAMETERIZED-SQL-1", PYTHON),
+    ("PYTHON-SERVICE-LAYER-1", PYTHON),
+    ("PYTHON-SETTINGS-FROM-ENV-1", PYTHON),
+    ("PYTHON-TESTING-AAA-STRUCTURE-1", PYTHON),
+    ("PYTHON-TESTING-NO-FLAKY-1", PYTHON),
+    ("SQL-MONEY-FLOAT-1", SQL),
+    ("SUPABASE-AUTH-REDIRECT-ALLOWLIST-1", SUPABASE),
+    ("SUPABASE-RLS-DISABLED-NOT-RESTORED-1", SUPABASE),
+    ("SUPABASE-RLS-POLICY-DISABLED-1", SUPABASE),
+    ("TESTING-ONE-ASSERTION-PER-TEST-1", JAVASCRIPT),
+    ("TESTING-ONE-ASSERTION-PER-TEST-1", PYTHON),
+];
+
+/// Merging two rules must not take a fault out of an inspection: a repository that was offered the
+/// old rule is offered the rule that covers it now, on by default, for the same file.
+#[tokio::test]
+async fn a_stack_that_had_a_merged_rule_is_offered_the_rule_that_covers_it() {
+    let (set, errors) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    for (old, _) in camerata_rules::merged_ids::MERGED {
+        assert!(
+            MERGED_REACH.iter().any(|(id, _)| id == old),
+            "{old} needs a line in MERGED_REACH"
+        );
+    }
+    let mut lost = Vec::new();
+    for (old, (path, manifests)) in MERGED_REACH {
+        let mut files = vec![(path.to_string(), String::new())];
+        files.extend(
+            manifests
+                .iter()
+                .map(|(p, body)| (p.to_string(), body.to_string())),
+        );
+        let domains = domains_for_stack(&detect_stack("acme/app", &files));
+        let proposed = propose_rules_from_library(&set, &[("acme/app".to_string(), domains)]);
+        let now = camerata_rules::merged_ids::current_id(old);
+        let rule = set.get_by_id(now).expect("the covering rule is there");
+        let on = proposed
+            .iter()
+            .any(|p| p.id == now && p.is_auto_recommended && !p.repos.is_empty());
+        let admitted = rule.applies_to.as_ref().is_none_or(|scope| {
+            scope.paths.iter().any(|glob| {
+                camerata_checks::arch_checker::glob_match(
+                    &glob.to_ascii_lowercase(),
+                    &path.to_ascii_lowercase(),
+                )
+            })
+        });
+        if !on || !admitted {
+            lost.push(format!(
+                "{old} -> {now} for {path}: on by default {on}, file admitted {admitted}"
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
 }

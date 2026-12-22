@@ -8,7 +8,7 @@
 //! - **No scan in a remediation, unless it names another tool's scan.** A remediation is what the
 //!   client is told to do, so every word with the stem `scan` in it must sit inside one of the
 //!   phrases of [`OTHER_SCANS`]: each names a scan the client runs with a tool of their own
-//!   (CodeQL code scanning, osv-scanner, a secret scan, a linter or an AST check) or a database's
+//!   (CodeQL code scanning, Semgrep, osv-scanner) or a database's
 //!   own table scan. The list is closed: a new remediation that says "scan" for anything else
 //!   fails here, and the fix is to reword it, not to widen the list.
 
@@ -21,29 +21,11 @@ use common::client_reaching_fields;
 /// Matched case-blind against the remediation text.
 const OTHER_SCANS: &[(&str, &str)] = &[
     (
-        "codeql code scanning",
-        "GitHub's CodeQL feature, by its own name",
+        "status page of code scanning",
+        "the page where GitHub shows CodeQL's runs",
     ),
-    ("codeql scan results", "what GitHub's CodeQL shows"),
+    ("semgrep scan --config", "Semgrep's own command"),
     ("osv-scanner", "the OSV tool, by its own name"),
-    (
-        "dependency-scan run",
-        "a run of the client's osv-scanner job",
-    ),
-    (
-        "every ci run is scanned",
-        "the client's osv-scanner job in CI",
-    ),
-    ("secret scan", "a secret scanner the client runs"),
-    (
-        "repository-wide scan finds",
-        "a secret scanner the client runs",
-    ),
-    ("ast scan", "a static analysis check the client wires in"),
-    (
-        "local scan preview",
-        "the client's own build tooling preview",
-    ),
     ("full table scan", "a database's own table scan"),
 ];
 
@@ -139,11 +121,11 @@ fn the_matcher_finds_our_own_scan_and_spares_another_tools() {
         own_scans("Run the scan again and check the scanner."),
         vec!["scan", "scanner."]
     );
-    assert!(own_scans("Enable CodeQL code scanning, then run osv-scanner.").is_empty());
+    assert!(own_scans("Open the tool status page of code scanning, then run osv-scanner.").is_empty());
     assert!(own_scans("The planner no longer does a full table scan.").is_empty());
     // A phrase covers only the words inside it.
     assert_eq!(
-        own_scans("A secret scan finds nothing; the next scan does too."),
+        own_scans("Run `semgrep scan --config p/ci`; the next scan is ours."),
         vec!["scan"]
     );
 }

@@ -1,5 +1,5 @@
 id = "SQL-FK-CASCADE-FINANCIAL-1"
-version = 7
+version = 8
 title = "A payment, invoice, order or audit entry is never deleted by a cascade from a user, session, cart or other routinely deleted row"
 domain = "sql"
 layer = "universal"
@@ -39,14 +39,13 @@ why = "`ON DELETE CASCADE` deletes the rows that hold the foreign key when the r
 [[option]]
 id = "restrict-or-null-cascades-into-financial-records"
 label = "Payments, invoices, orders and audit entries stay when the user, session or cart they point to is deleted"
-directive = "A record that has to outlive the row it points to is not deleted with it. The fault is a foreign key with `ON DELETE CASCADE` (in a data library `onDelete: Cascade` or `on_delete=models.CASCADE`) held by a table of invoices, payments, ledger entries, paid orders or audit entries that points to a row that is deleted in daily use, such as a user, a session, a cart or a profile: deleting that row also deletes the record. Judge by what the table holds, not by its name alone, and follow a cascade that runs through a table in between. These are correct and not a fault: `ON DELETE RESTRICT`, `NO ACTION` or `SET NULL`, or their form in the data library; a line item that goes with its own parent record; a table that only sounds financial, such as read receipts, a sort order or unpaid drafts; a routine row that points to a financial record and is itself deleted with it; profiles, posts, settings and memberships that go with their user; a copy or a personal activity list, when the lasting record is kept elsewhere, such as at the payment provider and the code shows it. When the columns don't show what the table holds, the answer is \"not determined\" and no fault is asserted."
+directive = "A record that has to outlive the row it points to is not deleted with it. The fault is a foreign key with `ON DELETE CASCADE` (in a data library `onDelete: Cascade` or `on_delete=models.CASCADE`) held by a table of invoices, payments, ledger entries, paid orders or audit entries that points to a row that is deleted in daily use, such as a user, a session, a cart or a profile: deleting that row also deletes the record. Judge by what the table holds, not by its name alone, and follow a cascade that runs through a table in between. These are correct and not a fault: `ON DELETE RESTRICT`, `NO ACTION` or `SET NULL`, or their form in the data library, but `SET NULL` for the actor of an audit entry only when the entry also keeps a value that names the actor in a column of its own (the former user's id is enough); a line item that goes with its own parent record; a table that only sounds financial, such as read receipts, a sort order or unpaid drafts; a routine row that points to a financial record and is itself deleted with it; profiles, posts, settings and memberships that go with their user; a copy or a personal activity list, when the lasting record is kept elsewhere, such as at the payment provider and the code shows it. When the columns don't show what the table holds, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 First change account deletion and cleanup jobs so that they handle the linked records, because
 RESTRICT refuses the delete from then on. Where a person asks to be erased, that usually means
 removing the personal data from the row and keeping the record. Before you choose SET NULL, copy
 what the record must still show, such as the customer's name on an invoice or the actor's id in an
-audit entry, into plain columns, also for the rows that exist already. Then replace the foreign key
-on `<referencing-table>` that points to `<referenced-table>`: in one transaction, with a short lock
+audit entry, into plain columns, also for the rows that exist already. On an audit table `SET NULL` changes the old entry, and the delete fails where a trigger forbids changes to the log: there keep the id in a column without a foreign key. Then replace the foreign key on `<referencing-table>` that points to `<referenced-table>`: in one transaction, with a short lock
 timeout, drop it and add it again with `ON DELETE RESTRICT`, or with `ON DELETE SET NULL` on a
 column that allows NULL, marked NOT VALID. Run VALIDATE CONSTRAINT as a separate step. Verify in a
 test database, never on real data, by deleting a row of `<referenced-table>` and confirming that the
@@ -65,8 +64,7 @@ First change account deletion and cleanup jobs so that they handle the linked re
 RESTRICT refuses the delete from then on. Where a person asks to be erased, that usually means
 removing the personal data from the row and keeping the record. Before you choose SET NULL, copy
 what the record must still show, such as the customer's name on an invoice or the actor's id in an
-audit entry, into plain columns, also for the rows that exist already. Then replace the foreign key
-on `<referencing-table>` that points to `<referenced-table>`: in one transaction, with a short lock
+audit entry, into plain columns, also for the rows that exist already. On an audit table `SET NULL` changes the old entry, and the delete fails where a trigger forbids changes to the log: there keep the id in a column without a foreign key. Then replace the foreign key on `<referencing-table>` that points to `<referenced-table>`: in one transaction, with a short lock
 timeout, drop it and add it again with `ON DELETE RESTRICT`, or with `ON DELETE SET NULL` on a
 column that allows NULL, marked NOT VALID. Run VALIDATE CONSTRAINT as a separate step. Verify in a
 test database, never on real data, by deleting a row of `<referenced-table>` and confirming that the

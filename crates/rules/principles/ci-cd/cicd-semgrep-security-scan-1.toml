@@ -1,67 +1,72 @@
 id = "CICD-SEMGREP-SECURITY-SCAN-1"
-version = 5
-title = "Run the Semgrep security suite in CI"
+version = 6
+title = "Semgrep checks the code for security problems in the build"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "decision"
 inspectable = true
 # No adopted default: selecting this rule forces a conscious tier choice between
-# the free Community Edition and the paid AppSec Platform / Pro tier.
+# the Community Edition and Semgrep's platform with the Pro rules.
 default = false
 # Opt-in only: a DevOps engineer wires this; it must never be auto-recommended /
 # pre-checked at onboarding even though it is grounded against a real tool.
 opt_in_only = true
 # Semgrep CE is lightweight (single-file, no whole-program build) so it runs at
-# the scan preview and at layer-2 as well as in CI — NOT layer3-only.
+# the scan preview and at layer-2 as well as in CI, NOT layer3-only. For the engine it is
+# registered as a check in the project's checks manifest. The platform's cross-file engine
+# is a CI capability and is not run at the scan preview or in the agent loop.
 layer3_only = false
 verification = "grounded"
-qualifies = """
-How the engine tracks this: register Semgrep in the project's `.camerata/checks.toml` manifest as a deterministic check source so the engine composes its findings at the gate and in the agent loop rather than re-implementing the analysis. Because Community Edition is single-file and fast, it is the preferred tool for the in-loop / scan-preview path. It runs at scan time and at Camerata's Layer 2 as well as in CI, and its SARIF output folds into Camerata triage with stable rule ids. The paid Pro tier's cross-file engine and managed platform are a CI / platform-tier capability and are not run at the scan preview or in the agent loop.
-"""
+qualifies = "A choice and not a requirement. Semgrep is one of several tools that look for security problems in code. The Community Edition is free for any repository and looks at one file or function at a time. Semgrep's platform also follows data from one file to another and has more rules. It is free within the limits on its pricing page, which stood at 10 contributors and 10 repositories on December 22, 2026 and paid above them."
 
 [[sources]]
-url = "https://semgrep.dev/"
-title = "Semgrep: fast, customizable static analysis"
+url = "https://raw.githubusercontent.com/semgrep/semgrep/develop/README.md"
+title = "Semgrep on GitHub: Community Edition looks within a single function or file, the platform adds analysis across files and Pro rules"
 linter = "semgrep"
 
 [[sources]]
-url = "https://semgrep.dev/docs/getting-started/"
-title = "Semgrep Community Edition (CLI, LGPL-2.1): getting started"
-linter = "semgrep"
+url = "https://raw.githubusercontent.com/semgrep/semgrep/develop/src/osemgrep/cli_scan/Scan_CLI.ml"
+title = "Semgrep source: options of semgrep scan: --error means exit 1 if there are findings and is off by default, a nosem comment hides a finding"
 
 [[sources]]
 url = "https://semgrep.dev/pricing/"
-title = "Semgrep pricing: Community vs. Team/Enterprise (AppSec Platform / Pro)"
-
-[[sources]]
-url = "https://semgrep.dev/docs/semgrep-pro-vs-oss"
-title = "Semgrep Pro vs. open source: cross-file analysis and Pro rules"
-
-[decision]
-question = "Which Semgrep tier does the project run for its static security scan: the free open-source Community Edition CLI, or the paid AppSec Platform / Pro with cross-file analysis and the Pro rule set?"
-why = "Semgrep is a mature, deterministic static-analysis engine. Camerata composes it as a deterministic check source and enforces its findings at the gate and in the agent loop, rather than re-implementing the analysis. The tier choice is a real cost/coverage trade: Community Edition is free and runs anywhere (including the scan preview), while the Pro platform adds cross-file taint tracking and a much larger curated rule set behind a per-seat license. Picking forces the project to own that trade explicitly instead of silently defaulting to one."
-
-[[option]]
-id = "semgrep-community-edition"
-label = "Semgrep Community Edition (free, LGPL-2.1 OSS CLI)"
-directive = "Run the free Semgrep Community Edition CLI in CI. CE is licensed LGPL-2.1, runs on ANY repository including private/closed-source ones at no cost and analyzes a single file at a time (no whole-program build), which keeps it fast. Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry holds community rules for many languages). The engine and the rules have different licenses: the registry rules that Semgrep maintains are under the Semgrep Rules License, which allows internal business use only. It does not allow you to distribute them or to run them as part of a service for others; write your own rules for that. Pin the rule selection and severity threshold in the repo so the gate does not drift, emit SARIF (`--sarif --output results.sarif`) for stable rule ids and fail the CI job on findings at or above the chosen severity threshold."
-remediation = """
-Install the free Semgrep Community Edition CLI and wire it into CI (and the local scan preview, if applicable) to run its security rule set against the codebase on every relevant run. Verify by confirming a CI run produces Semgrep findings and that the tool completes within the pipeline's time budget.
-"""
-effort = "medium"
-why = "Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) at no cost, with the registry rules limited to internal business use by the Semgrep Rules License. Single-file analysis trades cross-file taint tracking for speed, which is the right trade for the in-loop and preview paths."
-
-[[option]]
-id = "semgrep-appsec-platform-pro"
-label = "Semgrep AppSec Platform / Pro (paid: cross-file analysis + Pro rules)"
-directive = "Adopt the paid Semgrep AppSec Platform (Team/Enterprise) and wire its CI integration plus the managed platform. The Pro engine adds cross-file (inter-procedural) and cross-function taint analysis that Community Edition does not perform, plus the curated Pro rule set (on the order of 20,000 rules) and platform features (findings management, triage history, policy, dependency/secrets scanning depending on plan). Authenticate CI with a platform token (`SEMGREP_APP_TOKEN`) and run `semgrep ci`, which pulls the org's configured rules and policy from the platform. Cost is per-contributor/seat under a paid license, and the cross-file engine and platform are a CI / platform-tier capability, not something to run at the local scan preview or in the agent loop. Use this tier when the project needs cross-file taint coverage and centralized findings governance; keep the policy and rule configuration owned in the platform with the CI job pinned to it."
-remediation = """
-Adopt the paid Semgrep AppSec Platform, wire its CI integration into the pipeline and connect the managed platform for findings triage. Verify by confirming CI runs report to the Semgrep platform and that cross-file/cross-function findings appear there that Community Edition alone would have missed.
-"""
-effort = "medium"
-why = "The paid Pro tier buys cross-file taint analysis and the much larger Pro rule set plus centralized findings governance, at a per-seat cost. It is a CI/platform-tier capability, heavier and licensed, so it belongs in CI rather than the scan preview or the in-loop path."
+title = "Semgrep: Pricing: Free Edition for up to 10 contributors and 10 repositories, with analysis across files and Pro rules"
 
 [[sources]]
 url = "https://semgrep.dev/legal/rules-license/"
-title = "Semgrep Rules License (registry rules: internal business use only)"
+title = "Semgrep Rules License: rules may be used for internal business purposes and not be passed on to others"
+
+[decision]
+question = "Which edition of Semgrep checks the project's code?"
+why = "Both editions run in the build and find known bad patterns. The Community Edition needs no account and looks at one file at a time, so it misses a value that comes in through one file and does harm in another. The platform follows such values and has more rules, but it needs an account, and above its free limits it costs money for each contributor."
+
+[[option]]
+id = "semgrep-community-edition"
+label = "Semgrep Community Edition checks the code (free, no account)"
+directive = "Semgrep's Community Edition checks the code in the build, in a fixed version and with a set of rules that the repository names. It is free for public and private repositories. The rules from Semgrep's registry may be used inside the company and not be passed on or offered to others as a service. The gap is a workflow that runs Semgrep and passes its findings to nobody: it doesn't fail, writes no report that a later step uses and sends nothing to Semgrep's platform. Note that `semgrep scan` ends as a success also when it finds something, unless it is started with `--error`. The gap is low. These are correct and not a gap: findings that only warn while the team works through old ones, when they show up somewhere; a chosen set of rules, also a small one; folders with tests, examples or generated code left out; another analysis tool that does this job in place of Semgrep. When the repository shows no Semgrep workflow, the answer is \"not determined\", because Semgrep's platform can start the check without a file in the repository, and nothing is reported."
+remediation = """
+Add a job that installs Semgrep in a fixed version and runs `semgrep scan --config p/ci`. The first run often
+lists many old findings, so start without `--error`: the job then reports and blocks nothing. Work through the
+list, and mark a false alarm with a `nosem` comment and a reason. Then add `--error`, without which the job
+never fails. If you keep a copy of Semgrep's rules so that they don't change, keep it in a private repository,
+because their license doesn't allow passing them on. Verify on a test branch with a piece of code that one of
+the chosen rules forbids: the job reports it, and with `--error` it fails. Delete the branch.
+"""
+effort = "medium"
+why = "Free, without an account and quick, because it looks at one file at a time."
+
+[[option]]
+id = "semgrep-appsec-platform-pro"
+label = "Semgrep's platform checks the code, also across files (free for small teams, then paid)"
+directive = "Semgrep's platform checks the code with `semgrep ci` or from its own servers. It follows data across files, has more rules and keeps the findings in one place. It is free within the limits on its pricing page and paid for each contributor above them. The gap is a workflow that runs Semgrep and passes its findings to nobody: it doesn't fail, writes no report that a later step uses and sends nothing to Semgrep's platform. Note that `semgrep scan` ends as a success also when it finds something, unless it is started with `--error`. The gap is low. These are correct and not a gap: findings that only warn while the team works through old ones, when they show up somewhere; a chosen set of rules, also a small one; folders with tests, examples or generated code left out; another analysis tool that does this job in place of Semgrep. When the repository shows no Semgrep workflow, the answer is \"not determined\", because Semgrep's platform can start the check without a file in the repository, and nothing is reported."
+remediation = """
+Look at the pricing page first: small teams are free within its limits, larger ones pay for each contributor.
+Then create the account, connect the repository and let `semgrep ci` run in the build. Keep the token
+`SEMGREP_APP_TOKEN` in the secret store of the build system and never in a file. Start with a policy that only
+reports, go through the old findings and then let new ones block a pull request. Verify that a finished run
+appears on the platform for this repository, and on a test branch that a piece of code which a blocking rule
+forbids stops the pull request. Delete the branch.
+"""
+effort = "medium"
+why = "Finds a value that enters in one file and does harm in another, which the Community Edition misses. It needs an account and costs money above the free limits."

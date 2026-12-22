@@ -404,7 +404,7 @@ mod tests {
 
     const RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
     const RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-    const RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
+    const RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-ENABLED-1";
     const FUNC_SEARCH_PATH: &str = "SUPABASE-FUNC-SEARCH-PATH-1";
 
     // ── maps ArchViolation -> CheckOutcome correctly ──────────────────────────

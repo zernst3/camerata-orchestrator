@@ -1,41 +1,71 @@
 id = "JAVASCRIPT-TESTING-AAA-STRUCTURE-1"
-version = 5
-title = "Every test body follows Arrange-Act-Assert structure with one act per test"
+version = 6
+title = "Each test sets up, acts and checks in a clear order, and no condition can skip its assertions"
 domain = "javascript:testing"
 layer = "language"
 enforcement = "prose"
-kind = "defect"
+# How a test body is laid out is a habit with no harm, so both ways are accepted. The one real fault in
+# this rule's subject is an assertion inside a condition: the test passes although nothing was checked.
+kind = "decision_with_floor"
 inspectable = true
+# A mix of layouts is a matter of taste. A fault in a test doesn't touch the running app by itself.
+max_severity = "medium"
+deviation_ceiling = "low"
 default = true
-qualifies = "No ESLint or Jest linter rule enforces the Arrange-Act-Assert (AAA) structure or single-act constraint at the AST level. The jest/no-conditional-expect rule (eslint-plugin-jest, recommended config) catches one class of AAA violation, assertions inside conditionals, but does not enforce the full pattern. AAA structure is a code-review / team convention enforced at PR time."
+qualifies = "Applies to test bodies in JavaScript and TypeScript, whatever the test runner. The layout of a test is a team habit: one behavior per test in the order set up, act, check, or a longer flow with checks in between. The one fault is an assertion that a condition can skip, so that the test passes without it. A test with no assertion at all belongs to TESTING-MEANINGFUL-ASSERTION-1. No linter checks the layout; jest/no-conditional-expect reports conditional assertions, including some harmless ones."
 verification = "grounded"
 
 [[sources]]
-url = "https://jestjs.io/docs/api"
-title = "Jest globals API: describe, it/test, expect"
+url = "https://vitest.dev/guide/learn/testing-in-practice"
+title = "Vitest: Testing in Practice (most tests follow Arrange, Act, Assert; one behavior per test; labels aren't needed)"
 
 [[sources]]
 url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-conditional-expect.md"
-title = "eslint-plugin-jest: no-conditional-expect rule"
+title = "eslint-plugin-jest: no-conditional-expect (a test with a conditional expect can pass without testing anything)"
 linter = "jest: no-conditional-expect"
 
 [decision]
-question = "How is the body of an individual test structured, and how many actions does each test perform?"
+question = "How is the body of a test laid out, and can a condition skip its assertions?"
 default = "every-test-follows-arrange-act-assert-one-act-per-test"
-why = "The Arrange-Act-Assert (AAA) pattern structures each test into three clearly delimited phases: Arrange sets up the preconditions and test data, Act executes the single operation under test, and Assert verifies the outcome. When a test mixes setup, exercise, and verification in an undivided block the reader must reconstruct these phases mentally before they can understand what the test is doing. The single-act constraint is equally important: a test with two Act phases verifies too many things at once, and when it fails the failure points to a sequence of operations rather than a single cause, forcing the reader to bisect the compound case themselves."
+why = "Vitest's guide describes the usual layout of a test: set up the data, perform the action, check the result, with one behavior per test. A reader then sees at once what is tested, and a failure points to one behavior. A longer flow with checks in between suits a user journey or a sequence such as a token that is used twice. Both are fine. What isn't fine is an assertion that runs only under a condition: when the condition is false, the test passes and has checked nothing."
 
 [[option]]
 id = "every-test-follows-arrange-act-assert-one-act-per-test"
-label = "Every test body follows Arrange-Act-Assert structure with one act per test"
-directive = "Each test (it/test block) is divided into three phases in order: (1) Arrange: set up state, inputs and mock return values; (2) Act: call the function or trigger the event under test exactly once; (3) Assert: make all expect() calls for this test. A blank line separates the three phases. A test that requires two distinct Act invocations is split into two tests. Conditional logic inside a test body is forbidden (see jest/no-conditional-expect); if the tested outcome depends on a condition, that condition is a fixture variation handled by separate test cases or a parameterized describe.each / test.each block."
+label = "Tests set up, act and check in that order, one behavior per test"
+directive = "A test sets up its data, performs one action and checks the result. This layout is a habit that helps the reader: another layout is no fault. The fault is an assertion that a condition can skip, because the test then passes without having checked anything: `expect` inside an `if` on a value that the code under test produced, or inside a `catch` when nothing makes the test fail if no error is thrown. These are correct and not a fault: a test of one line; `expect(() => parse('')).toThrow()`; no blank lines and no labels; several assertions about one result; a user journey with several actions and checks; a sequence that is itself the behavior, such as a second delivery of the same webhook; setup in `beforeEach`; `test.each`; an `if` that only narrows the type after an assertion has already made sure of it, such as `expect(result.success).toBe(true)` followed by `if (result.success)`; a `catch` with `expect.assertions(n)`, `expect.hasAssertions()` or a call that fails the test when no error comes; a condition around an action and not around an assertion, such as closing a cookie banner when it shows. Unit tests with one action next to user journeys with several are no mix of two ways. When it isn't visible whether the assertion always runs, for example because a shared helper makes it, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Restructure the test body into three ordered phases: Arrange (set up state and mocks), Act (call the function or trigger the event under test exactly once) and Assert (make all expect() calls). Split a test currently mixing setup, action and assertion out of order or exercising multiple actions, into separate tests. Verify by confirming each test has exactly one Act step and fails for exactly one reason when it fails.
+Make the assertion at <path> run every time. For an expected error use
+`await expect(run()).rejects.toThrow(...)` or `expect(() => run()).toThrow(...)`. When properties of
+the error are checked in a `catch`, add `expect.assertions(n)` at the start of the test, with the
+number of assertions that must run. For an `if`, first assert the condition itself, or write one
+test for each case. The test may fail now, because it checks something for the first time. Then
+find out whether the code or the expectation is wrong and don't loosen the assertion only to get it to
+pass. Verify by breaking the tested code on your own machine for a moment and confirming that the
+test fails. The order of the other lines may stay as it is.
 """
-why = "AAA makes the intent of each test readable at a glance, the single-act constraint keeps failure attribution unambiguous, and the blank-line visual delimiter communicates structure without comments."
+effort = "low"
+why = "One behavior per test keeps a failure easy to place, and an assertion that always runs makes a passing test mean something."
 
 [[option]]
 id = "test-body-is-free-form-no-required-structure"
+label = "Tests are laid out freely, with several actions and checks in one test where that fits"
+directive = "A test may perform several actions and check after each one, in the order that suits the scenario. An assertion that a condition can skip is a fault here too, as described for the first option."
+why = "A legitimate choice for user journeys, for sequences whose order is what is tested and for tests with a costly setup. A failure can take a moment longer to place."
+
+[[option]]
+id = "assertions-that-a-condition-can-skip"
 violates = true
-label = "Test body structure is free-form; no required phase ordering"
-directive = "Test bodies have no required phase structure; each author organizes setup, exercise and assertion in whatever order is convenient for the scenario."
-why = "A free-form test body requires the reader to reconstruct the Arrange/Act/Assert phases mentally before understanding what the test does, adding cognitive load that compounds across a large suite. Without the single-act constraint, a failing test points to a sequence of operations rather than a single cause, forcing the reader to bisect the compound case to determine which act introduced the failure."
+label = "An assertion runs only under a condition, and the test passes when the condition isn't met"
+directive = "A test calls `expect` only inside an `if` on a value that the code under test produced, or only inside a `catch`, and nothing makes the test fail when that branch isn't reached."
+why = "When the condition isn't met, the assertion never runs and the test passes. It then reports success although it checked nothing, so a broken feature can go live with a green test run."
+remediation = """
+Make the assertion at <path> run every time. For an expected error use
+`await expect(run()).rejects.toThrow(...)` or `expect(() => run()).toThrow(...)`. When properties of
+the error are checked in a `catch`, add `expect.assertions(n)` at the start of the test, with the
+number of assertions that must run. For an `if`, first assert the condition itself, or write one
+test for each case. The test may fail now, because it checks something for the first time. Then
+find out whether the code or the expectation is wrong and don't loosen the assertion only to get it to
+pass. Verify by breaking the tested code on your own machine for a moment and confirming that the
+test fails. The order of the other lines may stay as it is.
+"""
+effort = "low"

@@ -1,6 +1,6 @@
 id = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
-version = 2
-title = "Managed databases defined in Terraform are not publicly accessible"
+version = 3
+title = "Managed databases defined in Terraform have no public address that is open beyond known sources"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
@@ -15,73 +15,27 @@ applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.j
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to managed database resources declared in Terraform: Amazon RDS instances and clusters, Amazon Redshift clusters and the Google Cloud SQL and Azure database equivalents. The subject is whether the database itself is given a public address or public network access. Which source addresses a security group lets through is the subject of IAC-TERRAFORM-NETWORK-EXPOSURE-1. An unset `publicly_accessible` argument is not a fault, with one exception: on `aws_redshift_cluster` it is `true` by default before version 6 of the AWS provider, so there an unset value is a fault when the provider constraint or the lock file selects a version below 6. An Azure server is a fault only when public network access is enabled and a firewall rule also opens it to every address. The setting can arrive through a variable, so a variable default or a variables file value counts when it feeds the public access argument. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to managed databases declared in Terraform: Amazon RDS instances, Aurora instances, Amazon Redshift clusters, Google Cloud SQL and Azure database servers. The subject is whether the database has a public address that isn't limited to known sources. An unset `publicly_accessible` is no fault, except on `aws_redshift_cluster` with an AWS provider below version 6, where the default is `true`. A security group that is open to the internet without a public database behind it is the subject of IAC-TERRAFORM-NETWORK-EXPOSURE-1. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
-title = "AWS Security Hub controls for Amazon RDS: RDS.2, RDS DB instances should prohibit public access, as determined by the PubliclyAccessible configuration (maps to CIS AWS Foundations Benchmark v3.0.0 recommendation 2.3.3)"
-
-[[sources]]
-url = "https://www.cisecurity.org/benchmark/amazon_web_services"
-title = "CIS Amazon Web Services Foundations Benchmark v3.0.0, recommendation 2.3.3: Ensure that public access is not given to RDS Instance"
+title = "AWS Security Hub controls for Amazon RDS: RDS.2, RDS DB instances should prohibit public access (maps to CIS AWS Foundations Benchmark v5.0.0 recommendation 2.2.3)"
 
 [[sources]]
 url = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.WorkingWithRDSInstanceinaVPC.html"
 title = "Amazon RDS User Guide: Working with a DB instance in a VPC (hiding a DB instance in a VPC from the internet)"
 
 [[sources]]
-url = "https://cwe.mitre.org/data/definitions/668.html"
-title = "CWE-668: Exposure of Resource to Wrong Sphere"
+url = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html"
+title = "Amazon RDS User Guide: Settings for DB instances (public access changes immediately, a new subnet group causes downtime)"
 
-[decision]
-question = "Does any database this Terraform configuration creates have a public address or public network access?"
-default = "databases-reachable-only-from-private-networks"
-why = """
-A managed database marked publicly accessible is given an address that resolves from anywhere on
-the internet. From then on the only protections are the firewall rules in front of it and the
-strength of its passwords, and both are easy to weaken by accident. A database holds the data the
-whole product exists to protect, and almost nothing outside the application needs to connect to it
-directly. Keeping it on private subnets with no public address means that a mistake in a firewall
-rule or a leaked password is not enough by itself to reach the data.
-"""
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/db_instance.html.markdown"
+title = "Terraform AWS provider: aws_db_instance (publicly_accessible defaults to false)"
 
-[[option]]
-id = "databases-reachable-only-from-private-networks"
-label = "Every managed database has public access turned off and sits on private subnets"
-directive = """
-No managed database declared in Terraform is reachable from the public internet. For Amazon RDS,
-`aws_db_instance` and `aws_rds_cluster_instance` resources set `publicly_accessible = false` or leave it unset.
-For Amazon Redshift, `aws_redshift_cluster` sets `publicly_accessible = false`, or leaves it unset on version 6 or newer of the AWS provider, because older versions default to `true`. RDS subnet groups contain only
-private subnets. For Google Cloud SQL, the instance uses a private network, or it has no
-authorized network of `0.0.0.0/0`. For Azure database servers, `public_network_access_enabled` is
-`false`, or no firewall rule opens the server to every address. People who need direct access for
-maintenance connect through a bastion host, a VPN or a session manager service.
-"""
-remediation = """
-Set `publicly_accessible = false` on the database in `<path>`, or the equivalent argument for
-your cloud provider, and place it in a subnet group made of private subnets. If the value comes
-from a variable, change the default and every variables file that sets it. Give people who need
-direct access a bastion host, a VPN or a session manager route instead. Verify by running
-`terraform plan` and confirming the change, then confirm the database endpoint does not accept a
-connection from outside the private network.
-"""
-effort = "medium"
-why = "A database with no public address cannot be reached by an outside attacker even when a password leaks or a firewall rule is loosened by mistake."
-
-[[option]]
-id = "database-has-a-public-address"
-violates = true
-label = "A managed database is publicly accessible"
-directive = "A managed database is declared with public access turned on. The forms are `publicly_accessible = true` on an Amazon RDS or Amazon Redshift resource, an `aws_redshift_cluster` that leaves `publicly_accessible` unset while the project pins the AWS provider below version 6, a Google Cloud SQL public IPv4 address with an authorized network of `0.0.0.0/0` and an Azure server with public network access enabled together with a firewall rule open to every address."
-remediation = """
-Set `publicly_accessible = false` on the database in `<path>`, or the equivalent argument for
-your cloud provider, and place it in a subnet group made of private subnets. Give people who need
-direct access a bastion host, a VPN or a session manager route instead. Verify by running
-`terraform plan` and confirming the change, then confirm the database endpoint does not accept a
-connection from outside the private network.
-"""
-effort = "medium"
-why = "The database endpoint resolves and answers from the public internet, so one leaked password or one loosened firewall rule gives an outsider direct access to every record it holds."
+[[sources]]
+url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/rds_cluster_instance.html.markdown"
+title = "Terraform AWS provider: aws_rds_cluster_instance (a new db_subnet_group_name forces a new resource)"
 
 [[sources]]
 url = "https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown"
@@ -90,3 +44,100 @@ title = "Terraform AWS provider 5.100.0: aws_redshift_cluster (publicly_accessib
 [[sources]]
 url = "https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown"
 title = "Terraform AWS provider: version 6 upgrade guide (publicly_accessible on aws_redshift_cluster now defaults to false)"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/azure/azure-sql/database/firewall-configure"
+title = "Microsoft Learn: Azure SQL Database and Azure Synapse IP firewall rules"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/668.html"
+title = "CWE-668: Exposure of Resource to Wrong Sphere"
+
+[decision]
+question = "Can anyone on the internet open a connection to a database that this Terraform configuration creates?"
+default = "databases-reachable-only-from-private-networks"
+why = """
+A managed database with a public address can be found from anywhere. From then on only the
+firewall rules in front of it and the strength of its passwords protect it, and both are easy to
+weaken by accident. A database holds the data the product exists to protect, and little outside
+the app needs to connect to it. Without a public address, a mistake in a firewall rule or a leaked
+password isn't enough by itself to reach the data.
+"""
+
+[[option]]
+id = "databases-reachable-only-from-private-networks"
+label = "Managed databases have no public address, or their firewall admits only known sources"
+directive = """
+No managed database declared in Terraform has a public address that is open beyond known sources.
+The fault on Amazon RDS and Aurora is `publicly_accessible = true` on `aws_db_instance` or
+`aws_rds_cluster_instance`, unless the configuration shows that its security groups let in only
+named addresses or groups. The same holds for `aws_redshift_cluster`, also when
+`publicly_accessible` isn't set and the provider constraint or the lock file selects an AWS
+provider below version 6, because the default is `true` there. On Google Cloud SQL the fault is a
+public address with the authorized network `0.0.0.0/0`. On Azure it is public network access
+together with a firewall rule for every address (`0.0.0.0` to `255.255.255.255`). One leaked
+password then gives an outsider the data. When the firewall lets in every address, a database with
+customer data is critical. When the firewall rules of a database with a public address can't be
+seen, the finding is high and says so.
+These are correct and not a fault: `publicly_accessible = false` or not set on RDS and Aurora,
+also when the subnets are the default ones or public ones, because the database gets no public
+address; a public address whose security group or firewall admits only named fixed addresses, such
+as those of a hosting platform, a reporting service or an office; Cloud SQL with a public address
+and no authorized networks, which is reached through the Cloud SQL Auth Proxy or a connector; an
+Azure rule from `0.0.0.0` to `0.0.0.0`, which admits Azure services and not every address; access
+through a bastion host, a VPN or a session manager service.
+When the setting comes from a variable or a module and its value isn't visible, or the provider
+version that decides the Redshift default can't be seen, the answer is "not determined" and no
+fault is asserted.
+"""
+remediation = """
+First list everything that connects to the database from outside its private network: the app if
+it runs on a hosting platform, migrations from CI, reporting tools and people. Take a snapshot.
+Close the hole at the firewall next: add rules for the security groups or fixed addresses that
+need access. As long as the open rule is there every connection works, so a test proves nothing
+yet: look up in the database which addresses are connected and compare them with the new rules,
+over a few days if jobs run rarely. Then remove the rule that lets in every address in a quiet
+hour and be ready to put it back. A platform without fixed outgoing addresses is cut off by this,
+so give it a fixed address or a private connection before that step. When every caller has a
+private route (the same network, a VPN, a bastion host or a session manager service), turn the
+public address off in `<path>` with `publicly_accessible = false` or the equivalent for your
+provider, also in every variables file that sets it. On Amazon RDS this takes effect at once and
+cuts off everyone outside the network. Don't change the subnet group for this. It isn't needed, it
+causes downtime, and for an Aurora cluster Terraform deletes the database and creates an empty
+one. Read `terraform plan` and stop if it wants to destroy or replace the database. If the
+database was open to every address, change its passwords too. Verify that a connection from a
+machine outside the network fails and that the app, its jobs and the migrations still work.
+"""
+effort = "medium"
+why = "A database without a public address can't be reached by an outsider, even when a password leaks or a firewall rule is loosened by mistake."
+
+[[option]]
+id = "database-has-a-public-address"
+violates = true
+label = "A managed database has a public address that is not shown to be limited to known sources"
+directive = """
+A managed database has a public address, and the configuration doesn't show that only named
+sources are let in: `publicly_accessible = true` on Amazon RDS, Aurora or Redshift,
+`publicly_accessible` not set on `aws_redshift_cluster` with an AWS provider below version 6, a
+Google Cloud SQL authorized network of `0.0.0.0/0` or an Azure firewall rule for every address.
+"""
+remediation = """
+First list everything that connects to the database from outside its private network: the app if
+it runs on a hosting platform, migrations from CI, reporting tools and people. Take a snapshot.
+Close the hole at the firewall next: add rules for the security groups or fixed addresses that
+need access. As long as the open rule is there every connection works, so a test proves nothing
+yet: look up in the database which addresses are connected and compare them with the new rules,
+over a few days if jobs run rarely. Then remove the rule that lets in every address in a quiet
+hour and be ready to put it back. A platform without fixed outgoing addresses is cut off by this,
+so give it a fixed address or a private connection before that step. When every caller has a
+private route (the same network, a VPN, a bastion host or a session manager service), turn the
+public address off in `<path>` with `publicly_accessible = false` or the equivalent for your
+provider, also in every variables file that sets it. On Amazon RDS this takes effect at once and
+cuts off everyone outside the network. Don't change the subnet group for this. It isn't needed, it
+causes downtime, and for an Aurora cluster Terraform deletes the database and creates an empty
+one. Read `terraform plan` and stop if it wants to destroy or replace the database. If the
+database was open to every address, change its passwords too. Verify that a connection from a
+machine outside the network fails and that the app, its jobs and the migrations still work.
+"""
+effort = "medium"
+why = "The database has an address on the public internet, so one leaked password together with an open firewall rule gives an outsider direct access to every record it holds."

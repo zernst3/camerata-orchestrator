@@ -1140,11 +1140,7 @@ fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() 
     let plain = |id: &str| bounded_rule(id, None, None);
     let cases: [(&[&str], &str); 3] = [
         (
-            &[
-                "ARCH-HANDLER-NO-DB-1",
-                "ARCH-SERVICE-DI-1",
-                "ARCH-STRICT-LAYERING-1",
-            ],
+            &["ARCH-STRICT-LAYERING-1", "ARCH-SERVICE-DI-1"],
             "ARCH-STRICT-LAYERING-1",
         ),
         (

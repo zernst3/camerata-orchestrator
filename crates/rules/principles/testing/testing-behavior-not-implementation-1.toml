@@ -1,42 +1,62 @@
 id = "TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1"
-version = 4
-title = "Test observable behavior and contracts, not internal implementation details"
+version = 5
+title = "Tests check what the code does for its caller and not how it is built inside"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+# Was `decision`, although its own text rejected the second option. Low at most: such a test costs
+# work at the next rebuild and hides nothing.
+kind = "default_with_exceptions"
 inspectable = true
+max_severity = "low"
 default = true
 verification = "grounded"
+qualifies = "Applies to what a test checks. The fault is a test whose only proof is a private field or an inner call of the unit it tests, although the result can be seen from outside. Such a test breaks when the code is rebuilt and still works. Checking calls to an injected or mocked collaborator, such as a mail or payment client, checks an effect and is accepted. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://martinfowler.com/articles/practical-test-pyramid.html#TheImportanceOfDecoupling"
-title = "Ham Vocke / Martin Fowler: Practical Test Pyramid: decouple tests from implementation"
+url = "https://martinfowler.com/articles/practical-test-pyramid.html"
+title = "Ham Vocke (martinfowler.com): The Practical Test Pyramid: test for observable behavior and don't reflect the inner structure of the code in unit tests"
 
 [[sources]]
-url = "http://xunitpatterns.com/Fragile%20Test.html"
-title = "xUnit Test Patterns (Meszaros): Fragile Test (overcoupled to implementation)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch12.html"
+title = "Software Engineering at Google, chapter 12, Unit Testing: test via public APIs; tests of inner details break without a real bug"
 
 [[sources]]
-url = "https://testing.googleblog.com/2013/08/testing-on-toilet-test-behavior-not.html"
-title = "Google Testing Blog: TotT: Test Behavior, Not Implementation"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch13.html"
+title = "Software Engineering at Google, chapter 13, Test Doubles: checking calls is useful in certain situations and brittle when overused"
 
 [decision]
-question = "What should a test assert against: observable behavior (inputs → outputs / side-effects) or internal structure (which private methods are called, how state is stored internally)?"
+question = "Does a test check the result that a caller can see or the inner steps of the code?"
 default = "behavior-and-contracts"
-why = "A test that asserts on internal implementation details (which private method was called, how many times a private field was mutated, the exact order of internal calls) breaks every time the implementation is refactored even when the behavior is unchanged. This creates a false-positive failure signal: the test goes red not because something broke, but because the internals moved. Meszaros calls these 'fragile tests' (Overspecified Software); they impose a maintenance tax that grows with codebase churn. Tests tied to behavior (public inputs and observable outputs, returned values, emitted events, observable side-effects, error types) survive refactors by design and give the author the freedom to change the how without changing the what. The rule does not prohibit mocking collaborators: mocking at a public boundary (e.g. injecting a fake repository) is fine; asserting on the count of private internal calls is not."
+why = "A test should fail when the app does something wrong. A test of inner steps fails when somebody tidies the code and nothing is wrong, so people get used to changing tests until they pass. A test of the result stays green through such a change and is the reason why the change is safe. Where the effect is a call to another service, such as one mail or one charge, the call is the result and checking it is right."
 
 [[option]]
 id = "behavior-and-contracts"
-label = "Assert on observable behavior and public contracts only"
-directive = "Tests assert on the observable outputs and side-effects of the system under test (returned values, thrown/returned errors, published events, state visible through the public API) not on private fields, internal call counts or private method invocations. Refactoring the implementation without changing the public behavior must leave the test suite green. Mocks and fakes are acceptable at collaboration boundaries (injected dependencies), not as spies on internal calls."
+label = "Tests check results and effects that a caller or another system can see"
+directive = "A test checks what its unit does for a caller: a returned value, an error, a stored record, a rendered text or a message sent to another system. The fault is a test whose only check is on a private field or on an inner call of the very unit it tests, although the result can be seen from outside, such as `expect((cart as any)._items.length).toBe(1)` next to a public `cart.count()` or a spy on a private method of the tested class. It breaks when the code is rebuilt and still works. The harm is extra work and no wrong behavior of the app. These are correct and not a fault: a check that a collaborator was called, how often and with what, such as a mail, payment, queue, cache, database or logging client, whether it is injected or replaced by `vi.mock`, `jest.mock` or `unittest.mock.patch`; a callback of a component, such as `expect(onSubmit).toHaveBeenCalledTimes(1)`; a check that something was not called; a mock or fake that only supplies data; a spy on a global such as `fetch` or `console`; a snapshot; a direct test of a helper that returns a result, also one with a leading underscore; a look into the database after a request; a test id used to find an element; an inner check next to a check of the result; an inner state that can't be seen any other way. When the code of the unit can't be seen, the answer is \"not determined\"."
 remediation = """
-Change the test's assertions from private fields, internal call counts or private method invocations to the system's observable outputs, side effects, published events or public-API-visible state. Verify by confirming a refactor that preserves the public behavior (renaming a private helper, changing internal call order) does not break this test.
+Find out what the test at <path> is meant to protect and what the caller can see of it: a returned
+value, an error, a stored record, a rendered text or a message sent to another service. Add a
+check of that first and confirm that it passes. Only then remove the check of the private field or
+the inner call. When nothing outside shows the result, move the inner logic into a function of its
+own and test that one, or keep the check as it is. A check that guards money, access or a deletion
+stays until its replacement has been seen to fail: make the result wrong on your own machine,
+confirm that the new check fails and undo the change.
 """
-why = "Behavior-coupled tests are refactor-safe; implementation-coupled tests create a maintenance tax that grows with every internal change."
+why = "The code can be rebuilt inside while the tests keep watching the result."
 
 [[option]]
 id = "whitebox-internal-assertions"
-label = "Assert on internal implementation details (white-box) for complete coverage"
-directive = "Tests verify internal call order, private field values and implementation-specific side-effects to achieve fine-grained coverage of every execution path."
-why = "Provides fine-grained coverage of every execution path and can catch bugs in internal coordination, but creates fragile tests that break on every internal refactor even when the public behavior is unchanged. The resulting maintenance tax grows with codebase churn and trains developers to treat red builds as expected noise after structural changes."
+violates = true
+label = "A test checks only a private field or an inner call of the unit it tests, although the result can be seen from outside"
+directive = "The only check reads a private field or spies on an inner call of the tested unit, and a public result that shows the same isn't checked."
+remediation = """
+Find out what the test at <path> is meant to protect and what the caller can see of it: a returned
+value, an error, a stored record, a rendered text or a message sent to another service. Add a
+check of that first and confirm that it passes. Only then remove the check of the private field or
+the inner call. When nothing outside shows the result, move the inner logic into a function of its
+own and test that one, or keep the check as it is. A check that guards money, access or a deletion
+stays until its replacement has been seen to fail: make the result wrong on your own machine,
+confirm that the new check fails and undo the change.
+"""
+why = "The test fails when the code is rebuilt and still works, and it can stay green when the result is wrong. That costs time at every rebuild and teaches people to change tests until they pass."

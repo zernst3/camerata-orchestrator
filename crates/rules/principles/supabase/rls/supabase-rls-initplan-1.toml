@@ -1,10 +1,10 @@
 id = "SUPABASE-RLS-INITPLAN-1"
-version = 6
-title = "RLS policy predicates should wrap auth.uid()/auth.jwt() in a scalar subselect so they evaluate once per query, not once per row"
+version = 7
+title = "RLS policies on tables that grow work out who is asking once per query, not once per row"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "structured"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in
@@ -28,61 +28,98 @@ min_severity = "medium"
 default = true
 opt_in_only = true
 verification = "grounded"
-qualifies = "Enforced by a statement-granular scan of CREATE POLICY bodies: an un-wrapped call to auth.uid() or auth.jwt() inside a USING/WITH CHECK clause is re-evaluated by the Postgres planner once PER ROW, instead of once per query when wrapped as (select auth.uid()). A documented query-planner optimization (the `initplan` re-use), not a security property. This is a PERFORMANCE rule, not a security rule, so it is opt-in only: it must never be pre-checked at onboarding even though it is grounded, and the architect opts in deliberately. Conformance holds when policy predicates wrap auth.*() calls in a scalar subselect; it fails (functionally, not insecurely) when they are called bare."
+qualifies = "Enforced by a statement-granular scan of CREATE POLICY bodies: an un-wrapped call to auth.uid() or auth.jwt() inside a USING/WITH CHECK clause can be re-evaluated once PER ROW, instead of once per query when wrapped as (select auth.uid()). It costs nothing on a table that stays small or when the call is compared with an indexed column, so only a direct call on a table that grows is a fault. A documented query-planner optimization (the `initplan` re-use), not a security property. This is a PERFORMANCE rule, not a security rule, so it is opt-in only: it must never be pre-checked at onboarding even though it is grounded, and the architect opts in deliberately. Conformance holds when policy predicates wrap auth.*() calls in a scalar subselect; it fails (in speed, not in security) when they are called directly on a table that grows, in a condition that is tested for every row."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/database/database-advisors?lint=0003_auth_rls_initplan"
+url = "https://supabase.com/docs/guides/observability/advisors?lint=0003_auth_rls_initplan"
 title = "Supabase Database Linter: 0003_auth_rls_initplan (\"Slow security policy detected\")"
 linter = "splinter: auth_rls_initplan"
 
-[decision]
-question = "Should RLS policies wrap auth.uid() / auth.jwt() calls in a scalar subselect ((select auth.uid())) to get per-query rather than per-row evaluation, and is this ever pre-checked automatically?"
-default = "auth-calls-wrapped-in-a-scalar-subselect"
-why = """
-An un-wrapped `auth.uid()` (or `auth.jwt()`) inside a policy's USING/WITH CHECK clause is
-re-evaluated by the Postgres planner for EVERY ROW the policy filters, because the planner cannot
-prove the function call is stable across rows without an explicit hint. Wrapping the same call as
-`(select auth.uid())` lets the planner treat it as an initplan (evaluated once per query and reused), which is Splinter's own documented fix for its auth_rls_initplan lint (0003, confirmed
-against the live database-advisors page: "Slow security policy detected... execute checks on every
-row rather than once per query"). This is purely a QUERY-PERFORMANCE finding: a table with 100 rows
-never notices; a table with 10 million rows measurably slows down on every RLS-filtered query. It
-carries zero security implication either direction. The un-wrapped and wrapped forms are
-semantically identical, only their cost differs.
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+title = "Supabase: Row Level Security: call functions with select, so that the result is kept for the whole statement"
 
-Because it is performance, not security, this rule is `opt_in_only = true`: even though the
-detection is grounded and the match-set (un-wrapped auth.uid()/auth.jwt() inside a policy body) is
-mechanically precise, it must never be pre-ticked in an onboarding proposal alongside genuine
-security findings. An architect opts in deliberately when performance at scale is already a
-concern, not by default alongside the security-tier RLS rules.
-"""
+[[sources]]
+url = "https://supabase.com/kb/troubleshooting/rls-performance-and-best-practices-Z5Jjwv"
+title = "Supabase: RLS Performance and Best Practices: measured effect of an index and of the wrap"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/xfunc-volatility.html"
+title = "PostgreSQL documentation: Function Volatility Categories: an index scan evaluates the comparison value only once"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-alterpolicy.html"
+title = "PostgreSQL documentation: ALTER POLICY: a clause that is omitted stays unchanged"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL documentation: CREATE INDEX: building an index concurrently, not inside a transaction block"
+
+[[sources]]
+url = "https://github.com/drizzle-team/drizzle-orm/blob/main/drizzle-orm/src/supabase/rls.ts"
+title = "Drizzle ORM source: authUid is (select auth.uid())"
+
+[decision]
+question = "How often do RLS policies work out who is asking: once per query or again for every row?"
+default = "auth-calls-wrapped-in-a-scalar-subselect"
+why = "A direct auth.uid() or auth.jwt() in a policy's USING clause can be worked out again for every row the policy tests, because PostgreSQL doesn't keep the result of a stable function inside a filter. Written as (select auth.uid()), it becomes an initplan that runs once per query, which is the fix that Supabase's linter documents (lint 0003). A comparison with an indexed column is the exception: an index scan works the value out once in either form. This is a matter of speed and not of security, because both forms let the same people see the same rows. A table with 100 rows never notices, one with millions does."
 
 [[option]]
 id = "auth-calls-wrapped-in-a-scalar-subselect"
-label = "RLS policies wrap auth.*() calls in a scalar subselect so they evaluate once per query"
-directive = """
-Every `auth.uid()` / `auth.jwt()` call inside a policy's `USING` or `WITH CHECK` clause is
-written in the scalar-subselect form `(select auth.uid())` / `(select auth.jwt())`. Postgres
-then evaluates it once per query through its initplan mechanism instead of once per row, so
-the policy's cost stays flat as the table grows rather than scaling with the row count.
-"""
+label = "RLS policies wrap auth.uid(), auth.jwt() and similar calls in a subselect of their own, so each runs once per query"
+directive = "A policy on a table that grows with use (orders, messages, events) calls `auth.uid()`, `auth.jwt()`, `auth.role()`, `auth.email()` or `current_setting(...)` in a subselect of its own, `(select auth.uid())`. PostgreSQL then works the value out once per query. The fault is a direct call in the `USING` condition that has to be worked out for every row, such as a comparison with a column that has no index or a test of a claim (`auth.jwt() ->> 'role' = 'admin'`), alone or beside other conditions with `or`: every list and count gets slower with each row the table gains. This is about speed only. Both forms let the same people see the same rows. These are correct and not a fault: a wrap with a cast or an operator around it (`(select auth.uid())::text`, `(select auth.jwt()) ->> 'role'`) or inside it (`(select auth.jwt() ->> 'role')`); a helper that writes the wrap, such as `authUid` of Drizzle; a direct call that is compared with an indexed column, a primary key included, when that comparison alone decides, because an index scan works the value out once; a direct call inside a subquery that names no column of the row, such as `team_id in (select team_id from members where user_id = auth.uid())`, when `members` stays small or has an index for it, because the subquery runs once; a policy on a table that stays small by nature, such as plans or settings; a policy only for `INSERT`, which checks just the new rows; a function that takes a column of the row and so can't be wrapped; a direct call in an old migration that a later one replaces. When the code doesn't show whether the table grows or the column has an index, the answer is \"not determined\"."
 remediation = """
-In the affected policy on `<table>`, replace bare `auth.uid()` / `auth.jwt()` calls in the
-`USING`/`WITH CHECK` clause with the scalar-subselect form `(select auth.uid())` /
-`(select auth.jwt())`. This is a same-day, purely mechanical rewrite with no behavior change.
-Verify by re-running `EXPLAIN ANALYZE` on a representative query against `<table>` and confirming
-the auth function no longer appears once per row in the plan.
+In the policy on `<table>`, wrap each call by itself: `auth.uid() = user_id` becomes
+`(select auth.uid()) = user_id`. Don't wrap the whole comparison and don't wrap a function that
+takes a column of the row, because both still run for every row. A subquery that names a column of
+the row gains nothing from the wrap either: turn it round, so that it collects the ids the user may
+reach (`team_id in (select team_id from members where user_id = (select auth.uid()))`). Copy the
+rest of the condition word for word, because a slip here opens rows to others or hides them from
+their owners. Write it as a new migration with `ALTER POLICY`, which keeps the policy's name,
+command and roles and leaves a clause that you don't name as it was, so name `USING` and
+`WITH CHECK` both when both hold a call. If you drop and create the policy instead, do both in one
+transaction or users lose access in between. Either way the table is locked for a moment, so set a
+short `lock_timeout` and run it at a quiet time. An index on the compared column often helps more
+than the wrap. On a live table, build it with `CREATE INDEX CONCURRENTLY`, which can't run inside a
+transaction. Verify on a test copy: two different users and a caller with no sign in see exactly
+the same rows as before, and `EXPLAIN ANALYZE`, run as the `authenticated` role with a user's
+claims set, shows an `InitPlan` for the call.
 """
-why = "The rewrite is zero-risk and purely mechanical, and it removes a per-row cost that is invisible on a small table and dominant on a large one."
+effort = "low"
+why = "The value is worked out once and reused, so the policy adds almost nothing to a query however large the table becomes."
 
 [[option]]
 id = "bare-auth-calls-in-policy-predicates"
-label = "RLS policies call auth.*() directly in their predicates, re-evaluating per row"
-directive = """
-Policy predicates call `auth.uid()` / `auth.jwt()` directly, and the planner re-evaluates the
-call for every row it tests.
-"""
+label = "RLS policies call the auth functions directly where that costs nothing, on small tables or against an indexed column"
+directive = "Policies call `auth.uid()` or `auth.jwt()` directly on tables that stay small, or compare the call with an indexed column, so PostgreSQL doesn't work it out for many rows."
 remediation = """
-Leave the predicates as they are. Revisit if `<table>` grows past the point where the per-row
-auth call shows up in `EXPLAIN ANALYZE` as a material share of query time.
+Leave the policies as they are. Look at them again when a table starts to grow with use or when an
+index that a policy relies on is removed. `EXPLAIN ANALYZE` on a test copy, run as the
+`authenticated` role with a user's claims set, shows how long a typical query takes.
 """
-why = "Correct while the tables these policies guard stay small: the per-row evaluation is real but immaterial at low row counts, and the rewrite can be applied later with no behavior change. It becomes the wrong choice once a guarded table grows, because the cost scales with the row count rather than with the result size."
+why = "Fits while the tables stay small or the compared column has an index: the call is then worked out for few rows or once, and the wrap can be added later without a change in who sees what."
+
+[[option]]
+id = "bare-auth-calls-on-tables-that-grow"
+violates = true
+label = "RLS policies on tables that grow call the auth functions again for every row"
+directive = "A policy on a table that grows with use calls `auth.uid()`, `auth.jwt()` or a similar function directly in a condition that PostgreSQL works out for every row."
+remediation = """
+In the policy on `<table>`, wrap each call by itself: `auth.uid() = user_id` becomes
+`(select auth.uid()) = user_id`. Don't wrap the whole comparison and don't wrap a function that
+takes a column of the row, because both still run for every row. A subquery that names a column of
+the row gains nothing from the wrap either: turn it round, so that it collects the ids the user may
+reach (`team_id in (select team_id from members where user_id = (select auth.uid()))`). Copy the
+rest of the condition word for word, because a slip here opens rows to others or hides them from
+their owners. Write it as a new migration with `ALTER POLICY`, which keeps the policy's name,
+command and roles and leaves a clause that you don't name as it was, so name `USING` and
+`WITH CHECK` both when both hold a call. If you drop and create the policy instead, do both in one
+transaction or users lose access in between. Either way the table is locked for a moment, so set a
+short `lock_timeout` and run it at a quiet time. An index on the compared column often helps more
+than the wrap. On a live table, build it with `CREATE INDEX CONCURRENTLY`, which can't run inside a
+transaction. Verify on a test copy: two different users and a caller with no sign in see exactly
+the same rows as before, and `EXPLAIN ANALYZE`, run as the `authenticated` role with a user's
+claims set, shows an `InitPlan` for the call.
+"""
+effort = "low"
+why = "The database works out who is asking again for every row it checks, although the answer is the same for the whole query. On a table that grows, each list, count and search gets slower with every row added, until pages take seconds. Supabase's own linter warns about it as a slow security policy."

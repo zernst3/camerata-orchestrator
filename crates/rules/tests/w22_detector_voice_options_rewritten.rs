@@ -103,18 +103,15 @@ async fn req_w22_initplan_options_describe_policies_not_camerata_reporting() {
         .get_by_id("SUPABASE-RLS-INITPLAN-1")
         .expect("rule present");
 
-    // Stays a decision. A bare auth call is a scale-dependent cost, not a fault, and the rule
-    // is opt-in by its own declaration.
-    assert_eq!(rule.kind, Some(RuleKind::Decision));
+    // A bare auth call costs time only as a table grows, so the rule is opt-in, is never above
+    // medium and marks the bare call only for tables that grow.
+    assert_eq!(rule.max_severity.as_deref(), Some("medium"));
     assert!(
         rule.opt_in_only,
         "the opt-in placement belongs to this flag, not to an option's prose"
     );
-    assert!(
-        !rule.options.iter().any(|o| o.violates),
-        "a performance optimisation that is correct to skip at small scale must not ship a \
-         guaranteed high-severity defect"
-    );
+    let marked = rule.only_marked_option().expect("one marked option");
+    assert_eq!(marked.id, "bare-auth-calls-on-tables-that-grow");
 
     for gone in [
         "wrap-auth-calls-opt-in",

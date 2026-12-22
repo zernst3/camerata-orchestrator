@@ -1,56 +1,110 @@
 id = "ARCH-MIDDLEWARE-FIRST-1"
-version = 5
-title = "If a cross-cutting concern can be expressed as middleware, it must be"
+version = 6
+title = "A concern that many routes need runs in each of them and does the same there"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-# `policy`, not `grounded`: both outside sources are rated low authority; they document the middleware mechanism, not the mandate to extract every cross-cutting concern, which is this project's own policy.
+# `policy`, not `grounded`: the sources document the ways to share such code, not a duty to do so.
+# Medium at most: a question of structure. A missing check of who is calling is reported by the authorization rules.
+max_severity = "medium"
 verification = "policy"
+qualifies = "Applies to concerns that many routes share: checking the session, request logging, request ids, rate limits, body size limits, CORS and security headers, the shape of error answers, the stored answer for a repeated idempotency key. The fault is a handler that needs such a concern as much as the handlers beside it and leaves it out or does it differently. The same step repeated in each handler is no fault. A route with no check of who is calling belongs to ARCH-SERVER-AUTHZ-1, and a copied decision about who may do what to ARCH-SINGLE-SOURCE-LOGIC-1. Coverage is by review of the code."
 
 [[sources]]
-url = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/"
-title = "ASP.NET Core: Middleware"
-relevance = "Authority note (author-facing): low authority — the pages establish the middleware mechanism itself, not a 'must extract every cross-cutting concern to middleware' mandate, which is this project's own policy"
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/proxy"
+title = "Next.js documentation: proxy.js: verify authentication and authorization inside each Server Function rather than relying on Proxy alone"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/authentication"
+title = "Next.js documentation: Authentication: one shared verifySession function is called in data requests, Server Actions and Route Handlers"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/dependencies/"
+title = "FastAPI documentation: Dependencies: shared logic, security and role requirements are declared once and used by many path operations"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/cors"
+title = "Supabase documentation: CORS support for Edge Functions: each function adds the shared corsHeaders to its responses"
 
 [[sources]]
 url = "https://expressjs.com/en/5x/guide/using-middleware/"
-title = "Express.js: Using middleware"
-relevance = "Authority note (author-facing): low authority — same caveat: documents the mechanism, not the mandate"
+title = "Express documentation: Using middleware: one function runs for every route it is mounted on"
 
 [decision]
-question = "Where are cross-cutting concerns such as auth, logging and rate limiting implemented?"
+question = "Where does the code for concerns that many routes share, such as sign-in checks, logging and rate limits, live?"
 default = "if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be"
-why = "Cross-cutting logic that lives inside individual handlers drifts. Five handlers that each do their own auth check eventually have five subtly different auth checks; one new handler omits the check entirely and the gap is invisible until a security review catches it. A single middleware implementation can be reviewed once, hardened once and changed once; every route mounted under it gets the new behavior for free. The middleware itself becomes the auditable artifact for the cross-cutting concern, and 'is this enforced everywhere?' reduces to 'is this middleware mounted at the right router level?' Inlining the cross-cutting logic in each handler is the duplicated-logic failure mode: the handlers slowly diverge into subtly different implementations of the same concern, and new handlers omit the logic entirely by accident. Extracting a helper function and calling it from each handler is better than inline but still requires every handler to remember to call it; one new handler skips the call and the gap is invisible to the type system and to most code review. Using middleware sparingly only for universally-recognized cases like CORS leaves the line between 'obvious middleware case' and 'leave it in the handler' arbitrary, drifting per reviewer and accumulating exceptions over time."
+why = "Code for a shared concern that is written out again in each handler drifts. Five handlers that each verify a token by hand end up with five slightly different checks, and a fix to one is missed in the others. Written once, it can be reviewed, corrected and changed in one place. Which form it takes depends on the framework: Express has middleware, FastAPI has dependencies, Django has decorators and Next.js advises a shared function that each server action calls."
 
 [[option]]
 id = "if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be"
-label = "If a cross-cutting concern can be expressed as middleware, it must be"
-directive = "Cross-cutting concerns that apply to more than one handler (authentication, authorization gates, request logging, tracing, request ID generation, rate limiting, body size limits, CORS, security headers, error-envelope rendering, idempotency-key lookup, response compression) are implemented as reusable middleware once and attached to the route or router. Inlining the same logic across handlers is forbidden, and so is per-handler helper-function calls that depend on every handler remembering to make the call. New handlers inherit the cross-cutting behavior by virtue of where they are mounted, not by virtue of what each handler's author remembers to write."
+label = "Every route that needs a shared concern runs it in the same way, best through middleware, a dependency, a decorator, a wrapper or a shared function"
+directive = "A concern that many routes share runs in each route that needs it and does the same there. Written once and used by each route is the better way, but the place of the code is a choice. Such concerns are checking the session, request logging, request ids, rate limits, body size limits, CORS and security headers, the shape of error answers and handing out the stored answer for a repeated `Idempotency-Key`. The fault is a gap: at least one handler that needs the concern as much as the handlers beside it leaves it out or does it differently, such as one of three sign-in routes without the rate limit or one upload route without the limit on the size of the body. Name these handlers and what is missing. All gaps of one concern are one problem. These are correct and not a fault: the same step written out in each handler, when all of them do the same; saving the id of a webhook event together with its effect, which belongs in the handler; middleware, a setting on the router or the framework; a dependency (`Depends(get_current_user)`), a decorator (`@login_required`) or a wrapper (`withAuth(handler)`); a shared function that each handler or server action calls itself, with the few lines that answer when it refuses, and in the same way a call to the sign-in library (`auth()`, `supabase.auth.getClaims()`) followed by a refusal. In Next.js such a call inside each server action and each route handler is the advised way, also where a proxy or middleware file checks as well. Correct too: a shared `corsHeaders` object that each edge function adds to its answers; a check that needs the loaded record, such as who owns it; a route that is left out on purpose, such as sign-in, a health check or a webhook that checks a signature instead; different checks for different kinds of callers; separate programs that can't import from each other; `try`/`catch` in each handler that hands the error to one shared function. A route that checks nobody's rights is covered by the convention on authorization on the server and not by this one, and a copied decision about who may do what by the convention that each decision is written once. When the shared code may sit in a gateway or a hosting setting that isn't in the repository, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Extract the cross-cutting logic duplicated across handlers (auth, logging, tracing, rate limiting, CORS or similar) into a single reusable middleware and attach it to the route or router rather than repeating it per handler. Remove the inline or per-handler copies once the middleware is wired in. Verify by confirming the concern now executes for every relevant route from one middleware definition, and a handler no longer implements it inline.
+Add the missing step to the handlers named in the finding, in the way the other handlers do it, and release that first. Writing the code once is the better way and can follow, in the form that your framework offers: middleware, a dependency, a
+decorator, a wrapper around the handler or a function that each handler calls. Compare the copies
+first. Where they differ, note for each route what changes for its callers, and for sign-in and
+permissions keep the stricter check until the owner has decided.
+
+Change one route at a time: put the shared version in place, confirm that it runs for this route and
+only then take out the copied lines. Never leave a handler without its check. In Next.js, each
+server action and each route handler keeps its own call to the shared check, because a changed
+`matcher` in the proxy or middleware file, or an action that is used on another route, silently
+loses the cover of that file. A check that needs the loaded record, such as who owns it, stays
+beside the query.
+
+Leave out the routes that have to stay open or that check callers in another way, such as sign-in, a
+health check or a webhook: a payment provider has no user session and would be refused. Middleware
+that reads and parses the body must not run before a webhook that checks a signature over the raw
+body.
+
+Verify on a test copy by calling each route of the group without a sign-in, with an ordinary user
+and with an admin, and confirm that the answers are the same as before, except where you decided to
+change them. For CORS, also call from an allowed origin and from another one.
 """
-why = "Cross-cutting logic that lives inside individual handlers drifts."
+effort = "medium"
+why = "One version can be reviewed, corrected and changed in one place."
 
 [[option]]
 id = "cross-cutting-concerns-are-inlined-in-each-handl"
 violates = true
-label = "Inline in each handler"
-directive = "cross-cutting concerns are inlined in each handler that needs them, with no shared middleware layer responsible for any of them"
-why = "Inlining is the duplicated-logic failure mode: handlers slowly diverge into subtly different implementations of the same concern, and new handlers omit the logic entirely by accident."
+label = "At least one handler that needs a shared concern leaves it out or does it differently"
+directive = "At least one handler that needs a shared concern as much as the handlers beside it, such as a rate limit, a limit on the size of the body or a check of the session, leaves it out or does it differently."
+remediation = """
+Add the missing step to the handlers named in the finding, in the way the other handlers do it, and release that first. Writing the code once is the better way and can follow, in the form that your framework offers: middleware, a dependency, a
+decorator, a wrapper around the handler or a function that each handler calls. Compare the copies
+first. Where they differ, note for each route what changes for its callers, and for sign-in and
+permissions keep the stricter check until the owner has decided.
+
+Change one route at a time: put the shared version in place, confirm that it runs for this route and
+only then take out the copied lines. Never leave a handler without its check. In Next.js, each
+server action and each route handler keeps its own call to the shared check, because a changed
+`matcher` in the proxy or middleware file, or an action that is used on another route, silently
+loses the cover of that file. A check that needs the loaded record, such as who owns it, stays
+beside the query.
+
+Leave out the routes that have to stay open or that check callers in another way, such as sign-in, a
+health check or a webhook: a payment provider has no user session and would be refused. Middleware
+that reads and parses the body must not run before a webhook that checks a signature over the raw
+body.
+
+Verify on a test copy by calling each route of the group without a sign-in, with an ordinary user
+and with an admin, and confirm that the answers are the same as before, except where you decided to
+change them. For CORS, also call from an allowed origin and from another one.
+"""
+effort = "medium"
+why = "The protection has a hole exactly there: somebody who finds the one sign-in route without the limit can guess passwords on it, although all the others are guarded. It isn't noticed, because every route works."
 
 [[option]]
 id = "cross-cutting-concerns-are-extracted-into-helper"
-violates = true
-label = "Helper functions per handler"
-directive = "cross-cutting concerns are extracted into helper functions that each handler explicitly calls at the top of its body, rather than being mounted as middleware"
-why = "Helper functions require every handler to remember to call them; one new handler that skips the call creates a gap invisible to the type system and to most code review."
+label = "A shared function holds the logic, and each handler calls it"
+directive = "The logic for a shared concern stands in one function, and each handler or server action that needs it calls that function at its start."
+why = "The advised way where nothing else covers every entry point, as with server actions in Next.js. The price is that a new handler can forget the call, so a missing check has to be looked for in review and in tests."
 
 [[option]]
 id = "middleware-is-used-only-for-universally-recogniz"
-violates = true
-label = "Middleware for obvious cases only"
-directive = "middleware is used only for universally-recognized cross-cutting cases (CORS, body parsing) and other concerns live inside individual handlers regardless of how many handlers share them"
-why = "Restricting middleware to only obvious cases leaves the line between 'obvious middleware case' and 'leave it in the handler' arbitrary, drifting per reviewer and accumulating exceptions over time."
+label = "Middleware holds general concerns such as CORS and body parsing, and shared functions hold the rest"
+directive = "Middleware is used for general concerns such as CORS and body parsing, and the other shared concerns stand in functions that the handlers call."
+why = "A fair division: checks that need the record or the user stay close to the data, and the code for each concern is still written once."

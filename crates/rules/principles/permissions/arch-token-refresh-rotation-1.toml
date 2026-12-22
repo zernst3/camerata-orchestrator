@@ -1,6 +1,6 @@
 id = "ARCH-TOKEN-REFRESH-ROTATION-1"
-version = 7
-title = "Access tokens are short-lived; a long-lived session is maintained by a rotating refresh token whose reuse is detected and revokes the whole token family"
+version = 8
+title = "A login can be ended on the server, and a stolen token doesn't keep working for weeks"
 domain = "permissions"
 layer = "universal"
 enforcement = "architectural"
@@ -8,27 +8,43 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Deterministically checkable in principle (does an access token's own expiry fall within a short window, does a refresh exchange issue a NEW refresh token while invalidating the one just used, does replaying an already-used refresh token revoke the session rather than silently succeeding or silently failing), but confirming it requires understanding the project's specific auth/session issuance code, not a pattern any generic linter recognizes. This is architectural: a custom integration test exercising the refresh endpoint (issue a token, use it, replay the same one, confirm the session is revoked) is the only reliable check, and the project builds it. An auth service that does this by itself is accepted without code or a test in the project: Supabase Auth issues access tokens for one hour by default and lets a refresh token be used once. A project that turns this off (`enable_refresh_token_rotation = false` in `supabase/config.toml`) is at fault. Firebase Authentication gives an app no such setting, so its refresh tokens are no failure. For a project that issues its own tokens, conformance holds when such a test passes; it fails when access-token lifetime is long enough to substitute for session management (making revocation ineffective until expiry), when a refresh token is reusable (no rotation), or when a reused refresh token is accepted rather than triggering revocation."
+qualifies = "Applies to logins of people. The fault is an access token that the app issues itself, that lives for days or longer and that the server accepts without looking anything up, and a refresh token in a browser or a mobile app that never ends or that the server can't end. Not a fault: a session id that the server looks up, also when it lives for weeks; a short access token with a refresh token that is replaced or looked up; a long token when each request checks the user, a version or a list of ended tokens; a refresh token that a server keeps; a sign-in service with its own defaults. A Supabase project that switches rotation off is at fault. When the code doesn't show the lifetime or what is looked up, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://datatracker.ietf.org/doc/html/rfc6749#section-10.4"
-title = "RFC 6749 §10.4 (OAuth 2.0): Refresh Token Rotation / handling of refresh tokens"
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x16-V7-Session-Management.md"
+title = "OWASP ASVS 5.0.0: V7 Session Management, 7.4.1: an ended session can't be used any more, by removing the session on the server or, for self-contained tokens, by a list, a date for each user or a similar solution"
 
 [[sources]]
-url = "https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics"
-title = "IETF OAuth Security Best Current Practice: refresh token rotation and reuse detection as a mitigation for refresh token replay"
+url = "https://raw.githubusercontent.com/oauthstuff/draft-ietf-oauth-security-topics/master/A04_attacks-and-mitigations.md"
+title = "OAuth 2.0 Security Best Current Practice (RFC 9700), the authors' source text: Refresh Token Protection: for public clients, refresh tokens are bound to the client or replaced at each use"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/sessions"
-title = "Supabase docs: User sessions: access tokens last between 5 minutes and 1 hour, a refresh token can be used once and a later reuse ends the session"
+title = "Supabase documentation: User sessions: a refresh token can be used once, with two exceptions that keep users from being logged out: a reuse interval of 10 seconds and the parent of the active token"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/local-development/cli/config"
-title = "Supabase CLI config reference: auth.enable_refresh_token_rotation (default true), auth.jwt_expiry (default 3600 seconds)"
+title = "Supabase documentation: CLI configuration: auth.enable_refresh_token_rotation is true by default, and if disabled the refresh token never expires"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/auth0/docs-v2/main/main/docs/secure/tokens/refresh-tokens/configure-refresh-token-rotation.mdx"
+title = "Auth0 documentation: Configure Refresh Token Rotation: an overlap period helps to avoid concurrency issues"
 
 [[sources]]
 url = "https://firebase.google.com/docs/auth/admin/manage-sessions"
-title = "Firebase docs: Manage User Sessions: a refresh token expires only when the user is deleted, disabled or changed in a major way"
+title = "Firebase documentation: Manage User Sessions: ID tokens last for an hour, and a refresh token ends when the user is deleted, disabled or changed in a major way"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/ref/settings/#session-cookie-age"
+title = "Django documentation: Settings: a session cookie lasts two weeks by default"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/nextauthjs/next-auth/main/docs/pages/concepts/session-strategies.mdx"
+title = "Auth.js documentation: Session strategies: a token in a cookie can't be ended before it expires without a list on the server, a session in the database can"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/nextauthjs/next-auth/main/packages/core/src/index.ts"
+title = "Auth.js source: session settings: the strategy is an encrypted token in a cookie by default, or the database when an adapter is used, and an idle session expires after 30 days"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1463.html"
@@ -39,62 +55,104 @@ url = "https://cwe.mitre.org/data/definitions/1464.html"
 title = "CWE-1464: Improper Session Invalidation"
 
 [decision]
-question = "Is a long-lived client session maintained by a SHORT-lived access token plus a rotating refresh token (whose reuse revokes the session), or does the application simply issue a long-lived access token and treat it as the session itself?"
+question = "When a user logs out, is blocked or loses a phone, how long does the old login still work?"
 default = "short-access-token-rotating-refresh-with-reuse-detection"
-why = """
-`UI-AUTH-TOKEN-STORAGE-1` establishes WHERE a session credential lives in the browser; this rule governs its
-LIFETIME and what happens when one is compromised regardless of storage discipline, because even a perfectly
-HttpOnly-stored token is eventually exposed by some other vector (a device left unlocked, a token leaked through a
-third-party integration misconfiguration, a server-side log that briefly captured it before ARCH-NO-STORE-
-SENSITIVE-RESPONSES-1-style hygiene caught up). The question that matters once that happens is: how long does the
-stolen credential remain useful, and does the legitimate user's OWN continued use of the system ever surface the
-theft?
-
-A single long-lived access token used as the entire session answers both questions badly: it remains valid for its
-full lifetime regardless of compromise (revoking it generally means maintaining and checking a blocklist, which
-many JWT-based designs specifically avoid for statelessness, meaning many such systems have NO revocation
-mechanism at all short of waiting out the expiry), and an attacker who has stolen the token can use it silently
-forever with no event the legitimate user would ever see. The standard mitigation splits the session into two
-artifacts with different lifetimes: a SHORT-lived access token (minutes, not days) that is cheap to let expire
-naturally and therefore safe to leave effectively unrevocable, and a longer-lived refresh token that the client
-exchanges for a new access token periodically. Making the refresh token ROTATE on every use (each exchange issues a
-new refresh token and invalidates the one just spent) turns a single stolen refresh token into a time-boxed
-problem: the legitimate client's next ordinary refresh, using the current valid token, is unaffected, but if an
-attacker has ALSO obtained a copy of that same refresh token and either party uses it after the other already has,
-one of the two refresh attempts will present an already-used token. Detecting that specific condition (reuse of a
-refresh token already consumed) and responding by revoking the ENTIRE token family, not just the one token, is
-what actually surfaces the compromise: the legitimate user gets logged out and has to re-authenticate, which is a
-real signal, rather than the attacker's parallel use continuing undetected indefinitely alongside the legitimate
-session.
-"""
+why = "A login lives in a cookie or a token that can be copied. What counts is whether the server can end it. A session that the server looks up on each request can live for weeks, because deleting it ends it at once. A token that carries everything in itself is accepted until it expires, so logging out only deletes one copy and a blocked user stays in. Such a token has to be short, with a refresh token behind it that the server can end. Replacing the refresh token at each use also shows a theft: sooner or later the thief or the owner comes with a token that was already used. Real users do that too, with two open tabs or a lost answer on a phone, so a used token needs a short grace time before it counts as stolen."
 
 [[option]]
 id = "short-access-token-rotating-refresh-with-reuse-detection"
-label = "Access tokens expire within an hour; refresh tokens rotate on every use and reuse of a spent one revokes the whole token family"
-directive = "Access tokens are issued with a short expiry (minutes, at most an hour) and are not individually revocable: their short lifetime is the entire revocation mechanism, so no blocklist is needed for them specifically. A longer-lived refresh token is exchanged for a new access token (and a new refresh token) at each refresh; the refresh token just used is immediately invalidated server-side as part of that same exchange, never reusable afterward. If an already-invalidated refresh token is ever presented again, the server treats this as evidence of token theft (the legitimate chain of rotation has branched) and revokes every token in that token's family, forcing full re-authentication, rather than silently accepting or silently rejecting the single reused token. An auth service that does this by default meets the rule with no code in the project. Supabase Auth is one: its access tokens last one hour by default, each refresh token can be exchanged once, and a used one that comes back later than a short reuse interval (10 seconds by default) ends the session. A project that leaves these settings alone or does not mention them is not at fault. A project that switches rotation off, with `enable_refresh_token_rotation = false` under `[auth]` in `supabase/config.toml` or the same key in `supabase/config.jsonc`, breaks the rule, because a stolen refresh token then never expires. Where SUPABASE-AUTH-SESSION-LIFETIME-1 is selected too, that rule reports the setting and this one stays silent about it; where it isn't, this rule reports it. Firebase Authentication keeps a refresh token valid until the account is changed, disabled or deleted. The app can't change that, so it is no fault here."
+label = "A login can be ended on the server: a session it looks up, or a short access token with a refresh token it can end"
+directive = "A login that the app issues itself can be ended before it runs out, so that a stolen token, a blocked user or a lost phone doesn't keep access for weeks. The fault is an access token for a person's login that lives for days or longer and that the server accepts by its signature alone, with nothing looked up on the way: no session, no user, no token version and no list of ended tokens. Logging out then only deletes the copy in the browser. When it is only the default of a sign-in library, such as the session cookie of Auth.js without a database (30 days), it is at low. It is also a fault when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it because it is accepted by its signature alone. An app that gives refresh tokens to other people's apps as an OAuth provider also replaces them at each use or binds them to the client, for clients that can't keep a secret. These are correct and not a fault: a session id in a cookie that the server looks up on each request (Django, `express-session` with a store, Auth.js with a database), also when it lives for weeks; an access token that lives for up to a day; a longer one when each request also loads the user or the session and refuses one that was blocked or ended; a refresh token that is replaced at each use; one that stays the same, when the server looks it up, can delete it and lets it expire; a short time in which a replaced refresh token still works, so that two tabs or a lost answer don't log the user out; a refresh token that a server keeps for another service (Google, a payment provider); a link sent by email; a key for a machine and not for a person; a sign-in service that handles its own tokens, with its defaults. Supabase Auth is one: an access token lasts one hour by default and a refresh token can be used once, apart from a short interval. A project that doesn't mention these settings is not at fault. `enable_refresh_token_rotation = false` under `[auth]` in `supabase/config.toml`, or the same key in `supabase/config.jsonc`, is a fault, because the refresh token then never expires; where SUPABASE-AUTH-SESSION-LIFETIME-1 is selected too, that rule reports the setting and this one stays silent about it. Firebase Authentication is another: its tokens last an hour and its refresh token ends when the account is changed, disabled or deleted. When the code doesn't show who issues the token, how long it lives or what the server looks up, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In a Supabase project, set `enable_refresh_token_rotation = true` in the project's settings file (it is the default) and check that the hosted project has the same setting; nothing else has to be built. In a project that issues its own tokens, shorten the access token's expiry to a short window (an hour at most) and remove any reliance on individually revoking
-access tokens before their natural expiry. Add rotation to the refresh-token exchange: each use issues a brand-new
-refresh token and immediately invalidates the one just presented, tracked by a token-family identifier. Add reuse
-detection: if an already-invalidated refresh token from a given family is presented again, revoke every token in
-that family rather than accepting or silently rejecting just the one request. Verify with an integration test that
-issues a token, performs a refresh, then replays the ORIGINAL (now-stale) refresh token and confirms the session is
-fully revoked rather than the stale token being silently accepted or silently ignored with the session otherwise
-intact.
+In a Supabase project, set `enable_refresh_token_rotation = true` in the settings file, leave the
+reuse interval at its default of 10 seconds and check that the hosted project has the same settings.
+Nothing else has to be built. In a project that issues its own tokens, start with the smallest
+change at <path>: put a session id or a version number into the token, keep the same value with the
+user in the database, compare them on each request and refuse the request when they differ. Logging
+out, blocking a user and changing the password then change or delete the stored value. Tokens that
+are already out there don't carry the new value. Accept them until a date that you set, or every
+user is logged out at once. Don't change the signing key for this, because that logs everybody out
+too.
+
+If you would rather use short access tokens with a refresh token, change the clients first. A mobile
+app that can't refresh yet loses its login as soon as the access token gets short, so wait until the
+old versions are hardly used. Replace the refresh token at each use and remember which session it
+belongs to. Let the replaced token go on working for a short time, such as 10 seconds: two tabs can
+refresh at the same moment, and an answer can get lost on the way to a phone. Accept it later as
+well for as long as the token that replaced it was never used. Only when a replaced token comes back
+outside these two cases, end that one session, not all sessions of the user, and ask for a new
+login.
+
+Verify with a test account on a test copy: log out and confirm that the old token is refused. Open
+two tabs, let both refresh at the same moment and confirm that both stay logged in. Then send a
+token that was replaced twice, after the short time has passed, and confirm that this session ends
+and another one of the same user goes on.
 """
 effort = "high"
-why = "A stolen refresh token used alongside the legitimate client's own continued use is the specific compromise scenario rotation-plus-reuse-detection is built to surface; a single long-lived access token with no equivalent mechanism gives a stolen credential its full validity window with no event the legitimate user would ever observe, which is the difference between a compromise that gets caught in one refresh cycle and one that silently persists for as long as the token remains valid."
+why = "When the server can end a login, logging out, blocking a user and changing a password do what they say, and a stolen copy is worth little."
 
 [[option]]
 id = "single-long-lived-access-token-as-the-session"
 violates = true
-label = "Issue one long-lived access token per login and use it as the session for its full validity window, with no refresh/rotation mechanism"
-directive = "A single access token is issued at login with a long expiry (hours to weeks) and is used directly as the session credential for its entire lifetime, with no shorter-lived token, no refresh exchange and no rotation."
-why = "Rejected: a long-lived token used this way is difficult to revoke before its natural expiry (many designs specifically avoid a server-side revocation list for statelessness), so a stolen copy remains fully valid for as long as the token's lifetime, with no mechanism that would ever surface the theft to the legitimate user: the attacker's use is indistinguishable from the legitimate user's own continued use, forever, until expiry."
+label = "One access token that lives for days or longer is the login, and the server can't end it"
+directive = "At login the app issues a signed token that lives for days or longer. The server checks only its signature and its expiry on each request, so nothing ends it earlier."
+why = "A copied token works until it expires, whatever the owner does. Logging out, changing the password or blocking the account doesn't stop it, and nobody sees that a second person is using it."
+remediation = """
+In a Supabase project, set `enable_refresh_token_rotation = true` in the settings file, leave the
+reuse interval at its default of 10 seconds and check that the hosted project has the same settings.
+Nothing else has to be built. In a project that issues its own tokens, start with the smallest
+change at <path>: put a session id or a version number into the token, keep the same value with the
+user in the database, compare them on each request and refuse the request when they differ. Logging
+out, blocking a user and changing the password then change or delete the stored value. Tokens that
+are already out there don't carry the new value. Accept them until a date that you set, or every
+user is logged out at once. Don't change the signing key for this, because that logs everybody out
+too.
+
+If you would rather use short access tokens with a refresh token, change the clients first. A mobile
+app that can't refresh yet loses its login as soon as the access token gets short, so wait until the
+old versions are hardly used. Replace the refresh token at each use and remember which session it
+belongs to. Let the replaced token go on working for a short time, such as 10 seconds: two tabs can
+refresh at the same moment, and an answer can get lost on the way to a phone. Accept it later as
+well for as long as the token that replaced it was never used. Only when a replaced token comes back
+outside these two cases, end that one session, not all sessions of the user, and ask for a new
+login.
+
+Verify with a test account on a test copy: log out and confirm that the old token is refused. Open
+two tabs, let both refresh at the same moment and confirm that both stay logged in. Then send a
+token that was replaced twice, after the short time has passed, and confirm that this session ends
+and another one of the same user goes on.
+"""
+effort = "high"
 
 [[option]]
 id = "non-rotating-refresh-token-reused-indefinitely"
 violates = true
-label = "Use a short-lived access token with a longer-lived refresh token, but the same refresh token is reused across every refresh with no rotation"
-directive = "Access tokens are short-lived and exchanged periodically for new ones using a refresh token, but the SAME refresh token value is presented and accepted on every exchange, with no new refresh token issued and no invalidation of the one just used."
-why = "Rejected: this correctly bounds the access token's own exposure window but does nothing for the refresh token itself, which becomes the new long-lived, effectively-permanent credential in the attacker's place: a stolen refresh token remains valid and silently reusable by an attacker in parallel with the legitimate client's own use, for as long as the refresh token's own (typically much longer) lifetime, with the same 'no signal the legitimate user would ever see' problem this rule exists to close, just shifted one layer down."
+label = "A refresh token in a browser or a mobile app never ends, or the server can't end it"
+directive = "Access tokens are short, but the refresh token that a browser or a mobile app holds stays the same, never expires or is accepted by its signature alone, so the server can't end it."
+why = "Whoever copies the refresh token gets new access tokens for as long as they like. The short access token changes nothing, and logging out doesn't stop it."
+remediation = """
+In a Supabase project, set `enable_refresh_token_rotation = true` in the settings file, leave the
+reuse interval at its default of 10 seconds and check that the hosted project has the same settings.
+Nothing else has to be built. In a project that issues its own tokens, start with the smallest
+change at <path>: put a session id or a version number into the token, keep the same value with the
+user in the database, compare them on each request and refuse the request when they differ. Logging
+out, blocking a user and changing the password then change or delete the stored value. Tokens that
+are already out there don't carry the new value. Accept them until a date that you set, or every
+user is logged out at once. Don't change the signing key for this, because that logs everybody out
+too.
+
+If you would rather use short access tokens with a refresh token, change the clients first. A mobile
+app that can't refresh yet loses its login as soon as the access token gets short, so wait until the
+old versions are hardly used. Replace the refresh token at each use and remember which session it
+belongs to. Let the replaced token go on working for a short time, such as 10 seconds: two tabs can
+refresh at the same moment, and an answer can get lost on the way to a phone. Accept it later as
+well for as long as the token that replaced it was never used. Only when a replaced token comes back
+outside these two cases, end that one session, not all sessions of the user, and ask for a new
+login.
+
+Verify with a test account on a test copy: log out and confirm that the old token is refused. Open
+two tabs, let both refresh at the same moment and confirm that both stay logged in. Then send a
+token that was replaced twice, after the short time has passed, and confirm that this session ends
+and another one of the same user goes on.
+"""
+effort = "high"

@@ -1,53 +1,100 @@
 id = "ARCH-REPO-RETURNS-DOMAIN-1"
-version = 6
-title = "Repositories return domain types, never persistence representations"
+version = 7
+title = "Repositories hand back data that the caller can use"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
-# Deviation-ceiling escape hatch: once some repositories return persistence representations
-# and others return domain types, every future service method must know which kind it holds,
-# and the persistence coupling spreads with each new caller rather than staying put.
-deviation_ceiling = "high"
+# Medium at most: the fault breaks a page or a job at run time and exposes nothing. The earlier
+# `deviation_ceiling` of high was for mixed return types, which are no fault any more.
+max_severity = "medium"
 default = true
 verification = "grounded"
+qualifies = "Applies to the methods of repositories. The fault is a result that still needs a database session or connection that has closed by the time the caller uses it, which fails at run time. Row types of the database library, ORM classes, types of the app's own and a mix of them are all fine, and so is an open query that is used while its session is open. An app that calls the database directly and has no repositories has nothing to hand back. What may be sent to the browser is a question for ARCH-RESPONSE-FIELD-PROJECTION-1. Coverage is by review of the code."
 
 [[sources]]
-url = "https://martinfowler.com/eaaCatalog/repository.html"
-title = "Martin Fowler: Patterns of Enterprise Application Architecture: Repository"
+url = "https://docs.sqlalchemy.org/en/20/errors.html"
+title = "SQLAlchemy documentation: Error messages: an object whose session has closed can't load more data, and lazy loading under asyncio needs extra steps"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/api/rest/generating-types"
+title = "Supabase documentation: Generating TypeScript types: the generated row types are used as the types of the app's data"
+
+[[sources]]
+url = "https://orm.drizzle.team/docs/goodies"
+title = "Drizzle documentation: Goodies: the type of a row is taken from the table with $inferSelect"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/topics/db/managers/"
+title = "Django documentation: Managers: a manager's methods return a QuerySet that callers go on filtering"
 
 [decision]
-question = "What types do repositories return to their callers?"
+question = "What do repositories return to their callers?"
 default = "repositories-return-domain-types-never-persistence-representations"
-why = "Keeping the persistence representation an infrastructure detail is what makes the domain layer survive persistence-library changes. A schema migration, an ORM upgrade, or a switch to a different storage engine should not require recompiling business logic or rewriting service signatures. When repositories leak persistence types upward, every consumer becomes coupled to the storage library, and the cost of any library change cascades through unrelated code. Exposing the persistence library's row or entity type directly from repository methods is cheaper to write at first but turns every persistence upgrade into a domain-wide refactor, and lazy-loading or session-scoped behavior leaks into business code. Returning a thin wrapper over the persistence type that adds helper methods looks lightweight but still couples consumers to the underlying library's lifecycle, fetch semantics and inheritance shape. Returning persistence types from some repositories and domain types from others depending on what is convenient loses the architectural property: reviewers cannot tell at a call site whether they are receiving a domain type or a persistence type, so the boundary's value disappears."
+why = "What counts is whether the caller can use what it gets. Generated row types in TypeScript are plain data, and in Python the ORM class is the app's own class in most small apps, so a second type and a copy of every field buy little there. The live fault is another one: an object that loads its related data only when it is read, handed out by a method that has already closed the session. It works as long as nobody reads that data, and then the page fails. SQLAlchemy calls this probably the most common error with its ORM."
 
 [[option]]
 id = "repositories-return-domain-types-never-persistence-representations"
-label = "Repositories return domain types, never persistence representations"
-directive = "Repository methods take and return domain types only. The translation between the persistence library's row, entity or document representation and the domain type happens inside the repository implementation (via a mapping layer). The domain layer never imports or names a persistence representation. A plain class that an ORM saves counts as a domain type, as long as it has no base class or type of the persistence library in it (for example an EF Core entity that is an ordinary C# class and is mapped in the DbContext); it needs no second class and no mapping step. The rule is about repositories: an app that calls the database directly and has none breaks nothing here. Where ARCH-STRICT-LAYERING-1, ARCH-HANDLER-NO-DB-1 or ARCH-REPO-PER-AGGREGATE-1 already names a place, it is not a second problem here."
+label = "Repository methods return data that the caller can use after the database session has closed, or keep the session open for it"
+directive = "What a repository method returns can be used by its caller. The fault is a result that still needs a session or a connection that is already closed: a method opens a session, closes it and returns an ORM object whose related data the caller then reads for the first time, an object that is read after a commit has expired its fields, an open query or a cursor. With SQLAlchemy that ends in \"Parent instance is not bound to a Session\". It is the same fault when an async SQLAlchemy session is still open and the caller reads related data that was never loaded. Name the method and the place that reads the data. These are correct and not a fault: row types that the library generates, such as the types of Prisma, `typeof orders.$inferSelect` in Drizzle and `Tables<'orders'>` for Supabase; an ORM class, with or without a base class of the library, such as `class Order(Base)`; an ORM object or an open query that is used while the session is open, such as one session for each request; related data that was loaded in the query; a Django QuerySet; a type of the app's own that is filled in the repository; a thin wrapper around a row; one of these ways in one repository and another in the next. An app without repositories breaks nothing here. Fields that must not reach the browser are covered by the convention on what the server sends to the client and not by this one. When the code doesn't show when the session closes or whether the data was loaded, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Add a mapping step inside the repository implementation that translates the persistence library's row/entity/document into the domain type before returning it. Remove any place the domain layer imports or names the persistence representation directly. A plain class that the ORM saves is a domain type already and needs no copy. Verify by confirming the repository method's return type is the domain type and no persistence-library type leaks past the repository boundary.
+Find out first what the caller at <path> still reads after the session or the connection has closed.
+Then choose one of two ways. Either keep the session open until the answer is built, for example one
+session for each request that the framework closes afterwards. Never share one session between
+requests, and make no slow calls to other services while it holds a connection. Or load what the
+caller needs before the session closes, with eager loading in the query (`selectinload` or
+`joinedload` in SQLAlchemy), and limit the rows when a related list can grow. When the object is
+read after a commit, SQLAlchemy loads its fields again: read the values before it closes, or set
+`expire_on_commit=False` for that session, knowing that the object then doesn't show later changes.
+
+When you copy the values into a type of your own instead, look at the writes too. A type that lacks
+a column can write that column back empty, so an update must change only the fields it was given.
+Existing rows need no change. Take care that the new type doesn't send fields to the browser that
+were not sent before.
+
+Verify on a test copy, with a record that has related data and one that has none, that the page or
+the job works after the session has closed, and that saving a record leaves its other columns as
+they were.
 """
-why = "Keeping the persistence representation an infrastructure detail is what makes the domain layer survive persistence-library changes."
+effort = "medium"
+why = "The caller gets data that works wherever it is read, in the page, in a job or in a test."
 
 [[option]]
 id = "repository-methods-return-the-persistence-librar"
 violates = true
-label = "Return persistence types directly"
-directive = "repository methods return a type of the persistence library (a row, a query result or an object that inherits the library's base class) directly, with no translation into a domain type at the boundary"
-why = "Returning the library's row type directly turns every persistence upgrade into a domain-wide refactor, and lazy-loading or session-scoped behavior leaks into business code that was not designed to handle it."
+label = "Repository methods return something that still needs a database session that has closed"
+directive = "Repository methods return an open query, a cursor or an ORM object whose fields or related data are loaded only after the session has closed."
+remediation = """
+Find out first what the caller at <path> still reads after the session or the connection has closed.
+Then choose one of two ways. Either keep the session open until the answer is built, for example one
+session for each request that the framework closes afterwards. Never share one session between
+requests, and make no slow calls to other services while it holds a connection. Or load what the
+caller needs before the session closes, with eager loading in the query (`selectinload` or
+`joinedload` in SQLAlchemy), and limit the rows when a related list can grow. When the object is
+read after a commit, SQLAlchemy loads its fields again: read the values before it closes, or set
+`expire_on_commit=False` for that session, knowing that the object then doesn't show later changes.
+
+When you copy the values into a type of your own instead, look at the writes too. A type that lacks
+a column can write that column back empty, so an update must change only the fields it was given.
+Existing rows need no change. Take care that the new type doesn't send fields to the browser that
+were not sent before.
+
+Verify on a test copy, with a record that has related data and one that has none, that the page or
+the job works after the session has closed, and that saving a record leaves its other columns as
+they were.
+"""
+effort = "medium"
+why = "The page or the job fails as soon as somebody reads the data that was not loaded. Until then nothing shows it, because objects without related data work."
 
 [[option]]
 id = "repository-methods-return-a-thin-wrapper-over-th"
-violates = true
-label = "Thin wrapper over persistence"
-directive = "repository methods return a thin wrapper over the persistence type that exposes additional helper methods on top of the underlying library's row representation, lifecycle and fetch semantics"
-why = "Consumers stay coupled to the underlying library's lifecycle, fetch semantics and inheritance shape, so the domain is not actually decoupled from persistence, even though the wrapper looks lightweight."
+label = "Repository methods return a thin wrapper around the library's row"
+directive = "Repository methods return a small class or object around the library's row that adds helper methods, such as a formatted name."
+why = "A fair way to put helpers next to the data, as long as the data is loaded."
 
 [[option]]
 id = "repository-methods-return-persistence-types-from"
-violates = true
-label = "Mixed return types per repo"
-directive = "repository methods return persistence types from some repositories and domain types from others, with the choice made per repository based on what is convenient at the time"
-why = "Mixed return types lose the architectural property entirely: reviewers cannot tell at a call site whether they are receiving a domain type or a persistence type, so the boundary's value disappears."
+label = "Some repositories return the library's row types or ORM objects and others return types of the app's own"
+directive = "Some repository methods return the library's row types or ORM objects, and others return types of the app's own where the shape of the table doesn't fit the use."
+why = "Common and harmless: a type of its own is written where it helps, and the generated one is used elsewhere."

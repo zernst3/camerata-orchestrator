@@ -150,8 +150,8 @@ pub(crate) fn semgrep_floor_category(semgrep_rule_id: &str) -> Option<&'static s
 /// the class of gap a benchmark scoring near-zero on planted mechanical defects exposed.
 ///
 /// One ambiguity: `jest/no-conditional-expect` is cited by TWO corpus rules
-/// (`JAVASCRIPT-TESTING-AAA-STRUCTURE-1` and `JAVASCRIPT-TESTING-DETERMINISTIC-1`). This
-/// table grounds that one raw id to `JAVASCRIPT-TESTING-DETERMINISTIC-1` only — its
+/// (`JAVASCRIPT-TESTING-AAA-STRUCTURE-1` and `TESTING-DETERMINISTIC-1`). This
+/// table grounds that one raw id to `TESTING-DETERMINISTIC-1` only — its
 /// authored rationale is specifically about a conditional assert undermining a test's
 /// deterministic pass/fail behavior, the tighter semantic fit — rather than crediting
 /// both (which would double-count a single tool finding across two ledger rows).
@@ -175,10 +175,10 @@ pub(crate) fn eslint_floor_category(eslint_rule_id: &str) -> Option<&'static str
             Some("JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1")
         }
         "jest/no-conditional-expect" | "jest/expect-expect" | "jest/no-done-callback" => {
-            Some("JAVASCRIPT-TESTING-DETERMINISTIC-1")
+            Some("TESTING-DETERMINISTIC-1")
         }
         "jest/prefer-spy-on" => Some("JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"),
-        "jest/no-identical-title" | "jest/valid-title" => Some("JAVASCRIPT-TESTING-NAMING-1"),
+        "jest/no-identical-title" | "jest/valid-title" => Some("TESTING-AS-DOCUMENTATION-1"),
         "jest/no-disabled-tests" | "jest/no-focused-tests" => {
             Some("JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1")
         }

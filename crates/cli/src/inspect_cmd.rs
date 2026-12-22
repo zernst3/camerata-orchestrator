@@ -4805,7 +4805,7 @@ mod tests {
         let mut ledger = ScanLedger::new();
         ledger.record_rule(
             "",
-            "PYTHON-PARAMETERIZED-SQL-1",
+            "ARCH-NO-PAN-STORAGE-1",
             RuleTier::Architectural,
             false,
             Some("declares mechanical enforcement but has no wired detector".to_string()),
@@ -4826,7 +4826,7 @@ mod tests {
 
         assert!(text.contains("NOT RUN (2)"), "{text}");
         assert!(
-            text.contains("PYTHON-PARAMETERIZED-SQL-1") && text.contains("no wired detector"),
+            text.contains("ARCH-NO-PAN-STORAGE-1") && text.contains("no wired detector"),
             "{text}"
         );
         assert!(

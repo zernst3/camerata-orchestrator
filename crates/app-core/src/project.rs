@@ -195,11 +195,54 @@ fn inherit_baselines(incoming: &mut [RuleSelection], existing: &[RuleSelection])
     }
 }
 
+/// Read saved choices, turning each rule that was merged since into the rule that covers it now.
+/// The option chosen and the text accepted belonged to the old rule, so they go; the rule runs
+/// wherever one of the rules it replaces ran (no repo named means every repo).
+fn selections_with_current_ids<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<RuleSelection>, D::Error> {
+    let mut out: Vec<RuleSelection> = Vec::new();
+    let mut joined: Vec<String> = Vec::new();
+    for mut sel in Vec::<RuleSelection>::deserialize(d)? {
+        let now = camerata_rules::merged_ids::current_id(&sel.rule_id).to_string();
+        if now != sel.rule_id {
+            sel = RuleSelection {
+                rule_id: now.clone(),
+                repos: sel.repos,
+                ..Default::default()
+            };
+            joined.push(now.clone());
+        }
+        let same = out.iter_mut().find(|s| s.rule_id == now);
+        match same {
+            Some(first) if joined.contains(&now) => {
+                // The choice made for the rule itself counts, wherever it stands in the list.
+                if first.chosen_option.is_none() && first.applied_hash.is_none() {
+                    first.chosen_option = sel.chosen_option;
+                    first.applied_hash = sel.applied_hash;
+                    first.applied_directive = sel.applied_directive;
+                    first.applied_version = sel.applied_version;
+                }
+                if first.repos.is_empty() || sel.repos.is_empty() {
+                    first.repos.clear();
+                } else {
+                    let more = sel.repos.into_iter().filter(|r| !first.repos.contains(r));
+                    let more: Vec<String> = more.collect();
+                    first.repos.extend(more);
+                }
+            }
+            _ => out.push(sel),
+        }
+    }
+    Ok(out)
+}
+
 /// The project's full ruleset — the single source of truth that emit upserts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectRuleset {
-    /// Base (repo-local) rule selections with their bindings + chosen alternatives.
-    #[serde(default)]
+    /// Base (repo-local) rule selections with their bindings + chosen alternatives. A saved choice
+    /// of a rule that was merged since is read as the rule that covers it now.
+    #[serde(default, deserialize_with = "selections_with_current_ids")]
     pub selections: Vec<RuleSelection>,
     /// Cross-repo rule ids (API contracts) — project-level; the integration gate
     /// reads these.
@@ -995,6 +1038,74 @@ mod tests {
             repos: vec!["me/api".to_string()],
             ..Default::default()
         }
+    }
+
+    /// A project saved before rules were merged names them by their old ids.
+    #[test]
+    fn a_saved_choice_of_a_merged_rule_becomes_the_rule_that_covers_it() {
+        let saved = r#"{"selections":[
+            {"rule_id":"PYTHON-PARAMETERIZED-SQL-1","chosen_option":"bound-parameters",
+             "repos":["me/api"],"applied_hash":"abc","applied_directive":"old text","applied_version":4},
+            {"rule_id":"SEC-NO-RAW-SQL-CONCAT-1","repos":["me/web"]},
+            {"rule_id":"PYTHON-FLASK-PARAMETERIZED-SQL-1","repos":["me/api","me/jobs"]},
+            {"rule_id":"PYTHON-SETTINGS-FROM-ENV-1","chosen_option":"x","repos":[],"applied_hash":"d"},
+            {"rule_id":"SQL-TIMESTAMPTZ-1","chosen_option":"kept","repos":["me/api"],"applied_hash":"e"}
+        ],"cross_repo":[{"rule_id":"INTEGRATION-AUTH-SEAM-1"}]}"#;
+        let rules: ProjectRuleset = serde_json::from_str(saved).expect("loads");
+        let ids: Vec<&str> = rules
+            .selections
+            .iter()
+            .map(|s| s.rule_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "SEC-NO-RAW-SQL-CONCAT-1",
+                "SEC-NO-HARDCODED-SECRETS-1",
+                "SQL-TIMESTAMPTZ-1"
+            ],
+            "each rule once, in the order it first stood"
+        );
+        // It runs wherever one of the rules it replaces ran.
+        assert_eq!(rules.selections[0].repos, ["me/api", "me/web", "me/jobs"]);
+        assert!(
+            rules.selections[1].repos.is_empty(),
+            "no repo named still means every repo"
+        );
+        // The option and the accepted text belonged to a rule that is gone.
+        assert_eq!(rules.selections[0].chosen_option, None);
+        assert_eq!(rules.selections[0].applied_hash, None);
+        assert_eq!(rules.selections[1].chosen_option, None);
+        // A rule that was not merged keeps everything.
+        assert_eq!(rules.selections[2].chosen_option.as_deref(), Some("kept"));
+        assert_eq!(rules.selections[2].applied_hash.as_deref(), Some("e"));
+        // The gate between the parts of a system still runs its checks under their own names.
+        assert_eq!(rules.cross_repo[0].rule_id, "INTEGRATION-AUTH-SEAM-1");
+    }
+
+    /// A rule chosen for every repo stays chosen for every repo when a narrower choice joins it.
+    #[test]
+    fn a_merged_choice_for_every_repo_is_not_narrowed() {
+        for saved in [
+            r#"{"selections":[{"rule_id":"PYTHON-PARAMETERIZED-SQL-1","repos":[]},
+                {"rule_id":"SEC-NO-RAW-SQL-CONCAT-1","repos":["me/web"]}]}"#,
+            r#"{"selections":[{"rule_id":"SEC-NO-RAW-SQL-CONCAT-1","repos":["me/web"]},
+                {"rule_id":"PYTHON-PARAMETERIZED-SQL-1","repos":[]}]}"#,
+        ] {
+            let rules: ProjectRuleset = serde_json::from_str(saved).expect("loads");
+            assert_eq!(rules.selections.len(), 1);
+            assert!(rules.selections[0].repos.is_empty());
+        }
+    }
+
+    /// Without a merged rule nothing is touched, also not two placements of one rule.
+    #[test]
+    fn two_placements_of_one_rule_stay_two() {
+        let saved = r#"{"selections":[
+            {"rule_id":"SQL-TIMESTAMPTZ-1","chosen_option":"a","repos":["me/api"]},
+            {"rule_id":"SQL-TIMESTAMPTZ-1","chosen_option":"b","repos":["me/web"]}]}"#;
+        let rules: ProjectRuleset = serde_json::from_str(saved).expect("loads");
+        assert_eq!(rules.selections.len(), 2);
     }
 
     #[test]

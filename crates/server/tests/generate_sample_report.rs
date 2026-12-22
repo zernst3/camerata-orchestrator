@@ -339,7 +339,6 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
         "SUPABASE-RLS-ENABLED-1",
         "SUPABASE-RLS-PERMISSIVE-TRUE-1",
         "SUPABASE-RLS-NO-POLICY-1",
-        "SUPABASE-RLS-POLICY-DISABLED-1",
         "SUPABASE-RLS-USER-METADATA-1",
         "SUPABASE-RLS-VIEW-INVOKER-1",
         "SUPABASE-RLS-INITPLAN-1",

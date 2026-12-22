@@ -1,5 +1,5 @@
 id = "ARCH-BOUNDARY-VALIDATION-1"
-version = 6
+version = 7
 title = "A request value is checked before the app stores it, sends it on or decides by it"
 domain = "api-layer"
 layer = "universal"
@@ -30,17 +30,29 @@ why = "A value from a request can be missing, of the wrong type or out of range,
 [[option]]
 id = "validate-every-request-at-the-boundary"
 label = "A request value is checked before the app stores it, sends it on or decides by it"
-directive = "A value from a request that the code uses (body, query, path, a header it relies on) is checked before it is stored, sent on or used in a decision. The fault is a request value that reaches a write, an outside call or a decision with no check of its type, shape or range on the way, or with one that lets through a value the code can't handle, such as a negative quantity: wrong data is saved or the work stops halfway. A type assertion such as `req.body as Transfer` checks nothing at run time. One handler is one problem, not one for each field. These are correct and not a fault: a schema, a form request, a serializer or a typed parameter that the framework checks itself; model validations behind a list of permitted fields, as in Rails, when the write runs them (`update_column` and `insert_all` don't); a check in a service or an entry function that every caller goes through, such as a route and a queue worker; a domain type that enforces its own business rules when it is created or changed; the same check made again further down; an id from the path that only looks up a record, when a record that isn't found is handled; free text that may hold anything; a header or a field that the code doesn't use; a refusal in the protocol's own form, such as GraphQL errors with status 200. When the check may stand in code that you can't see (a middleware, a gateway, a shared package), the answer is \"not determined\" and no fault is asserted."
+directive = "A value from a request that the code uses (body, query, path, a header it relies on) is checked before it is stored, sent on or used in a decision. The fault is a request value that reaches a write, an outside call or a decision with no check of its type, shape or range on the way, or with one that lets through a value the code can't handle, such as a negative quantity, `NaN` or a list where one value is expected: wrong data is saved or the work stops halfway. A type assertion such as `req.body as Transfer` and a TypeScript type check nothing at run time, and Django's `save()` and `objects.create()` run no validators. It is the same fault, and high, when the whole body is written to a record (`Order(**request.data)`, `create(req.body)`) that has fields the caller must not set, such as a role, an owner, a price or `is_paid`. It is the same fault, and high, when a text from the request becomes part of a file path on the server (`readFile(path.join(dir, req.params.name))`) or of an address that the server opens, with no comparison with a list and no check that the result stays inside the folder or on the intended host. One handler is one problem, not one for each field. These are correct and not a fault: a schema of any library, in the handler or in a middleware before it, a form class, a form request, a serializer or a typed parameter that the framework checks itself; a whole body written to a record after such a check has removed or refused every field that the caller must not set; a middleware that enforces an OpenAPI description; model validations that this write runs, behind a list of permitted fields as in Rails (`update_column` and `insert_all` skip them) or through `full_clean()` in Django; checks by hand that cover the values in use; a value that is converted and limited in place, such as `Math.max(1, Number(req.query.page) || 1)`, `request.args.get(\"page\", type=int)` or `int(...)` with its error handled; a check in a service or an entry function that every caller goes through, such as a route and a queue worker; a domain type that enforces its own business rules when it is created or changed; the same check made again further down; an id or a choice that only looks up a record, when a record that isn't found is handled; a search text or a filter value that is bound into a query; free text that may hold anything; an action with no body, such as logging out; a webhook that checks the signature first and then reads the fields it needs, also metadata that the app's own server set on its own checkout session, but not a field that a customer can fill (`client_reference_id` of a payment link, custom fields, metadata copied from a request unchecked), unless the handler looks the record up and compares the amount and the currency; a header or a field that the code doesn't use; browser code that writes straight to the database's API, when the table's own limits (`not null`, `check`) and policies refuse wrong values, because there is no handler in between (a table without such limits is a fault there, and so is one that lets the person set a column they must not set, such as `status: 'approved'`); any 4xx status for a refusal, a form shown again with its errors or the protocol's own form, such as GraphQL errors with status 200. When the check may stand in code that you can't see (a middleware, a gateway, a shared package), the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Check the values that the handler at <path> uses before anything is stored or sent: with a schema,
-a form request, a serializer or the model validations of the framework in use. Check the type, the
-range and the length or the allowed values. For an update that sends only some fields, check the
-fields that are sent and don't require the others. Answer a bad value with a 4xx response (or the
-protocol's own error) that names the field. Checks further down can stay. Remove one only when
-every caller of that function, jobs and message handlers included, has already made it. Look at
-what the existing clients send before you make a field stricter, so that correct requests still
-pass. Verify by sending a wrong type, a missing field and a value out of range and confirming that
-each is refused and nothing is stored, and that a correct request still works.
+List the values that the handler at <path> uses and what each may be. Check them before anything is
+stored or sent: with the schema library, form, serializer or model validation the app already has,
+or by hand for one or two values. Check the type, the range and the length or the allowed values.
+Values from the query and the path arrive as text, and in Express a repeated name gives a list, so convert numbers and dates in the check. For a file, take the path from a list or a record, or resolve it and refuse everything outside the folder. For an address that the server opens, compare the host with a fixed list. Where browser code writes straight to the database's API, put the limits into the table (`not null`, `check`) and its policies, after correcting the rows that break them. Then use only the checked values, and take what the caller must not set, such as a price, an owner or an admin flag, from the database or the session and not from the request.
+
+For an update that sends only some fields, check the fields that are sent, don't require the others
+and change only those: `partial=True` in Django REST Framework and marshmallow,
+`model_dump(exclude_unset=True)` in Pydantic. A Django `ModelForm` doesn't fit there, because it
+empties an optional text field that the request leaves out. On Express 5 keep the checked query in
+its own variable, because `req.query` can't be overwritten.
+
+Before the stricter check goes live, look at what existing clients and older app versions send, and
+ignore unknown fields rather than refuse them (marshmallow refuses them unless it is set to `unknown
+= EXCLUDE`). Records that were saved without the check stay as they are: find out whether some are
+wrong, because a record that breaks the new check can't be saved through the form until it is
+corrected. Checks further down can stay. Remove one only when every caller of that function, jobs
+and message handlers included, has already made it.
+
+Answer a bad value with a 4xx response (or the protocol's own error) that names the field, or show
+the form again with the error. Verify on a test copy: a wrong type, a missing field and a value out
+of range are each refused with nothing stored, and the requests of the existing clients still work.
 """
 effort = "medium"
 why = "A value that was checked before the first write can't leave wrong data behind."
@@ -55,17 +67,65 @@ why = "A function with several callers stays safe whichever of them forgets the 
 id = "no-validation-step-runs-at-the-controller-bounda"
 violates = true
 label = "Request values are used without a check"
-directive = "The code stores a request value, sends it on or decides by it, and no validation step runs before that. Bad data is found when the database or another service refuses it, or not at all."
-why = "Wrong values are saved as if they were right, or the request fails after a part of its work is done, with an error that doesn't say which field was wrong."
+directive = "The code stores a request value, sends it on or decides by it, and no validation step runs before that, or the checks leave out one of the values that matter. Bad data is found when the database or another service refuses it, or not at all."
+why = "Wrong values are saved as if they were right, or the request fails after a part of its work is done, with an error that doesn't say which field was wrong. When the whole body is saved, the caller also changes fields that only the app should set. A field that was forgotten among checked ones is easy to overlook."
 remediation = """
-Check the values that the handler at <path> uses before anything is stored or sent: with a schema,
-a form request, a serializer or the model validations of the framework in use. Check the type, the
-range and the length or the allowed values. For an update that sends only some fields, check the
-fields that are sent and don't require the others. Answer a bad value with a 4xx response (or the
-protocol's own error) that names the field. Checks further down can stay. Remove one only when
-every caller of that function, jobs and message handlers included, has already made it. Look at
-what the existing clients send before you make a field stricter, so that correct requests still
-pass. Verify by sending a wrong type, a missing field and a value out of range and confirming that
-each is refused and nothing is stored, and that a correct request still works.
+List the values that the handler at <path> uses and what each may be. Check them before anything is
+stored or sent: with the schema library, form, serializer or model validation the app already has,
+or by hand for one or two values. Check the type, the range and the length or the allowed values.
+Values from the query and the path arrive as text, and in Express a repeated name gives a list, so convert numbers and dates in the check. For a file, take the path from a list or a record, or resolve it and refuse everything outside the folder. For an address that the server opens, compare the host with a fixed list. Where browser code writes straight to the database's API, put the limits into the table (`not null`, `check`) and its policies, after correcting the rows that break them. Then use only the checked values, and take what the caller must not set, such as a price, an owner or an admin flag, from the database or the session and not from the request.
+
+For an update that sends only some fields, check the fields that are sent, don't require the others
+and change only those: `partial=True` in Django REST Framework and marshmallow,
+`model_dump(exclude_unset=True)` in Pydantic. A Django `ModelForm` doesn't fit there, because it
+empties an optional text field that the request leaves out. On Express 5 keep the checked query in
+its own variable, because `req.query` can't be overwritten.
+
+Before the stricter check goes live, look at what existing clients and older app versions send, and
+ignore unknown fields rather than refuse them (marshmallow refuses them unless it is set to `unknown
+= EXCLUDE`). Records that were saved without the check stay as they are: find out whether some are
+wrong, because a record that breaks the new check can't be saved through the form until it is
+corrected. Checks further down can stay. Remove one only when every caller of that function, jobs
+and message handlers included, has already made it.
+
+Answer a bad value with a 4xx response (or the protocol's own error) that names the field, or show
+the form again with the error. Verify on a test copy: a wrong type, a missing field and a value out
+of range are each refused with nothing stored, and the requests of the existing clients still work.
 """
 effort = "medium"
+
+[[sources]]
+url = "https://expressjs.com/en/advanced/best-practice-security/"
+title = "Express.js: Production best practices: Security: Do not trust user input"
+
+[[sources]]
+url = "https://expressjs.com/en/guide/migrating-5/"
+title = "Express.js: Migrating to Express 5: req.query can't be written to, and req.body is undefined when no parser ran"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/topics/forms/"
+title = "Django documentation: Working with forms: is_valid() and cleaned_data"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/ref/models/instances/"
+title = "Django documentation: Model instance reference: Validating objects: full_clean() is not called automatically by save()"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/encode/django-rest-framework/main/docs/api-guide/serializers.md"
+title = "Django REST Framework documentation: Serializers: Validation, and Partial updates"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/intro/tutorial04/"
+title = "Django tutorial, part 4: a view that reads request.POST directly and handles a missing or unknown choice"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/api/#flask.Request.json"
+title = "Flask documentation: Request.json: the parsed JSON data of the request"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/tutorial/blog/"
+title = "Flask tutorial: Blog Blueprint: request.form values checked by hand before they are stored"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/patterns/wtforms/"
+title = "Flask documentation: Form Validation with WTForms"

@@ -204,9 +204,8 @@ fn rank(sev: &str) -> u8 {
 }
 
 /// req_w8: a floor **authored in a real corpus rule** raises a real report that would
-/// otherwise rank below it. `SQL-MONEY-FLOAT-1`'s own prose reads "Flag as high severity:
-/// 'Your `<table>.<column>` column stores a dollar amount as floating …'" — so a `low` export
-/// contradicts the rule's own authored minimum, no matter what calibration proposed.
+/// otherwise rank below it: a delete that takes financial records with it is never minor.
+/// (`SQL-MONEY-FLOAT-1` stood here until it was merged into a rule without a floor.)
 ///
 /// FAILS BEFORE THE FIX: on `55515b5` (floor mechanism landed, corpus untouched) this rule's
 /// TOML carried no `min_severity` — 0 of 417 rules did — `raise_to_rule_min_severity` took its
@@ -218,7 +217,7 @@ async fn req_w8_an_authored_floor_raises_a_real_rule() {
     let Some(corpus) = real_corpus().await else {
         return;
     };
-    const RULE: &str = "SQL-MONEY-FLOAT-1";
+    const RULE: &str = "SQL-FK-CASCADE-FINANCIAL-1";
     assert_eq!(
         corpus
             .iter()
@@ -232,38 +231,38 @@ async fn req_w8_an_authored_floor_raises_a_real_rule() {
     assert_eq!(
         exported_severity(RULE, "low", Some(&corpus)),
         "high",
-        "{RULE} authors \"Flag as high severity\"; no report may export below high for it"
+        "no report may export below high for {RULE}"
     );
 }
 
 /// A checker-emitted `info` is an OBSERVATION ("confirm in the dashboard"), not a live defect, so
 /// the corpus floor never raises it (decision logged 2026-10-28). The real case is
-/// `SUPABASE-RLS-POLICY-DISABLED-1`'s platform-owned row: severity `info`, rule floor `critical`.
-/// Before the exemption the export (and `camerata-check`) read it as `critical`. The `low` control
+/// `SUPABASE-RLS-ENABLED-1`'s platform-owned row: severity `info`, rule floor `medium`.
+/// Before the exemption the export (and `camerata-check`) read it at the floor. The `low` control
 /// proves the rule's floor still raises a real, lower-rated defect.
 #[tokio::test]
 async fn an_info_observation_is_never_raised_by_the_floor_but_a_low_defect_still_is() {
     let Some(corpus) = real_corpus().await else {
         return;
     };
-    const RULE: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
+    const RULE: &str = "SUPABASE-RLS-ENABLED-1";
     assert_eq!(
         corpus
             .iter()
             .find(|r| r.id.0 == RULE)
             .and_then(|r| r.min_severity.clone())
             .as_deref(),
-        Some("critical"),
-        "{RULE} must declare its critical floor, or this test is vacuous"
+        Some("medium"),
+        "{RULE} must declare its medium floor, or this test is vacuous"
     );
     assert_eq!(
         exported_severity(RULE, "info", Some(&corpus)),
         "info",
-        "an info observation must not be floored to critical"
+        "an info observation must not be floored to medium"
     );
     assert_eq!(
         exported_severity(RULE, "low", Some(&corpus)),
-        "critical",
+        "medium",
         "the floor still raises a below-floor defect"
     );
 }

@@ -1,42 +1,76 @@
 id = "TESTING-AS-DOCUMENTATION-1"
-version = 3
-title = "Test names and structure communicate intent so tests serve as living documentation"
+version = 5
+title = "The name of a test says what it checks, and no two tests at one level share a name"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+# Both ways of naming are accepted. The fault under both is a name that says nothing. Low at most:
+# a name changes no behavior.
+kind = "decision_with_floor"
 inspectable = true
+max_severity = "low"
 default = true
 verification = "grounded"
+qualifies = "Applies to the names of tests. How a name is built is a habit: sentences in nested blocks, short names of a behavior and names of the tested function are all accepted, also side by side in one project. The only remark is for a name that is empty or says nothing about what is tested, such as `test1`, and for two tests at the same level with the same title. The linter rules no-identical-title and valid-title find empty and repeated titles for Jest, Vitest and Playwright. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "http://xunitpatterns.com/Goals%20of%20Test%20Automation.html"
-title = "xUnit Test Patterns (Meszaros): Goals of Test Automation (tests as a specification/documentation of intent)"
+url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch12.html"
+title = "Software Engineering at Google, chapter 12, Unit Testing: name tests after the behavior being tested; many naming strategies are acceptable"
 
 [[sources]]
-url = "https://testing.googleblog.com/2014/10/testing-on-toilet-writing-descriptive.html"
-title = "Google Testing Blog: TotT: Writing Descriptive Test Names"
-
-[[sources]]
-url = "https://martinfowler.com/bliki/GivenWhenThen.html"
-title = "Martin Fowler: GivenWhenThen: test structure communicates intent"
+url = "https://docs.pytest.org/en/stable/explanation/anatomy.html"
+title = "pytest documentation: Anatomy of a test: arrange, act, assert, cleanup"
 
 [decision]
-question = "Should tests be written so that they communicate intent and serve as living documentation of the system's behavior?"
+question = "What does the name of a test tell a reader who sees only the name?"
 default = "tests-as-living-documentation"
-why = "A test whose name is `test1` or `testFoo` documents nothing when it fails; the reader must read the test body, understand the scenario, infer the expected behavior, and figure out why the current code violates it. Meszaros identifies 'Tests as Documentation' as a core xUnit pattern: a well-named test suite is the only up-to-date spec of how the system actually behaves, because it runs against real code and fails when the behavior diverges. Documentation prose rots; a passing test does not. The naming convention `should_<behavior>_when_<condition>` (or the BDD Given/When/Then equivalent) makes the test name a complete sentence describing a system rule. This pays off most visibly in failure output: a CI report listing `FAIL: user_cannot_withdraw_more_than_balance` pinpoints the broken contract without requiring anyone to open the test file."
+why = "The name is often the only thing that is visible when a test fails in the checks. `rejects an expired coupon` tells what broke, while `test1` tells nothing and somebody has to open the file. Any style that gives this answer is good. The names of a suite, read as a list, then also show what the app is meant to do."
 
 [[option]]
 id = "tests-as-living-documentation"
-label = "Tests are named and structured to serve as living documentation"
-directive = "Test names are complete sentences or structured phrases that describe the behavior being verified, not the method being called. Prefer patterns like `<unit>_<expected_behavior>_when_<condition>` or BDD-style `given_<state>_when_<action>_then_<outcome>`. The test body's Arrange section is minimal enough that a reader can scan the scenario in seconds. The full suite, read as a list of test names, should read as a readable specification of what the system does and does not do. Never name a test after the implementation detail it happens to exercise (e.g., `test_process_internal_queue`)."
+label = "Tests are named after the behavior they check"
+directive = "The name of a test, together with the names of the blocks and the file around it, says what is tested. This is a habit that helps when a test fails, and it changes nothing in the app. The fault is a name that is empty or says nothing (`test1`, `test 2`, `it('works')` or `test_foo` with no block, class or file name that says what is meant), or a title that two tests at the same level share: when one fails, the reader can't tell from the output what broke. One finding for each file is enough. These are correct and not a fault: a plain sentence in a nested block, such as `describe('withdraw')` with `it('rejects an overdraft')`; a short name of a behavior, such as `test_rejects_overdraft`; the name of the tested function, such as `test_slugify` or `it('slugify')`, also `testProcessOrder`; a name that begins with \"should\" or uses given, when and then; a table of cases with ids or with placeholders in the title; the same title in two different blocks or files; a class or a function in place of the text of a block; a title in any language; `renders without crashing`; a ticket number next to words that say what is tested; `it('works')` inside a block that names the behavior; different styles in one project. No pattern and no linter rule for titles is required. When only a part of the file can be seen, or a title is built by code, the answer is \"not determined\"."
 remediation = """
-Rename the test from a name that mirrors the method under test (like testProcessOrder) to a name that describes the behavior being verified, following a pattern like unit_expectedBehavior_whenCondition or BDD-style given/when/then. Verify by confirming a reader can tell what behavior is being tested from the test's name alone, without reading its body.
+Read the body of the test at <path> and give it a name that says what is expected, in the style of
+the file: `it('rejects an expired coupon')` or `test_rejects_expired_coupon`. Give two tests with
+the same title different ones, or delete one of them if both check exactly the same. Change only the
+name and not the checks. Before that, search the repository for the old name, because a command, a list of selected or skipped tests, a snapshot file, a stored screenshot or a required check may use it: rename those entries too.
+Jest stores a snapshot under the title, so rename its entry in the `.snap` file: otherwise the test
+loses its old snapshot, and a wrong result can be saved as the new one. In Python two test functions with the same name in one file or class are more than a naming problem: the second replaces the first, which never runs. After the rename it runs for the first time and may show a real fault. Verify by running the suite: the new name appears in the output, no snapshot was written or reported as obsolete, and the number of tests is the same as before, one more for each such Python test and one less for each test that you deleted.
 """
-why = "A test suite whose names read as a spec is the only always-current documentation of system behavior; a suite of opaque names documents nothing when tests fail."
+why = "A failure report then says which behavior broke, and the list of names shows what the app is meant to do."
 
 [[option]]
 id = "test-names-reflect-method-under-test"
-label = "Test names mirror the method under test (e.g. testProcessOrder)"
-directive = "Test names identify the method or class being called; the expected behavior is apparent from reading the test body."
-why = "Names are immediately familiar to developers who know the codebase and mirror IDE navigation, but a CI failure report listing `testProcessOrder` tells a reader nothing about what behavior broke. Understanding the failure requires opening the test file, reading the body and inferring the expected contract."
+label = "Tests are named after the function or the class they test"
+directive = "The name of a test is the name of the function or the class it tests, such as `test_slugify`. What is expected stands in the body."
+why = "A legitimate and common choice, above all for a small function with one test. The reader finds the code at once. When a function has many cases, names of behaviors tell more."
+
+[[option]]
+id = "test-names-say-nothing"
+violates = true
+label = "Tests have names that are empty, say nothing about what is tested, such as `test1`, or are repeated at the same level"
+directive = "Neither the name of the test nor the blocks, the class or the file around it say what is tested, or another test at the same level has the same title."
+remediation = """
+Read the body of the test at <path> and give it a name that says what is expected, in the style of
+the file: `it('rejects an expired coupon')` or `test_rejects_expired_coupon`. Give two tests with
+the same title different ones, or delete one of them if both check exactly the same. Change only the
+name and not the checks. Before that, search the repository for the old name, because a command, a list of selected or skipped tests, a snapshot file, a stored screenshot or a required check may use it: rename those entries too.
+Jest stores a snapshot under the title, so rename its entry in the `.snap` file: otherwise the test
+loses its old snapshot, and a wrong result can be saved as the new one. In Python two test functions with the same name in one file or class are more than a naming problem: the second replaces the first, which never runs. After the rename it runs for the first time and may show a real fault. Verify by running the suite: the new name appears in the output, no snapshot was written or reported as obsolete, and the number of tests is the same as before, one more for each such Python test and one less for each test that you deleted.
+"""
+why = "A failure report with this name doesn't say what broke, so somebody has to open the file and read the test first. The app isn't affected."
+
+[[sources]]
+url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-identical-title.md"
+title = "eslint-plugin-jest: no-identical-title (recommended)"
+linter = "jest: no-identical-title"
+
+[[sources]]
+url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/valid-title.md"
+title = "eslint-plugin-jest: valid-title (recommended)"
+linter = "jest: valid-title"
+
+[[sources]]
+url = "https://jestjs.io/docs/snapshot-testing"
+title = "Jest: Snapshot Testing (a snapshot is stored under the title of its test)"

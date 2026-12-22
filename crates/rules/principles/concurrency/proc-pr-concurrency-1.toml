@@ -1,55 +1,59 @@
 id = "PROC-PR-CONCURRENCY-1"
-version = 5
-title = "PR template forces a concurrency story"
+version = 6
+title = "The pull request template asks how two changes at the same moment are handled (a team habit)"
 domain = "concurrency"
 layer = "universal"
 enforcement = "structured"
-kind = "defect"
+kind = "decision"
 inspectable = true
 default = true
+# A team habit and no fault in code, so low at most.
+max_severity = "low"
 # `policy`, not `grounded`: the only source that states the requirement is this project's own convention. A pull request
 # template is a host feature (GitHub documents how to add one) but no external authority states
 # that a change touching shared mutable state must carry a concurrency section, so citing the
 # template docs would ground the mechanism, not the rule. Only the owner sets `verified`.
 verification = "policy"
+qualifies = "A recommendation and no fault when it is missing. It is about the text of a pull request template and says nothing about the quality of the code. Two requests that overwrite each other in the code are covered by ARCH-ATOMIC-UPDATE-1, and a job that runs twice by ARCH-JOB-SAFE-RERUN-1."
 
 [[sources]]
 url = "https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/creating-a-pull-request-template-for-your-repository"
-title = "GitHub Docs: Creating a pull request template for your repository"
-relevance = "Documents the mechanism the default option relies on (a repository-level PR template that pre-fills every PR description). It does not itself prescribe a concurrency section; that requirement is this project's own policy, which is why the rule is labelled policy rather than grounded."
+title = "GitHub documentation: Creating a pull request template for your repository: its text appears in the body of each new pull request"
+relevance = "Documents the mechanism only. It does not prescribe a section on concurrency; that is this project's own recommendation, which is why the rule is labelled policy rather than grounded."
 
 [[sources]]
 url = "https://go.dev/doc/articles/race_detector"
-title = "Go: Data Race Detector"
-relevance = "Supports the automated-race-detection-in-ci option: documents go test -race and its main limit, that it only reports races on code paths the tests actually execute."
-
-[[sources]]
-url = "CONVENTIONS.md"
-title = "Project policy: a pull request that touches shared mutable state documents its locking strategy and concurrency testing"
+title = "Go documentation: Data Race Detector: finds only races in code paths that are executed"
+relevance = "Supports the limit named in the option automated-race-detection-in-ci: a test finds only what it runs."
 
 [decision]
-question = "How does a pull request that touches shared mutable state show its locking strategy and concurrency testing?"
+question = "How does the team make sure that somebody thinks about two changes at the same moment?"
 default = "pr-template-forces-a-concurrency-story"
-why = "Forcing authors to make the concurrency analysis visible and required catches races that review otherwise misses. Without a required template section, the concurrency story depends on whatever discipline the author and reviewer happen to bring to the diff that day, and races slip through review by default precisely because nothing on the PR surface forces the analysis to be written down."
+why = "A line in the template reminds the author to think about two requests that arrive together, on the day the code is written. It is a habit that helps some teams. It finds nothing by itself, and a team without it has no fault. What protects the data is the code: a change in one database step, a lock or a unique constraint."
 
 [[option]]
 id = "pr-template-forces-a-concurrency-story"
-label = "PR template forces a concurrency story"
-directive = "PRs touching shared mutable state must document the locking strategy and concurrency testing in a required template section. Skippable for read-only / UI / docs PRs."
+label = "The pull request template asks how two changes at the same moment are handled"
+directive = "The pull request template has a short section for changes to data that several requests or jobs can change. The author writes how two changes at the same moment are handled and how that was tested, or that it doesn't apply. This is a recommendation about a team habit. These are correct and not a fault: a repository without a template; a template without this section; a repository that isn't on GitHub; a project with one developer who works without pull requests; a team that relies on review or on tests instead. The only thing to point out is a contradiction within the project: its own written guide for contributors asks for such a section and its template doesn't have it. That is low. The code itself is not judged here: values that several requests change are covered by the convention on changing them in one step (ARCH-ATOMIC-UPDATE-1)."
 remediation = """
-Add a required section to the PR template that asks the author to document the locking strategy and how the change was tested for concurrency issues, for any PR touching shared mutable state; make it explicitly skippable for read-only, UI or docs-only PRs. Verify by confirming a PR that touches shared mutable state cannot be submitted or merged with that section left blank.
+Bring the guide for contributors and the template at <path> together. Either add the section to the template,
+for example "Can two requests or jobs change this data at the same moment? What happens then, and how was it
+tested? Write 'doesn't apply' if not", or take the demand out of the guide. A template only fills in the text
+of a new pull request. It can't stop a merge when the section is empty, so ask for it in the review. Verify by
+opening a draft pull request after the template is on the default branch and seeing the section in its text.
+Then close the draft.
 """
-why = "Forcing authors to make the concurrency analysis visible and required catches races that review otherwise misses."
+effort = "low"
+why = "Reminds the author of a question that is easily forgotten, at the cost of a few lines in each pull request."
 
 [[option]]
 id = "prs-touching-shared-mutable-state-are-reviewed-w"
-violates = true
-label = "No required concurrency template"
-directive = "PRs touching shared mutable state are reviewed without a required template section calling out the locking strategy or concurrency testing; the concurrency story is left to whatever the author chooses to include in the description"
-why = "Without a required template section, the concurrency story depends on whatever discipline the author and reviewer happen to bring to the diff that day; races slip through review by default precisely because nothing on the PR surface forces the analysis to be written down."
+label = "Pull requests have no section on changes at the same moment"
+directive = "The template, if there is one, doesn't ask about changes at the same moment. Whether they are handled is a matter for the review and the tests."
+why = "The usual state of most repositories and a fair choice, above all for a small team. It depends on the reviewer to think of the question."
 
 [[option]]
 id = "automated-race-detection-in-ci"
-label = "automated race-detection in CI, as a complement or alternative to a required written concurrency story"
-directive = "Run automated race/concurrency detection as part of CI on code touching shared mutable state: Go's `go test -race` (data-race detector), Rust's loom (exhaustive interleaving exploration for lock-free/unsafe concurrent code) or Miri (undefined-behavior and data-race detection under the Rust abstract machine) or ThreadSanitizer/TSan for C/C++. Treat a race-detector failure as a CI gate, the same way a failing test would be."
-why = "Catches actual races by exercising real interleavings mechanically, rather than relying on a human reviewer to reason correctly about a locking strategy described in prose: reviewers are good at checking that a story was written down, not at proving an absence of races by inspection. The trade-offs: race detectors only catch races on code paths actually exercised by the test suite (an untested interleaving is invisible to them), tools like loom/Miri require restructuring code to run under their model and add real CI time, and a race detector doesn't replace the design conversation a written concurrency story forces. It complements it by giving the design a mechanical check rather than only a documentation requirement. Best used alongside the PR-template requirement, not as a silent replacement for making the locking strategy explicit."
+label = "Tests in the build send two changes at the same moment"
+directive = "Tests that run in the build send two requests or jobs for the same record at the same moment, against a test database, and check that the stored value is right (for example with `Promise.all` in TypeScript or `asyncio.gather` in Python). For languages with a race detector, such as Go, the build uses it."
+why = "Checks what the code really does and not what its author wrote about it. It finds only the cases that a test runs, and tests of this kind take care to write. It goes well together with the section in the template."

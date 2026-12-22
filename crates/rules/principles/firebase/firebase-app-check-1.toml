@@ -1,10 +1,10 @@
 id = "FIREBASE-APP-CHECK-1"
-version = 3
-title = "The app proves its own identity to the backend with App Check, initialized in the client and enforced on the backends that matter"
+version = 4
+title = "An app whose clients call Firebase directly uses App Check to keep out scripts and copies of the app"
 domain = "firebase"
 layer = "platform"
 enforcement = "structured"
-kind = "defect"
+kind = "default_with_exceptions"
 inspectable = true
 max_severity = "low"
 default = true
@@ -23,22 +23,70 @@ title = "Enable App Check enforcement for Cloud Functions"
 url = "https://firebase.google.com/docs/functions/callable"
 title = "Call functions from your app"
 
+[[sources]]
+url = "https://firebase.google.com/docs/app-check/monitor-metrics"
+title = "Monitor App Check request metrics: enforcing App Check breaks earlier app versions without it"
+
+[[sources]]
+url = "https://firebase.google.com/docs/app-check/monitor-functions-metrics"
+title = "Monitor App Check request metrics for Cloud Functions"
+
+[[sources]]
+url = "https://firebase.google.com/docs/app-check/web/debug-provider"
+title = "Use App Check with the debug provider in web apps"
+
+[[sources]]
+url = "https://firebase.google.com/docs/reference/functions/2nd-gen/node/firebase-functions.globaloptions"
+title = "GlobalOptions interface: enforceAppCheck"
+
 [decision]
-question = "Does the app use App Check to protect its backends?"
+question = "Do clients that call Firebase directly use App Check?"
 default = "app-check-protects-the-backends-that-matter"
-why = "Security rules decide what a user may do, not whether the caller is your app. App Check lets Firebase backends reject requests that do not come from your registered app, which limits scraping and abuse from scripts and cloned clients. Firebase's callable guide says to enable it before launch."
+why = "Security rules decide what a user may do, not whether the caller is your app. App Check lets Firebase services refuse requests that do not come from the registered app, which limits scraping and abuse from scripts and cloned clients. Firebase recommends it before launch. It is an added layer with a cost and a setup of its own, so leaving it out can be a sound choice."
 
 [[option]]
 id = "app-check-protects-the-backends-that-matter"
-label = "App Check is initialized in the client and enforced on the backends that matter"
-directive = "The client initializes App Check (initializeAppCheck on the web, FirebaseAppCheck.instance.activate in Flutter), callable functions set enforceAppCheck, and enforcement is switched on for Firestore, Storage and Realtime Database once legitimate clients attach tokens."
-remediation = "Initialize App Check in the client (`initializeAppCheck` on the web, `FirebaseAppCheck.instance.activate` in Flutter) and set `enforceAppCheck: true` on callable functions. Then switch on enforcement for Firestore, Storage and Realtime Database in the Firebase console, after the console's request metrics show your legitimate clients attaching tokens."
+label = "Clients that call Firebase directly send an App Check token"
+directive = "Where clients call Firestore, Realtime Database, Cloud Storage, SQL Connect, Firebase AI Logic or callable functions directly, the client initializes App Check (`initializeAppCheck` on the web, `FirebaseAppCheck.instance.activate` in Flutter) and callable functions enforce it once legitimate clients send tokens. What is reported is a client that calls one of these services and has no App Check at all: scripts and copies of the app can then reach the same services as the app. It is always low, because App Check is a layer on top of sign in and security rules and doesn't replace them. These are correct and not a fault: an app that uses Firebase only for Hosting, Analytics, Cloud Messaging or sign in; data that clients reach only through the project's own server; App Check that is initialized but not yet enforced; enforcement for the databases and Storage that isn't seen, because it is a setting in the console; an HTTP function, a webhook or another endpoint that callers outside the app use, with no App Check; an app for a small closed group; a reason given in the code or its documents for leaving App Check out. When the client isn't in the repository, the answer is \"not determined\"."
+remediation = """
+Register the app with an App Check provider in the Firebase console (reCAPTCHA Enterprise on the
+web, which costs money above a free number of checks each month) and initialize App Check in the
+client before it calls any other Firebase service: `initializeAppCheck` on the web,
+`FirebaseAppCheck.instance.activate` in Flutter. Set up the debug provider for local development
+and CI, or both stop working once App Check is enforced, and keep its token out of the repository.
+Release that version and enforce nothing yet, because every installed version without App Check is
+cut off the moment you do. Wait until nearly all requests carry a valid token: the console shows
+this for Firestore, Realtime Database and Storage, and for callable functions it stands in the
+function logs. Then enforce it one service at a time, in the console for the databases and Storage
+and with `enforceAppCheck: true` for callable functions (in `onCall` or `setGlobalOptions` in the
+second generation, in `runWith` in the first, `enforce_app_check=True` in Python). An app that has
+no users yet can enforce it at once. Webhooks and HTTP functions aren't covered by the setting and
+need checks of their own. Verify in a test project that the app works and that a call from a script
+with no token is refused, and watch the share of refused requests after each step.
+"""
 effort = "medium"
-why = "Backends then answer only requests that come from your registered app."
+why = "The services then answer mostly requests that come from the registered app."
 
 [[option]]
 id = "no-app-check-anywhere"
 violates = true
-label = "App Check is not used anywhere in the project"
-directive = "Initialize the Firebase client SDK without App Check and leave function endpoints open to any caller."
-why = "Requests from scripts and cloned apps that are not your app reach the backends the same as requests from your app, so abusive traffic and scraping are limited only by the security rules and quotas."
+label = "Clients call Firebase directly and App Check is not used anywhere in the project"
+directive = "The client calls Firestore, Realtime Database, Cloud Storage or callable functions directly and nothing in the project initializes App Check."
+remediation = """
+Register the app with an App Check provider in the Firebase console (reCAPTCHA Enterprise on the
+web, which costs money above a free number of checks each month) and initialize App Check in the
+client before it calls any other Firebase service: `initializeAppCheck` on the web,
+`FirebaseAppCheck.instance.activate` in Flutter. Set up the debug provider for local development
+and CI, or both stop working once App Check is enforced, and keep its token out of the repository.
+Release that version and enforce nothing yet, because every installed version without App Check is
+cut off the moment you do. Wait until nearly all requests carry a valid token: the console shows
+this for Firestore, Realtime Database and Storage, and for callable functions it stands in the
+function logs. Then enforce it one service at a time, in the console for the databases and Storage
+and with `enforceAppCheck: true` for callable functions (in `onCall` or `setGlobalOptions` in the
+second generation, in `runWith` in the first, `enforce_app_check=True` in Python). An app that has
+no users yet can enforce it at once. Webhooks and HTTP functions aren't covered by the setting and
+need checks of their own. Verify in a test project that the app works and that a call from a script
+with no token is refused, and watch the share of refused requests after each step.
+"""
+effort = "medium"
+why = "Requests from scripts and copies of the app reach the services the same way as requests from the app, so scraping and abusive traffic are limited only by the security rules and quotas."

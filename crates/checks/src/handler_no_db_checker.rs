@@ -1,6 +1,7 @@
-//! `HandlerNoDbChecker`: Pass 4c — the PRODUCTION AST checker for `ARCH-HANDLER-NO-DB-1`. See
+//! `HandlerNoDbChecker`: Pass 4c — the PRODUCTION AST checker for a handler that calls the database
+//! itself, one of the three facets of `ARCH-STRICT-LAYERING-1`. See
 //! `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group D and
-//! `crates/rules/principles/api-layer/arch-handler-no-db-1.toml`.
+//! `crates/rules/principles/api-layer/arch-strict-layering-1.toml`.
 //!
 //! # Supersedes the Pass 4a interim lexical promotion
 //!
@@ -10,7 +11,7 @@
 //! it entirely: the lexical module (`crate::architectural`) has been deleted, and the finding
 //! logic below is a real structural analysis over [`crate::extract::functions`] +
 //! [`crate::extract::method_calls`] — no brace-counting, no line-based comment stripping.
-//! Exactly ONE checker answers `ARCH-HANDLER-NO-DB-1` after this pass.
+//! No other checker looks at handlers after this pass.
 //!
 //! # Model
 //!
@@ -83,7 +84,7 @@ use crate::architecture_config::{architecture_config_from_files, ArchitectureCon
 use crate::extract::paths::is_test_path;
 use crate::extract::{self, FunctionSpan, MethodCall};
 
-pub const RULE_HANDLER_NO_DB: &str = "ARCH-HANDLER-NO-DB-1";
+pub const RULE_HANDLER_NO_DB: &str = "ARCH-STRICT-LAYERING-1";
 
 const RULE_IDS: &[&str] = &[RULE_HANDLER_NO_DB];
 
@@ -466,7 +467,7 @@ fn build_violation(
                 "handler `{}` (file classified in the \"handlers\" layer by .camerata/architecture.toml) \
                  calls `{}.{}(...)` directly, a `[db].handles` marker (\"{marker}\"). Handlers must \
                  delegate to a service or repository, never hold a database handle themselves \
-                 (ARCH-HANDLER-NO-DB-1)",
+                 (ARCH-STRICT-LAYERING-1)",
                 func.name, call.receiver, call.method
             ),
         },
@@ -480,7 +481,7 @@ fn build_violation(
             message: format!(
                 "function `{}` carries a route marker (`{attr}`) and calls `{}.{}(...)` directly, a possible \
                  database-handle call by name (\"{marker}\"). {around} \
-                 (ARCH-HANDLER-NO-DB-1) [needs review: classified by a route attribute/decorator/registration \
+                 (ARCH-STRICT-LAYERING-1) [needs review: classified by a route attribute/decorator/registration \
                  marker, not by a configured .camerata/architecture.toml `[layers]` \"handlers\" entry; \
                  confirm `{}` is really a request handler and the receiver is really a database handle before \
                  treating this as a violation]",
@@ -497,7 +498,7 @@ fn build_violation(
             message: format!(
                 "function `{}` is named like a handler and calls `{}.{}(...)` directly, a possible \
                  database-handle call by name (\"{marker}\"). {around} \
-                 (ARCH-HANDLER-NO-DB-1) [needs review: name-heuristic classification (function/DB-handle \
+                 (ARCH-STRICT-LAYERING-1) [needs review: name-heuristic classification (function/DB-handle \
                  identified by name, not by type, route attribute, or a configured \
                  .camerata/architecture.toml `[layers]` \"handlers\" entry); confirm `{}` is really a \
                  request handler and the receiver is really a database handle before treating this as a \
@@ -888,18 +889,6 @@ allowed_in = ["repositories"]
             .flat_map(|c| c.rule_ids().iter().copied())
             .collect();
         assert!(ids.contains(RULE_HANDLER_NO_DB), "{ids:?}");
-    }
-
-    #[test]
-    fn exactly_one_checker_owns_arch_handler_no_db_1() {
-        let owners = crate::arch_checker::all_checkers()
-            .iter()
-            .filter(|c| c.rule_ids().contains(&RULE_HANDLER_NO_DB))
-            .count();
-        assert_eq!(
-            owners, 1,
-            "exactly one checker must own ARCH-HANDLER-NO-DB-1 after the supersession"
-        );
     }
 
     #[test]

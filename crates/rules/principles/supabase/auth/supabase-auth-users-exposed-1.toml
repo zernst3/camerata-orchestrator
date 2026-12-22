@@ -1,6 +1,6 @@
 id = "SUPABASE-AUTH-USERS-EXPOSED-1"
-version = 7
-title = "auth.users must never be exposed to anon/authenticated beyond the caller's own row via a view, materialized view or grant in an exposed schema"
+version = 8
+title = "No view or materialized view in an API-exposed schema shows a caller the auth.users rows of other accounts"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
@@ -11,73 +11,83 @@ inspectable = true
 # SQL files and migration folders, and also inside TypeORM / Knex / Alembic / Rails / sqlx migrations in
 # other languages, which the `contains_any` markers catch wherever the file sits.
 applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/migration/**", "**/db/**", "**/database/**", "**/schema/**", "**/schemas/**", "**/seeds/**", "**/*seed*", "**/alembic/**", "**/supabase/**", "**/*.psql", "**/*.pgsql", "**/*.ddl"], contains_any = ["create policy", "alter policy", "drop policy", "row level security", "security definer", "security invoker", "create or replace function", "create function", "create or replace procedure", "create procedure", "create view", "create or replace view", "create materialized view", "grant ", "alter table", "storage.objects", "auth.users", "search_path"] }
-# Severity floor. Rationale: auth.users holds every account's email, phone and metadata, so an
-# API-exposed object that reads it with its owner's privileges is a full account-directory leak
-# through PostgREST. Critical. The one setup that is not this defect is Supabase's own second fix
-# (lint 0002): a security_invoker view with RLS on auth.users and an own-row policy.
-min_severity = "critical"
+# Severity floor. A view that shows other accounts' email or phone is a leak of the account
+# directory and is rated high or critical. A view that shows only ids tells a caller which accounts
+# exist, which is much less. The floor covers the smaller case, so it can't be critical.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-granular scan for SQL referencing auth.users inside a CREATE VIEW, CREATE MATERIALIZED VIEW, or GRANT statement whose target object lives in an API-exposed schema (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1). auth.users carries every account's email, phone number and metadata; exposing any of it through PostgREST is a full account-directory leak. Conformance holds in either of the two setups Supabase recommends: user data is served from an application-owned public.profiles-style table populated via trigger, or a view created with security_invoker = on reads auth.users while the migrations enable Row Level Security on auth.users with a policy that limits each user to their own row (the matching grant select on auth.users to authenticated is part of that setup and is not reported). A view without security_invoker, any materialized view and a grant without that Row Level Security and policy fail."
+qualifies = "Applies to views and materialized views in a schema that the API exposes (`public` by default) and to policies on `auth.users`. The fault is an object that `anon` or `authenticated` can read and that returns `auth.users` rows of other accounts. Not a fault: an application-owned profiles table filled by a trigger, a view that returns only the caller's own row, a `security_invoker` view with an own-row policy on `auth.users`, a view closed to both roles and a view in a schema that isn't exposed. Supabase has Row Level Security switched on for `auth.users` itself, so a project's migrations don't show it. Functions belong to SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/database-advisors?lint=0002_auth_users_exposed"
-title = "Supabase Database Linter: 0002_auth_users_exposed (\"User data exposed through a view\")"
+title = "Supabase Database Linter: 0002_auth_users_exposed (\"User data exposed through a view\"): a profiles table or a security_invoker view with an own-row policy"
 linter = "splinter: auth_users_exposed"
 
-[decision]
-question = "Does any view, materialized view, or grant in an API-exposed schema give a caller rows of auth.users that belong to other accounts?"
-default = "flag-any-exposed-auth-users-reference"
-why = """
-auth.users is Supabase's own internal identity table. It holds every user's email, phone number, and
-raw_user_meta_data, none of which is meant to be readable through the public API surface. A view or
-materialized view defined in an exposed schema that selects from auth.users (commonly created so app
-code can "join user info" conveniently) or a GRANT that hands anon/authenticated direct SELECT on
-auth.users itself makes the entire user directory readable through PostgREST. This is Splinter's
-auth_users_exposed lint (0002, confirmed against the live database-advisors page: "User data exposed
-through a view... inadvertently expose personal information"). A view runs with its owner's
-privileges unless it says otherwise and a materialized view cannot carry Row Level Security at all,
-so both return every account.
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/roles"
+title = "Supabase docs: Postgres Roles: Row Level Security is already enabled on auth.users, projects can create policies on it, and enabling it again fails with \"must be owner\""
 
-The same lint page recommends two fixes. The first is a separate, application-owned public.profiles
-table (or similar), populated by a trigger on auth.users insert, exposing only the columns the
-application needs to share. The second is a view created with security_invoker=on over auth.users,
-with Row Level Security enabled on auth.users, select granted to authenticated and a policy that
-compares auth.uid() with id. A project that applied either one has fixed the defect.
-"""
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/managing-user-data"
+title = "Supabase docs: User Management: a public.profiles table with Row Level Security, filled by a trigger on auth.users"
+
+[[sources]]
+url = "https://supabase.com/changelog/45329-breaking-change-tables-not-exposed-to-data-and-graphql-api-automatically"
+title = "Supabase changelog: Tables not exposed to Data and GraphQL API automatically: new tables need explicit grants, existing tables keep the grants they have"
+
+[decision]
+question = "Does any view or materialized view that the API exposes give a caller rows of auth.users that belong to other accounts?"
+default = "flag-any-exposed-auth-users-reference"
+why = "`auth.users` holds the email, phone number, metadata and password hash of every account. A view runs with its owner's rights unless it says otherwise and a materialized view can't carry Row Level Security, so either one in an exposed schema returns every account to every caller. Supabase recommends two ways: a table of the app's own that holds only what the product shows, or a `security_invoker` view with a policy that limits each user to their own row."
 
 [[option]]
 id = "flag-any-exposed-auth-users-reference"
-label = "No API-exposed view, materialized view or grant lets a caller read another account's row of auth.users"
-directive = """
-Nothing in an API-exposed schema reads from `auth.users` with its owner's privileges. That table is
-Supabase's internal identity store (every account's email, phone number and `raw_user_meta_data`)
-and an ordinary view, a materialized view or an open grant over it makes the whole user directory
-readable through PostgREST, which is a full account-list leak rather than a partial one. Where the
-application needs user information of its own, it keeps an application-owned table (a
-`public.profiles` or similar) populated by a trigger on `auth.users` inserts, exposing only the
-specific columns the product actually shares.
-
-A view created `with (security_invoker = on)` over `auth.users` is the second fix Supabase
-recommends and is not a violation, provided that Row Level Security is enabled on `auth.users` and a
-policy limits each user to their own row (`using ((select auth.uid()) = id)`). The
-`grant select on auth.users to authenticated` that this setup needs is then not a violation either.
-Without `security_invoker`, without that policy or in a materialized view, the same read is a leak.
-"""
+label = "No API-exposed view or materialized view lets a caller read another account's row of auth.users"
+directive = "`auth.users` holds the email, phone number, metadata and password hash of every account. The fault is a view or materialized view in an API-exposed schema (`public` unless the settings say otherwise) that `anon` or `authenticated` can read and that returns rows of other accounts from `auth.users`. An ordinary view does that because it reads with its owner's rights, a materialized view because it can't have Row Level Security, and a view with `security_invoker` does it when a policy on `auth.users` opens more than the caller's own row, such as `using (true)`. Email, phone number and metadata make it serious; a view that shows only ids is a smaller fault, because it only tells which accounts exist. These are correct and not a fault: a table of the app's own, such as `public.profiles`, filled by a trigger on `auth.users`; a foreign key to `auth.users`; a view that returns only the caller's own row (`where id = (select auth.uid())`); a view `with (security_invoker = on)` with a policy that limits each user to their own row, together with the `grant select` that it needs; a view whose rights are revoked from `anon` and `authenticated`; a view in a schema that the API doesn't expose; server code that reads the accounts with the secret key. Supabase has switched Row Level Security on for `auth.users` itself, so migrations that don't mention it are correct. Older Supabase projects gave `anon` and `authenticated` every right on new tables and views in `public`, so such a view counts as readable unless the code revokes the rights or switches these defaults off. When the code doesn't show which rows the view returns, the answer is \"not determined\". Functions that return account data are covered by the convention on SECURITY DEFINER functions that return rows and not by this one."
 remediation = """
-Drop or restrict the exposed-schema object referencing `auth.users` in `<file>`. Replace it with an
-application-owned `public.profiles` table, populated by a trigger on `auth.users` inserts, that
-exposes only the specific non-sensitive columns your app actually needs (never email or other
-identifying fields unless the feature requires them). If the object has to read `auth.users` itself,
-create it as a view `with (security_invoker = on)`, enable Row Level Security on `auth.users` and
-add a policy that limits each user to their own row. Verify by confirming that a signed in user can
-read no row of another account through the object.
+Find out which pages and functions read `<view>`. If it shows emails or phone numbers to other
+people today, run `revoke all on <view> from public, anon, authenticated;` right away, even though a
+page that reads it stops working until it is moved. Where a page only needs the signed-in user's own
+email, take it from `supabase.auth.getUser()`. For what users may see of each other, create
+`public.profiles` with the account id and only the columns the product shows, without email or phone
+number. In the same migration enable Row Level Security on it, add its policies and grant the rights
+that `anon` or `authenticated` need. Then add a trigger on `auth.users` that fills it for new
+accounts, and after that copy the existing accounts once with `insert into public.profiles (id)
+select id from auth.users on conflict (id) do nothing;`, extended by the columns you keep. Try a
+sign-up on a test copy first, because an error in the trigger stops every sign-up. Move the pages
+and then drop `<view>`. If a view over `auth.users` has to stay, create it `with (security_invoker =
+on)`, grant only its columns (`grant select (id, email) on auth.users to authenticated;`) and add a
+policy on `auth.users` with `using ((select auth.uid()) = id)`. Don't enable Row Level Security on
+`auth.users` in a migration: Supabase has already done it, the statement fails and the whole
+migration is undone. Verify on the test copy with two accounts that neither one can read the other's
+data.
 """
-why = "Both setups keep one account from reading another: the profiles table holds only what the product shares, and the security_invoker view returns only the rows the policy on auth.users allows."
+effort = "medium"
+why = "Both ways keep one account from reading another: the profiles table holds only what the product shows, and the `security_invoker` view returns only the rows that the policy on `auth.users` allows."
 
 [[option]]
 id = "allow-column-restricted-views-over-auth-users"
 violates = true
-label = "An API-exposed view reads from auth.users with its owner's privileges and only limits its column list to non-identifying fields such as id"
-directive = "An exposed-schema view without `security_invoker` selects from `auth.users` with its column list restricted to non-identifying fields such as `id`, on the basis that no email, phone or metadata column is included."
-why = "Rejected: even an id-only view over auth.users still confirms which UUIDs exist as real accounts (an enumeration primitive) and, more importantly, is a fragile pattern that silently widens the moment someone adds `select *` or another column to the same view later: a change a reviewer is unlikely to recognize as security-relevant since the view already existed. The application-owned profiles-table pattern achieves the same legitimate need (referencing a user by id) without ever exposing the auth schema itself."
+label = "An API-exposed view reads auth.users with its owner's rights and returns other accounts, even if it shows only a column such as id"
+directive = "A view in an API-exposed schema that `anon` or `authenticated` can read selects from `auth.users` without `security_invoker` and without limiting the rows to the caller, on the basis that only harmless columns such as `id` are listed."
+why = "Every caller gets a row for every account. Even a list of ids tells which accounts exist, and the moment someone adds another column to the view, that column of every account is readable too, with nothing in the change that looks like a security matter."
+remediation = """
+Find out which pages and functions read `<view>`. If it shows emails or phone numbers to other
+people today, run `revoke all on <view> from public, anon, authenticated;` right away, even though a
+page that reads it stops working until it is moved. Where a page only needs the signed-in user's own
+email, take it from `supabase.auth.getUser()`. For what users may see of each other, create
+`public.profiles` with the account id and only the columns the product shows, without email or phone
+number. In the same migration enable Row Level Security on it, add its policies and grant the rights
+that `anon` or `authenticated` need. Then add a trigger on `auth.users` that fills it for new
+accounts, and after that copy the existing accounts once with `insert into public.profiles (id)
+select id from auth.users on conflict (id) do nothing;`, extended by the columns you keep. Try a
+sign-up on a test copy first, because an error in the trigger stops every sign-up. Move the pages
+and then drop `<view>`. If a view over `auth.users` has to stay, create it `with (security_invoker =
+on)`, grant only its columns (`grant select (id, email) on auth.users to authenticated;`) and add a
+policy on `auth.users` with `using ((select auth.uid()) = id)`. Don't enable Row Level Security on
+`auth.users` in a migration: Supabase has already done it, the statement fails and the whole
+migration is undone. Verify on the test copy with two accounts that neither one can read the other's
+data.
+"""
+effort = "medium"

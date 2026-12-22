@@ -1,5 +1,5 @@
 id = "ARCH-STRICT-LAYERING-1"
-version = 7
+version = 9
 title = "An app that has a layer for its database does not go around it"
 domain = "api-layer"
 layer = "universal"
@@ -11,51 +11,95 @@ inspectable = true
 # half-adopted layering makes every new feature re-litigate where its data access goes.
 deviation_ceiling = "high"
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: the boundary is 'direct database/query CALLS (e.g. db.select, db.insert) are forbidden outside the repository layer, with transaction flow-control in services exempted', which is a call-site-and-layer predicate, not an import predicate. It is enforced by a custom AST/static-analysis CI gate: a project-configured ESLint no-restricted-syntax rule scoped to non-repository directories, a bespoke ESLint rule, a Rust module-visibility constraint or the stack equivalent. (import/no-restricted-paths blocks imports between directories, not the DB-client call itself, so it does not honestly cover this rule off the shelf.) The rule applies to an app that has a layer for its database, which means that at least two thirds of its database calls go through repositories, a data access module or services that own those calls. Conformance holds when the other calls go through that layer too; it fails for each call that goes around it. An app that calls its database directly from its pages and handlers everywhere has no such layer and is not at fault."
+qualifies = "Applies to an app that has a layer for its database, which means that at least two thirds of its database calls go through repositories, a data access module or services that own those calls. The fault is a call that reads or writes the app's tables past that layer. Not a fault: an app that calls its database directly from its pages and handlers everywhere, an app organized by feature, pages or actions that call one data module with no services between, browser code under row level security, sign-in and storage calls, migrations, seeds, scripts, tests, health checks and a separate query module for lists and reports. Each separately deployed program is judged on its own. No ready-made lint rule covers this, and a missing lint rule is no fault. Coverage is by review of the code."
 verification = "grounded"
 
 [[sources]]
-url = "docs/decisions/2026-06-19_ast_architectural_rule_tier.md"
-title = "Decision: An AST-checkable architectural enforcement tier: ARCH-HANDLER-NO-DB-1 described as AST-checkable companion to ARCH-STRICT-LAYERING-1"
+url = "https://nextjs.org/docs/app/guides/data-security"
+title = "Next.js documentation: Data Security: use one way of getting data and avoid mixing them, with a data access layer for new projects"
 
 [[sources]]
-url = "https://martinfowler.com/eaaCatalog/"
-title = "Martin Fowler: Patterns of Enterprise Application Architecture (Layering, ch. 1)"
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+title = "Supabase documentation: Row Level Security: a secret key bypasses the policies, and a request with a user's access token is held to them"
 
 [[sources]]
-url = "https://www.wiley.com/en-us/Pattern+Oriented+Software+Architecture,+Volume+1,+A+System+of+Patterns-p-9780471958697"
-title = "Buschmann et al.: Pattern-Oriented Software Architecture, Volume 1: A System of Patterns (the Layers pattern)"
+url = "https://supabase.com/docs/guides/getting-started/api-keys"
+title = "Supabase documentation: API keys: a secret key gives full access to the project's data and skips every row level security policy"
 
 [decision]
 question = "Does the app have a layer for its database, and does every database call go through it?"
 default = "strict-layering-services-orchestrate-repositories-own-data-access"
-why = "A layer for the database is worth its cost once several features share tables: a changed column, a tenant filter or a cache is then handled in one place. That only holds while the calls go through it. A call that goes around the layer misses whatever the layer does, and a reviewer who knows the layer does not look for it elsewhere. A small app without such a layer has not broken anything: it pays later, when a change to a table touches more places, and can add the layer then. This is the umbrella architectural principle; `arch-handler-no-db-1` (call-site AST check on handler bodies) and `arch-no-cross-boundary-imports-1` (import-graph AST check) are two narrower, mechanically-precise checks that each enforce one facet of it. The three-way split is deliberate, not redundant: the umbrella principle states the architectural intent, and each narrower check can be enforced independently."
+why = "A layer for the database is worth its cost once several features share tables: a changed column, a tenant filter or a cache is then handled in one place. That only holds while the calls go through it. A call that goes around the layer misses whatever the layer does, and a reviewer who knows the layer doesn't look for it elsewhere. A small app without such a layer has broken nothing. It pays later, when a change to a table touches more places, and it can add the layer then."
 
 [[option]]
 id = "strict-layering-services-orchestrate-repositories-own-data-access"
-label = "All database calls go through one layer: services orchestrate, repositories own data access"
-directive = "An app that has a layer for its database keeps to it. An app has such a layer when at least two thirds of its database calls go through it: through repositories, a data access module or services that own those calls. In such an app controllers handle HTTP only, services hold framework-agnostic business logic and that layer owns the database calls. A page, handler or other code that calls the database directly there goes around the layer, and that is a fault; all such places in one app are one problem, not one each. Exception: transaction flow control belongs in services. An app that calls the database directly from its pages and handlers everywhere has no such layer and breaks nothing here. An app organized by feature, where each feature folder holds its own handler, logic and database calls, is not at fault either. Whether the caller may see or change the data is a separate question that this rule does not answer. Enforce the boundary with lint (block direct DB access outside the data layer), with the AST checks in `arch-handler-no-db-1` and `arch-no-cross-boundary-imports-1` as the concrete enforcement mechanisms."
+label = "Database calls go through the app's one layer for the database, such as repositories or a data access module"
+directive = "An app that has a layer for its database keeps to it. An app has such a layer when at least two thirds of its database calls go through it: through repositories, a data access module or services that own those calls. The fault is a page, a route handler, a controller, a server action, a job or other code of such an app that reads or writes the app's tables directly, past the layer, for example with `db.query(...)`, `prisma.order.findMany()`, `supabase.from('orders').select()` or `session.exec(select(Order))`: it misses what the layer does for all the others, such as a tenant filter, a condition that hides deleted rows or clearing a cache. All such places in one app are one problem, not one each. These are correct and not a fault: an app that calls the database directly from its pages and handlers everywhere, because it has no layer; an app organized by feature, where each feature's folder holds its own handler, logic and database calls; pages, handlers and actions that call one data module or a query function directly, with no services between; a separate module of queries for lists and reports; a service or a handler that opens the transaction or receives the session and only hands it to the layer; browser code that uses the Supabase client under row level security, because it can't import the server's layer; calls to sign-in, file storage or realtime that go through the same client, such as `supabase.auth.getClaims()`; a library that is handed the database client, such as the database adapter of a sign-in library; migrations, seeds, maintenance scripts, tests and a health check such as `select 1`; an app with no lint rule or CI check for this. A program that is deployed on its own, such as an edge function or a worker that can't import the layer, is judged by its own calls. Whether the caller may see or change the data is a separate question that this one does not answer. When too little of the code is seen to tell whether the app has a layer, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Move each database call that goes around the layer into the repository or data access module that the rest of the app uses, together with any filter or permission check that stood beside it, keep business logic in the service layer and keep the controller limited to HTTP handling. Add or confirm the lint/AST checks (arch-handler-no-db-1 and arch-no-cross-boundary-imports-1) run in CI to keep the boundary enforced going forward. Verify by confirming that the places named contain no direct database call, that each still checks who may see or change the record, and that the lint check passes.
+Before you move a call, compare how the two places reach the database. With Supabase, a client that
+carries the signed-in user's session is held to the row level security policies. A client with a
+secret key or the `service_role` key alone is not, and neither is a direct connection, for example
+with Prisma or Drizzle, whose role bypasses the policies, as `postgres` does. When the call at
+<path> uses the first kind and the layer the second, the moved call would read, change or delete
+everybody's rows. In that case let the function in the layer take the user's client as an argument.
+Or let it take the caller's id from the verified session, never from the request's own fields, and
+check in the same function who may see or change the record. The other way round, a job or a webhook
+has no signed-in user, so through the user's client it would find no rows. The same care applies to
+a connection that sets the user or the tenant for the database's own policies.
+
+Then move one call at a time into the layer, together with every filter and every permission check
+that stood beside it. When the call was part of a transaction, hand that transaction to the
+function. Look at what the layer adds, such as a tenant filter or a condition that hides deleted
+rows: the answer can now hold fewer rows, so confirm that this is wanted. When the layer caches an
+answer that depends on who asks, the user or the tenant has to be part of the cache key.
+
+Verify on a test copy, with two accounts, that each one sees and changes only its own records, that
+a request which was refused before is still refused and that the place no longer calls the database
+directly. A lint rule that blocks importing the database client outside the layer helps to keep it
+that way. It is optional.
 """
 effort = "medium"
-why = "Prevents business logic hiding inside the query layer; keeps each layer testable and swappable."
+why = "One place then holds what every query needs, and a change to a table is made once."
 
 [[option]]
 id = "controllers-services-and-repositories-are-not-se"
 label = "No layer separation: pages and handlers call the database directly"
-directive = "Pages and handlers call the database directly, and the app keeps no separate layer for it. Each of them checks who may see or change the record itself and passes values as parameters, because no layer does it for them. When several features come to share a table, a layer is added and all calls to that table move into it together."
+directive = "Pages and handlers call the database directly, and the app keeps no separate layer for it. Each of them checks who may see or change the record itself and passes values as parameters, because no layer does it for them. When several features come to share a table, a layer can be added, and all calls to that table move into it together."
 why = "Fine for a small app: there is less code to read and one file shows all that a page does. As the app grows, a change to a table touches more places."
 
 [[option]]
 id = "has-layers-and-goes-around-them"
 violates = true
-label = "Has layers and goes around them"
-directive = "Most database calls go through repositories, a data access module or services, and some pages, handlers or other code call the database directly past that layer."
-why = "A call that goes around the layer misses what the layer does for all the others, such as a tenant filter, a soft-delete condition or a cache that has to be cleared. A change to the table is then made in the layer and forgotten in the place that went around it."
+label = "Most database calls go through a layer and some go around it"
+directive = "Most database calls go through repositories, a data access module or services, and some pages, handlers or other code read or write the app's tables directly past that layer."
+remediation = """
+Before you move a call, compare how the two places reach the database. With Supabase, a client that
+carries the signed-in user's session is held to the row level security policies. A client with a
+secret key or the `service_role` key alone is not, and neither is a direct connection, for example
+with Prisma or Drizzle, whose role bypasses the policies, as `postgres` does. When the call at
+<path> uses the first kind and the layer the second, the moved call would read, change or delete
+everybody's rows. In that case let the function in the layer take the user's client as an argument.
+Or let it take the caller's id from the verified session, never from the request's own fields, and
+check in the same function who may see or change the record. The other way round, a job or a webhook
+has no signed-in user, so through the user's client it would find no rows. The same care applies to
+a connection that sets the user or the tenant for the database's own policies.
+
+Then move one call at a time into the layer, together with every filter and every permission check
+that stood beside it. When the call was part of a transaction, hand that transaction to the
+function. Look at what the layer adds, such as a tenant filter or a condition that hides deleted
+rows: the answer can now hold fewer rows, so confirm that this is wanted. When the layer caches an
+answer that depends on who asks, the user or the tenant has to be part of the cache key.
+
+Verify on a test copy, with two accounts, that each one sees and changes only its own records, that
+a request which was refused before is still refused and that the place no longer calls the database
+directly. A lint rule that blocks importing the database client outside the layer helps to keep it
+that way. It is optional.
+"""
+effort = "medium"
+why = "A call that goes around the layer misses what the layer does for all the others, such as a tenant filter, a condition that hides deleted rows or a cache that has to be cleared. A change to the table is then made in the layer and forgotten in the place that went around it."
 
 [[option]]
 id = "vertical-slice-architecture-organize-by-feature"
-label = "vertical-slice architecture: organize by feature/use-case, not by horizontal layer"
-directive = "Organize code by feature or use-case rather than by horizontal layer: each slice (e.g. 'create-order', 'invite-member') owns its own handler, logic and data-access code end to end, instead of routing every feature through a project-wide controllers/services/repositories split. Cross-cutting infrastructure (DB client setup, auth middleware) may still be shared, but business logic and query calls for a given feature live together in that feature's slice."
-why = "Keeps everything needed to understand or change one feature in a small number of co-located files, so there is less cross-file navigation per change and a whole feature can be deleted cleanly by deleting its slice. The trade-off is real: infrastructure code (query builders, validation helpers, mapping logic) tends to be duplicated across slices instead of centralized in one repository layer, and the horizontal-layering benefit of swapping an entire layer's implementation in one place (e.g. replacing the persistence library for every aggregate at once) is lost because persistence logic is scattered across slices rather than concentrated in a repository tier."
+label = "Code is organized by feature, and each feature holds its own handler, logic and database calls"
+directive = "Code is organized by feature or use case and not by layer: each feature (such as 'create order' or 'invite member') owns its handler, its logic and its database calls. What all features need, such as the setup of the database client or the sign-in check, may still be shared."
+why = "Everything needed to understand or change one feature stands together, and a feature can be deleted with its folder. The price is that some code is repeated between features and that a change of the database library touches each of them."

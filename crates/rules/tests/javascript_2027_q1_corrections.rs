@@ -60,7 +60,7 @@ const CORRECTIONS: &[Correction] = &[
         gone: "automatic request memoization and caching",
     },
     Correction {
-        rule: "JAVASCRIPT-TESTING-DETERMINISTIC-1",
+        rule: "TESTING-DETERMINISTIC-1",
         good: "tests-are-deterministic-clocks-timers-and-randoms-are-controlled",
         correct_case:
             "Waiting for an asynchronous result with waitFor or a findBy query, as Testing Library \

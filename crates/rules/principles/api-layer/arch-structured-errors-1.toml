@@ -1,6 +1,6 @@
 id = "ARCH-STRUCTURED-ERRORS-1"
-version = 8
-title = "Error responses use a structured envelope with stable machine-readable codes"
+version = 9
+title = "Code tells API errors apart by the status or a stable code, never by the wording of a message"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
@@ -11,51 +11,107 @@ inspectable = true
 # inconsistency is paid again by each new feature on both sides of the contract.
 deviation_ceiling = "high"
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: it requires a custom CI gate. A contract test that hits representative failure paths and validates each error body against the project's envelope schema (a top-level error object with a stable code, a human message and optional details), optionally paired with a project-configured static check that handlers throw typed errors and route through the single error-rendering middleware rather than writing ad hoc bodies. No generic linter knows the project's envelope shape. Conformance holds when such a gate runs in CI and a handler that returns a bare string or an empty body fails it; it fails when error shapes vary per endpoint with no shared renderer."
+qualifies = "Applies to the error answers of an API and to the code that reads them. The fault is a caller that decides by the wording of a message, two failures that need different reactions and can't be told apart, or error forms within one API that the reading code doesn't expect. A small app that shows a message or decides by the status is not at fault, whatever form its errors have. Coverage is by review of the code; there is no mechanical check."
 verification = "grounded"
 
 [[sources]]
 url = "https://www.rfc-editor.org/rfc/rfc9457.html"
-title = "RFC 9457: Problem Details for HTTP APIs"
+title = "RFC 9457: Problem Details for HTTP APIs: consumers should not parse the detail text, and many status codes need no extra detail"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/handling-errors/"
+title = "FastAPI documentation: Handling Errors: an HTTPException is answered as a JSON object with a detail field"
+
+[[sources]]
+url = "https://expressjs.com/en/guide/error-handling/"
+title = "Express documentation: Error Handling: error-handling middleware is one way to answer errors in one place"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/graphql/graphql-spec/main/spec/Section%207%20--%20Response.md"
+title = "GraphQL specification: Response: every error has a message, and further data goes into its extensions entry"
 
 [decision]
-question = "What shape do API error responses take?"
+question = "How does code that calls the API find out which error it got?"
 default = "error-responses-use-a-structured-envelope-with-stable-machine-readable-codes"
-why = "Stringly-typed error messages are a leading source of brittle client code because logic ends up doing substring matches on text that was meant for humans. Stable machine-readable codes let clients build reliable retry, fallback, and UX behavior without coupling to wording. Returning plain string error messages forces clients to pattern-match on text; one copy edit silently breaks every consumer that pattern-matched the old wording. Returning HTTP status codes only without a body envelope does not carry enough resolution to distinguish between three different validation failures that share the same status, so clients cannot react appropriately. Per-endpoint custom error shapes force clients to write per-endpoint parsing, and the surface area grows with every new endpoint, instead of shrinking to a single shape across the API."
+why = "A message is written for people and gets reworded, translated or corrected. Code that looks for certain words in it stops working on that day, and nothing reports it. A status code is often enough. Where two failures share a status and the caller has to treat them differently, a short code that never changes tells them apart. One error form for the whole API lets the caller read every error with the same few lines."
 
 [[option]]
 id = "error-responses-use-a-structured-envelope-with-stable-machine-readable-codes"
-label = "Error responses use a structured envelope with stable machine-readable codes"
-directive = "Every 4xx and 5xx response uses the same shape: a top-level error object containing a code (a stable identifier like INVALID_EMAIL or RATE_LIMITED), a message (a human-readable description) and an optional details object for field-level errors or context. Codes are documented and remain stable across releases; messages may evolve freely. Clients pattern-match on code, never on message. A body in the RFC 9457 Problem Details shape (application/problem+json) with a stable type or code is accepted too, as long as the whole API uses it. Enforced at the controller layer with a single error-rendering middleware that all handlers route through."
+label = "Code tells API errors apart by the status or a stable code"
+directive = "Code that has to tell one API error from another does so by the status or by a stable code in the answer, and one API answers its errors in a form that its callers can read. The fault is one of these three, seen in the code. First, a caller decides by the wording of an error message from the project's own API (`if (err.message === 'Email already used')`, `'limit' in data['error']`), so one reworded sentence breaks it without a notice. Second, two failures that the caller has to treat differently arrive with the same status and nothing that tells them apart. Third, endpoints of one API put the error in different places and the code that reads it expects only one of them, so the user sees an empty or a wrong message. It is medium when the app then does the wrong thing and low when only a text on the screen is wrong. These are correct and not a fault: an app whose endpoints answer `{ error: 'Not found' }` or another plain message with a fitting status, when its screens only show the text or decide by the status; the framework's own form, such as FastAPI's `{ \"detail\": \"Item not found\" }`; problem details as in RFC 9457; GraphQL errors with a message and a code under `extensions`; tRPC errors with their code under `data`; an answer without a body when the status says it all, such as 401, 404 or 429; a separate form for field errors that the reading code knows; the answer to a webhook sender, who looks only at the status; a result such as `{ ok: false, error }` from a server action; an error that a proxy or the host sends in its own form; a check of the text of an error that comes from an outside service or a library. It doesn't matter how the answer is built: in a middleware, in a helper such as `jsonError(...)` that every handler calls, in a wrapper, in an error type or in the handler itself. When the callers aren't in the code you can see (a public API, a mobile app in another repository), the answer is \"not determined\" and no fault is asserted. Raw error text of a database or a library in the answer is covered by the convention on leaked error details and not by this one."
 remediation = """
-Change the error response shape for this endpoint to a structured envelope with a stable code (like INVALID_EMAIL), a human-readable message and an optional details object for field-level context. Keep the code stable across releases even if the message wording changes. Verify by triggering a 4xx/5xx from the endpoint and confirming the response body contains the code/message/details envelope instead of a plain string or empty body.
+Give each failure at <path> that a caller has to recognize a stable code, such as `EMAIL_TAKEN`, and add it
+next to what the endpoint sends today: `{ "error": "This email is already used", "code": "EMAIL_TAKEN" }`.
+Keep the old fields, their types and the status code, because open browser tabs, installed mobile apps and
+other callers still read them. In FastAPI, leave `detail` a text and add the code beside it in an exception
+handler. Where endpoints of one API use different forms, send the common form in addition to the old one.
+Deploy the server first. Then let the callers decide by the code, and keep the old check as a fallback until
+no old caller is left. One shared function or error handler that builds the answer keeps the form the same.
+Verify on a test copy by causing each failure: the status and the old fields are unchanged, the code is there,
+and the screen still reacts correctly after you reword the message.
 """
 effort = "medium"
-why = "Stringly-typed error messages are a leading source of brittle client code because logic ends up doing substring matches on text that was meant for humans."
+why = "A code that never changes lets the caller react correctly, however often the message is reworded."
 
 [[option]]
 id = "error-responses-are-plain-strings-or-contain-onl"
 violates = true
-label = "Plain string error responses"
-directive = "error responses are plain strings (or contain only a free-form message field) and clients are expected to pattern-match on the human-readable wording"
-why = "Plain string errors force clients to pattern-match on text; one copy edit silently breaks every consumer that pattern-matched the old wording."
+label = "Code decides by the wording of an error message"
+directive = "A caller of the project's own API compares or searches the text of an error message to decide what to do, because the answer holds nothing else that tells the error apart."
+remediation = """
+Give each failure at <path> that a caller has to recognize a stable code, such as `EMAIL_TAKEN`, and add it
+next to what the endpoint sends today: `{ "error": "This email is already used", "code": "EMAIL_TAKEN" }`.
+Keep the old fields, their types and the status code, because open browser tabs, installed mobile apps and
+other callers still read them. In FastAPI, leave `detail` a text and add the code beside it in an exception
+handler. Where endpoints of one API use different forms, send the common form in addition to the old one.
+Deploy the server first. Then let the callers decide by the code, and keep the old check as a fallback until
+no old caller is left. One shared function or error handler that builds the answer keeps the form the same.
+Verify on a test copy by causing each failure: the status and the old fields are unchanged, the code is there,
+and the screen still reacts correctly after you reword the message.
+"""
+effort = "medium"
+why = "The day somebody corrects or translates the message, the comparison no longer matches. The app then treats a known error as an unknown one, and nothing fails or is logged."
 
 [[option]]
 id = "error-responses-use-only-the-http-status-code-wi"
 violates = true
-label = "Status code only, no body"
-directive = "error responses use only the HTTP status code with an empty body, and clients distinguish failure modes by status code alone"
-why = "Status-code-only errors do not carry enough resolution to distinguish between different validation failures that share the same status code, so clients cannot react appropriately."
+label = "Failures that need different reactions arrive with the same status and nothing to tell them apart"
+directive = "Two failures of an endpoint that the caller has to treat differently share one status code, and the answer holds no code or field that tells them apart."
+remediation = """
+Give each failure at <path> that a caller has to recognize a stable code, such as `EMAIL_TAKEN`, and add it
+next to what the endpoint sends today: `{ "error": "This email is already used", "code": "EMAIL_TAKEN" }`.
+Keep the old fields, their types and the status code, because open browser tabs, installed mobile apps and
+other callers still read them. In FastAPI, leave `detail` a text and add the code beside it in an exception
+handler. Where endpoints of one API use different forms, send the common form in addition to the old one.
+Deploy the server first. Then let the callers decide by the code, and keep the old check as a fallback until
+no old caller is left. One shared function or error handler that builds the answer keeps the form the same.
+Verify on a test copy by causing each failure: the status and the old fields are unchanged, the code is there,
+and the screen still reacts correctly after you reword the message.
+"""
+effort = "medium"
+why = "The caller can't know which failure it got, so it shows the wrong message or takes the wrong step for one of them."
 
 [[option]]
 id = "each-endpoint-defines-its-own-custom-error-respo"
 violates = true
-label = "Per-endpoint custom shapes"
-directive = "each endpoint defines its own custom error response shape, and clients implement per-endpoint error parsing rather than a single shared parser"
-why = "Per-endpoint custom shapes force clients to write per-endpoint parsing; the surface area grows with every new endpoint instead of shrinking to a single shared parser."
+label = "Endpoints of one API answer errors in forms that the reading code doesn't expect"
+directive = "Endpoints of one API put the error in different places or types, and the code that reads the answer expects only one of them."
+remediation = """
+Give each failure at <path> that a caller has to recognize a stable code, such as `EMAIL_TAKEN`, and add it
+next to what the endpoint sends today: `{ "error": "This email is already used", "code": "EMAIL_TAKEN" }`.
+Keep the old fields, their types and the status code, because open browser tabs, installed mobile apps and
+other callers still read them. In FastAPI, leave `detail` a text and add the code beside it in an exception
+handler. Where endpoints of one API use different forms, send the common form in addition to the old one.
+Deploy the server first. Then let the callers decide by the code, and keep the old check as a fallback until
+no old caller is left. One shared function or error handler that builds the answer keeps the form the same.
+Verify on a test copy by causing each failure: the status and the old fields are unchanged, the code is there,
+and the screen still reacts correctly after you reword the message.
+"""
+effort = "medium"
+why = "For the endpoints with the other form the reading code finds nothing, so the user sees an empty, a wrong or a general message instead of the reason."
 
 [[option]]
 id = "rfc9457-problem-details"
-label = "RFC 9457 Problem Details for HTTP APIs"
-directive = "Error responses use the IETF RFC 9457 'application/problem+json' shape: a JSON object with type (a URI reference identifying the problem type, or the literal string 'about:blank'), title (a short, human-readable summary that is the same for every occurrence of this problem type), status (the HTTP status code, duplicated in the body for convenience), detail (a human-readable explanation specific to this occurrence) and instance (a URI reference identifying this specific occurrence). Project-specific extension members (a stable machine-readable code, field-level validation errors, etc.) are added alongside the standard members, all of which are optional, rather than under names that replace them. Responses are served with Content-Type: application/problem+json."
-why = "RFC 9457 is the IETF standard for structured HTTP error bodies, so adopting it is a client-agnostic shape in the format the spec defines: off-the-shelf HTTP clients, API gateways, and tooling that already understand application/problem+json can parse the error without any project-specific documentation, and the type URI gives a natural place to publish machine-readable per-error-type documentation. It is effectively a strict superset of a plain code/message/details envelope (the project's stable code can ride as an extension member or as the type URI, and message maps to detail), so adopting it costs little for a project already using a structured envelope, while buying interoperability with any client or gateway that already speaks the standard."
+label = "Errors use the problem details form of RFC 9457"
+directive = "Error answers use the `application/problem+json` form of RFC 9457: a JSON object with the members `type`, `title`, `status`, `detail` and `instance`, all of them optional. A missing `type` counts as `about:blank`. The project's own members, such as a stable code or the field errors, stand beside them. Callers decide by `type`, by the status or by the project's code and never by the text in `detail`."
+why = "A published form that any client can read without the project's own documentation. It suits an API that others use. For an app that is its own only caller it brings little over a simple form."

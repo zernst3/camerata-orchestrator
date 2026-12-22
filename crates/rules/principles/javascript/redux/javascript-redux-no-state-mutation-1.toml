@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-REDUX-NO-STATE-MUTATION-1"
-version = 4
-title = "Reducers never mutate existing state; they produce a new state value"
+version = 5
+title = "Redux state is never changed in place, except through the drafts that Redux Toolkit and Immer provide"
 domain = "javascript:redux"
 layer = "library"
 enforcement = "structured"
@@ -11,25 +11,45 @@ verification = "grounded"
 
 [[sources]]
 url = "https://redux.js.org/style-guide/#do-not-mutate-state"
-title = "Redux Style Guide: Do Not Mutate State (Priority A: Essential)"
+title = "Redux Style Guide: Do Not Mutate State (Priority A: Essential), inside reducers and in all other code, with Immer as an accepted way"
+
+[[sources]]
+url = "https://redux.js.org/toolkit/usage/immer-reducers"
+title = "Redux Toolkit: Writing Reducers with Immer: createSlice and createReducer make changes to the draft safe, and assigning to state itself has no effect"
 
 [decision]
 question = "How do Redux reducers produce the next state from the current state?"
 default = "reducers-never-mutate-existing-state-they-produce-a-new-state-value"
-why = "Redux's entire model rests on state being treated as immutable: the store holds one state object, and change is expressed by replacing it with a new object, never editing the old one in place. Two things break the moment a reducer mutates the previous state directly. First, React-Redux decides whether a connected component needs to re-render by comparing the previous and next state references with a shallow (===) check; an in-place mutation keeps the same reference, so the comparison says 'unchanged' and the UI silently fails to update even though the data did change. Second, time-travel debugging, undo/redo, and the devtools all assume past states are preserved, and a mutation corrupts that history. The correct shape is to return a new object/array with the changed parts replaced (via spreads, or via Redux Toolkit's createSlice, which wraps Immer so apparently-mutating code produces an immutable update under the hood). Editing state directly because it is fewer keystrokes produces a store that updates internally but a UI that does not move, which reads as a baffling 'my state changed but nothing rendered' bug rather than an error."
+why = "Components that read Redux state are drawn again when the value they read is a new one. A reducer that changes the old object and returns it hands back the same object, so the screen doesn't change although the data did. Redux Toolkit solves this with Immer: inside createSlice, createReducer or produce the code works on a draft, and Immer makes a new state from it. Code that looks like a change in place is right there and wrong elsewhere."
 
 [[option]]
 id = "reducers-never-mutate-existing-state-they-produce-a-new-state-value"
-label = "Reducers never mutate existing state; they produce a new state value"
-directive = "Reducers treat the incoming state as read-only and return a new state value with the changed parts replaced, never assigning to a property of the existing state, pushing to an existing array or otherwise editing it in place. Spreads (or Immer, as used internally by Redux Toolkit's createSlice) produce the new value. The 'mutating' syntax inside createSlice is permitted precisely because Immer turns it into an immutable update; raw mutation of state outside that wrapper is forbidden."
+label = "Reducers return a new state value or change an Immer draft"
+directive = "Redux state is never changed in place. The fault is code that edits the real state: a reducer written by hand, outside Redux Toolkit and Immer, that assigns to `state.x`, pushes to a list in the state or sorts it and returns the same object; or a component, selector or thunk that changes what it read from the store, such as `.sort()`, `.reverse()` or an assignment on a value from useSelector or getState. Components then don't notice the change and show old data. Two mistakes with drafts belong here too: assigning a new value to `state` itself (`state = action.payload`), which changes nothing, and changing the draft and also returning another value, which Immer refuses with an error. So does changing an instance of a class inside a draft, because Immer doesn't follow classes that aren't marked for it. These are correct and not a fault: `state.items.push(item)`, `state.count += 1` or `delete state.byId[id]` in the reducers and extraReducers of createSlice, in createReducer, in Immer's produce and in a helper function that such a reducer calls with its draft; an adapter from createEntityAdapter; a Map or Set in a draft after enableMapSet; `return action.payload` or `return initialState` to replace the state; changes to a copy made first, such as `[...state.items].sort()` or an object after a spread; stores of other libraries, such as Pinia, Zustand with Immer, MobX or Vue. When you can't see whether a reducer is passed to createSlice or createReducer, the answer is \"not determined\"."
 remediation = """
-Change the reducer to return a new state value with the changed parts replaced (via a spread or Immer, as Redux Toolkit's createSlice provides internally) instead of assigning to or pushing onto the existing state object. Verify by confirming the previous state reference is unchanged after the action is dispatched and only the new returned state reflects the update.
+In a reducer written by hand at <path>, return a new object with the changed parts replaced, and copy
+every level on the way to the change: `{ ...state, user: { ...state.user, name } }`. In a component or
+a selector, copy before you sort or change: `[...items].sort(...)`. Put a copy that a selector makes
+into a memoized selector, or it is a new list on every call and components are drawn too often. Inside
+createSlice, either change the draft or return a new value. To replace the whole state, use
+`return`. Don't copy code from createSlice into a reducer without Immer. Some screens will now update
+where they stood still before, so look at effects that depend on this state. Verify on a test copy by
+using the feature and confirming that the screen shows the change at once and that no error about
+changed state appears in the console.
 """
-why = "React-Redux uses a shallow reference check to decide on re-renders, so an in-place mutation keeps the same reference, reports 'unchanged', and silently fails to update the UI; it also corrupts time-travel debugging and undo history."
+effort = "low"
+why = "A changed value is a new value, so every component that reads it is drawn again."
 
 [[option]]
 id = "reducers-mutate-the-existing-state-object-in-pla"
 violates = true
-label = "Mutate state in place within reducers"
-directive = "reducers mutate the existing state object in place and return it, relying on the mutated reference to carry the change, rather than returning a new state value with the changed parts replaced"
-why = "Mutating the existing state object in place and returning it keeps the same object reference, so React-Redux's shallow === check reports the state as unchanged and the UI silently fails to update even though the data changed. The same in-place mutation also corrupts time-travel debugging and undo/redo history, which assume past states are preserved; this produces a 'my state changed but nothing rendered' bug rather than an error."
+label = "Redux state is changed in place outside an Immer draft"
+directive = "A reducer that doesn't use Redux Toolkit or Immer edits the state object it was given and returns it, or a component, selector or thunk changes a value that it read from the store."
+why = "The state still is the same object after the change, so components don't notice it and go on showing old data. The user changes something, nothing happens on the screen, and there is often no error that points to the cause."
+remediation = """
+In the reducer at <path>, return a new object with the changed parts replaced and copy every level on
+the way to the change, or write the reducer with createSlice, where Immer does it. In a component or
+a selector, copy before you sort or change. Verify on a test copy by using the feature and confirming
+that the screen shows the change at once.
+"""
+effort = "low"

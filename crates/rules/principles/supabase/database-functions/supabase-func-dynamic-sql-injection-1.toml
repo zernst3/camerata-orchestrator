@@ -1,6 +1,6 @@
 id = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
-version = 8
-title = "A database function must not EXECUTE SQL its caller sends or a query string built from unquoted values (|| concatenation or format()'s %s)"
+version = 9
+title = "A database function runs only SQL that it writes itself, with values from outside quoted or bound"
 domain = "supabase:database-functions"
 # General Postgres, not just Supabase: a plpgsql function that EXECUTEs a dynamically-built query
 # string assembled via `||` concatenation or `format()`'s non-escaping `%s` placeholder is
@@ -27,16 +27,13 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (the EXECUTE and its string assembly live in a function (or DO block) body; the GRANT EXECUTE that raises severity is a routine statement too); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_routines" }
-# Severity floor. Rationale: an attacker-controlled value flowing into an EXECUTE'd string built
-# without escaping is SQL injection inside the database (CWE-89), invisible to any checker that
-# only reads application-language source. High is the minimum, and deliberately no ceiling: the
-# reachability escalation recorded in `qualifies` (anon, public or authenticated can call the
-# function, which puts the injection one API call away) raises
-# the same defect to critical, and a ceiling here would silently flatten that.
-min_severity = "high"
+# Severity floor. Injected SQL that a visitor can reach is critical, and one that any signed-in user
+# can reach is high or critical. The same flaw in a function that only the server may call needs a
+# second mistake on the server before it hurts (CWE-89), so the floor is medium. No ceiling.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-splitter-aware check over CREATE FUNCTION/PROCEDURE bodies. Two shapes in a dollar-quoted plpgsql body are flagged. The first is an EXECUTE whose whole statement is one of the function's own input parameters, or a local variable that was only ever set from one: the function runs any SQL its caller sends. The second is an EXECUTE whose assembled string uses `||` concatenation with an unquoted operand, or a format() call whose template uses the non-escaping %s placeholder alongside an unquoted argument. An operand is quoted when it is a literal (`$tag$...$tag$` and `E'...'` included), a call to quote_ident(), quote_literal() or quote_nullable(), a value whose type can't carry SQL (a number, boolean, uuid, date or time, or regclass and its relatives, whose text form PostgreSQL quotes itself), a format() call that uses only %L and %I or a local variable built from such pieces alone. One unquoted operand in the same statement still counts. EXECUTE ... USING's bound-argument form is excluded by construction. Severity is keyed on who can call the function: critical when anon, public or authenticated can and high when none of them can. PostgreSQL grants EXECUTE to every role on a new function, so no GRANT is needed. It counts as closed only when `public`, `anon` and `authenticated` have each lost the right. The CREATE, GRANT, REVOKE, ALTER DEFAULT PRIVILEGES, DROP and ALTER FUNCTION statements of all SQL files of one Supabase project are replayed in order and the last one wins. Two projects in one repository don't share their rights. A default revoke limited to one schema leaves the global default in force. Some Supabase projects also grant EXECUTE to anon and authenticated by name on every new function in the schema public, which no migration shows, so after a revoke from public alone the finding says it can't tell. A function in a schema that the list in `supabase/config.toml` leaves out is not reachable and a trigger function can't be called at all. Without such a list a grant by name still counts in every schema and the finding says that the exposed schemas are unknown. The default right counts in the schema public alone then. Outside a Supabase or PostgREST project only a named GRANT to one of the three roles counts. Conformance holds when no function EXECUTEs a statement its caller sends and every EXECUTE'd dynamic query is built with format()'s %L/%I, the quote functions or a bound USING argument instead of %s or an unquoted || operand."
+qualifies = "Applies to `EXECUTE` in database functions. The fault is SQL that someone outside can shape: a statement the caller sends, unquoted text from outside or, in a SECURITY DEFINER function that outsiders can call, a table name without a list. Text that the function writes itself, a value checked against a list and names that PostgreSQL supplies are no fault. A pattern check covers part of this; the rest is by review of the code. The pattern check: Two shapes in a dollar-quoted plpgsql body are flagged. The first is an EXECUTE whose whole statement is one of the function's own input parameters, or a local variable that was only ever set from one: the function runs any SQL its caller sends. The second is an EXECUTE whose assembled string uses `||` concatenation with an unquoted operand, or a format() call whose template uses the non-escaping %s placeholder alongside an unquoted argument. An operand is quoted when it is a literal (`$tag$...$tag$` and `E'...'` included), a call to quote_ident(), quote_literal() or quote_nullable(), a value whose type can't carry SQL (a number, boolean, uuid, date or time, or regclass and its relatives, whose text form PostgreSQL quotes itself), a format() call that uses only %L and %I or a local variable built from such pieces alone. One unquoted operand in the same statement still counts. EXECUTE ... USING's bound-argument form is excluded by construction. Severity is keyed on who can call the function: critical when anon, public or authenticated can and high when none of them can. PostgreSQL grants EXECUTE to every role on a new function, so no GRANT is needed. It counts as closed only when `public`, `anon` and `authenticated` have each lost the right. The CREATE, GRANT, REVOKE, ALTER DEFAULT PRIVILEGES, DROP and ALTER FUNCTION statements of all SQL files of one Supabase project are replayed in order and the last one wins. Two projects in one repository don't share their rights. A default revoke limited to one schema leaves the global default in force. Some Supabase projects also grant EXECUTE to anon and authenticated by name on every new function in the schema public, which no migration shows, so after a revoke from public alone the finding says it can't tell. A function in a schema that the list in `supabase/config.toml` leaves out is not reachable and a trigger function can't be called at all. Without such a list a grant by name still counts in every schema and the finding says that the exposed schemas are unknown. The default right counts in the schema public alone then. Outside a Supabase or PostgREST project only a named GRANT to one of the three roles counts."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/89.html"
@@ -44,94 +41,72 @@ title = "CWE-89: Improper Neutralization of Special Elements used in an SQL Comm
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/plpgsql-statements.html#PLPGSQL-STATEMENTS-EXECUTING-DYN"
-title = "PostgreSQL docs: PL/pgSQL: Executing Dynamic Commands (EXECUTE ... USING and quoting values in dynamic queries with quote_ident, quote_literal and quote_nullable)"
+title = "PostgreSQL documentation: PL/pgSQL: Executing Dynamic Commands: values go in through USING or the quote functions, and USING works only for data values"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/functions-string.html#FUNCTIONS-STRING-FORMAT"
-title = "PostgreSQL docs: format(): %L quotes a literal, %I quotes an identifier, %s inserts a string value AS-IS with no escaping"
+title = "PostgreSQL documentation: format(): %L quotes a literal, %I quotes an identifier, %s inserts the text as it is"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/datatype-oid.html"
-title = "PostgreSQL docs: Object Identifier Types: the output functions of regclass and its relatives use double quotes where needed to make the output a valid SQL identifier"
+title = "PostgreSQL documentation: Object Identifier Types: regclass and its relatives are written with quotes where the name needs them"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/event-triggers"
+title = "Supabase docs: Event Triggers: an event trigger that builds its statement from object_identity"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/api/securing-your-api"
 title = "Supabase docs: Securing your API: which roles may call a new function by default and how to revoke it"
 
 [decision]
-question = "Must a database function run only statements it writes itself, with every value put in through an escaping/bound channel (format()'s %L/%I, quote_ident/quote_literal/quote_nullable or EXECUTE ... USING)?"
+question = "Can anyone outside the function shape the SQL that it runs through EXECUTE?"
 default = "require-escaping-or-bound-dynamic-sql"
-why = """
-PostgreSQL's own PL/pgSQL documentation says what to do with a value that goes into a dynamic
-command: pass it in the `USING` clause, which it calls "much less prone to SQL-injection attacks",
-or quote it with `quote_ident`, `quote_literal` or `quote_nullable` before insertion. A value put in
-raw is the defect CWE-89 names for any language. `EXECUTE`'s dynamically-built string has no SQL-parser-level distinction between code
-and data once it's been assembled: exactly like string-built SQL in application code (the
-existing SEC-NO-QUERY-GRAMMAR-INJECTION-1 rule's own target), except this shape lives INSIDE the
-database, in a function body, invisible to any checker that only scans application-language
-source files.
-
-`format()`'s own documentation draws the exact safe/unsafe line this rule enforces: `%L` quotes
-its argument as an SQL literal (escaping embedded quotes), `%I` quotes it as a double-quoted
-identifier. Both are SAFE because they neutralize the value's ability to terminate the intended
-token. `%s` inserts the argument's string value with NO escaping at all. If the argument is
-attacker-controlled, `%s` provides zero protection, functionally identical to naive `||`
-concatenation. `EXECUTE '...' USING value` is Postgres's bound-parameter form for dynamic SQL,
-exactly analogous to a prepared statement's placeholder, and is unconditionally safe regardless
-of what flows into it.
-
-A function that hands one of its own parameters to `EXECUTE` as the whole statement is the same
-defect with nothing left to break out of: whoever can call it writes the SQL. Quoting can't help
-there, because the parameter is the statement. The only fixes are to remove the function or to
-replace it with one that does one single named job.
-
-Severity is driven by reachability. PostgreSQL lets every role call a new function until the right
-is revoked, so a function with this defect is one API request away unless `public`, `anon` and
-`authenticated` have each lost it. A function that any of them can call is Critical rather than High. The technical defect is identical either way, but who can
-trigger it changes the urgency.
-"""
+why = "`EXECUTE` turns a string into SQL. PostgreSQL's documentation says how a value gets into that string safely: through `USING`, or quoted with `quote_ident`, `quote_literal`, `quote_nullable` or `format()` with `%I` and `%L`. A value that goes in as plain text can bring SQL of its own (CWE-89). Text that the function writes itself, such as `asc` or `desc`, can't, and there is no way to quote it either."
 
 [[option]]
 id = "require-escaping-or-bound-dynamic-sql"
-label = "Functions run only their own statements, with values quoted by %L/%I or quote_* or bound with USING"
-directive = """
-Every query string a database function builds and runs through `EXECUTE` is assembled through a
-channel that neutralizes its inputs. `format()`'s `%L` quotes a value as an SQL literal and `%I`
-quotes it as an identifier; `quote_literal`, `quote_nullable` and `quote_ident` do the same for a
-value joined with `||`; `EXECUTE '... $1 ...' USING value` binds the value the way a prepared
-statement's placeholder does. Any of those is safe regardless of what flows into it.
-
-A value whose type can't carry SQL needs none of them: a number, boolean, uuid, date or time, or a
-`regclass`, which PostgreSQL writes with quotes where the name needs them. Once such a value is cast
-to text and changed, it counts as text again.
-
-An unquoted value joined with `||` or put in by `format()`'s `%s` is not: it is inserted verbatim
-with no escaping. Once a string has been assembled that way, the SQL parser has no distinction left
-between the code the author wrote and the data a caller supplied, so an attacker-controlled value
-injects arbitrary SQL. Fully static EXECUTE strings are fine; the defect is the non-escaping channel,
-not dynamic SQL itself.
-
-No function runs a statement its caller sends. A function that hands a parameter to `EXECUTE` as the
-whole statement gives every caller its own rights in the database, and no quoting changes that. Each
-function does one single named job and takes only the values that job needs.
-"""
+label = "Functions run only their own SQL, and every value from outside is quoted, bound or checked against a list"
+directive = "`EXECUTE` in a database function runs a string as SQL. The fault is a string that someone outside can shape: a function that runs a whole statement its caller sends (`EXECUTE p_sql`), or one that puts text from a parameter, a request or a table that users fill into the string with `||` or `format()`'s `%s` and without quoting. The sender can add SQL of their own, which runs with the caller's rights or, in a SECURITY DEFINER function, with those of its owner. It is the same fault when a SECURITY DEFINER function that `anon` or `authenticated` can call takes the name of a table from its caller and doesn't compare it with a list: `%I` stops added SQL, but the caller still picks any table. These are correct and not a fault: `%L`, `quote_literal` and `quote_nullable` around a value, and `%I` and `quote_ident` around a name (around a value they are a fault: `' where team = ' || quote_ident(team)` returns every row when the caller sends `team`); `EXECUTE ... USING`; a value whose type can't carry SQL, such as a number, boolean, uuid, date or `regclass`; text that the function writes itself, joined with `||` or `%s`, such as `asc` or `desc` chosen by a `CASE` or a `WHERE` clause made of fixed pieces and quoted values; a value that was compared with a fixed list before; a name that PostgreSQL supplies, such as `object_identity` in an event trigger or `TG_TABLE_NAME`; a migration or `DO` block that loops over table names from the system catalog. One unquoted value from outside in the same string is still a fault. When the code doesn't show where a value comes from, the answer is \"not determined\" and no fault is asserted. A function that only the server may call has the same fault with less weight."
 remediation = """
-If `<function-name>` runs a statement its caller sends (`EXECUTE p_sql`), remove it, or replace it
-with one function per job that takes only the values the job needs: quoting is not a fix there.
-Otherwise replace the unsafe interpolation with an escaping or bound channel: use
-`format('...%I...', column_name)` or `quote_ident(column_name)` for an identifier,
-`format('...%L...', literal_value)` or `quote_literal(literal_value)` for a literal value or rewrite
-the EXECUTE as `EXECUTE '... $1 ...' USING value` to bind the value. Verify by confirming a payload
-containing the target quoting character (a single quote for a literal value or USING, a double quote
-or dot for an identifier) no longer changes which statement actually executes and that no remaining
-function accepts a whole statement.
+If `<function-name>` runs a statement that its caller sends, quoting doesn't help. Find out who
+calls it, write one function per job that takes only the values the job needs, and move the callers.
+Then run `revoke execute on function <function-name>(<argument-types>) from public, anon,
+authenticated;` and drop the function once nothing uses it. If visitors or users can call it today,
+revoke first, even though pages that use it stop working until they are moved. In all other cases
+change only the string. Bind a value with `EXECUTE '... $1 ...' USING value` or quote it with `%L`.
+Never put `%I` or `quote_ident` around a value. Quote the name of a column or table with `%I`, and compare it with a fixed list first. A schema and
+a table each need a `%I` of their own (`%I.%I`). A quoted name has to match exactly, capital letters
+included, so check what the callers send. For a sort direction or a similar keyword let the function
+choose the text: `case when p_desc then 'desc' else 'asc' end`. Replace the function with `create or
+replace function` and the same parameters, and repeat `security definer` and `set search_path` if it
+has them, because a replace drops the settings it doesn't name. Verify on a test copy that every
+normal call gives the same result as before and that a value with a single quote or a double quote
+in it is treated as a value or refused.
 """
-effort = "low"
-why = "Postgres's own format() function already ships the correct safe primitives (%L/%I) and EXECUTE already ships a bound-argument form (USING). The fix is substituting the escaping/bound form for the non-escaping one, not introducing new infrastructure. A function that runs its caller's SQL is removed or narrowed to one job."
+effort = "medium"
+why = "A quoted or bound value stays a value whatever it contains, and text that the function writes itself can't be changed from outside."
 
 [[option]]
 id = "dynamic-sql-assembled-by-concatenation"
 violates = true
-label = "A function EXECUTEs SQL its caller sends or a string assembled from unquoted values"
-directive = "A function body EXECUTEs one of its own parameters as the whole statement, or a query string built with `||` concatenation of an unquoted operand or `format()`'s `%s` with an unquoted argument, inserting the value with no escaping."
-why = "Rejected: a parameter run as the whole statement lets the caller write the SQL, and `||` or `%s` with an unquoted value lets it add its own. In a function any role can call, that is one API request away. The safe forms are `format()` `%L`/`%I`, the quote functions or `EXECUTE ... USING`."
+label = "A function runs SQL that its caller sends or a string that contains unquoted text from outside"
+directive = "A function passes a parameter to `EXECUTE` as the whole statement, or it puts text from a parameter, a request or a table that users fill into the string with `||` or `%s` and without quoting or a check against a list."
+why = "Whoever sends the value can add SQL of their own and read, change or delete data that the function was never meant to touch. When visitors can call the function, that takes a single request."
+remediation = """
+If `<function-name>` runs a statement that its caller sends, quoting doesn't help. Find out who
+calls it, write one function per job that takes only the values the job needs, and move the callers.
+Then run `revoke execute on function <function-name>(<argument-types>) from public, anon,
+authenticated;` and drop the function once nothing uses it. If visitors or users can call it today,
+revoke first, even though pages that use it stop working until they are moved. In all other cases
+change only the string. Bind a value with `EXECUTE '... $1 ...' USING value` or quote it with `%L`.
+Never put `%I` or `quote_ident` around a value. Quote the name of a column or table with `%I`, and compare it with a fixed list first. A schema and
+a table each need a `%I` of their own (`%I.%I`). A quoted name has to match exactly, capital letters
+included, so check what the callers send. For a sort direction or a similar keyword let the function
+choose the text: `case when p_desc then 'desc' else 'asc' end`. Replace the function with `create or
+replace function` and the same parameters, and repeat `security definer` and `set search_path` if it
+has them, because a replace drops the settings it doesn't name. Verify on a test copy that every
+normal call gives the same result as before and that a value with a single quote or a double quote
+in it is treated as a value or refused.
+"""
+effort = "medium"

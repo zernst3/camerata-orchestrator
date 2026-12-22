@@ -34,7 +34,12 @@ fn sent_to_the_finder(corpus: &RuleSet, rule: &str) -> String {
         .resolved_option(None)
         .or_else(|| r.options.first())
         .unwrap_or_else(|| panic!("{rule} must have an option"));
-    format!("{}\n{}", r.title, option.directive)
+    one_line(&format!("{} {}", r.title, option.directive))
+}
+
+/// The texts wrap their lines, so a phrase is looked for with one space between two words.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 async fn check(cases: &[Case]) {
@@ -62,13 +67,13 @@ async fn a_put_or_delete_that_repeats_safely_needs_no_idempotency_key() {
     check(&[Case {
         rule: "ARCH-IDEMPOTENCY-KEYS-1",
         correct_code: &[
-            "PUT and DELETE are idempotent by definition",
-            "needs a key only when each repeated call triggers a new external effect",
+            "a PUT or a DELETE that leaves the same state", "A missing header is no fault by itself",
+            "a unique constraint that lets one order or invoice have one payment", "a contact form, a password reset, a login code or another message that a person asks for",
         ],
         still_a_fault: &[
-            "POST and PATCH endpoints that produce external side effects",
-            "require an Idempotency-Key header",
-            "such as another charge, email or job",
+            "an endpoint with such an effect where nothing on the server recognizes the repeat, so the customer pays twice",
+            "Neither does a key that the server makes anew for each request", "an `Idempotency-Key` header, or a key in the body or in a form field, that the server saves under a unique constraint",
+            "when the code itself repeats a charge, an order or an email after a failure without a key, at low for an email",
         ],
         gone: &["POST, PUT, PATCH and DELETE", "Non-GET"],
     }])
@@ -77,25 +82,32 @@ async fn a_put_or_delete_that_repeats_safely_needs_no_idempotency_key() {
 
 #[tokio::test]
 async fn money_as_a_whole_number_of_cents_is_exact() {
-    check(&[Case {
+    check(&[
+        Case {
         rule: "ARCH-EXACT-DECIMALS-1",
         correct_code: &[
-            "Money may also be an integer count of the minor unit of that currency, which isn't always a hundredth",
-            "500 yen is 500",
-            "An app that only handles currencies with cents may use 100",
-            "a JavaScript Number that only ever holds whole minor units",
+            "money as a whole number of the currency's minor unit, also in a JavaScript `Number`, which is exact for whole numbers up to 2^53 - 1", "How many decimals each currency has belongs to ARCH-CURRENCY-CONSISTENCY-1",
+            "a whole number of cents multiplied by a rate and rounded to whole cents at once",
         ],
         still_a_fault: &[
-            "never by binary floating-point",
-            "not REAL or DOUBLE",
-            "A string is not a substitute",
-            "ARCH-CURRENCY-CONSISTENCY-1: that rule, and not this one, reports code that multiplies or divides every currency by 100",
+            "such a value kept as a floating-point number with a fraction, in code (a JavaScript `Number` that holds 19.99, a Python `float`)",
+            "(`real`, `float4`, `float8`, `double precision`, `float`",
+            "when amounts are added, compared or sorted while they are text",
+            "ARCH-CURRENCY-CONSISTENCY-1, which alone reports code that multiplies every currency by 100",
         ],
         gone: &[
             "integer-cents representations are not substitutes",
             "the currency's minor unit (such as cents)",
         ],
-    }])
+    },
+        // The minor unit isn't a hundredth in every currency: 500 yen is 500.
+        Case {
+            rule: "ARCH-CURRENCY-CONSISTENCY-1",
+            correct_code: &["a factor of 100 where every currency that the code allows has two decimals"],
+            still_a_fault: &["an amount multiplied or divided by 100 for a currency without decimals (JPY, KRW) or with three (KWD)"],
+            gone: &[],
+        },
+    ])
     .await;
 }
 
@@ -129,8 +141,8 @@ async fn a_framework_error_page_limited_to_development_is_no_leak() {
 async fn data_loaded_on_the_server_needs_no_query_library() {
     check(&[Case {
         rule: "UI-QUERY-LIBRARY-1",
-        correct_code: &["React Server Component", "outside this rule"],
-        still_a_fault: &["manual useState plus useEffect plus fetch"],
+        correct_code: &["data loaded on the server, such as in a Server Component or a route loader", "These are correct and outside of this", "loads its data by hand in one consistent way has chosen another way and has no fault"],
+        still_a_fault: &["the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others"],
         gone: &["All UI data fetches"],
     }])
     .await;
@@ -141,18 +153,18 @@ async fn an_appointment_keeps_its_local_time_and_zone_name() {
     check(&[
         Case {
             rule: "UI-UTC-DATES-1",
-            correct_code: &["A future event agreed in local time", "time zone name"],
+            correct_code: &["a future appointment that is stored as its local time with the name of its zone", "a time that belongs to a place, such as a departure or opening hours, shown on the clock of that place with the zone named"],
             still_a_fault: &[
-                "Timestamps are stored and transmitted in UTC",
-                "goes through one project-level helper",
-                "Direct calls to the platform's locale-aware formatting",
+                "is sent with its zone, in UTC or with an offset", "A time is sent or read without its zone", "A plain date is moved by a time zone",
+                "The same kind of time formatted differently on several screens is low severity",
+                "Text is formatted on the server with no time zone given, so people see the server's clock",
             ],
             gone: &["UTC everywhere"],
         },
         Case {
             rule: "ARCH-UTC-TIMESTAMPS-1",
-            correct_code: &["a future event agreed in local time", "time zone name"],
-            still_a_fault: &["never an offset-bearing or naive type"],
+            correct_code: &["a local time kept with its zone name for an appointment or opening hours", "a time with another offset than UTC, because it names the same moment"],
+            still_a_fault: &["a time without a zone that one part writes in one zone and another part reads in another"],
             gone: &[],
         },
     ])
@@ -165,15 +177,15 @@ async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
         rule: "ARCH-BOUNDARY-VALIDATION-1",
         correct_code: &[
             "enforces its own business rules when it is created or changed",
-            "model validations behind a list of permitted fields, as in Rails",
+            "model validations that this write runs, behind a list of permitted fields as in Rails",
             "a check in a service or an entry function that every caller goes through",
             "the same check made again further down",
             "a header or a field that the code doesn't use",
         ],
         still_a_fault: &[
             "a request value that reaches a write, an outside call or a decision with no check of its type, shape or range",
-            "A type assertion such as `req.body as Transfer` checks nothing at run time.",
-            "(`update_column` and `insert_all` don't)",
+            "A type assertion such as `req.body as Transfer` and a TypeScript type check nothing at run time",
+            "(`update_column` and `insert_all` skip them)",
         ],
         gone: &["never re-validate", "All HTTP input", "do not repeat those checks"],
     }])
@@ -184,8 +196,8 @@ async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
 async fn an_rfc_9457_problem_body_is_a_structured_error() {
     check(&[Case {
         rule: "ARCH-STRUCTURED-ERRORS-1",
-        correct_code: &["RFC 9457", "application/problem+json", "is accepted too"],
-        still_a_fault: &["Every 4xx and 5xx response uses the same shape"],
+        correct_code: &["problem details as in RFC 9457", "an app whose endpoints answer `{ error: 'Not found' }` or another plain message with a fitting status", "These are correct and not a fault"],
+        still_a_fault: &["a caller decides by the wording of an error message from the project's own API", "endpoints of one API put the error in different places and the code that reads it expects only one of them"],
         gone: &[],
     }])
     .await;
@@ -193,6 +205,18 @@ async fn an_rfc_9457_problem_body_is_a_structured_error() {
     // RFC 9457 makes every member optional; no option may call them required.
     let corpus = corpus().await;
     let rule = corpus.get_by_id("ARCH-STRUCTURED-ERRORS-1").expect("rule");
+    let form = rule
+        .options
+        .iter()
+        .find(|o| o.id == "rfc9457-problem-details")
+        .expect("the option");
+    assert!(!form.violates);
+    for words in [
+        "use the `application/problem+json` form of RFC 9457",
+        "all of them optional",
+    ] {
+        assert!(one_line(&form.directive).contains(words), "{words}");
+    }
     for option in &rule.options {
         assert!(
             !option.directive.contains("required members"),
@@ -242,10 +266,10 @@ async fn a_composite_key_that_starts_with_the_foreign_key_is_its_index() {
 async fn only_no_store_keeps_a_token_out_of_a_cache() {
     check(&[Case {
         rule: "ARCH-NO-STORE-SENSITIVE-RESPONSES-1",
-        correct_code: &["sets Cache-Control: no-store explicitly"],
+        correct_code: &["`no-store` set anywhere on the way, in the route, in shared middleware", "ordinary account data such as a name, an email address or settings sent with `private`, with `no-cache`"],
         still_a_fault: &[
-            "private, no-cache or max-age=0 without no-store is not enough",
-            "not merely omitting a caching header",
+            "one with a secret is kept by no cache",
+            "a GET response with a secret, or with especially sensitive data such as health, bank or identity document data, that the browser may keep because nothing marks it `no-store`",
         ],
         gone: &["equivalent"],
     }])
@@ -263,17 +287,17 @@ async fn only_no_store_keeps_a_token_out_of_a_cache() {
 async fn full_loader_is_not_called_safe() {
     check(&[Case {
         rule: "SEC-NO-UNSAFE-DESERIALIZATION-1",
-        correct_code: &["yaml.safe_load() or yaml.load(Loader=SafeLoader)"],
+        correct_code: &["`yaml.safe_load()` and `yaml.load(..., Loader=yaml.SafeLoader)`"],
         still_a_fault: &[
-            "yaml.load without SafeLoader",
-            "PyYAML version older than 5.4",
-            "FullLoader is not a recommended loader for untrusted input in any version",
-            "yaml.unsafe_load",
-            "pickle/cPickle/_pickle .load/.loads",
-            "PHP unserialize()",
-            "Ruby Marshal.load/restore",
-            "BinaryFormatter/NetDataContractSerializer/LosFormatter/ObjectStateFormatter",
-            "never called on data whose origin is not fully trusted",
+            "PyYAML's `yaml.load()` with any loader but SafeLoader",
+            "a lower one from PyYAML 5.4 on",
+            "FullLoader on data from outside is a fault too",
+            "`yaml.unsafe_load()`",
+            "`pickle.load()` or `pickle.loads()` or a library that uses pickle underneath",
+            "PHP's `unserialize()`",
+            "Ruby's `Marshal.load`",
+            ".NET's BinaryFormatter and its relatives",
+            "Data that users or other systems can change is never loaded with a deserializer that can run code",
         ],
         gone: &["SafeLoader/FullLoader"],
     }])
@@ -285,14 +309,14 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
     check(&[
         Case {
             rule: "UI-SHARED-PRIMITIVE-1",
-            correct_code: &["A few repeated lines"],
-            still_a_fault: &["Do not hand-write the same mechanism again"],
+            correct_code: &["a few repeated lines, such as one useState call"],
+            still_a_fault: &["the same mechanism with the same behavior written out again in two or more components"],
             gone: &[],
         },
         Case {
             rule: "SEC-NO-VENDOR-TOKEN-1",
             correct_code: &["Firebase web configuration"],
-            still_a_fault: &["Google API keys", "are never written into source files"],
+            still_a_fault: &["a Google key used on a server, such as one for Gemini", "never stands in a committed file"],
             gone: &[],
         },
         Case {
@@ -312,10 +336,9 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
     .await;
 }
 
-/// The five rules about a layer for the database, in the order in which one of them speaks.
-const LAYER_RULES: [&str; 5] = [
+/// The four rules about a layer for the database, in the order in which one of them speaks.
+const LAYER_RULES: [&str; 4] = [
     "ARCH-STRICT-LAYERING-1",
-    "ARCH-HANDLER-NO-DB-1",
     "ARCH-REPO-PER-AGGREGATE-1",
     "ARCH-REPO-RETURNS-DOMAIN-1",
     "ARCH-SERVICE-DI-1",
@@ -326,52 +349,29 @@ const LAYER_RULES: [&str; 5] = [
 async fn an_app_without_a_layer_for_its_database_breaks_no_layer_rule() {
     check(&[
         Case {
-            rule: LAYER_RULES[0],
-            correct_code: &[
-                "calls the database directly from its pages and handlers everywhere has no such layer and breaks nothing here",
-                "An app organized by feature",
-                "transaction flow control belongs in services",
-            ],
-            still_a_fault: &[
-                "at least two thirds of its database calls go through it",
-                "goes around the layer, and that is a fault",
-                "are one problem, not one each",
-                "Whether the caller may see or change the data is a separate question",
-            ],
-            gone: &["Strict layering: services orchestrate"],
-        },
+ rule: LAYER_RULES[0],
+ correct_code: &["an app that calls the database directly from its pages and handlers everywhere, because it has no layer", "an app organized by feature, where each feature's folder holds its own handler, logic and database calls", "pages, handlers and actions that call one data module or a query function directly, with no services between", "a service or a handler that opens the transaction or receives the session and only hands it to the layer"],
+ still_a_fault: &["at least two thirds of its database calls go through it", "a page, a route handler, a controller, a server action, a job or other code of such an app that reads or writes the app's tables directly, past the layer", "are one problem, not one each", "Whether the caller may see or change the data is a separate question"],
+ gone: &["Strict layering: services orchestrate", "Handlers never touch the database directly"],
+ },
         Case {
-            rule: LAYER_RULES[1],
-            correct_code: &["has no such layer and breaks nothing here"],
-            still_a_fault: &[
-                "at least two thirds of its database calls go through it",
-                "contain no direct database-handle calls",
-                "a place that breaks both is one problem, under that rule",
-                "Whether the caller may see or change the data is a separate question",
-            ],
-            gone: &["Handlers never touch the database directly"],
-        },
+ rule: LAYER_RULES[1],
+ correct_code: &["An app that calls the database directly has no repositories and breaks nothing here", "one shared data module for the whole app"],
+ still_a_fault: &["the same query with its conditions, or the same write, written out in two or more repositories", "A call that goes around the repositories is covered by the convention on an app's database layer"],
+ gone: &[],
+ },
         Case {
-            rule: LAYER_RULES[2],
-            correct_code: &["an app without repositories breaks nothing here"],
-            still_a_fault: &["Each domain aggregate has its own repository abstraction"],
-            gone: &[],
-        },
+ rule: LAYER_RULES[2],
+ correct_code: &["an ORM class, with or without a base class of the library", "An app without repositories breaks nothing here"],
+ still_a_fault: &["a result that still needs a session or a connection that is already closed"],
+ gone: &[],
+ },
         Case {
-            rule: LAYER_RULES[3],
-            correct_code: &[
-                "A plain class that an ORM saves counts as a domain type",
-                "calls the database directly and has none breaks nothing here",
-            ],
-            still_a_fault: &["Repository methods take and return domain types only"],
-            gone: &[],
-        },
-        Case {
-            rule: LAYER_RULES[4],
-            correct_code: &["has nothing to inject and breaks nothing here"],
-            still_a_fault: &["never on concrete persistence implementations"],
-            gone: &[],
-        },
+ rule: LAYER_RULES[3],
+ correct_code: &["they import one shared client or repository module", "a service that depends on a class or a module and not on an interface"],
+ still_a_fault: &["opens a connection pool, an engine or another long-lived connection of its own", "to the same database for which the app already has one"],
+ gone: &[],
+ },
     ])
     .await;
 }
@@ -396,21 +396,16 @@ async fn having_no_layer_is_an_equal_option_and_going_around_one_is_the_fault() 
             LAYER_RULES[0],
             "vertical-slice-architecture-organize-by-feature",
         ),
-        (LAYER_RULES[1], "handlers-may-query-the-database-directly"),
         (
-            LAYER_RULES[2],
+            LAYER_RULES[1],
             "the-domain-layer-declares-no-repository-abstract",
         ),
     ] {
         assert!(!violates(rule, option), "{rule}: {option} is no fault");
     }
     assert!(violates(LAYER_RULES[0], "has-layers-and-goes-around-them"));
-    assert!(violates(
-        LAYER_RULES[1],
-        "some-handlers-go-around-the-layer"
-    ));
     assert_eq!(
-        corpus.get_by_id(LAYER_RULES[1]).expect("the rule").kind,
+        corpus.get_by_id(LAYER_RULES[0]).expect("the rule").kind,
         Some(camerata_rules::RuleKind::DefaultWithExceptions)
     );
 }
@@ -425,9 +420,8 @@ async fn the_option_without_a_layer_still_asks_for_the_access_check() {
             LAYER_RULES[0],
             "controllers-services-and-repositories-are-not-se",
         ),
-        (LAYER_RULES[1], "handlers-may-query-the-database-directly"),
         (
-            LAYER_RULES[2],
+            LAYER_RULES[1],
             "the-domain-layer-declares-no-repository-abstract",
         ),
     ] {
@@ -471,10 +465,10 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
             correct_code: &[
                 "one low severity problem for the whole app and not one for each place",
                 "`createClient` from @supabase/supabase-js",
-                "Firebase\nAuthentication (`getAuth`)",
+                "Firebase Authentication (`getAuth`)",
                 "any other auth library whose documentation says so",
-                "a login lasts\nuntil the account is changed, disabled or deleted, and that the server can end it (`revokeRefreshTokens`)",
-                "a script\nthat gets into the page can read the login",
+                "a login lasts until the account is changed, disabled or deleted, and that the server can end it (`revokeRefreshTokens`)",
+                "a script that gets into the page can read the login",
                 "no unsafe HTML and a content security policy",
                 "Sending the token along with a request is not storing it",
                 "are made for the browser and are not secret keys",
@@ -484,8 +478,8 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
                 "document.cookie, which cannot carry HttpOnly",
                 "`supabase.auth.getSession()` or `user.getIdToken()`",
                 "the serious case above",
-                "A setting that moves the login to a less safe place than the library's\ndefault is the app's own choice and is the serious case",
-                "checks the origin or a token on every request that changes something",
+                "A setting that moves the login out of memory into a place that scripts can read is the app's own choice and is the serious case",
+                "Whether requests are protected against forgery is covered by SEC-CSRF-SERVER-RENDERED-FORMS-1",
                 "No secret key",
                 "usually high severity",
                 "cookies of @supabase/ssr are not HttpOnly either",
@@ -495,17 +489,23 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
         Case {
             rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
             correct_code: &[
-                "at most an hour",
-                "leaves these settings alone or does not mention them is not at fault",
-                "The app can't change that, so it is no fault here",
+                "an access token lasts one hour by default",
+                "A project that doesn't mention these settings is not at fault",
+                "Firebase Authentication is another: its tokens last an hour and its refresh token ends when the account is changed, disabled or deleted",
                 "that rule reports the setting and this one stays silent about it",
             ],
             still_a_fault: &[
                 "`enable_refresh_token_rotation = false`",
-                "where it isn't, this rule reports it",
-                "revokes every token in that token's family",
+                "is a fault, because the refresh token then never expires; where SUPABASE-AUTH-SESSION-LIFETIME-1 is selected too",
+                "when a refresh token that a browser or a mobile app holds has no end, or when the server can't end it", "an access token for a person's login that lives for days or longer and that the server accepts by its signature alone",
             ],
             gone: &["not hours or days"],
+        },
+        Case {
+            rule: "SEC-CSRF-SERVER-RENDERED-FORMS-1",
+            correct_code: &["a comparison of the Origin or Referer header with the app's own origin", "an anti-forgery token that the server verifies"],
+            still_a_fault: &["a handler that changes data, identifies the user by a cookie and has none of the protections below"],
+            gone: &[],
         },
     ])
     .await;
@@ -519,11 +519,13 @@ async fn the_fix_that_sends_to_a_cookie_names_the_step_against_forged_requests()
     let fix = corpus
         .get_by_id("UI-AUTH-TOKEN-STORAGE-1")
         .and_then(|r| r.resolved_option(None))
-        .and_then(|o| o.remediation.clone())
+        .and_then(|o| o.remediation.as_deref().map(one_line))
         .expect("a fix");
     let cookie = fix.find("Set-Cookie response header").expect("the cookie");
     let next = fix
-        .find("Then check the origin or a token on\nevery request that changes something.")
+        .find(
+            "In the same step check the origin or a token on every request that changes something",
+        )
         .expect("the next step");
     assert!(cookie < next, "{fix}");
 }
@@ -553,7 +555,7 @@ async fn the_advice_never_says_that_library_cookies_make_the_login_safe() {
         .expect("the rule");
     let fix = r
         .resolved_option(None)
-        .and_then(|o| o.remediation.clone())
+        .and_then(|o| o.remediation.as_deref().map(one_line))
         .expect("a fix");
     assert!(fix.contains("its cookies are not HttpOnly"), "{fix}");
     assert!(fix.contains("can still read them"), "{fix}");

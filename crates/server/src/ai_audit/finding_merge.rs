@@ -109,6 +109,10 @@ pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
     // Object-level access, path handling and privilege (H5): ids the model invents for these
     // classes ("AI-IDOR-INVOICES", "AI-PATH-TRAVERSAL-DOWNLOAD") carry none of the tokens above.
     "IDOR", "TRAVERSAL", "MASS-ASSIGNMENT", "UNAUTHENTICATED", "PRIVILEGE",
+    // A Next.js page outside the folder whose layout asks for a sign-in.
+    "ROUTE-PLACEMENT",
+    // The list of addresses a sign-in service may send people back to.
+    "SIGNIN",
     // Explicit "security" naming (CI security-scan rules, security-headers/method-security
     // rules) — a rule that names itself "security" in its own id is Security almost by
     // definition, and this token catches `CICD-*-SECURITY-SCAN-1`,
@@ -775,6 +779,8 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
         || has("RBAC")
         || has("PERMISSION")
         || has("ACCESS-CONTROL")
+        // Which folder a Next.js page sits in decides whether the guard of a layout covers it.
+        || has("ROUTE-PLACEMENT")
     {
         "authorization"
     } else if has("VALIDAT") || has("SANITIZE") || has("INPUT") {
@@ -805,7 +811,6 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
         || has("MONOLITH")
         || has("MIDDLEWARE")
         || has("REPO-PER")
-        || has("ROUTE-PLACEMENT")
         || has("QUERY-LIBRARY")
         || has("VERSIONING")
     {

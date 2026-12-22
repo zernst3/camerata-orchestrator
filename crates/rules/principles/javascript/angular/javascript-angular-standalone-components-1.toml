@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
-version = 4
+version = 5
 title = "Angular component organization: standalone components, or NgModule declarations"
 domain = "javascript:angular"
 layer = "framework"
@@ -8,6 +8,7 @@ kind = "decision"
 inspectable = true
 default = false
 verification = "grounded"
+qualifies = "Applies to Angular components, directives and pipes. Both ways are supported and neither is a fault. Angular recommends standalone components for new code. Both can stand side by side in one app, for example during a gradual change."
 
 [[sources]]
 url = "https://angular.dev/guide/components"
@@ -15,7 +16,15 @@ title = "Angular: Anatomy of components (standalone is the default from version 
 
 [[sources]]
 url = "https://angular.dev/guide/ngmodules/overview"
-title = "Angular: NgModules (the team recommends standalone components for new code)"
+title = "Angular: NgModules (standalone components are recommended for new code)"
+
+[[sources]]
+url = "https://angular.dev/reference/migrations/standalone"
+title = "Angular: Migrate an existing Angular project to standalone (three steps, needs version 15.2 or later)"
+
+[[sources]]
+url = "https://angular.dev/extended-diagnostics/NG8103"
+title = "Angular: NG8103 Missing control flow directive (a warning)"
 
 [[sources]]
 url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/src/rules/prefer-standalone.ts"
@@ -23,23 +32,54 @@ title = "angular-eslint: prefer-standalone"
 linter = "@angular-eslint/prefer-standalone"
 
 [decision]
-question = "How are Angular components organized: as standalone components with explicit per-component imports, or declared in NgModules with transitive dependency resolution?"
-why = "Both are supported ways to organize an Angular app. The Angular team recommends standalone components for all new code, and a codebase that is already built on NgModules may stay as it is. Standalone components (Angular 14+, the default from Angular 19) declare their own dependencies in an imports array, so a component's dependencies are explicit and co-located, missing ones surface at build time, tree-shaking and lazy loading are more predictable, and no NgModule wrapper is needed; this is the natural fit for new apps on modern Angular. NgModule declarations group components, directives, and pipes into modules that resolve dependencies transitively, which gives a single place to assemble a feature's providers and declarations; this is the fit for codebases already built on NgModules or on Angular versions before standalone existed, where converting wholesale would be a large migration for little immediate gain. Choose by the Angular version and the existing structure, and keep the two from being mixed arbitrarily within one codebase."
+question = "Are Angular components standalone with their own imports, or are they declared in NgModules?"
+why = """
+A standalone component lists what its template uses in its own `imports`. An NgModule groups
+components and gives all of them what the module imports. Angular recommends standalone components
+for new code, and from version 19 they are the default. An app built on NgModules keeps working
+and doesn't have to change. Both can use each other, so an app can move piece by piece or stay
+mixed.
+"""
 
 [[option]]
 id = "components-are-standalone-with-explicit-dependenc"
-label = "components are standalone with explicit per-component imports"
-directive = "Components are standalone with explicit imports arrays listing their dependencies (pipes, directives, other components). From Angular 19 a component is standalone by default and needs no line. Before Angular 19 it sets standalone: true. Standalone services use providedIn: 'root' (or equivalent). NgModules are used only for shared configuration (e.g., HTTP interceptors) or third-party libraries that require them, and that set is documented. A standalone component that forgets to import a required pipe or directive is rejected at build time."
-remediation = """
-Remove standalone: false from the component (before Angular 19 set standalone: true) and add an explicit imports array listing the pipes, directives and components it actually uses, removing it from any NgModule's declarations array. Verify by confirming the component compiles and renders correctly without being declared in an NgModule.
+label = "Components are standalone and list their own imports"
+directive = """
+Components, directives and pipes are standalone: from Angular 19 without a line, before that with
+`standalone: true`, and each lists what its template uses in `imports`. This is a choice.
+These are correct and not a fault: standalone components beside NgModules in one app, for example
+during a gradual change; `NgModule` classes from a library in `imports`; an NgModule of the app
+that groups providers, routes or shared exports; the older `CommonModule` in `imports`;
+`standalone: true` written out in Angular 19 or later; services with or without `providedIn:
+'root'`. Worth a low note is only a new component declared in an NgModule when all others of the
+same app are standalone.
 """
-why = "Makes each component's dependencies explicit and co-located in its imports array, so a missing one fails the build rather than surfacing at runtime, and tree-shaking and lazy loading are more predictable because nothing is pulled in transitively. The strongest fit for new apps on modern Angular (14+); it requires that version's standalone support."
+remediation = """
+Leave modules that work unless you want to change the app as a whole. Then use Angular's own tool
+on a separate branch with everything committed: `ng generate @angular/core:standalone`, available
+from version 15.2. It has three steps. Run the first for one folder, build, run the tests, look at
+the pages and commit before you go on.
+By hand, remove the component from the `declarations` of its module, make it standalone and list
+in its `imports` what its template uses. Then add the component to the `imports` of each module
+and test that used it, and keep it in `exports` where other modules get it from there. A missing
+import of a component stops the build, but a missing `*ngIf` or `*ngFor` gives only a warning and
+the part doesn't appear, so read the warnings. Verify by opening each changed page.
+"""
+why = "Each component shows what it needs, and it can be loaded or tested without a module around it."
 
 [[option]]
 id = "all-components-are-declared-in-ngmodules-with-tran"
-label = "components are declared in NgModules with transitive resolution"
-directive = "Components, directives and pipes are declared in NgModules, and dependencies are managed transitively through module declarations and imports rather than per-component imports arrays."
-remediation = """
-Set standalone: false on the component (before Angular 19 remove standalone: true) and declare it in an NgModule, letting its dependencies resolve transitively through the module's own imports rather than a per-component imports array. Verify by confirming the component renders correctly once registered in the module's declarations and the module's imports cover its dependencies.
+label = "Components are declared in NgModules"
+directive = """
+Components, directives and pipes are declared in an NgModule and use what that module imports.
+This is a supported choice and no fault, also when some components of the same app are standalone.
 """
-why = "Groups a feature's components, providers, and shared declarations into one module that resolves dependencies transitively, giving a single assembly point per feature. The fit for codebases already built on NgModules or on Angular versions predating standalone, where the structure is established and a wholesale conversion would be a large migration; its trade-off is that a component's available dependencies are resolved through the module hierarchy rather than stated on the component, so they are less locally auditable and transitive imports can reduce tree-shaking effectiveness."
+remediation = """
+Leave standalone components that work, because a module can import them as they are. If one has to
+belong to a module, set `standalone: false` on it, or before Angular 19 remove `standalone: true`,
+and remove its `imports`. Declare it in exactly one module and make sure that module imports
+everything its template uses. Export it where other modules need it, and replace it in the
+`imports` of components, routes and tests that used it directly. Verify by building the app
+without new warnings and opening each changed page.
+"""
+why = "A feature has one place that puts its parts together, and an app that is built this way needs no large change. What a component uses can be seen only in its module."

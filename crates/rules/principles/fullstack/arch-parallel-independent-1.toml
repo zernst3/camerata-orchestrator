@@ -1,6 +1,6 @@
 id = "ARCH-PARALLEL-INDEPENDENT-1"
-version = 9
-title = "Calls that do not depend on each other run together, not one after the other"
+version = 10
+title = "Calls that someone waits for and that do not depend on each other run together, not one after the other"
 domain = "fullstack"
 # Besides JavaScript, only the languages whose publishers document a way to run calls together,
 # which the fix names (#1642, review). Not PHP (Laravel starts one PHP process for each call).
@@ -21,7 +21,7 @@ verification = "grounded"
 # Routing: only files of the languages the fix names a way for. `fullstack` is armed by one
 # JavaScript file, and nearly every Rails, Laravel or Spring app has one beside its server code.
 applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.go", "**/*.cs", "**/*.cshtml", "**/*.rs", "**/*.java", "**/*.rb"] }
-qualifies = "Applies to JavaScript, TypeScript, Python, Go, C#, Rust, Java and Ruby: a page, a request handler or a loop that makes two or more calls over the network or to the database, where no call has to wait for another. Not a problem: whatever has to be true before the next step runs (a check of the caller, of their rights or of the input, a limit or whether the record exists), a call that needs the result of an earlier one, calls that share one database session, connection or transaction, several writes that belong together, calls whose order matters and synchronous calls in JavaScript, Python, C# and Rust. A loop with one database query for each row belongs to SQL-DB-NPLUSONE-1. When the code does not show whether two calls depend on each other, the answer is \"not determined\". There is no deterministic check for this rule: whether two calls depend on each other is read from the code."
+qualifies = "Applies to JavaScript, TypeScript, Python, Go, C#, Rust, Java and Ruby: a page or a request handler that a person or a caller waits for and that makes two or more calls over the network or to the database one after the other, although none has to wait for another. Not a problem: whatever has to be true before the next step runs (a check of the caller, of their rights or of the input, a limit or whether the record exists), a call that needs the result of an earlier one, calls that share one database session, connection or transaction, several writes that belong together, calls whose order matters, a background job that goes slowly on purpose and synchronous calls. A loop with one database query for each row belongs to SQL-DB-NPLUSONE-1. When the code does not show whether two calls depend on each other, the answer is \"not determined\". There is no deterministic check for this rule: whether two calls depend on each other is read from the code."
 
 # Source note: its `sequentialStart` example awaits two timers one after the other and takes 3 seconds; its `concurrent1` example starts both and takes 2, the time of the slowest. Opened 2026-12-21.
 [[sources]]
@@ -73,6 +73,26 @@ title = "Java SE 21 documentation: CompletableFuture"
 url = "https://docs.ruby-lang.org/en/3.4/Thread.html"
 title = "Ruby 3.4 documentation: Thread"
 
+# Source note: `allSettled` waits for all and reports each outcome; `Promise.all` rejects at the first failure and doesn't cancel the others. Opened 2026-12-22.
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled"
+title = "MDN: Promise.allSettled()"
+
+# Source note: "make requests serially instead of concurrently" and wait a second between writes. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api"
+title = "GitHub documentation: Best practices for using the REST API: avoid concurrent requests to stay within the rate limits"
+
+# Source note: a thread that runs application code is wrapped in Rails.application.executor.wrap, which gives its connection back to the pool. Opened 2026-12-22.
+[[sources]]
+url = "https://guides.rubyonrails.org/threading_and_code_execution.html"
+title = "Rails Guides: Threading and code execution in Rails"
+
+# Source note: spring.jpa.open-in-view binds an EntityManager to the thread for the whole request, default true. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.spring.io/spring-boot/appendix/application-properties/index.html"
+title = "Spring Boot documentation: Common application properties: spring.jpa.open-in-view"
+
 [decision]
 question = "How does code run calls that do not depend on each other, such as several requests for one page?"
 default = "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially"
@@ -80,10 +100,24 @@ why = "Calls made one after the other take the sum of their times: three calls o
 
 [[option]]
 id = "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially"
-label = "Calls that do not depend on each other run together"
-directive = "This covers JavaScript, TypeScript, Python, Go, C#, Rust, Java and Ruby code and no other language. What has to be true before the next step may run is never run together with that step: a check that can stop the request (who is asking, their rights, the input, a limit or whether the record exists) always finishes before the calls it protects, also when they do not use its result. Among the calls that remain, a page, a request handler or a loop that makes two or more calls over the network or to the database runs the calls that do not depend on each other together and waits for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in Python, errgroup in Go, Task.WhenAll in C#, try_join! in Rust, CompletableFuture.supplyAsync on an executor with CompletableFuture.allOf in Java and one thread for each call, each read with value, in Ruby. In Java and Ruby a blocking call is the ordinary case and it is no exception: each one runs in its own task or thread. A call that depends on something bound to the current thread, such as an open transaction or the signed-in user of the request, stays in line there. A list that awaits each call while it is built still waits in line. A loop that calls an outside service for each item runs those calls together with a limit on how many run at once. These are correct and not a fault: a later call that needs the result of an earlier one, calls inside the same transaction, calls that share one database session or connection, which runs one query at a time (an AsyncSession of SQLAlchemy or a DbContext of Entity Framework Core), several writes that belong together, calls whose order matters, synchronous calls in the other languages (a Python, C# or Rust function that is not async or a library with no asynchronous form), calls that are started first and awaited afterwards and one query that fetches everything. A loop that sends one database query for each row is not covered here, because it needs one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1). Work the user does not need in the answer is not covered either, because it moves out of the request (ARCH-SLOW-WORK-OUT-OF-REQUEST-1). When the code does not show whether a call goes over the network, whether it needs an earlier result or whether two queries share a session, the answer is \"not determined\" and no fault is asserted."
+label = "Calls that do not depend on each other and that someone waits for run together"
+directive = "This covers JavaScript, TypeScript, Python, Go, C#, Rust, Java and Ruby code and no other language. A page or a request handler that somebody waits for runs calls over the network or to the database together when they do not depend on each other. The fault is two or more such calls that are awaited one after the other, or a loop in such code that calls an outside service for each item in line: the user waits for the sum of all calls instead of the slowest one. A list that awaits each call while it is built waits in line too. What runs them together: Promise.all in JavaScript, asyncio.gather or a TaskGroup in Python, errgroup in Go, Task.WhenAll in C#, try_join! in Rust, CompletableFuture.supplyAsync with CompletableFuture.allOf in Java and one thread for each call in Ruby. What has to be true before the next step may run is never run together with that step: a check that can stop the request (who is asking, their rights, the input, a limit or whether the record exists) always finishes before the calls it protects, also when they do not use its result. These are correct and not a fault: such checks in front; a later call that needs the result of an earlier one; calls inside the same transaction; calls that share one database session or connection, which runs one query at a time (an AsyncSession of SQLAlchemy, a DbContext of Entity Framework Core); in Java and Ruby all database queries of a request, because they use the connection or session bound to the request's thread, and any call that needs something else bound to that thread, such as the signed-in user; several writes that belong together; calls whose order matters; a background job, a script or a scheduled task that nobody waits for, above all one that goes slowly on purpose to stay within a provider's rate limit; synchronous calls in JavaScript, Python, C# and Rust; waits that go over no network, such as `await params` or `await cookies()` in Next.js; calls that are started first and awaited afterwards; one query that fetches everything. A loop that sends one database query for each row is not covered here, because it needs one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1). Work the user does not need in the answer is not covered either, because it moves out of the request (ARCH-SLOW-WORK-OUT-OF-REQUEST-1). When the code does not show whether a call goes over the network, whether it needs an earlier result, whether two queries share a session or whether somebody waits, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-At <path> start the calls that do not depend on each other together and wait for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go, Task.WhenAll in C#, try_join! in Rust, CompletableFuture.supplyAsync on an executor with CompletableFuture.allOf in Java and one thread for each call, read with value, in Ruby. In Java and Ruby keep a call in line when it needs the transaction or the signed-in user of the current thread. Whatever has to be true before the next step runs comes first: a check of the caller, of the input or of a limit stays in front. Run together only what comes after it. Never run two queries at once on one shared database session, connection or transaction: give each its own session or keep them in line. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep calls in line when one needs the result of another, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
+At <path> start the calls that do not depend on each other together and wait for all of them:
+Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go,
+Task.WhenAll in C#, try_join! in Rust, CompletableFuture.supplyAsync on an executor with
+CompletableFuture.allOf in Java and one thread for each call to an outside service, read with value,
+in Ruby (in Rails wrapped in Rails.application.executor.wrap). Whatever has to be true before the next
+step runs stays in front: a check of the caller, of the input or of a limit. Keep in line what needs
+the result of another call, what shares a database session, connection or transaction, writes that
+belong together and calls whose order matters. Look at what happens when one call fails: Promise.all
+fails at the first failure while the others go on, so where the page can do without one part, use
+Promise.allSettled and handle that part. When a loop calls an outside service, look up its rate limit
+first and set a limit on the calls that run at once that stays below it. Never send one database query
+for each row all at once: write one query for all rows. More queries at once also need more database
+connections, so release this for the slowest page first and watch the number of connections. Verify in
+a test environment by timing the page before and after: it should take about as long as the slowest
+call instead of the sum of all calls, and it should still behave well when one call fails.
 """
 effort = "low"
 why = "Calls that run together take about as long as the slowest one instead of the sum of all of them."
@@ -91,10 +125,24 @@ why = "Calls that run together take about as long as the slowest one instead of 
 [[option]]
 id = "independent-concurrent-calls-in-any-code-path-ar"
 violates = true
-label = "Sequential awaits by default"
-directive = "Calls that do not depend on each other are made one after the other, each waiting for the one before it, also where they could run together."
+label = "Calls that do not depend on each other are awaited one after the other while someone waits for the answer"
+directive = "A page or a request handler makes calls that do not depend on each other one after the other, each waiting for the one before it, although they could run together."
 why = "Each call waits for the one before it although it does not need its result, so the page or the request takes the sum of all the calls. The user sees the wait every time, and it grows with each call that is added."
 remediation = """
-At <path> start the calls that do not depend on each other together and wait for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go, Task.WhenAll in C#, try_join! in Rust, CompletableFuture.supplyAsync on an executor with CompletableFuture.allOf in Java and one thread for each call, read with value, in Ruby. In Java and Ruby keep a call in line when it needs the transaction or the signed-in user of the current thread. Whatever has to be true before the next step runs comes first: a check of the caller, of the input or of a limit stays in front. Run together only what comes after it. Never run two queries at once on one shared database session, connection or transaction: give each its own session or keep them in line. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep calls in line when one needs the result of another, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
+At <path> start the calls that do not depend on each other together and wait for all of them:
+Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go,
+Task.WhenAll in C#, try_join! in Rust, CompletableFuture.supplyAsync on an executor with
+CompletableFuture.allOf in Java and one thread for each call to an outside service, read with value,
+in Ruby (in Rails wrapped in Rails.application.executor.wrap). Whatever has to be true before the next
+step runs stays in front: a check of the caller, of the input or of a limit. Keep in line what needs
+the result of another call, what shares a database session, connection or transaction, writes that
+belong together and calls whose order matters. Look at what happens when one call fails: Promise.all
+fails at the first failure while the others go on, so where the page can do without one part, use
+Promise.allSettled and handle that part. When a loop calls an outside service, look up its rate limit
+first and set a limit on the calls that run at once that stays below it. Never send one database query
+for each row all at once: write one query for all rows. More queries at once also need more database
+connections, so release this for the slowest page first and watch the number of connections. Verify in
+a test environment by timing the page before and after: it should take about as long as the slowest
+call instead of the sum of all calls, and it should still behave well when one call fails.
 """
 effort = "low"

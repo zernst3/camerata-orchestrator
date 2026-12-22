@@ -605,14 +605,8 @@ pub(crate) const MIN_STYLE_CORPUS_FILES: usize = 3;
 /// `permissions`, `iac`, `ci-cd`) are deliberately ABSENT: a located violation there is a real
 /// defect even in a tiny app. A whitelist (not a blacklist) so an unrecognized future domain
 /// fails OPEN to over-telling — it stays in the action tier rather than being auto-demoted.
-pub(crate) const STANCE_LAYER_DOMAINS: &[&str] = &[
-    "universal",
-    "api-layer",
-    "fullstack",
-    "ui",
-    "javascript",
-    "integration",
-];
+pub(crate) const STANCE_LAYER_DOMAINS: &[&str] =
+    &["universal", "api-layer", "fullstack", "ui", "javascript"];
 
 /// Whether the calibrator or the finder doubts the row (`needs_review` or a needs-review
 /// confidence) and the reviewer has not ruled on it by editing the row's severity themselves.
@@ -726,7 +720,8 @@ pub(crate) fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
 ///     that is exempt from it, by owner mandate (see that function's doc comment),
 ///   - `info`-severity (e.g. the unexposed-schema RLS note from I3),
 ///   - `testing-style` category in a repo below the test-corpus threshold (§2d),
-///   - absence-type (`located == false`) `structured` stance-layer rule at ≤ medium (§2a).
+///   - absence-type (`located == false`) `structured` stance-layer rule at ≤ medium (§2a), unless
+///     the rule's kind is `defect`.
 pub(crate) fn is_informational(
     finding: &Finding,
     disposition: Disposition,
@@ -774,7 +769,9 @@ pub(crate) fn is_informational(
     // §2a — an absence-type structured stance-rule note (the generic-arch/style over-firing).
     if !finding.located {
         if let Some(rule) = corpus.and_then(|c| c.get_by_id(&finding.rule_id)) {
+            // A rule of the kind `defect` describes a fault and no stance, so it stays an action.
             if rule.enforcement == camerata_rules::EnforcementKind::Structured
+                && rule.kind != Some(camerata_rules::RuleKind::Defect)
                 && STANCE_LAYER_DOMAINS.contains(&rule.domain.as_str())
             {
                 return true;

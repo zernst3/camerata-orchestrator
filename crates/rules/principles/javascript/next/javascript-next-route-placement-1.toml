@@ -1,55 +1,90 @@
-# OPT-IN ONLY: this rule's option set is incomplete doctrine, not a general invariant. It offers
-# only two positions — "route groups by access tier, enforced in the data layer" (the
-# default) or "no grouping convention AND folder placement is (wrongly) treated as the auth
-# mechanism" — but conflates those as if they always go together. A repo that correctly enforces
-# auth in the data layer while organizing routes by FEATURE rather than ACCESS TIER (a
-# common, legitimate pattern) has no matching option here and would be flagged as a violation of a
-# convention it never needed. Kept opt-in (never pre-checked/auto-recommended) until the option
-# set is redesigned to separate "how routes are organized" from "how auth is actually enforced".
+# On by default since December 22, 2026 (owner's decision). It was opt-in only while its options tied
+# "how routes are grouped" to "how sign-in is enforced". The options are separate now, and the rule
+# guards a private page that only a layout or a folder name protects.
 id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
-version = 5
-title = "App Router pages are organized into route groups by access tier, but auth is enforced in the data layer, not by folder placement"
+version = 6
+title = "Private App Router pages check the session where the data is read, whatever folder or route group they are in"
 domain = "javascript:next"
 layer = "framework"
 enforcement = "structured"
-kind = "decision"
+# Two equal ways to place pages and one named fault: a private page that only its folder or its
+# layout protects. As a plain `decision` that fault could never be reported.
+kind = "decision_with_floor"
 inspectable = true
 default = true
-opt_in_only = true
 verification = "grounded"
-
-[[sources]]
-url = "https://nextjs.org/docs/app/api-reference/file-conventions/route-groups"
-title = "Next.js: Route Groups: (folderName) convention for layout opt-in"
-
-[[sources]]
-url = "https://nextjs.org/docs/app/getting-started/project-structure#route-groups"
-title = "Next.js: Project Structure: route groups for layout sharing"
+qualifies = "Applies to Next.js apps with the App Router (an `app/` folder with pages). How pages are grouped is a free choice. The fault is a page that shows private data and is protected only by a check in a layout or by the name of its folder. The checks in Server Actions and Route Handlers and the check on the owner of a record belong to ARCH-SERVER-AUTHZ-1 and its sister rules."
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/authentication"
-title = "Next.js: Authentication (the proxy is not the only line of defense, most checks belong close to the data source)"
+title = "Next.js: Authentication (a layout doesn't stop the rest of the route from running, checks belong close to the data source, the proxy is not the only line of defense)"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/route-groups"
+title = "Next.js: Route Groups (a folder convention for organizing routes by category or team)"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/project-structure"
+title = "Next.js: Project structure and organization (choose a strategy that works for you and be consistent)"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/redirect"
+title = "Next.js: redirect (throws an error, so it's called outside the try block)"
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/upgrading/version-16"
 title = "Next.js: Upgrading to version 16 (middleware is renamed to proxy)"
 
 [decision]
-question = "How are App Router pages grouped by access tier, and where is authentication actually enforced?"
+question = "How are App Router pages placed in folders, and what protects the private ones?"
 default = "app-router-pages-live-under-the-gated-route-grou"
-why = "Route groups in App Router are how layout composition is opt-in: pages nested under a group like (authenticated) share that group's layout.tsx (auth-aware chrome, headers, sidebars), while pages under a sibling group like (public) do not. Organizing routes this way keeps access-tier intent visible in the file tree and avoids repeating the same layout wiring on every page. But route-group placement is an organizational convenience, not a security boundary: a layout can be skipped for a request in edge cases (parallel/intercepted routes, direct navigation to a nested segment, a future refactor that moves a page across groups), and file placement alone gives no compile-time or runtime guarantee that a request was actually authorized. Treating 'this page lives under the authenticated group' as equivalent to 'this page is protected' is the trap: the moment a page is misfiled, or a layout is bypassed, the page renders unauthenticated with no error, because the build only checks that the file exists somewhere under app/, not which layout wrapped it or whether that layout's auth check actually ran. The guarantee has to come from a session and permission check close to the data, in the data access layer or in the page's server component, which runs wherever the file sits. A proxy.ts (middleware.ts before Next.js 16) can redirect early, but Next.js says that it should not be the only line of defense. Route groups organize; checks in the data layer enforce."
+why = "A route group such as (authenticated) gives its pages a shared layout and keeps them together in the file tree. It isn't part of the URL and it checks nothing. A check in the layout of the group isn't enough either: Next.js says that a layout doesn't stop the other parts of the route from running or from being sent to the browser, and that it doesn't run again when the user moves between pages. So the check belongs where the private data is read or in the page itself. Then it holds wherever the file is placed."
 
 [[option]]
 id = "app-router-pages-live-under-the-gated-route-grou"
-label = "App Router pages are grouped by access tier, with auth enforced in the data layer"
-directive = "Pages are organized into route groups by access tier, for example app/(authenticated)/dashboard/page.tsx for pages that share authenticated chrome, versus app/(public)/... for pages that don't. This is illustrative, not a mandated path: the specific group names and nesting are a per-project convention. Whatever the grouping, actual authorization is enforced independently of file placement: by a session and permission check in the data access layer or in the page's server component. A proxy.ts (middleware.ts before Next.js 16) that matches the route patterns may redirect early and never replaces that check. A page placed in the wrong group is a layout/UX bug (missing chrome), not a security hole, because the auth check does not depend on which group the file sits in."
+label = "Pages are grouped by who may see them, and private pages check the session themselves or where the data is read"
+directive = "Pages are placed in route groups by who may see them, for example `app/(authenticated)/dashboard/page.tsx` and `app/(public)/pricing/page.tsx`. The names are free. The fault is a page that reads or shows private data and is protected only by a check in a layout or only by the name of its folder. A layout doesn't stop the page below it from running, so its data can reach a visitor who isn't signed in. A page with private data and no check at all is the same fault. Both are high when the page reads data of users. Report a page only here. A Server Action or a Route Handler without a check belongs to the convention on checks on the server, also when the page uses it. These are correct and not a fault: a session check in the page, in a component that shows the private part or in the function that reads the data (a data access layer); a helper such as `verifySession()` or `auth()` whose result stops the page or the query when nobody is signed in; a database that checks each read by itself, such as Supabase with row level security and the user's session; a page whose data comes from an API that checks each request; a check in a layout or in `proxy.ts` (`middleware.ts` before Next.js 16) in addition to one of these; a layout that reads the user to show a name or a menu; a static page with the same content for every signed-in user that `proxy.ts` protects; a page with nothing private on it. When `proxy.ts` is the only check for a page that reads private data on request, Next.js advises a second one near the data: report that as low. When the check may stand in a function that isn't visible, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Move this page under the route group matching its access tier (for example app/(authenticated)/... for pages that require a logged-in user), and add or confirm an explicit auth check in the data layer rather than relying on folder placement alone to keep it protected. Verify by requesting the page's URL directly as an unauthenticated user and confirming that the check in the data layer rejects it, not only a redirect in the proxy or the route group's naming convention.
+Find what the page at <path> reads and add the check there: in the page before the first read or, better,
+in the function that reads the data, so that every page that calls it is covered. Before you put the
+check into a shared function, look at its other callers. A scheduled job or a webhook has no session
+and needs its own function without that check, which no page may call. When nobody is signed in,
+redirect to the login page, outside any try block, because `redirect()` works by throwing an error.
+A Route Handler that calls the same function should answer with status 401 instead of a redirect.
+Reading the session makes the page render for each request, so don't put the user's data in a cache
+that all users share. Leave the check in the layout or the proxy until the new one is live. The page
+doesn't have to move to another folder. Check Server Actions and Route Handlers for the same data
+separately, because each can be called without the page. Verify on a test copy: open the page
+signed out, then switch the check in the layout off for a moment and confirm that the page still
+shows nothing private.
 """
-why = "Route groups in App Router are how layout composition is opt-in, but only an explicit check close to the data gives an actual authorization guarantee: a proxy may redirect early and is not enough alone, and folder placement alone is bypassable and gives no compile-time or runtime signal that a page is protected."
+effort = "medium"
+why = "Groups by who may see a page keep the shared layout and the intent visible in the file tree. The check near the data protects the page wherever its file is."
 
 [[option]]
 id = "pages-live-anywhere-under-app-that-is-convenient"
-label = "pages live anywhere under app/ with no access-tier grouping, and auth is asserted only by folder placement"
-directive = "pages live anywhere under app/ that is convenient at the time, with no route-group convention signaling access tier and with folder placement (rather than an explicit check in the data layer) treated as the mechanism that keeps a page from rendering unauthenticated"
-why = "Two failure modes compound here. First, with no access-tier grouping convention, a page's intended auth/chrome requirements aren't visible from the file tree, so a new page is easy to place inconsistently. Second, and more importantly, treating file placement itself as the auth enforcement mechanism is unsound regardless of grouping: a layout can be bypassed for a given request, and even a well-organized route group gives no compile-time or runtime guarantee that its layout's auth check ran. Without an explicit session check in the data-fetching layer, a misplaced or bypassed page renders unauthenticated with no error, and the bug surfaces in production on whichever page slipped through rather than at compile time or in code review."
+label = "Pages are placed by feature, by URL or without route groups, and private pages check the session themselves or where the data is read"
+directive = "Pages are placed by feature, by team, by URL or with no route groups at all. Private pages have a session check in the page, in the function that reads the data or in the database, as described for the first option. A few groups for another purpose, such as a shared layout for the shop, are no mix of two ways."
+why = "A legitimate choice: Next.js offers route groups as a means to organize files and advises to choose a way that works for the team. With a check near the data the place of the file decides nothing."
+
+[[option]]
+id = "private-pages-are-protected-only-by-a-layout-or-folder"
+violates = true
+label = "A private page is protected only by a check in a layout or by the folder it is in"
+directive = "A page in the App Router reads or shows private data, and the only thing between that data and a visitor who isn't signed in is a check in a layout or the name of the route group. Neither the page nor the function that reads the data nor the database checks who is asking. A page with private data and no check at all is the same fault."
+why = "A layout doesn't stop the page below it from running or from being sent to the browser, and it doesn't check again when the user moves between pages. So a visitor who isn't signed in, or whose session has ended, can receive the private data of the page, and nothing shows an error."
+remediation = """
+Find what the page at <path> reads and add the check there: in the page before the first read or, better,
+in the function that reads the data, so that every page that calls it is covered. Before you put the
+check into a shared function, look at its other callers. A scheduled job or a webhook has no session
+and needs its own function without that check, which no page may call. When nobody is signed in,
+redirect to the login page, outside any try block, because `redirect()` works by throwing an error.
+A Route Handler that calls the same function should answer with status 401 instead of a redirect.
+Reading the session makes the page render for each request, so don't put the user's data in a cache
+that all users share. Leave the check in the layout or the proxy until the new one is live. The page
+doesn't have to move to another folder. Check Server Actions and Route Handlers for the same data
+separately, because each can be called without the page. Verify on a test copy: open the page
+signed out, then switch the check in the layout off for a moment and confirm that the page still
+shows nothing private.
+"""
+effort = "medium"

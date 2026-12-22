@@ -1,6 +1,6 @@
 id = "SUPABASE-FUNC-SEARCH-PATH-1"
-version = 7
-title = "A SECURITY DEFINER function must set search_path explicitly to prevent search-path hijacking"
+version = 8
+title = "A SECURITY DEFINER function has a fixed search_path"
 domain = "supabase:database-functions"
 # General Postgres, not just Supabase: a SECURITY DEFINER function without a pinned search_path is
 # exploitable in ANY Postgres database, whether or not the repo also uses Supabase. Without this,
@@ -25,86 +25,84 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 # can be its subject is a site (a SECURITY DEFINER function and its search_path are facts of its CREATE or ALTER FUNCTION statement); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_routines" }
-# Severity floor. Rationale: an unpinned search_path on a SECURITY DEFINER function lets an
-# attacker create a colliding object in a schema they control and have it resolved and executed
-# with the definer's elevated privileges — the attack PostgreSQL's own CREATE FUNCTION security
-# notes exist to warn about, and Splinter's 0011 lint. High.
-min_severity = "high"
+# Severity floor. Supabase rates its lint 0011 WARN. The attack needs someone who can create objects
+# in a schema on the caller's path and call the function from an SQL session, which Supabase's API
+# doesn't offer, so high would be too much for most apps. Medium, with no ceiling for databases that
+# untrusted people reach with SQL.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a multi-line statement scan over CREATE FUNCTION bodies: a function declared SECURITY DEFINER (runs with its creator's privileges, not the caller's) without a corresponding SET search_path clause is flagged. This is deterministic once a CREATE FUNCTION statement is parsed as a whole (definer presence and search_path absence are both facts about the same statement), and the DEFINER subset of the match is near-zero-FP, making this a floor-port candidate once the statement-splitter infrastructure it depends on exists; until then it ships at the architectural tier. Conformance holds when every SECURITY DEFINER function pins search_path (to the empty string with every relation written with its schema, as Supabase recommends, or to a trusted schema list ending in pg_temp, as PostgreSQL shows). Both forms conform."
+qualifies = "Applies to functions and procedures declared SECURITY DEFINER, in any PostgreSQL database. The fault is one with no fixed `search_path` at the end of the migrations. Not a fault: an empty path, a list of trusted schemas such as `public`, with or without `pg_temp`, a path set later with `ALTER FUNCTION` and a function without SECURITY DEFINER. Whether a function needs SECURITY DEFINER at all isn't judged here. A `CREATE OR REPLACE` without the setting removes it again, so the last statement counts."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY"
-title = "PostgreSQL docs: CREATE FUNCTION: Writing SECURITY DEFINER Functions Safely (search_path must exclude untrusted-writable schemas)"
+title = "PostgreSQL documentation: CREATE FUNCTION: Writing SECURITY DEFINER Functions Safely (search_path excludes schemas that untrusted users can write to)"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/database-advisors?lint=0011_function_search_path_mutable"
 title = "Supabase Database Linter: 0011_function_search_path_mutable (\"Unsecured function search path\")"
 linter = "splinter: function_search_path_mutable"
 
+[[sources]]
+url = "https://supabase.com/docs/guides/database/functions"
+title = "Supabase docs: Database Functions: when you use security definer, you must set the search_path"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/managing-user-data"
+title = "Supabase docs: User Management: with an empty search_path a name without its schema makes every sign-up fail"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/runtime-config-client.html"
+title = "PostgreSQL documentation: Client Connection Defaults: search_path, and where the temporary schema is searched"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-alterfunction.html"
+title = "PostgreSQL documentation: ALTER FUNCTION: SET configuration_parameter"
+
 [decision]
-question = "Must every SECURITY DEFINER function pin its search_path explicitly, and is SECURITY INVOKER preferred by default unless DEFINER is required?"
+question = "Does every SECURITY DEFINER function have a fixed search_path at the end of the migrations?"
 default = "require-search-path-on-definer-functions"
-why = """
-PostgreSQL's own documentation is explicit and unambiguous on this exact attack. For security,
-search_path should be set to exclude any schemas writable by untrusted users, which prevents
-malicious users from creating objects (such as tables, functions and operators) that mask objects
-intended to be used by the function. A SECURITY DEFINER function executes with the PRIVILEGES OF
-ITS CREATOR regardless of who calls it. If that function resolves an unqualified table or function
-name via the caller's mutable search_path (which by default can include a schema the caller
-controls, including pg_temp), an attacker can create an object with a colliding name that gets
-resolved and executed with the definer's elevated privileges instead of the intended one. This is
-exactly Splinter's function_search_path_mutable lint (0011, confirmed against the live
-database-advisors page).
-
-The match-set is deterministic once a CREATE FUNCTION statement is parsed as a whole: does the
-statement carry SECURITY DEFINER, and does it also carry a SET search_path clause? Both facts live
-in the same statement, so no cross-file replay is needed. This differs from the RLS-state rules,
-which need timeline replay because their state is established ACROSS files. The remaining
-implementation gap is a statement-granular SQL parser capable of reliably isolating a full
-CREATE FUNCTION body (including its dollar-quoted function definition) rather than a naive
-line-oriented regex; once that exists, the DEFINER-present / search_path-absent match has no known
-benign counter-example and is a floor-port candidate.
-
-Folded into this rule's remediation text (per the pruned SUPABASE-FUNC-DEFINER-MINIMAL-1's intent):
-prefer SECURITY INVOKER (the Postgres default) unless the function specifically needs to act with
-elevated privileges the caller doesn't have; when DEFINER is genuinely required, pinning
-search_path is the mandatory mitigation, not an alternative to minimizing DEFINER usage in the
-first place.
-"""
+why = "A SECURITY DEFINER function runs with its owner's rights. When it has no `search_path` of its own, PostgreSQL looks up its table and function names through the caller's path, so someone who can create an object in a schema on that path can have it used instead of the real one. Any fixed path of trusted schemas ends that. Supabase recommends the empty path; PostgreSQL shows a list of schemas with `pg_temp` last."
 
 [[option]]
 id = "require-search-path-on-definer-functions"
-label = "SECURITY DEFINER functions pin search_path, and SECURITY INVOKER is used wherever elevation is unnecessary"
-directive = """
-Functions default to SECURITY INVOKER, and that default is kept unless the function genuinely needs
-to act with privileges its caller does not have. Minimizing DEFINER is the first control, not an
-alternative to the second one.
-
-Where DEFINER is genuinely required, the function pins its name resolution in one of two correct
-forms: `SET search_path = ''` with every relation written with its schema, as Supabase recommends,
-or `SET search_path = <trusted schemas>, pg_temp` with `pg_temp` listed last so the temporary schema
-is searched last, per PostgreSQL's own guidance. A DEFINER function executes with its creator's
-privileges regardless of who calls it, so if it resolves an unqualified table or function name
-through the caller's mutable search_path, an attacker can create an object with a colliding name in
-a schema they control and have it executed with those elevated privileges instead of the intended
-one. Pinning the path is what removes that substitution.
-"""
+label = "SECURITY DEFINER functions run with a fixed search_path"
+directive = "The fault is a SECURITY DEFINER function with no fixed `search_path`. It runs with its owner's rights but finds tables and functions through the caller's path, so someone who can create an object in a schema on that path can have it used instead of the real one. These are correct and not a fault: `SET search_path = ''`; a list of trusted schemas such as `SET search_path = public`, with or without `pg_temp` at the end; a path that a later migration sets with `ALTER FUNCTION ... SET search_path`; a function without SECURITY DEFINER; a function that a later migration drops or replaces with a fixed one. The state at the end of the migrations counts, and a later `CREATE OR REPLACE FUNCTION` without the setting removes it again. PostgreSQL advises to put `pg_temp` last, which matters where untrusted people have an SQL session of their own; leaving it out isn't reported. Whether the function needs SECURITY DEFINER at all isn't judged by this convention."
 remediation = """
-For `<function-name>`, first check whether it actually needs elevated privileges: if not, remove
-`SECURITY DEFINER` entirely (Postgres functions are `SECURITY INVOKER` by default). If it genuinely
-needs DEFINER, add `SET search_path = ''` to the function definition in a new migration and write
-the schema before every relation name in its body, or set it to your trusted schemas with `pg_temp`
-listed last. Verify by re-running `\\df+ <function-name>` in `psql` (or the equivalent Supabase SQL
-editor query) and confirming the function's config now shows a pinned `search_path`.
+For a function that is in use, the smallest change is a new migration with `alter function
+<function-name>(<argument-types>) set search_path = public, extensions, pg_temp;`. List the schemas
+whose objects the function uses, and only those in which untrusted roles can't create objects. Every
+name is then still found and the body stays as it is. The strictest form is `set search_path = ''`.
+For that, write the schema before every table, function, type and operator in the body that isn't
+built into PostgreSQL (`public.profiles`, `extensions.uuid_generate_v4()`,
+`operator(extensions.<=>)`) in the same migration. PostgreSQL usually doesn't notice a missed name
+until the function runs, and an error in a sign-up trigger stops every sign-up. So run each changed
+function once on a test copy, a sign-up included, before you release it. Leave SECURITY DEFINER in
+place, because without it the function has only the caller's rights and may stop working. Repeat the
+setting in every later `create or replace function`. Verify with `select proname, proconfig from
+pg_proc where prosecdef;` that each function of yours shows a `search_path`.
 """
 effort = "low"
-why = "search_path hijacking against a SECURITY DEFINER function is a well-documented, well-understood Postgres attack with a known, low-cost fix (SET search_path); folding the SECURITY INVOKER preference into this rule's remediation gives the report one clear finding instead of two overlapping, lower-value ones."
+why = "With a fixed path the function always uses the objects it was written for, whoever calls it."
 
 [[option]]
 id = "definer-function-without-pinned-search-path"
 violates = true
-label = "A SECURITY DEFINER function runs with no pinned search_path"
-directive = "A function declared SECURITY DEFINER carries no `SET search_path = <trusted schema>, pg_temp`, so an object created in a caller-writable schema can resolve with the definer's elevated privileges."
-why = "Rejected: without a pinned search_path a colliding object in a caller-writable schema executes with the definer's rights: the textbook search-path hijack. Functions that do not need elevation use SECURITY INVOKER instead."
+label = "A SECURITY DEFINER function runs with no fixed search_path"
+directive = "A function declared SECURITY DEFINER has no `search_path` setting at the end of the migrations, neither in its definition nor through `ALTER FUNCTION`."
+why = "The function looks up names through the path of whoever calls it. Someone who can create a table or function in a schema on that path can have it used in place of the real one, with the rights of the function's owner."
+remediation = """
+For a function that is in use, the smallest change is a new migration with `alter function
+<function-name>(<argument-types>) set search_path = public, extensions, pg_temp;`. List the schemas
+whose objects the function uses, and only those in which untrusted roles can't create objects. Every
+name is then still found and the body stays as it is. The strictest form is `set search_path = ''`.
+For that, write the schema before every table, function, type and operator in the body that isn't
+built into PostgreSQL (`public.profiles`, `extensions.uuid_generate_v4()`,
+`operator(extensions.<=>)`) in the same migration. PostgreSQL usually doesn't notice a missed name
+until the function runs, and an error in a sign-up trigger stops every sign-up. So run each changed
+function once on a test copy, a sign-up included, before you release it. Leave SECURITY DEFINER in
+place, because without it the function has only the caller's rights and may stop working. Repeat the
+setting in every later `create or replace function`. Verify with `select proname, proconfig from
+pg_proc where prosecdef;` that each function of yours shows a `search_path`.
+"""
+effort = "low"

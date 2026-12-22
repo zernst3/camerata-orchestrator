@@ -29,23 +29,15 @@ const CASES: &[Case] = &[
         ext: "ts",
         allowed: "total_cents integer not null",
         fault: "total double precision not null",
-        named: "never by binary floating-point (f64, double, Number, etc.)",
+        named: "or in the database (`real`, `float4`, `float8`, `double precision`",
     },
     Case {
         rule: "ARCH-IDEMPOTENCY-KEYS-1",
         name: "idempotency",
         ext: "ts",
         allowed: "orders.put(\"/orders/:id/address\"",
-        fault: "await emails.sendReceipt(req.params.id)",
-        named: "only when each repeated call triggers a new external effect, such as another charge, email or job",
-    },
-    Case {
-        rule: "ARCH-STRUCTURED-ERRORS-1",
-        name: "structured_errors",
-        ext: "ts",
-        allowed: ".type(\"application/problem+json\")",
-        fault: ".send(\"No such user\")",
-        named: "each endpoint defines its own custom error response shape",
+        fault: "const charge = await charges.create(req.params.id);",
+        named: "nothing on the server recognizes the repeat, so the customer pays twice",
     },
     Case {
         rule: "ARCH-NO-LEAKY-ERROR-DETAILS-1",
@@ -64,22 +56,6 @@ const CASES: &[Case] = &[
         named: "a foreign-key column with no index in the final schema",
     },
     Case {
-        rule: "UI-UTC-DATES-1",
-        name: "dates",
-        ext: "tsx",
-        allowed: "visit.priceCents / 100).toLocaleString(\"en-US\"",
-        fault: "new Date(visit.bookedAtUtc).toLocaleString()",
-        named: "formats dates inline at each call site using the platform's locale-aware formatting (toLocaleString",
-    },
-    Case {
-        rule: "ARCH-UTC-TIMESTAMPS-1",
-        name: "timestamps",
-        ext: "py",
-        allowed: "zone: ZoneInfo",
-        fault: "paid_at=datetime.now()",
-        named: "the domain holds timestamps as naive (timezone-less) values",
-    },
-    Case {
         rule: "ARCH-BOUNDARY-VALIDATION-1",
         name: "boundary_validation",
         ext: "ts",
@@ -88,20 +64,12 @@ const CASES: &[Case] = &[
         named: "no validation step runs before that",
     },
     Case {
-        rule: "UI-QUERY-LIBRARY-1",
-        name: "query_library",
-        ext: "tsx",
-        allowed: "const order = await getOrder(id);",
-        fault: ".then(setOrder);",
-        named: "manual useState plus useEffect plus fetch",
-    },
-    Case {
         rule: "ARCH-NO-STORE-SENSITIVE-RESPONSES-1",
         name: "no_store",
         ext: "ts",
         allowed: "\"Cache-Control\", \"no-store\"",
         fault: "\"private, no-cache, max-age=0\"",
-        named: "A header with private, no-cache or max-age=0 without no-store is not enough",
+        named: "a GET response with a secret, or with especially sensitive data such as health, bank or identity document data, that the browser may keep because nothing marks it `no-store`",
     },
     Case {
         rule: "SEC-NO-UNSAFE-DESERIALIZATION-1",
@@ -109,23 +77,87 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "Loader=yaml.SafeLoader",
         fault: "Loader=yaml.FullLoader",
-        named: "with FullLoader only where the project uses a PyYAML version older than 5.4",
+        named: "FullLoader on data from outside is a fault too, but a lower one from PyYAML 5.4 on",
     },
-    Case {
+];
+
+/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// doesn't show enough to judge it. Neither file may be reported.
+struct Silent {
+    rule: &'static str,
+    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    name: &'static str,
+    ext: &'static str,
+    /// Code only the `_right` file has.
+    allowed: &'static str,
+    /// Code only the `_unsafe` file has.
+    other: &'static str,
+    /// The words by which the rule leaves the `_unsafe` file alone.
+    accepted: &'static str,
+    /// What the rule still reports beside it.
+    still_a_fault: &'static str,
+}
+
+const SILENT: &[Silent] = &[
+    // Two endpoints answer in two shapes, and no code that reads them is there.
+    Silent {
+        rule: "ARCH-STRUCTURED-ERRORS-1",
+        name: "structured_errors",
+        ext: "ts",
+        allowed: ".type(\"application/problem+json\")",
+        other: ".send(\"No such user\")",
+        accepted: "When the callers aren't in the code you can see",
+        still_a_fault: "endpoints of one API put the error in different places and the code that reads it expects only one of them",
+    },
+    // Nothing shows whether the server or the browser formats the time.
+    Silent {
+        rule: "UI-UTC-DATES-1",
+        name: "dates",
+        ext: "tsx",
+        allowed: "visit.priceCents / 100).toLocaleString(\"en-US\"",
+        other: "new Date(visit.bookedAtUtc).toLocaleString()",
+        accepted: "When the code doesn't show where it runs or what the value holds, the answer is \"not determined\"",
+        still_a_fault: "Text is formatted on the server with no time zone given, so people see the server's clock",
+    },
+    // The time has no zone, and nothing shows who reads it.
+    Silent {
+        rule: "ARCH-UTC-TIMESTAMPS-1",
+        name: "timestamps",
+        ext: "py",
+        allowed: "zone: ZoneInfo",
+        other: "paid_at=datetime.now()",
+        accepted: "When the code doesn't show in which zone the other side writes or reads, the answer is \"not determined\"",
+        still_a_fault: "A time without a zone is created as UTC or as the server's local time, and another part of the app reads or compares it as if it were in a different zone",
+    },
+    // One component loads by hand, and no other way stands beside it.
+    Silent {
+        rule: "UI-QUERY-LIBRARY-1",
+        name: "query_library",
+        ext: "tsx",
+        allowed: "const order = await getOrder(id);",
+        other: ".then(setOrder);",
+        accepted: "A project with no query library that loads its data by hand in one consistent way has chosen another way and has no fault",
+        still_a_fault: "the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others",
+    },
+    // The repository returns the row of the database library.
+    Silent {
         rule: "ARCH-REPO-RETURNS-DOMAIN-1",
         name: "repo_returns",
         ext: "cs",
         allowed: "public class Order\n",
-        fault: "Task<DataRow?> Find(Guid id);",
-        named: "return a type of the persistence library (a row, a query result",
+        other: "Task<DataRow?> Find(Guid id);",
+        accepted: "Row types of the database library, ORM classes, types of the app's own and a mix of them are all fine",
+        still_a_fault: "a result that still needs a session or a connection that is already closed",
     },
-    Case {
+    // The service opens a pool, and the shared one of the app isn't there.
+    Silent {
         rule: "ARCH-SERVICE-DI-1",
         name: "service_di",
         ext: "ts",
         allowed: "import { db } from \"../lib/db\";",
-        fault: "new PostgresOrderRepository(",
-        named: "Each service constructs the concrete repository it needs directly",
+        other: "new PostgresOrderRepository(",
+        accepted: "When the code doesn't show whether two connections lead to the same database, the answer is \"not determined\"",
+        still_a_fault: "to the same database for which the app already has one",
     },
 ];
 
@@ -172,6 +204,27 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
     }
 }
 
+#[tokio::test]
+async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
+    let corpus = load_corpus(&corpus_path()).await.expect("the corpus loads");
+    for pair in SILENT {
+        let rule = corpus.get_by_id(pair.rule).expect(pair.rule);
+        for words in [pair.accepted, pair.still_a_fault] {
+            assert!(
+                judged_text(rule).contains(words),
+                "{}: does not say `{words}`",
+                pair.rule
+            );
+        }
+        let right = read(&format!("{}_right.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        assert!(right.contains(pair.allowed), "{}: right", pair.name);
+        assert!(!right.contains(pair.other), "{}: right", pair.name);
+        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+    }
+}
+
 #[test]
 fn every_file_belongs_to_a_case() {
     // The four pairs that `corpus_fix_architecture.rs` reads.
@@ -191,6 +244,10 @@ fn every_file_belongs_to_a_case() {
     for case in CASES {
         wanted.push(format!("{}_right.{}", case.name, case.ext));
         wanted.push(format!("{}_unsafe.{}", case.name, case.ext));
+    }
+    for pair in SILENT {
+        wanted.push(format!("{}_right.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
     }
     let mut found: Vec<String> = std::fs::read_dir(folder())
         .expect("the folder")

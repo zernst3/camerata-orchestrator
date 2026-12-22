@@ -1,39 +1,102 @@
 id = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
-version = 2
-title = "Authenticated and write endpoints declare an auth dependency, not in-handler checks"
+version = 3
+title = "A FastAPI endpoint that isn't public verifies who is calling"
 domain = "python:fastapi"
 layer = "framework"
 enforcement = "structured"
-kind = "defect"
+kind = "decision_with_floor"
 inspectable = true
 default = true
+cwe = ["CWE-306"]
 verification = "grounded"
-
-[decision]
-question = "How is authentication and authorization enforced on protected and write endpoints?"
-default = "auth-dependency"
-why = "Putting the auth check in the handler body makes protection opt-in per handler: the gate exists only where someone remembered to write it, so the failure mode is a new write endpoint that ships with no check at all and no signal that anything is missing. Expressing auth as a `Depends` dependency (or a router-level dependency applied to a whole group of routes) inverts that. The current principal is resolved and authorized before the handler runs, the dependency raises a 401/403 itself, and the protection is visible in the signature and the OpenAPI schema. A missing dependency on a route that should have one becomes a reviewable, even lint-checkable, omission rather than an invisible gap. Mutating endpoints (POST/PUT/PATCH/DELETE) are the highest-risk surface, so they must carry the auth dependency by default; only explicitly public routes opt out."
-
-[[option]]
-id = "auth-dependency"
-label = "enforce auth via a Depends dependency"
-directive = "Authentication and authorization are enforced through a `Depends` dependency that resolves the current principal and raises 401/403 before the handler runs, applied at the route or router level. Every mutating endpoint (POST/PUT/PATCH/DELETE) carries an auth dependency by default; a route is unauthenticated only by an explicit, reviewed opt-out. Handlers do not perform ad hoc auth checks in their bodies."
-remediation = """
-Move the in-handler authentication or authorization check into a Depends dependency applied at the route or router level, so it resolves the principal and raises 401/403 before the handler body runs. Apply it to every mutating endpoint (POST/PUT/PATCH/DELETE), not just this one. Verify by calling the endpoint without valid credentials and confirming it is rejected before the handler's own logic executes.
-"""
-why = "A declared dependency makes protection visible and a missing one a reviewable omission, instead of an invisible gap on a new write route."
-
-[[option]]
-id = "in-handler-auth-check"
-violates = true
-label = "perform auth checks inside each handler body"
-directive = "Each protected handler performs its own authentication and authorization check at the top of the function body."
-why = "Makes protection opt-in per handler, so a new write endpoint can ship with no check and no signal that one is missing."
+qualifies = "Applies to FastAPI endpoints that change data or return data that isn't for everyone. The fault is an endpoint that nobody checks the caller of, or one with something that only looks like a check. Whether the check stands in a dependency, a middleware or the function itself is a free choice. A question about the loaded record, such as who owns it, belongs in the function. Coverage is by review of the code."
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/dependencies/"
-title = "FastAPI Tutorial: Dependencies (Depends for security, authentication, role requirements)"
+title = "FastAPI Tutorial: Dependencies: for security, authentication and role requirements"
 
 [[sources]]
-url = "https://fastapi.tiangolo.com/tutorial/security/"
-title = "FastAPI Tutorial: Security (OAuth2, JWT, Depends for auth)"
+url = "https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-in-path-operation-decorators/"
+title = "FastAPI Tutorial: Dependencies in path operation decorators"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/bigger-applications/"
+title = "FastAPI Tutorial: Bigger Applications: dependencies on a router, in include_router and on the app"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/security/first-steps/"
+title = "FastAPI Tutorial: Security, First Steps: OAuth2PasswordBearer returns the token and doesn't verify it"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/"
+title = "FastAPI Tutorial: OAuth2 with Password and Bearer with JWT tokens: a dependency that verifies the token"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/Kludex/starlette/main/docs/authentication.md"
+title = "Starlette documentation: Authentication: AuthenticationMiddleware, request.user and the requires decorator"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/306.html"
+title = "CWE-306: Missing Authentication for Critical Function"
+
+[decision]
+question = "How does an endpoint that isn't public verify who is calling?"
+default = "auth-dependency"
+why = "An endpoint without a check answers everyone who knows its address. In FastAPI a dependency is a good place for the check: it runs before the function, it can stand on a whole router and a missing one is easy to see. A middleware that refuses the request or a check at the top of the function protects just as well. What doesn't protect is a part that only reads the token out of the request."
+
+[[option]]
+id = "auth-dependency"
+label = "A dependency or a middleware verifies the caller before a protected endpoint runs"
+directive = "An endpoint that changes data or returns data that isn't for everyone verifies who is calling before it does its work. The fault is such an endpoint with no check on its whole path (function, router, app and middleware): anyone who knows the address can read or change the data. It is the same fault when something looks like a check and verifies nothing: `Depends(oauth2_scheme)` or `HTTPBearer()` alone, which only takes the token out of the request; a token that is decoded without checking its signature; Starlette's `AuthenticationMiddleware` whose backend lets a request without credentials through, when nothing looks at `request.user` or uses `@requires` afterwards. These are correct and not a fault: a check through `Depends` or `Security` as a parameter, in the decorator, on the router, in `include_router`, on the app or inside another dependency; a middleware that refuses the request; a check in the function itself or in a helper that it calls first; an endpoint that is open on purpose (sign-up, sign-in, a sign-in callback, password reset, token refresh with its own token, a health check, public content, a contact form); a webhook that verifies the sender's signature; a scheduler or another service that proves itself with a shared secret or a signed token; the caller's token handed on to a service that verifies it and applies the caller's rights, such as Supabase with row level security. A check in the function that needs the loaded record, such as whether this order belongs to the caller, is right there and is no second way of verifying who is calling. An app may use several of these ways side by side. Whether a signed-in caller has the right role is covered by ARCH-SERVER-AUTHZ-1. When the code doesn't show how the router is included, what a middleware or a gateway in front does or whether the data is meant for everyone, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Write one dependency that verifies the caller and answers 401 when that fails. For a token it checks
+the signature, the expiry and that the token was issued for this app. For a session it looks the
+session up. Put it on the endpoint at <path> or on a router that holds only protected endpoints.
+Don't put it on the whole app, because that would also close sign-in, sign-up, password reset,
+webhooks and health checks. Keep each check that needs the loaded record, such as whether this order
+belongs to the caller: the dependency doesn't replace it.
+
+Before you release, find out who calls this endpoint today: the web app, the mobile app, scheduled
+jobs, other services. Each caller that sends no credentials is refused from the moment the change is
+live. If the endpoint gives out or changes private data, close it right away and repair the callers
+after that. Otherwise change the callers first, and allow for old versions of a mobile app that are
+still in use. Look in the logs whether strangers have used the open endpoint.
+
+Verify on a test copy with a test client: without a token, with an expired one and with an invented
+one the answer is 401 and nothing in the test database changes. With a valid token the endpoint
+works as before.
+"""
+effort = "medium"
+why = "A dependency runs before the function, can protect a whole router and makes a missing check easy to see."
+
+[[option]]
+id = "in-handler-auth-check"
+label = "Each protected endpoint verifies the caller at the top of its own function"
+directive = "Each protected endpoint verifies the caller at the top of its own function, or calls a helper that does, and stops with 401 when that fails."
+why = "A legitimate choice that protects as well as a dependency does. A new endpoint needs the same line again, so a dependency on the router is easier to keep complete."
+
+[[option]]
+id = "protected-endpoint-checks-nobody"
+violates = true
+label = "An endpoint that changes data or returns protected data never verifies who is calling"
+directive = "An endpoint changes data or returns data that isn't for everyone, and nothing on its path verifies the caller, or the only check takes a token without verifying it."
+remediation = """
+Write one dependency that verifies the caller and answers 401 when that fails. For a token it checks
+the signature, the expiry and that the token was issued for this app. For a session it looks the
+session up. Put it on the endpoint at <path> or on a router that holds only protected endpoints.
+Don't put it on the whole app, because that would also close sign-in, sign-up, password reset,
+webhooks and health checks. Keep each check that needs the loaded record, such as whether this order
+belongs to the caller: the dependency doesn't replace it.
+
+Before you release, find out who calls this endpoint today: the web app, the mobile app, scheduled
+jobs, other services. Each caller that sends no credentials is refused from the moment the change is
+live. If the endpoint gives out or changes private data, close it right away and repair the callers
+after that. Otherwise change the callers first, and allow for old versions of a mobile app that are
+still in use. Look in the logs whether strangers have used the open endpoint.
+
+Verify on a test copy with a test client: without a token, with an expired one and with an invented
+one the answer is 401 and nothing in the test database changes. With a valid token the endpoint
+works as before.
+"""
+effort = "medium"
+why = "Anyone who knows the address can read or change the data, with a script and without an account. An endpoint that accepts a token without verifying it is just as open, because any invented text passes."

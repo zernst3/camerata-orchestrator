@@ -1,96 +1,89 @@
 id = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
-version = 5
-title = "A Postgres Changes or Broadcast payload must not fan out sensitive columns to every channel subscriber by default"
+version = 6
+title = "A Realtime message carries no sensitive field that some of its receivers must not see"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
-# Severity floor. Rationale: the exposure is at transmission, not display — a sensitive column
-# fans out over the wire to every subscriber of the change stream, where RLS gated only WHO may
-# subscribe and never WHICH COLUMNS reach them (CWE-200). Nothing downstream can undo it. High.
+# Severity floor. The rule reports only a sensitive field that reaches people who must not see it.
+# It has left the server by then and nothing in the receiving client can take it back (CWE-200).
+# High.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over Postgres Changes subscriptions (`.on('postgres_changes', { event, schema, table, ... })`) with no `select` column-list option set, on a table whose column shape includes a sensitive-looking name (email, phone, ssn, password_hash, address, dob, salary and close variants), plus a scan over `broadcast` payload-construction call sites for the same sensitive-column heuristic being included in the payload object. Conformance holds when the server withholds a sensitive column from subscribers who must not see it: the migrations revoke select on that column from the subscribing role, the column lives in another table, or the server builds a Broadcast payload without it. A table/payload with no sensitive-looking column is conforming, and so is a table whose policies let a subscriber read only rows that are their own. The `select` option alone is not enough where other subscribers may read the row: the subscribing client chooses it, so anyone can open a subscription without it. Ambiguous column names are `needs_review`."
+qualifies = "Applies to Broadcast payloads and to `postgres_changes` subscriptions. The fault is a sensitive field (email, phone, address, salary, billing data, a token, an internal note) that reaches people who must not see it. Not a fault: a missing `select` as such, a table without such a field, a policy that gives each user only their own rows, a whole record sent to people who may read all of it, a field that is withheld by a column right or lives in another table. The `select` option of a subscription protects nothing, because each client chooses it for itself."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/realtime/postgres-changes"
-title = "Supabase docs: Postgres Changes: 'By default each change event contains the full row. Use select to receive only a subset of columns instead'; the listed columns must be selectable by the subscribing role"
+title = "Supabase docs: Postgres Changes: by default each change event contains the full row, inserts and updates go only to subscribers whose role can read the row, and select reduces the payload size"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/realtime/subscribing-to-database-changes"
+title = "Supabase docs: Subscribing to Database Changes: realtime.broadcast_changes in a trigger sends the new and the old record to a topic"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/supabase/walrus/master/README.md"
+title = "Supabase walrus (the Postgres part of Realtime), README: columns that are not visible to the user's role are filtered out, and without select on the primary key an Unauthorized error comes with no data"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/postgres/column-level-security"
-title = "Supabase docs: Column Level Security (column privileges with grant and revoke)"
+title = "Supabase docs: Column Level Security: column privileges are not recommended for most users, and restricted roles can't use the wildcard on the table"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/200.html"
 title = "CWE-200: Exposure of Sensitive Information to an Unauthorized Actor"
 
 [decision]
-question = "Does the server keep sensitive columns from Postgres Changes and Broadcast subscribers who must not see them, rather than fanning out the full row by default?"
+question = "Do Realtime messages carry sensitive fields to people who must not see them?"
 default = "scope-sensitive-columns-out-of-realtime-payloads"
-why = """
-Supabase's own Postgres Changes documentation states the default directly: 'by default each change
-event contains the full row,' with a `select` option to narrow it. Supabase offers that option to
-reduce payload size: the subscribing client passes it, so it does not limit what another client of
-the same role can ask for. For a table whose subscribers are legitimately authorized to see SOME of
-its columns (a shared document's title and status, say) but not others (the owning user's email, a
-billing field, an internal note), the default behavior sends every column to every subscriber of
-that change stream regardless of which columns the feature actually needed to update in real time.
-This is CWE-200 (Exposure of Sensitive Information to an Unauthorized Actor) delivered through a
-mechanism that is easy to overlook specifically because it is not a query or an API response a
-security review would normally scrutinize. It is a side effect of subscribing to table changes for
-an entirely different, narrower purpose (e.g. 'notify the UI when the document's status field
-changes') that happens to carry every other column along for the ride.
-
-The same risk applies to hand-constructed Broadcast payloads: a developer who broadcasts 'the new
-state of this order' by serializing the entire row (rather than the specific fields the subscribing
-clients actually need) reintroduces the identical exposure through the OTHER Realtime mechanism,
-independent of Postgres Changes entirely. RLS still gates WHO can subscribe to receive these events
-at all (per SUPABASE-REALTIME-AUTHORIZATION-1), but it says nothing about WHICH COLUMNS of an
-authorized row reach the subscriber: a user correctly authorized to see that a document changed is
-not necessarily someone who should see every column on it.
-"""
+why = "Policies decide which rows a subscriber gets, and a `postgres_changes` event then holds the whole row. That is right as long as the person may see the whole row. It leaks when a policy opens rows to other users for their title or status and the same row also holds an email address or an internal note. A Broadcast has no table policy behind it at all: whatever the server or the trigger puts into it reaches everybody on the topic. What has been received can be read in the browser's network view, whatever the screen shows."
 
 [[option]]
 id = "scope-sensitive-columns-out-of-realtime-payloads"
-label = "Sensitive columns are withheld from Realtime subscribers on the server, and payloads carry only the columns the feature needs"
-directive = """
-A Postgres Changes subscription sends the FULL row on every change event unless told otherwise, so
-every subscription names the columns it needs through the `select` option rather than accepting that
-default. The primary key is always included; everything else is there because the feature reads it.
-The same discipline applies to hand-constructed Broadcast payloads: the payload object is built from
-an explicit allowlist of fields, not by serializing the whole row or entity.
-
-RLS decides WHO may subscribe to a change stream. It says nothing about WHICH COLUMNS of an
-authorized row reach them: a user correctly entitled to know that a document changed is not
-necessarily someone who should see the owner's email, a billing field or an internal note that rode
-along because the subscription was set up to watch one status column.
-
-The `select` option is chosen by the subscribing client. It keeps payloads small and protects
-nothing, because anyone who may subscribe can open their own subscription without it. A column that
-some subscribers of a row must not see is therefore withheld on the server: a column privilege
-(`revoke select` on the table and `grant select (<columns>)` to the subscribing role), a separate
-table or a Broadcast payload built by the server. The exposure happens at transmission, so filtering
-in the receiving client does not prevent it.
-"""
+label = "Realtime messages carry sensitive fields only to people who may see them"
+directive = "What Realtime sends to a person holds nothing that the person must not see. The fault is a sensitive field (email, phone number, address, date of birth, salary, billing data, a token, an internal note) that reaches such people, in one of two ways. A Broadcast from a server, a trigger or a client carries the field, or the whole record with it, to a topic whose members must not see it. Or a client subscribes to `postgres_changes` on a table that holds such a field and whose SELECT policy lets users read rows of other people, with no column right that keeps the field back: each event has the full row. Hiding the field in the receiving client doesn't help, and neither does the subscription's `select` option, because each client chooses it for itself. These are correct and not a fault: a subscription without `select`, as most are, when the table has no such field, when the policy gives each user only their own rows or when the subscribers may see all of the row; `realtime.broadcast_changes` or a whole record when everybody on the topic may read the whole record; a payload built from named fields; a field withheld by a column right or kept in another table; a field that the app shows to the same people anyway, such as the email addresses of teammates on a team page; a DELETE event on a table with Row Level Security whose primary key is a random id or a number. Such an event holds only the primary key, but every subscriber gets it, so a key that says something itself, such as an email address or an invitation code, is a fault. When the code doesn't show the columns of the table, its policies or who is on the topic, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Withhold `<column>` on the server: revoke select on `<table>` from the subscribing role and grant
-select on the columns it may see, or move the sensitive columns to another table. Then add a
-`select` option to the `postgres_changes` subscription on `<table>`, naming only the columns this
-feature's UI needs (the table's primary key is always included). Queries that read all columns of
-`<table>` with `select('*')` have to name their columns after this change. For a hand-constructed
-Broadcast payload, build the payload object from an explicit allowlist of fields rather than the
-full row/entity, excluding `<column>` and any other sensitive field the subscribing clients don't
-need. Verify by subscribing as an authorized-but-not-privileged user without any `select` option and
-confirming the sensitive column never appears in a received change/broadcast event.
+For a Broadcast send only the fields that everybody on the topic may see. On a server build the
+payload from named fields. In a trigger use `realtime.send(jsonb_build_object(...), <event>,
+<topic>, true)` in place of `realtime.broadcast_changes(...)`. Keep the names the subscribers read,
+or first release subscribers that understand both forms, or their screens stop updating. For
+`postgres_changes` on `<table>` the same people can also read `<column>` with a normal query, so a
+`select` on the subscription doesn't close the gap. Move `<column>` into a table of its own. Take a
+backup and create the new table with Row Level Security and policies for the owner and whoever else
+needs the value. Release code that writes the value to both tables, copy the existing values over
+where the new table has none yet, then release code that reads and writes only the new table. Drop
+the old column when no released version of the app uses it any more. The field is still sent until
+then. Where the primary key itself says something, give the table a random id as its key and keep the value in a column of its own. Taking the right to the column away (`revoke select` on the table, then `grant select
+(<columns>)`) fits only when nobody signed in as that role needs it, because the owner loses it too.
+That grant has to hold the primary key, or Realtime stops sending the rows, and every `select('*')`
+on `<table>` fails until it names its columns. Verify on a test project as a second user that
+neither a received message nor a query returns `<column>` for someone else's row.
 """
-effort = "low"
-why = "A column privilege or a payload built by the server holds for every subscriber, whatever their client asks for, while the default (full row) silently fans out every column, including ones RLS never intended a given subscriber to see at the column level, to anyone authorized merely to know that a row changed at all."
+effort = "medium"
+why = "A field that never leaves the server for a person can't be read by that person, whatever their client asks for."
 
 [[option]]
 id = "broadcast-the-full-row-and-filter-sensitive-fields-client-side"
 violates = true
-label = "Realtime payloads carry the full row, with sensitive fields filtered out in the receiving client"
-directive = "Postgres Changes subscriptions keep the default full-row payload or narrow it only with the client's own `select` option, or Broadcast sends the complete entity object, and the receiving client's own code decides which fields to display or discard after the data has arrived."
-why = "Rejected: by the time a client-side filter runs, the sensitive data has already been transmitted to and received by that client: a filter that only controls what's RENDERED does nothing to prevent the browser's network tab, a malicious or modified client or a compromised extension from reading the full payload off the wire. The column-level exposure this rule targets happens at TRANSMISSION, not display, so a remediation scoped to the display layer leaves the actual defect (every subscriber receiving every column) fully intact."
+label = "Realtime sends sensitive fields to people who must not see them, with at most the receiving client hiding them"
+directive = "A Broadcast carries a sensitive field to a topic whose members must not see it, or `postgres_changes` delivers rows of other people with such a field in them, and at most the subscriber's own code or its `select` option leaves the field out."
+remediation = """
+For a Broadcast send only the fields that everybody on the topic may see. On a server build the
+payload from named fields. In a trigger use `realtime.send(jsonb_build_object(...), <event>,
+<topic>, true)` in place of `realtime.broadcast_changes(...)`. Keep the names the subscribers read,
+or first release subscribers that understand both forms, or their screens stop updating. For
+`postgres_changes` on `<table>` the same people can also read `<column>` with a normal query, so a
+`select` on the subscription doesn't close the gap. Move `<column>` into a table of its own. Take a
+backup and create the new table with Row Level Security and policies for the owner and whoever else
+needs the value. Release code that writes the value to both tables, copy the existing values over
+where the new table has none yet, then release code that reads and writes only the new table. Drop
+the old column when no released version of the app uses it any more. The field is still sent until
+then. Where the primary key itself says something, give the table a random id as its key and keep the value in a column of its own. Taking the right to the column away (`revoke select` on the table, then `grant select
+(<columns>)`) fits only when nobody signed in as that role needs it, because the owner loses it too.
+That grant has to hold the primary key, or Realtime stops sending the rows, and every `select('*')`
+on `<table>` fails until it names its columns. Verify on a test project as a second user that
+neither a received message nor a query returns `<column>` for someone else's row.
+"""
+effort = "medium"
+why = "The field arrives in the browser of every receiver, where it can be read in the network view or by a changed client. Leaving it out on the screen or with the client's own `select` option doesn't take it out of what others can ask for."

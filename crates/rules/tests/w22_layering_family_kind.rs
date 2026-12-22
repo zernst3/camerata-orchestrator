@@ -45,9 +45,7 @@ use camerata_rules::{corpus_path, load_corpus_lenient, RuleKind};
 
 /// `(rule id, the one option that is the degenerate form)`.
 ///
-/// `python-django-fat-model-service-1` has TWO: `fat-serializers` is not a milder variant of
-/// `fat-views` but the same fault through a different Django seam, and its own `why` says so
-/// ("creates the same testability and reuse problem as fat views").
+/// The three Python rules of this family were merged into ARCH-WORKFLOW-ONE-PATH-1 (December 2026).
 const LAYERING_FAMILY: &[(&str, &[&str])] = &[
     ("GO-HANDLER-SERVICE-REPOSITORY-1", &["logic-in-handlers"]),
     (
@@ -58,12 +56,6 @@ const LAYERING_FAMILY: &[(&str, &[&str])] = &[
         "JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1",
         &["transactional-on-controller"],
     ),
-    (
-        "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
-        &["fat-views", "fat-serializers"],
-    ),
-    ("PYTHON-FLASK-SERVICE-LAYER-1", &["logic-in-route-handler"]),
-    ("PYTHON-SERVICE-LAYER-1", &["logic-in-views"]),
     ("RUBY-RAILS-SKINNY-CONTROLLERS-1", &["fat-controller"]),
     // The two that were already correct, and were the template for the other seven. Pinned
     // here so the family is checked as a family — if one of these is ever loosened back to

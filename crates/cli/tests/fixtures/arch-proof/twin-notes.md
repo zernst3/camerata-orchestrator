@@ -27,7 +27,7 @@ Stays, the same in both apps:
 
 | Rule | Where | Why it stays |
 |---|---|---|
-| ARCH-HANDLER-NO-DB-1, ARCH-STRICT-LAYERING-1, ARCH-REPO-PER-AGGREGATE-1, ARCH-REPO-RETURNS-DOMAIN-1, ARCH-SERVICE-DI-1 | every route handler | The apps are written handler first, each route reading Supabase itself. That is the style the faults are planted in, the same in both apps. |
+| ARCH-STRICT-LAYERING-1, ARCH-REPO-PER-AGGREGATE-1, ARCH-REPO-RETURNS-DOMAIN-1, ARCH-SERVICE-DI-1 | every route handler | The apps are written handler first, each route reading Supabase itself. That is the style the faults are planted in, the same in both apps. |
 | ARCH-STRUCTURED-ERRORS-1 | every route handler | Errors are `{ error: "..." }` text with no stable code, in both apps. |
 | ARCH-MIDDLEWARE-FIRST-1 | the cron routes, the rate limit calls | The cron secret and the rate limit are checked in each handler. |
 | ARCH-TYPED-PATH-PARAMS-1, ARCH-BOUNDARY-VALIDATION-1 | `[id]` routes, `await request.json()` | A malformed id or body is a 500, not a 400. |

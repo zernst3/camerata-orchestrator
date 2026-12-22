@@ -1,14 +1,15 @@
 id = "SEC-NO-COMMAND-INJECTION-1"
-version = 5
-title = "OS commands and dynamic code/method dispatch are never invoked with data the function did not construct itself"
+version = 6
+title = "A value from outside the code never becomes part of a shell command, is never run as code and never freely picks the program or method that runs"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
 inspectable = true
-cwe = ["CWE-78"]
+cwe = ["CWE-78", "CWE-94"]
 default = true
 verification = "grounded"
+qualifies = "Applies to code that starts programs, evaluates code from a string or picks a method by name. The fault is a value from outside the code in one of those places. Constant commands, argument lists and values checked against a fixed list or a strict format are not a fault. The search for shell calls and for eval finds candidates; whether an outside value reaches them is judged by a review of the code."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/78.html"
@@ -20,54 +21,65 @@ title = "CWE-94: Improper Control of Generation of Code ('Code Injection')"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html"
-title = "OWASP OS Command Injection Defense Cheat Sheet"
+title = "OWASP OS Command Injection Defense Cheat Sheet: avoid the shell, pass arguments separately, check against a list of allowed commands and end option parsing"
+
+[[sources]]
+url = "https://nodejs.org/api/child_process.html"
+title = "Node.js documentation: Child process: never pass unsanitized user input to a call that starts a shell"
+
+[[sources]]
+url = "https://docs.python.org/3/library/subprocess.html"
+title = "Python documentation: subprocess: with an argument list, shell metacharacters can safely be passed to child processes"
+
+[[sources]]
+url = "https://docs.python.org/3/library/shlex.html"
+title = "Python documentation: shlex.quote: one safe token for Unix shells, not guaranteed for other shells"
 
 [decision]
-question = "Does a value the current function did not construct itself ever reach a shell-interpreted command, a raw process-exec call, or a dynamic code/method-dispatch call (eval, send, instance_eval)?"
+question = "Does a value from outside the code ever become part of a shell command, get evaluated as code or decide freely which program or method runs?"
 default = "fixed-argv-no-shell"
 why = """
-A shell-interpreted invocation (shell=True, a `sh -c`/`bash -c` wrapper, Runtime.exec's
-whitespace-naive tokenizer) hands the ENTIRE command string to something that re-parses it for
-metacharacters (`;`, `|`, `&&`, backticks, `$()`). If any part of that string is a value the
-function did not construct itself, an attacker can terminate the intended command and append
-their own (CWE-78). The same risk shows up one level removed in dynamic code/method dispatch
-(`eval()`, `instance_eval`, `send`/`public_send` with a string the function did not construct
-itself). The "command" being injected is Ruby/Python/JS source rather than a shell line, but the
-defect shape and the fix are identical: never let an externally-influenced value choose what
-gets executed (CWE-94). The fix in both cases is structural, not escaping: invoke the target
-directly with a fixed, separately-passed argument list (no shell in the middle), or dispatch
-through a fixed allowlist/dispatch table instead of a dynamically-evaluated string.
+A shell reads the whole command line again and acts on characters such as `;`, `|`, `&&`, backticks
+and `$()`. If part of that line comes from outside, an attacker can end the intended command and
+append their own (CWE-78). The same risk exists one level up when a string is run as code (`eval()`,
+`new Function()`, `exec()` in Python) or when an outside value names the method to call (CWE-94).
+The fix is to change the structure: start the program directly with a separate argument list and no
+shell in the middle, or look the action up in a fixed table. A command that is a constant in the
+code carries no outside value, so nobody can influence it.
 """
 
 [[option]]
 id = "fixed-argv-no-shell"
-label = "Invoke the target directly with a fixed argument list; never shell=True / a shell wrapper / eval / dynamic send"
-directive = "Every subprocess invocation passes the target binary and a separately-passed argument list directly to the OS (never shell=True, never a `sh -c`/`bash -c` wrapper, never a single interpolated command string). Dynamic code or method dispatch never evaluates a string the function did not construct itself via eval()/instance_eval()/class_eval(), and send()/public_send() is only ever called with a hardcoded symbol or a value validated against a fixed allowlist."
+label = "Outside values are passed to programs as separate arguments and never reach a shell command, an eval or a free method lookup"
+directive = "A value from outside the code (a request, a file name, a database field, a message or a model's answer) never becomes part of a command line that a shell reads, is never evaluated as code and never freely decides which program or method runs. The fault is such a value pasted into `exec()`, `execSync()`, `subprocess.run(..., shell=True)`, `os.system()` or a `sh -c` string, handed to `eval()`, `new Function()` or Python's `exec()`, or used as the name of the program or method with no list of allowed names. Whoever controls the value can run their own commands on the server. These are correct and not a fault: a command that is a constant in the code, with or without a shell (`execSync('git rev-parse --short HEAD')`, `subprocess.run('npm run build', shell=True)`); an argument list with no shell (`execFile`, `spawn`, `subprocess.run([...])`); a value that was checked against a fixed list or a strict format, such as a whole number or a UUID, before it reaches the command; a value quoted as one argument by the platform's own function on a Unix-like system (`shlex.quote()` in Python, `escapeshellarg()` in PHP); a lookup in a fixed table of handlers that refuses an unknown name; a build or release script whose values come only from the repository or from the developer who runs it; a call that only shares the name, such as `regex.exec()`, a database client's `exec()` with a constant or `model.eval()` in PyTorch; code written by users or by a model that runs in an isolated sandbox made for that purpose and without the app's secrets. An argument list stops the shell, but the program still reads a value that begins with a dash as an option. Where such an option could run a command or write a file, that is a fault of its own and usually lower. When the code doesn't show where the value comes from or whether it was checked, the answer is \"not determined\"."
 remediation = """
-Replace the shell-interpreted call (shell=True, a `sh -c`/`bash -c` wrapper or a single
-interpolated command string) with a direct invocation of the target binary passing a fixed,
-separately-passed argument list: no shell sits between your code and the argument boundary.
-For dynamic code/method dispatch, replace eval()/send() driven by a value the function did not
-construct itself with a fixed dispatch table (a hash or case/switch statement) mapping a known
-set of values to hardcoded methods, or validate the value against a fixed allowlist before using
-it as a symbol. Verify by feeding a harmless input that contains shell metacharacters, such as
-`; echo $((40+2))`, or an unexpected method name and confirming that it is refused or treated as
-plain text. If `42` appears in the output, the input was run.
+Start the program directly and pass every value as its own argument: `execFile('convert', [file,
+out])` or `subprocess.run(['convert', file, out], check=True)` and no shell. Put `--` before values
+that could begin with a dash, if the program supports it or refuse them.
+Without a shell, pipes, `*`, `~`, `>` and `$NAME` no longer work inside the command. Do that part in
+your own code: list the files, write the output to a file or connect two processes. On Windows a
+`.cmd` or `.bat` file, which includes npm, can't be started without a shell. Keep a constant command
+there.
+If a request picks the action, look it up in a fixed table of names and functions and refuse a name
+that isn't in it. Replace `eval()` of data with a parser such as `JSON.parse()`.
+Verify in a test environment, never on the live server: feed a harmless input that contains shell
+characters, such as `; echo $((40+2))`, and an unknown action name, and confirm that they are
+refused or treated as plain text. If `42` appears in the output, the input was run. Then run the
+normal case once and compare its result with the one from before.
 """
 effort = "medium"
-finding_headline = "Your `<path>` file lets a value it did not construct itself choose what command or method gets executed."
+finding_headline = "Your `<path>` file lets a value from outside choose what command or code gets run."
 finding_detail = """
-When a value the function did not construct itself is handed to a shell-interpreted command or
-a dynamic eval/send call, an attacker who can influence that value can run their own commands or
-invoke methods they were never meant to reach: full remote code execution in the worst case.
-Rewrite the call in `<path>` to invoke the target directly with a fixed argument list (no shell),
-or route dynamic dispatch through a fixed allowlist instead of evaluating the value directly.
+When a value from outside the code becomes part of a shell command or is evaluated as code, whoever
+controls that value can run their own commands on your server. In the worst case they take it over.
+Change the call in `<path>` so that the program is started directly with a separate argument list,
+or look the action up in a fixed table.
 """
-why = "A fixed argument list removes the shell's re-parsing step entirely, so no character the value contains can ever be interpreted as a command separator; a fixed dispatch table removes the attacker's ability to name an unintended method at all, regardless of input validation quality."
+why = "With an argument list no shell reads the value again, so no character in it can start a second command. With a fixed table nobody can name an action you did not mean to offer."
 
 [[option]]
 id = "shell-with-escaping"
 violates = true
-label = "Escape shell metacharacters, then pass the command through a shell as before"
-directive = "a value the function did not construct itself is escaped (shell metacharacters neutralized) before being embedded in a shell-interpreted command string, rather than invoking the target directly with a separate argument list"
-why = "Rejected: shell-escaping is a per-shell, per-platform correctness problem (POSIX sh vs bash vs PowerShell quote differently), and a single missed metacharacter or an unusual encoding reopens the hole. Invoking the target directly with a separate argument list makes the shell's re-parsing step structurally absent instead of relying on escaping every call site correctly."
+label = "Shell characters are removed or escaped by hand and the value still goes into a shell command"
+directive = "A value from outside the code has shell characters removed or escaped by the app's own code, for example with a replace call, and is then pasted into a command line that a shell reads."
+why = "One forgotten character is enough to run an attacker's command. Shells differ in what they treat as special, so a home-made list is rarely complete and nobody notices the gap until it is used. Passing the value as a separate argument leaves no shell to read it."

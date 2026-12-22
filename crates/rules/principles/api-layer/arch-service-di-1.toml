@@ -1,50 +1,109 @@
 id = "ARCH-SERVICE-DI-1"
-version = 5
-title = "Services depend on repository abstractions injected at the composition root"
+version = 6
+title = "Services use the database connection that the app shares"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-kind = "default_with_exceptions"
+kind = "decision_with_floor"
 inspectable = true
-# Deviation-ceiling escape hatch: a split injection posture (abstractions at the composition
-# root vs. concrete dependencies constructed in place) forces every future service to be wired
-# the second way too, and removes test substitution for everything downstream of it.
-deviation_ceiling = "high"
+# Low at most: how a service gets its repository is a free choice, and one app may use several ways.
+# What is left as the fault costs connections. A pool for every request is reported, up to high, by
+# ARCH-DB-CONNECTION-REUSE-1.
+max_severity = "low"
 default = true
 verification = "grounded"
+qualifies = "Applies to services and repositories that need a database connection. How they get it is a free choice: passed in, imported from a shared module, handed in by a framework or looked up in a registry. The fault is a service that opens a pool or an engine of its own to a database for which the app already has one. A pool that is opened anew for every request belongs to ARCH-DB-CONNECTION-REUSE-1. Coverage is by review of the code."
 
 [[sources]]
 url = "https://martinfowler.com/articles/injection.html"
-title = "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern"
+title = "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern: passing in and looking up are roughly equivalent within one application, and both can be tested"
 
 [[sources]]
-url = "https://www.manning.com/books/dependency-injection-principles-practices-patterns"
-title = "Seemann & van Deursen: Dependency Injection Principles, Practices and Patterns (Composition Root)"
+url = "https://www.prisma.io/docs/orm/v7/prisma-client/setup-and-configuration/databases-connections"
+title = "Prisma documentation: Database connections: a module exports one PrismaClient that the whole application reuses"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/core/connections.html"
+title = "SQLAlchemy documentation: Working with Engines and Connections: one engine for each database, made once at the module level and not per object or function call"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/sql-databases/"
+title = "FastAPI documentation: SQL databases: one single engine for all the code that connects to the same database"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/server-side/creating-a-client"
+title = "Supabase documentation: Creating a client for server-side auth: a new client is made for every request to the server"
+
+[[sources]]
+url = "https://vitest.dev/guide/mocking/modules"
+title = "Vitest documentation: Mocking modules: an imported module can be replaced in a test"
 
 [decision]
-question = "How do services obtain the repositories they use?"
+question = "How do services get the repositories and the database connection that they use?"
 default = "inject-abstractions"
-why = "A service that constructs its own concrete repository binds itself to a specific persistence implementation and to whatever that implementation needs to be built (a connection pool, a client handle, configuration). That binding makes the service impossible to unit-test without the real datastore and impossible to reuse against a different backing store. Depending on an abstraction and receiving it from the outside inverts that dependency: the service states what capability it needs, and the single composition root decides what satisfies it. Letting services build their own concretes is simpler at first but spreads construction logic and backend assumptions across every service. A global singleton or service-locator removes the constructor boilerplate but hides each service's real dependencies and reintroduces the same test-isolation problem through a different door."
+why = "Passing a repository in, importing a shared module and looking it up in a registry all work, and all of them can be tested: a test passes in a stand-in or replaces the module. Frameworks such as NestJS and FastAPI hand dependencies in, and small TypeScript apps mostly import one shared client. What does harm is a service that opens a pool of its own next to the app's: each pool holds its own connections to the same database, so the limit is reached sooner, and a changed setting is missed in one of them."
 
 [[option]]
 id = "inject-abstractions"
-label = "inject repository abstractions at the composition root"
-directive = "Services depend on repository abstractions (interfaces or traits), never on concrete persistence implementations. The concrete implementations are constructed once at the application's composition root and passed into services as dependencies. A service never instantiates its own repository, opens its own connection or reads its own datastore configuration; it receives an already-constructed abstraction that satisfies the capability it declares. The rule is about services that use repositories: an app that calls the database directly and has no repositories, for example through one shared client module, has nothing to inject and breaks nothing here. Where ARCH-STRICT-LAYERING-1, ARCH-HANDLER-NO-DB-1, ARCH-REPO-PER-AGGREGATE-1 or ARCH-REPO-RETURNS-DOMAIN-1 already names a place, it is not a second problem here."
+label = "Services receive their repositories or their database connection from outside, as an argument, through the constructor or from the framework"
+directive = "Services and repositories use the database connection that the app shares. How they get it is a free choice, and one app may use several ways: it is passed in as an argument or through the constructor, a framework hands it in, they import one shared client or repository module or they look it up in a registry. The fault is a service or a repository that opens a connection pool, an engine or another long-lived connection of its own, such as `new Pool(...)`, `new PrismaClient()` or `create_engine(...)`, to the same database for which the app already has one: each pool holds its own connections, so the database's limit is reached sooner, and a changed setting is missed in one of them. All such services in one app are one problem. These are correct and not a fault: a service that makes a repository object around the shared connection, such as `new OrderRepository(db)`; a service that depends on a class or a module and not on an interface; the one module that makes the shared client, also when it keeps it on the global object so that a reload doesn't add another; a client that carries the signed-in user's session and is made anew for each request, as Supabase advises for its server client; any client that talks HTTP, such as the Supabase client; a second pool with a purpose, such as another database, a read replica, another database role or a connection that listens for events; a script, a migration, a test or a separately deployed program with a connection of its own. A pool that is opened anew for every request is covered by the convention on shared database connections and not by this one. When the code doesn't show whether two connections lead to the same database, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the service to receive its repository dependency as an injected abstraction (interface or trait) through its constructor, rather than instantiating a concrete repository or reading a datastore configuration itself. Wire the concrete implementation at the application's composition root instead. Verify by confirming the service's constructor takes the repository abstraction as a parameter and contains no direct construction of a concrete repository or connection.
+Find the pool, the engine or the client that the app already shares, and compare its settings with
+those of the one at <path>: the database, the role, the schema and the time limits. When one of them
+differs on purpose, keep the second one and write the reason in a comment. A different database role
+matters most, because policies and rights in the database depend on it.
+
+Otherwise let the service use the shared one, passed in as an argument or imported from its module.
+Take out the code that closes the service's own pool in the same change, or it would close the pool
+that the whole app uses. Check that the shared pool is large enough for both, and that its size
+times the number of running instances stays below what the database allows.
+
+A client that carries the signed-in user's session, such as the Supabase server client, is made anew
+for each request. Never keep it in a module or pass it from one request to another, or one user acts
+with the session of the next.
+
+Verify on a test copy that the service still reads and writes the right database, that the number of
+open connections in the database goes down and that the app keeps working after the service has
+ended its work.
 """
-why = "Depending on an abstraction makes services testable in isolation and decoupled from the backing store, and centralizing construction keeps backend assumptions in one place."
+effort = "medium"
+why = "The service says what it needs, and one place decides what it gets."
+
+[[option]]
+id = "import-a-shared-module"
+label = "Services import one shared client or repository module"
+directive = "One module makes the database client or the repositories, and services import it."
+why = "The usual way in small TypeScript and Python apps, with the least code. Tests replace the module or use a test database."
 
 [[option]]
 id = "construct-concretes-inline"
 violates = true
-label = "services construct their own concrete repositories"
-directive = "Each service constructs the concrete repository it needs directly, including acquiring whatever connection or client that repository requires."
-why = "Every service is bound to a specific persistence implementation, and unit testing without the real datastore becomes impossible. Skipping the wiring layer is simpler only at first."
+label = "Services open a connection pool of their own beside the one that the app shares"
+directive = "Services or repositories open a connection pool, an engine or another long-lived connection of their own to a database for which the app already has a shared one."
+remediation = """
+Find the pool, the engine or the client that the app already shares, and compare its settings with
+those of the one at <path>: the database, the role, the schema and the time limits. When one of them
+differs on purpose, keep the second one and write the reason in a comment. A different database role
+matters most, because policies and rights in the database depend on it.
+
+Otherwise let the service use the shared one, passed in as an argument or imported from its module.
+Take out the code that closes the service's own pool in the same change, or it would close the pool
+that the whole app uses. Check that the shared pool is large enough for both, and that its size
+times the number of running instances stays below what the database allows.
+
+A client that carries the signed-in user's session, such as the Supabase server client, is made anew
+for each request. Never keep it in a module or pass it from one request to another, or one user acts
+with the session of the next.
+
+Verify on a test copy that the service still reads and writes the right database, that the number of
+open connections in the database goes down and that the app keeps working after the service has
+ended its work.
+"""
+effort = "medium"
+why = "Each pool holds its own connections to the same database, so the database's limit is reached sooner and requests start to fail under load. A changed setting, such as a time limit, is missed in one of them."
 
 [[option]]
 id = "global-service-locator"
-violates = true
-label = "a global service locator resolves dependencies"
-directive = "Services resolve their repositories from a global singleton or service-locator registry at call time rather than receiving them as constructor dependencies."
-why = "Each service's real dependencies are hidden, and the test-isolation problem returns through global state. The locator removes constructor boilerplate at that cost."
+label = "Services look up their repositories in one registry"
+directive = "Services ask one registry of the app for their repositories when they need them."
+why = "Works like an import of a shared module. The price is that a service's needs don't show in its signature."

@@ -268,7 +268,7 @@ fn has_allow_suppression(content: &str, rule_id: &str, finding_line: usize) -> b
         let rest = line[idx + GATEWAY_ALLOW_MARKER.len()..].trim();
         let mut parts = rest.splitn(2, char::is_whitespace);
         let marker_rule = parts.next().unwrap_or("").trim();
-        if marker_rule != rule_id {
+        if !camerata_rules::merged_ids::same_rule(marker_rule, rule_id) {
             continue;
         }
         // A reason (`-- <text>`) is required; a bare marker does not suppress.
@@ -2987,6 +2987,18 @@ mod tests {
             arm_sec_no_disabled_tls_1("src/client_test.rs", content).is_ok(),
             "an explicit reasoned camerata:allow must permit disabled TLS in test code"
         );
+    }
+
+    /// A waiver in a client's code names the rule by the id it had when it was written.
+    #[test]
+    fn a_waiver_under_a_merged_rule_id_still_holds() {
+        let code = "q = f\"{x}\"  # camerata:allow PYTHON-PARAMETERIZED-SQL-1 -- fixed columns";
+        assert!(has_allow_suppression(code, "SEC-NO-RAW-SQL-CONCAT-1", 1));
+        assert!(!has_allow_suppression(
+            code,
+            "SEC-NO-HARDCODED-SECRETS-1",
+            1
+        ));
     }
 
     #[test]

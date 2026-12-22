@@ -1,38 +1,41 @@
 id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
-version = 5
-title = "Async handlers never call blocking I/O on the event loop"
+version = 6
+title = "An async function that serves requests doesn't block the event loop"
 domain = "python"
 layer = "language"
 enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
+# Same ceiling as ARCH-NO-BLOCKING-IN-ASYNC-1, which covers the same problem in other languages and
+# leaves Python to this rule.
+max_severity = "medium"
 default = true
 verification = "grounded"
-
-[decision]
-question = "How is blocking I/O handled inside async functions?"
-default = "async-or-offload"
-why = "An `async def` shares one event-loop thread with every other coroutine in the process. A synchronous call inside it (a blocking DB driver, `requests.get`, `time.sleep`, a synchronous file read or a CPU-bound loop) stalls the entire loop: every other in-flight request freezes until that call returns, collapsing the concurrency the async stack exists to provide. The fix is to use an async-native client for the I/O, or, when only a sync API exists, to offload the call to a thread or process pool (`asyncio.to_thread` / `run_in_executor`) so the loop stays free. Writing blocking calls directly in async handlers is the most common async-Python performance bug precisely because it works fine under one user and silently destroys throughput under load, with no error to point at."
-
-[[option]]
-id = "async-or-offload"
-label = "use async-native I/O or offload blocking calls off the loop"
-directive = "Inside any `async def` that runs on the event loop, all I/O uses async-native clients (an async DB driver, an async HTTP client, `asyncio.sleep`). When only a synchronous API is available, the blocking call is offloaded with `asyncio.to_thread` or a run-in-executor so it never runs on the loop thread. Blocking DB drivers, `requests`, `time.sleep` and synchronous file I/O are forbidden directly inside async handlers. A place this rule reports is not reported again by ARCH-NO-BLOCKING-IN-ASYNC-1."
-remediation = """
-Replace the synchronous I/O call inside the async function with an async-native client, or if only a synchronous API is available, wrap the call with asyncio.to_thread (or an executor) so it doesn't block the event loop. Verify by running a concurrent load test and confirming other coroutines continue to make progress while this call is in flight, instead of the event loop stalling.
-"""
-why = "Keeping the loop thread free preserves the concurrency the async stack is built to provide."
-
-[[option]]
-id = "blocking-in-async"
-violates = true
-label = "allow synchronous I/O directly in async handlers"
-directive = "Async handlers may call synchronous I/O directly when an async client is inconvenient, accepting that the call runs on the event-loop thread."
-why = "A blocking call inside an async function holds the event loop for its full duration, so every other request on that worker stalls behind it. Throughput collapses under load with no exception raised and nothing in the logs pointing back at the blocking call."
+qualifies = "Applies to Python code in `async def` functions that serve requests on an event loop. The fault is a synchronous call that waits, or a long computation, on the thread that all requests share. Endpoints written as `def`, calls handed to a thread, start-up code, scripts and tests are correct. Coverage is by review of the code. Ruff's ASYNC rules find some of the calls."
 
 [[sources]]
-url = "https://docs.python.org/3/library/asyncio-eventloop.html#asyncio.loop.run_in_executor"
-title = "Python docs: asyncio loop.run_in_executor (offload blocking IO)"
+url = "https://docs.python.org/3/library/asyncio-dev.html"
+title = "Python documentation: Developing with asyncio: blocking code should not be called directly from the event loop thread"
+
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-task.html"
+title = "Python documentation: Coroutines and Tasks: asyncio.to_thread and what it does for computations"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/async/"
+title = "FastAPI: Concurrency and async / await: a path operation or dependency with normal def runs in a thread pool"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/"
+title = "FastAPI Tutorial: OAuth2 with JWT: the sign-in example checks a password hash in an async function"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/Kludex/starlette/main/docs/threadpool.md"
+title = "Starlette documentation: Thread Pool: 40 threads by default, shared with FastAPI's sync dependencies"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html"
+title = "SQLAlchemy documentation: Asynchronous I/O: loading related records on access fails under asyncio"
 
 [[sources]]
 url = "https://docs.astral.sh/ruff/rules/blocking-sleep-in-async-function/"
@@ -40,11 +43,69 @@ title = "Ruff ASYNC251: blocking-sleep-in-async-function"
 linter = "Ruff: ASYNC251"
 
 [[sources]]
+url = "https://docs.astral.sh/ruff/rules/blocking-http-call-in-async-function/"
+title = "Ruff ASYNC210: blocking-http-call-in-async-function"
+linter = "Ruff: ASYNC210"
+
+[[sources]]
 url = "https://docs.astral.sh/ruff/rules/blocking-open-call-in-async-function/"
 title = "Ruff ASYNC230: blocking-open-call-in-async-function"
 linter = "Ruff: ASYNC230"
 
-[[sources]]
-url = "https://docs.astral.sh/ruff/rules/blocking-http-call-in-async-function/"
-title = "Ruff ASYNC210: blocking-http-call-in-async-function"
-linter = "Ruff: ASYNC210"
+[decision]
+question = "What happens to other requests while an async function waits for a slow call?"
+default = "async-or-offload"
+why = "All async functions of a process share one thread. A synchronous call in one of them, such as `requests.get` or a request to an AI provider with the synchronous client, stops all others until it returns. With one user nobody notices. With twenty the app seems to hang, and no error points to the cause. An async client or a thread keeps the shared thread free."
+
+[[option]]
+id = "async-or-offload"
+label = "Async functions that serve requests await async clients or hand blocking calls to a thread"
+directive = "Code in an `async def` that serves requests shares one thread with all other requests of its process. The fault is a call in it that waits or computes for long on that thread: a synchronous HTTP call (`requests`, the synchronous client of an AI provider, a payment service or an email service), a synchronous database call (`psycopg2`, a synchronous SQLAlchemy `Session`, the synchronous Supabase client), `time.sleep`, `subprocess.run` or a long computation over data that grows. Each other request of the process stands still until it returns. It is the same fault one level down, when the `async def` calls a normal function that makes such a call, and in an `async def` background task. One function is one problem with its places. These are correct and not a fault: an endpoint, a dependency or a background task written as a normal `def`, which FastAPI runs in a thread pool; a blocking call handed to `asyncio.to_thread`, `run_in_executor` or `run_in_threadpool`; an async client that is awaited; start-up and shutdown code; command line tools, scripts, tests and migrations; a worker or a function platform that handles one job or one request at a time; reading a small local file, such as a template or a setting; work in memory (`io.BytesIO`, `json.loads`, a short loop); checking one password at sign-in, as in FastAPI's own tutorial; Flask code and Django views written as a normal `def`. A place that this rule reports is not reported again by ARCH-NO-BLOCKING-IN-ASYNC-1. When the code doesn't show whether a client is synchronous or whether the function runs in a server, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Pick the smallest change that fits the function at <path>. If a FastAPI endpoint or dependency
+awaits nothing, write it as `def` instead of `async def`: FastAPI then runs it in a thread pool.
+Check first that it changes no variable that requests share, because two threads can now run it at
+once.
+
+If it has to stay `async def`, hand the blocking call over with
+`await asyncio.to_thread(func, ...)`. Don't share one database session between such calls. Open and
+close the session inside the function that you hand over. Or use the async client of the same
+service: create it once, close it at shutdown and set a timeout. For a long computation a thread
+helps little, because threads in the usual Python take turns. Use a separate process or a job queue.
+
+The thread pool has 40 places by default, so a slow provider can still fill it: set a timeout on the
+call. Moving a whole app to an async database session is a larger job, because loading related
+records on access then fails. Don't start with that.
+
+Verify on a test copy, with a slow stand-in for the outside service: while this endpoint waits, a
+light one such as the health check has to answer at once.
+"""
+effort = "medium"
+why = "The shared thread stays free, so one slow call holds up only its own request."
+
+[[option]]
+id = "blocking-in-async"
+violates = true
+label = "Async functions make blocking calls on the thread that serves all requests"
+directive = "An `async def` that serves requests makes a synchronous call that waits, or a long computation, directly on the event loop's thread."
+remediation = """
+Pick the smallest change that fits the function at <path>. If a FastAPI endpoint or dependency
+awaits nothing, write it as `def` instead of `async def`: FastAPI then runs it in a thread pool.
+Check first that it changes no variable that requests share, because two threads can now run it at
+once.
+
+If it has to stay `async def`, hand the blocking call over with
+`await asyncio.to_thread(func, ...)`. Don't share one database session between such calls. Open and
+close the session inside the function that you hand over. Or use the async client of the same
+service: create it once, close it at shutdown and set a timeout. For a long computation a thread
+helps little, because threads in the usual Python take turns. Use a separate process or a job queue.
+
+The thread pool has 40 places by default, so a slow provider can still fill it: set a timeout on the
+call. Moving a whole app to an async database session is a larger job, because loading related
+records on access then fails. Don't start with that.
+
+Verify on a test copy, with a slow stand-in for the outside service: while this endpoint waits, a
+light one such as the health check has to answer at once.
+"""
+effort = "medium"
+why = "While the call waits, no other request of that process moves, sign-in and health check included. A provider that takes ten seconds makes the whole app stand still for ten seconds. No error appears and nothing in the logs points to the call."

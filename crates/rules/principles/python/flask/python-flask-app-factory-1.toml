@@ -1,6 +1,6 @@
 id = "PYTHON-FLASK-APP-FACTORY-1"
-version = 4
-title = "Flask apps are created with an application factory and blueprints, not a module-level app instance"
+version = 5
+title = "A Flask service creates its app in one way: in a factory function or as one app object"
 domain = "python:flask"
 layer = "framework"
 enforcement = "structured"
@@ -10,35 +10,56 @@ default = true
 verification = "grounded"
 
 [decision]
-question = "How is a Flask application instantiated and how are its routes organized?"
+question = "How does the Flask service create its app and register its routes?"
 default = "app-factory-plus-blueprints"
-why = "A module-level `app = Flask(__name__)` created at import time makes testing difficult: there is no way to create a second app instance with a different configuration (e.g. a test database URL) without reloading the module. All routes live in one file or must import the global app, creating circular-import risks. The application factory pattern (`create_app(config=None)`) creates the Flask instance inside a function, registers blueprints and extensions and returns the app. Tests call `create_app('testing')` to get a fresh instance with test config. Blueprints group related routes (e.g. `auth`, `api`, `admin`) into separate modules with their own URL prefixes, keeping route files focused and making it possible to register or exclude feature sets per environment."
+why = "This is a habit and no question of safety. Flask shows one app object in its quickstart and a factory function in its tutorial. A factory makes it easy to create a second app with other settings, for example in tests, and avoids modules that import each other. One app object is less code and does well in a small service. What causes confusion is both at once: a route on an app object that isn't the one being served never answers."
 
 [[option]]
 id = "app-factory-plus-blueprints"
-label = "create_app() factory + Blueprint per feature area"
-directive = "The Flask application is created inside a `create_app(config=None)` factory function in `app/__init__.py` (or equivalent). Routes are organized as Blueprints (`auth_bp`, `api_bp`, etc.), each in its own module and registered on the app inside `create_app`. Extensions (SQLAlchemy, Migrate, LoginManager) are instantiated at module level without an app and initialized with `ext.init_app(app)` inside the factory. A module-level `app = Flask(__name__)` outside the factory is forbidden; route decorators (`@app.route(...)`) that reference the global app rather than a Blueprint are forbidden."
+label = "The app is created in a `create_app()` function that registers the routes"
+directive = "The Flask app is created in a function such as `create_app()`, which sets it up and registers its routes, mostly as Blueprints. This is a habit of the project. An app that uses one app object throughout is just as correct, and neither way is reported. Only a mix in one service is worth a note: `create_app()` builds the app that is served, and a second `Flask(__name__)` object in the same service carries routes of its own. Those routes are missing from the app that is served. These are correct and no mix: `app = create_app()` in `wsgi.py` or in the module that the server starts; routes registered directly inside `create_app()`, such as `/health`; extensions created at module level and connected with `init_app`; `MethodView` classes in Blueprints; a second small app in a test, an example or a script; several services in one repository, each with its own app; several apps joined on purpose with `DispatcherMiddleware`; Blueprints registered on one app object. When the code doesn't show which app is served, the answer is \"not determined\"."
 remediation = """
-Move the module-level Flask app creation and route registration into a create_app(config=None) factory function, and reorganize the routes into Blueprints registered inside that factory. Verify by confirming a second app instance can be created (for example in tests) with different configuration, without import-time side effects from a single global app object.
+An app that uses one way throughout needs no change. For a mix, move the routes at <path> from the
+second app object to a Blueprint and register it in `create_app()`, with a `url_prefix` that keeps
+the addresses as they are. These routes can be reached from then on, so check first that the private
+ones have a login check. Keep a line such as `app = create_app()` in the module that the start
+command names (`gunicorn app:app`), or the next deploy finds no app. Names of routes in a Blueprint
+get its name in front, so change `url_for("index")` to `url_for("main.index")` in code and templates
+and a login page set by name as well. Verify by comparing the output of `flask routes` before and
+after and by running the tests: every address is still there, and the routes that were missing now
+answer.
 """
-why = "The factory pattern enables multiple app instances with different configs (dev vs. test); Blueprints keep routes modular and eliminate circular imports."
+effort = "medium"
+why = "A second app with other settings is easy to create in a test, and modules need not import the app."
 
 [[option]]
 id = "global-app-instance"
-label = "create app at module level; register routes directly on the global app"
-directive = "The Flask app is created as `app = Flask(__name__)` at module import time; routes use `@app.route(...)` decorators on the global instance; all extensions are initialized on the global app."
-why = "The quickstart-tutorial pattern; works for single-file prototypes but makes testing harder (no way to create a second instance with different config) and creates circular imports in multi-module apps."
+label = "One app object at module level carries the routes"
+directive = "The app is created once as `app = Flask(__name__)`, and routes and Blueprints are registered on it. That is the form of the Flask quickstart. The whole service uses this one object."
+why = "The least code, and right for a small service. In a larger one, modules that import the app and are imported by it get in the way, which is a reason to change to a factory then."
 
 [[option]]
 id = "flask-class-based-views-only"
-label = "use Flask's MethodView for all routes, no Blueprints"
-directive = "Routes are defined as MethodView subclasses registered on the global app; no blueprints are used."
-why = "MethodView is a valid pattern for resource-oriented endpoints but does not address the global-app testing or circular-import problems that blueprints solve."
+label = "Routes are `MethodView` classes registered on the app without Blueprints"
+directive = "Endpoints are `MethodView` classes that are registered with `add_url_rule` on the app, whether a factory creates it or not."
+why = "Keeps the methods of one resource together. It says nothing about how the app is created and goes with both ways."
 
 [[sources]]
 url = "https://flask.palletsprojects.com/en/stable/patterns/appfactories/"
-title = "Flask docs: Application Factories (create_app pattern, testing with multiple instances)"
+title = "Flask documentation: Application Factories: several instances, testing with other settings, create_app found by the flask command"
 
 [[sources]]
 url = "https://flask.palletsprojects.com/en/stable/blueprints/"
-title = "Flask docs: Modular Applications with Blueprints"
+title = "Flask documentation: Modular Applications with Blueprints: ideal for larger applications"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/tutorial/factory/"
+title = "Flask tutorial: Application Setup: a create_app function with a route registered inside it"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/quickstart/"
+title = "Flask documentation: Quickstart: one app object with routes on it"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/views/"
+title = "Flask documentation: Class-based Views: MethodView"

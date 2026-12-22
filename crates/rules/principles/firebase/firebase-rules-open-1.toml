@@ -1,6 +1,6 @@
 id = "FIREBASE-RULES-OPEN-1"
-version = 4
-title = "Firestore rules grant no unconditional access to private data: an allow with an always true condition appears only on paths whose contents are meant to be public"
+version = 5
+title = "No Firestore rule lets everyone write, and an always true read stands only on content that is meant to be public"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
@@ -25,22 +25,68 @@ title = "Get started with Cloud Firestore Security Rules"
 url = "https://firebase.google.com/docs/firestore/security/rules-structure"
 title = "Structuring Cloud Firestore Security Rules"
 
+[[sources]]
+url = "https://firebase.google.com/docs/firestore/security/rules-query"
+title = "Securely query data: security rules are not filters, a query that could return a refused document fails as a whole"
+
+[[sources]]
+url = "https://firebase.google.com/docs/rules/manage-deploy"
+title = "Manage and deploy Firebase Security Rules: a deploy from the command line overwrites the rules in the console"
+
 [decision]
-question = "Does any Firestore rule grant access to private data with an unconditional true condition?"
+question = "Does any Firestore rule let everyone write, or let everyone read data that isn't meant to be public?"
 default = "no-unconditional-grant-on-private-data"
-why = "Firestore rules are the only access control between a client holding the project id and the database. A rule whose condition is always true lets anyone on the internet use it with no sign in. Firebase's own guide lists allow read, write: if true among the rules never to use in production. The legitimate use is a collection whose contents are public on purpose, which is why a named path read is held for confirmation rather than asserted, while a write grant, or a read at the root, has no public reading."
+why = "Firestore rules are the only access control between a client that knows the project id and the database. A rule whose condition is always true lets anyone on the internet use it with no sign in. A read of content that is public on purpose is the one legitimate use. An open write has none: Firebase's own examples for public content open only the read and keep create, update and delete with the owner."
 
 [[option]]
 id = "no-unconditional-grant-on-private-data"
-label = "No Firestore rule grants read or write access with an unconditional `true` condition except on paths whose contents are meant to be public"
-directive = "No Firestore allow statement carries an always true condition (an if true, no if clause or a condition with a true alternative) except on paths whose contents are meant to be public, such as a public collection. Every other rule names who may use it: the signed in owner, a verified role or a stated property of the document."
-remediation = "Replace the unconditional condition on `<path>` with one that names who may use it, for example `request.auth != null && request.auth.uid == resource.data.ownerId` for documents that belong to a user, and keep `if true` only on collections that are meant to be public. Deploy the changed rules and confirm in the emulator that an unauthenticated request to `<path>` is now rejected."
-effort = "low"
-why = "A rule that names its caller keeps private data private even when the project id is public, and the change is a single condition per path."
+label = "No Firestore rule lets everyone write, and an always true read stands only on content that is meant to be public"
+directive = "Every Firestore rule that gives access names who may use it: the owner, a member, a role or a stated property of the document. The fault is an allow whose condition is always true (`if true`, no `if` at all or an alternative that is always true, such as `request.auth != null || true`) on a read of data that isn't meant for everyone, or on any write. Anyone who knows the project id can then read the data, or add, change and delete it, without signing in. An always true write, update or delete is a fault on public content too. So is an always true create, because anyone can fill the collection with documents of any content. An open write, update or delete is high, and critical when it covers all documents. An open create alone is medium. These are correct and not a fault: an always true read of content that is meant to be public (a catalog, published posts, public profiles, shared pages), when writes are limited to an owner or a role or refused; a read whose condition is a property of the document, such as `resource.data.published == true`; a create without sign in whose condition checks the fields, such as a contact form or a waiting list; `if false`; a rules file that serves only the emulator or the tests and isn't deployed. When neither the path, the fields nor the code that writes them show whether a readable collection is meant to be public, the answer is \"not determined\". A broad wildcard that overrides stricter rules beneath it is covered by the convention on broad wildcards and not by this one, and a rule that is open only until a date by the one on test mode."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. While private data is open to
+everyone, make this change the same day and accept that a few old screens fail until they are
+updated. If the content at `<path>` is meant to be public, keep the always true condition on
+`allow read` alone and limit create, update and delete to its owner or a role. Otherwise replace it
+with a rule that names who may do what. For documents that belong to a user, split it by operation:
+create compares `request.auth.uid` to `request.resource.data.ownerId`, read and delete compare it
+to `resource.data.ownerId` and update compares it to `resource.data.ownerId` and also requires
+`request.resource.data.ownerId == resource.data.ownerId`. A path that holds the user's id, such as
+`/users/{userId}`, needs only `request.auth.uid == userId`. For a form that works without signing
+in, allow only create and check the fields and their size in the condition. Before you deploy, add
+the owner to stored documents that lack it, from a script on a server and after an export, and
+release app code whose list queries filter on the owner. Without the field nobody can reach the
+document any more, and a list query without the filter is refused as a whole. A read of a document
+that doesn't exist is refused too. Verify in the emulator that an unauthenticated request and a
+second signed in user are refused, that the owner can still create, read, change, delete and list
+and only then deploy.
+"""
+effort = "medium"
+why = "A rule that names its caller keeps private data private even though the project id is public."
 
 [[option]]
 id = "unconditional-grant-on-user-data"
 violates = true
-label = "A Firestore rule grants access to user data with an unconditional `true` condition"
-directive = "Grant read and write access to documents with an unconditional true condition, with no check of who is asking."
-why = "Anyone holding the project id can read, change or delete the documents under the path, with no sign in. Firebase's own guide lists `allow read, write: if true` under rules never to use in production."
+label = "A Firestore rule lets anyone write, or lets anyone read data that isn't meant to be public"
+directive = "An allow statement has an always true condition on a write, or on a read of data that isn't meant for everyone."
+remediation = """
+First compare the rules in the repository with the ones that are live in the Firebase console and
+keep a copy of the live ones, because a deploy replaces them. While private data is open to
+everyone, make this change the same day and accept that a few old screens fail until they are
+updated. If the content at `<path>` is meant to be public, keep the always true condition on
+`allow read` alone and limit create, update and delete to its owner or a role. Otherwise replace it
+with a rule that names who may do what. For documents that belong to a user, split it by operation:
+create compares `request.auth.uid` to `request.resource.data.ownerId`, read and delete compare it
+to `resource.data.ownerId` and update compares it to `resource.data.ownerId` and also requires
+`request.resource.data.ownerId == resource.data.ownerId`. A path that holds the user's id, such as
+`/users/{userId}`, needs only `request.auth.uid == userId`. For a form that works without signing
+in, allow only create and check the fields and their size in the condition. Before you deploy, add
+the owner to stored documents that lack it, from a script on a server and after an export, and
+release app code whose list queries filter on the owner. Without the field nobody can reach the
+document any more, and a list query without the filter is refused as a whole. A read of a document
+that doesn't exist is refused too. Verify in the emulator that an unauthenticated request and a
+second signed in user are refused, that the owner can still create, read, change, delete and list
+and only then deploy.
+"""
+effort = "medium"
+why = "Anyone who knows the project id can use the rule without signing in: read the data where it opens reads, and add, change or delete documents where it opens writes. Firebase's guide says never to use a rule set in production that opens the whole database this way."

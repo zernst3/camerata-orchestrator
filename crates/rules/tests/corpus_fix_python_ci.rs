@@ -59,7 +59,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-DJANGO-SELECT-RELATED-1",
+        rule: "SQL-DB-NPLUSONE-1",
         silent: &[
             "`.fetch_mode(models.FETCH_PEERS)` on the queryset or its manager also meets this",
         ],
@@ -72,7 +72,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-FLASK-REQUEST-VALIDATION-1",
+        rule: "ARCH-BOUNDARY-VALIDATION-1",
         silent: &[
             "a WTForms form (Flask-WTF included) for an HTML form",
             "an HTML form route may instead show the form again with its errors",
@@ -121,7 +121,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-SERVICE-LAYER-1",
+        rule: "ARCH-WORKFLOW-ONE-PATH-1",
         silent: &[
             "A business rule about one domain object may live on that object, as a method of the domain class or model",
         ],
@@ -148,7 +148,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-TESTING-NO-FLAKY-1",
+        rule: "TESTING-DETERMINISTIC-1",
         silent: &[
             "A file under `tmp_path` and a database that a fixture creates and resets are controlled already",
             "An integration test may talk to a real service that its own setup starts",
@@ -215,7 +215,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-DJANGO-ORM-PARAMETERIZED-1",
+        rule: "SEC-NO-RAW-SQL-CONCAT-1",
         silent: &[
             "for `.extra()` (B610, S610) and `RawSQL` (B611, S611)",
         ],
@@ -228,7 +228,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
+        rule: "ARCH-WORKFLOW-ONE-PATH-1",
         silent: &[],
         reported: &[
             "Business rules that coordinate multiple models",
@@ -238,7 +238,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-FLASK-CONFIG-FROM-ENV-1",
+        rule: "SEC-NO-HARDCODED-SECRETS-1",
         silent: &[
             "`app.config.from_prefixed_env()`, which reads every variable that starts with `FLASK_`",
             "`app.config.from_envvar()` loads a configuration file whose path is in the variable",
@@ -252,7 +252,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-FLASK-SERVICE-LAYER-1",
+        rule: "ARCH-WORKFLOW-ONE-PATH-1",
         silent: &[],
         reported: &[
             "without delegating to a service is the pattern to eliminate",
@@ -373,7 +373,7 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "ARCH-SERVER-CLIENT-PROJECTION-1",
+        rule: "ARCH-RESPONSE-FIELD-PROJECTION-1",
         silent: &[],
         reported: &[
             "The raw query result or ORM entity is never passed through directly",
@@ -422,19 +422,6 @@ const FIXES: &[Fix] = &[
         gone: &[
             "Never merge a test that is known to be flaky; fix the root cause before committing.",
             "outside the main suite rather than fixing them",
-        ],
-    },
-    Fix {
-        rule: "INTEGRATION-API-CONTRACT-1",
-        silent: &[
-            "A consumer may handle any status code, because a gateway or proxy between the two sides can answer with its own, such as 502 or 504",
-        ],
-        reported: &[
-            "the consumer reads no response field the producer does not emit and sends none it does not accept",
-        ],
-        gone: &[
-            "handles no status code it never returns",
-            "request/response shape, status codes)",
         ],
     },
     Fix {

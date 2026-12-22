@@ -1,59 +1,81 @@
 id = "ORCH-ENV-GATED-QUALITY-1"
-version = 5
-title = "Environment-gated quality: nothing ships unverified"
+version = 6
+title = "A change passes automatic checks before it is deployed to users"
 domain = "agentic"
 layer = "universal"
 enforcement = "structured"
-kind = "decision"
+# The three ways to reach production are equal. The fault under all of them is a deploy that
+# doesn't care whether the checks passed. Medium at most: it lets a broken change through and
+# breaks nothing itself.
+kind = "decision_with_floor"
 inspectable = true
+max_severity = "medium"
 default = true
-qualifies = "Not enforceable by any off-the-shelf linter: this is a deployment-pipeline-topology commitment (a pre-merge quality bar plus an automated promotion gate through at least one pre-production environment), enforced by the CI/CD configuration and orchestration system, not by a third-party tool with a citable rule-id. Codified and verified at pipeline-config time: the pre-merge pipeline runs a local quality bar (a clean compile, a clean lint pass, a green test run, plus a migration-safety check on schema changes) and fails the change if any step is red; at least one pre-production environment sits between merge and users, with advancement triggered by an automated check rather than a manual approval click. Conformance holds when the CI configuration shows both the pre-merge gate and an automated promotion gate with no human-approval step between merge and the user-facing environment; it fails when code can reach users straight from a developer machine or by a reviewer pressing a button."
 verification = "grounded"
+qualifies = "Applies to a project whose files show how it is deployed to users. The fault is a production deploy that can finish although the checks of the same change failed or never ran. A deploy straight from green checks, a staging or preview step and an approval by a person are all accepted. A library, a command line tool and an app without a deploy are outside. Required checks and settings of a hosting platform aren't in the files, so the answer there is \"not determined\". Coverage is by review of the workflow files; there is no mechanical check."
 
 [[sources]]
-url = "AGENTS.md"
-title = "AGENTS.md: ORCH-ENV-GATED-QUALITY-1 (environment-gated quality)"
+url = "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-jobs"
+title = "GitHub documentation: Using jobs in a workflow: a job that lists others in `needs` is skipped when one of them fails"
 
 [[sources]]
-url = "docs/decisions/2026-06-16_enforcement_tiers_gate_vs_ci.md"
-title = "Decision: Enforcement tiers: write-time gate (security) vs CI checks (consistency)"
+url = "https://raw.githubusercontent.com/github/docs/main/content/actions/reference/workflows-and-actions/events-that-trigger-workflows.md"
+title = "GitHub documentation: Events that trigger workflows: `workflow_run` starts regardless of the conclusion of the workflow before it"
 
 [[sources]]
-url = "https://continuousdelivery.com/"
-title = "Humble & Farley: Continuous Delivery (automated promotion through pre-production environments)"
-
-[[sources]]
-url = "https://dora.dev/"
-title = "DORA: research on deployment pipelines and software delivery performance"
+url = "https://raw.githubusercontent.com/dora-team/dora.dev/main/hugo/content/capabilities/test-automation/index.md"
+title = "DORA: Capabilities: Test automation: every change runs a build, unit tests and further checks in a deployment pipeline"
 
 [decision]
-question = "What path does an agent-authored change take before it reaches production?"
+question = "What does a change pass on its way to the users?"
 default = "environment-gated-quality-nothing-ships-unverified"
-why = "Preventive gatekeeping catches issues before they compound downstream, where they are far more expensive to triage and roll back. User-end testing capacity is cheaper to scale than reviewer capacity, and a bug caught in a pre-production environment costs a fraction of the same bug caught after users have hit it. The two parts of the rule (a local quality bar plus at least one automated-gated pre-production environment) work as a gradient of escalating verification: cheap checks first, expensive ones last, no path that skips the cheap ones to save time. The rule deliberately avoids prescribing environment names because the right topology varies by organization, by deploy model and by product surface; what stays constant across all of them is that some environment sits between merged code and user-facing code, and that advancing through it does not depend on someone remembering to push a button. Shipping autonomously-generated code straight from the author's machine to users skips the cheapest checks entirely and shifts the discovery surface to live users, where each issue costs more to triage, more to roll back, and consumes user trust in the process. Keeping the local quality bar but going directly from merge to users means CI catches what it can catch, but anything that depends on real data, real config, or real load is discovered by users rather than in a pre-production environment shaped like the real one. Maintaining one or more pre-production environments but gating advancement on manual reviewer approval reintroduces the human bottleneck the rule exists to remove, and the gating decision drifts as reviewer attention waxes and wanes."
+why = "Checks help only when their result decides something. When the deploy runs next to the tests and doesn't wait for them, a red test and a finished deploy arrive at the same time, and the users find the mistake first. Which way a project takes after its checks is its own choice: straight to production, through a staging or preview environment or past a person who approves. Each of them is fine as long as a failed check stops the deploy."
 
 [[option]]
 id = "environment-gated-quality-nothing-ships-unverified"
-label = "Agent-written code passes a local quality bar, then automated pre-production gates, before it reaches users"
-directive = "Autonomously-generated code passes a local quality bar (compile clean, lint clean, tests green; schema changes also pass a migration-safety check) before merge. After merge, the code progresses through one or more pre-production environments before reaching users, and advancement through each one is gated by automated checks rather than reviewer judgment. The number, naming and topology of pre-production environments is the organization's call (single staging, dev-then-staging, ephemeral preview-per-PR, canary slices of the production environment or any combination); the rule commits to the existence of the gradient and to automated gating between its steps, not to a specific environment layout."
+label = "Automatic checks run before a deploy and a change goes through a preview or staging environment on its way to the users"
+directive = "Every change passes automatic checks (a build, a type check, a linter or tests) before it is deployed to users, and a check that fails stops the deploy. The fault is a production deploy that can finish although the checks of the same change failed or never ran, when nothing stops the change before the merge either: a deploy job that runs on a push to the main branch next to the test job without waiting for it; a deploy started by `workflow_run` that doesn't look at the conclusion of the run before it; a test step whose failure is ignored on the way to production (`npm test || true`, `continue-on-error: true`); a deploy workflow in a project that has tests which no workflow, hook or script runs. A broken change then reaches every user although a check could have stopped it. These are correct and not a fault: a deploy job that lists the checks in `needs`; checks that run earlier in the same job or script; the same checks on pull requests before the merge; a deploy in a project whose only check is a build that has to succeed; a hosting platform that builds the app from the repository; a deploy straight from green checks to production with no staging environment; a staging, preview or canary step; a person who approves the production deploy; a deploy command in `package.json` that is started by hand; a linter or an audit that only warns next to tests that block; a library, a command line tool or an app with no deploy. Two of these ways in one project are no fault either. When the files don't show how the app is deployed, or the checks may be required in the settings of the platform, the answer is \"not determined\". It makes no difference whether a person or an agent wrote the change."
 remediation = """
-Require autonomously-generated code to pass a local quality bar (clean compile, clean lint, green tests and a migration-safety check for schema changes) before it can merge. After merge, route the change through at least one pre-production environment with automated checks gating each promotion, rather than sending it straight to the user-facing environment. Verify by confirming a recent change's pipeline history shows the quality bar and each promotion gate passing before it reached production.
+Find out first which checks the project has and run them on the current main branch. Repair what
+fails, because from the moment the checks block a deploy, a failing one also stops an urgent fix.
+Then let the production deploy at <path> wait for them: run the checks as earlier steps of the
+same job, or list the check jobs in `needs` of the deploy job. When the deploy is a workflow of
+its own, move it into the workflow with the checks, as a job that runs only for the event that
+starts the deploy today, such as a push to the main branch or a new tag. Keep the approval step,
+the environment and the secrets of the deploy as they are. The next merge is deployed by the new
+path, so merge the change at a quiet time and know how to put the previous version back. A staging
+environment isn't required for this. Verify on a copy of the workflow whose deploy step only
+prints a line: let a check fail on purpose and confirm that the deploy step doesn't run.
 """
-why = "Preventive gatekeeping catches issues before they compound downstream, where they are far more expensive to triage and roll back."
+why = "A preview or staging environment also shows mistakes that depend on configuration or real data, before a user meets them."
 
 [[option]]
 id = "autonomously-generated-code-ships-directly-from"
-label = "Ship directly to production"
-directive = "autonomously-generated code ships directly from the author's machine to the user-facing environment without passing a local quality bar or progressing through any pre-production environment; issues are caught by post-hoc monitoring in production"
-why = "Skipping pre-merge gates and pre-production environments entirely shifts the discovery surface to live users, where each issue costs more to triage, more to roll back, and consumes user trust in the process."
+violates = true
+label = "A production deploy can finish although the checks of the change failed or never ran"
+directive = "The deploy to production doesn't wait for the project's checks, ignores their result or runs without them, and nothing in the files shows that they run before the merge."
+remediation = """
+Find out first which checks the project has and run them on the current main branch. Repair what
+fails, because from the moment the checks block a deploy, a failing one also stops an urgent fix.
+Then let the production deploy at <path> wait for them: run the checks as earlier steps of the
+same job, or list the check jobs in `needs` of the deploy job. When the deploy is a workflow of
+its own, move it into the workflow with the checks, as a job that runs only for the event that
+starts the deploy today, such as a push to the main branch or a new tag. Keep the approval step,
+the environment and the secrets of the deploy as they are. The next merge is deployed by the new
+path, so merge the change at a quiet time and know how to put the previous version back. A staging
+environment isn't required for this. Verify on a copy of the workflow whose deploy step only
+prints a line: let a check fail on purpose and confirm that the deploy step doesn't run.
+"""
+why = "A change that fails its own tests is still deployed, so every user gets a mistake that a check had already found or could have found. The deploy looks successful, and the mistake is noticed when customers report it."
 
 [[option]]
 id = "autonomously-generated-code-passes-a-local-quali"
-label = "Quality bar only, no pre-prod"
-directive = "autonomously-generated code passes a local quality bar before merge but goes directly from merge to the user-facing environment, with no pre-production environment between them"
-why = "CI catches what it can catch, but anything that depends on real data, real config, or real load is discovered by users rather than in a pre-production environment shaped like the real one."
+label = "A change goes straight to production once its automatic checks have passed, with no staging environment"
+directive = "A change is deployed to users as soon as its automatic checks have passed. There is no staging or preview environment in between. A failed check stops the deploy."
+why = "A legitimate and common choice for a small team: one environment less to run, and a small change is quickly put right. What depends on real configuration or data shows up in production, so a quick way back to the previous version matters more."
 
 [[option]]
 id = "autonomously-generated-code-progresses-through-o"
-label = "Pre-prod with manual gating"
-directive = "autonomously-generated code progresses through one or more pre-production environments, but advancement through each one is gated by manual reviewer approval rather than by automated checks"
-why = "Manual approval gates reintroduce the human bottleneck the rule exists to remove, and the gating decision drifts as reviewer attention waxes and wanes."
+label = "A person approves the production deploy after the automatic checks have passed"
+directive = "A change passes its automatic checks, and a person then approves the deploy to production, with or without a staging environment before it."
+why = "A legitimate choice wherever a deploy is hard to undo, such as a database migration, or where a customer or a standard asks for an approval. The checks still run first, so the person decides about timing and risk and doesn't have to find broken code."

@@ -1,45 +1,76 @@
 id = "PYTHON-TESTING-MOCK-BOUNDARIES-1"
-version = 5
-title = "Mocks replace a dependency where the code under test looks it up, and only at external boundaries"
+version = 6
+title = "A mock replaces the name that the tested code really uses"
 domain = "python:testing"
 layer = "language"
 enforcement = "structured"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
+# The marked fault is in test code, so the ceiling is medium. Whether to mock own functions is a
+# habit and is not marked.
+max_severity = "medium"
 default = true
-qualifies = "Conformance holds when unittest.mock.patch or pytest monkeypatch targets the name as it is looked up by the code under test (e.g., patch('mymodule.get') when mymodule does `from requests import get`, patch('requests.get') when it does `import requests`); and when mocks are applied at external boundaries only (I/O, network, database, time, randomness) rather than to implementation details inside the unit. Fails when patch targets the wrong namespace (causing the real object to be called in production paths) or when mocks are used to stub out non-boundary internal functions."
 verification = "grounded"
-
-[decision]
-question = "Where and how should mocks be applied in unit tests?"
-default = "patch-at-usage-namespace"
-why = "Python's unittest.mock documentation states explicitly: 'The basic principle is that you patch where an object is looked up, which is not necessarily the same place as where it is defined.' When a module does `from requests import get` and you patch `requests.get`, the module's local name `get` still points to the real function. The patch has no effect. You must patch `mymodule.get`, the name in the namespace where the code under test looks it up. When the module does `import requests` and calls `requests.get`, the lookup happens on the `requests` module, so patching `requests.get` works. Beyond the namespace rule, this rule adds its own advice, which the Python documentation does not state: mocks should only replace external dependencies: network calls, file I/O, database queries, system time and random sources. Mocking internal functions ties tests to the implementation rather than the contract, making them brittle: every internal refactor breaks the test even though the externally observable behavior did not change. pytest's monkeypatch fixture provides a test-scoped alternative to patch() that automatically reverts the patch after the test without requiring a context manager or decorator, making it suitable for simpler attribute and environment-variable substitutions."
-
-[[option]]
-id = "patch-at-usage-namespace"
-label = "patch the name where the module under test looks it up; mock only external I/O boundaries"
-directive = "When using unittest.mock.patch, target the place where the module under test looks the name up: if mymodule.py contains `from lib import helper`, patch `mymodule.helper`, not `lib.helper`; if it contains `import lib` and calls `lib.helper()`, patch `lib.helper`. For simple attribute replacement, prefer pytest's monkeypatch fixture over patch() to avoid context-manager boilerplate and guarantee cleanup. Mock only external boundaries: network, filesystem, database, clock (datetime.now, time.time) and randomness. Do not mock internal functions, private helpers or anything whose only purpose is to break up a large function: that is a sign the design needs refactoring, not mocking. Use create_autospec() or spec= when creating a mock of a class or function so that the mock enforces the real signature and catches drift."
-remediation = """
-Change the unittest.mock.patch target to the place where the module under test looks the name up (patch mymodule.helper, not lib.helper, when mymodule does `from lib import helper`; patch lib.helper when it does `import lib`). Verify by confirming the patched mock is actually invoked when the code under test calls the function, rather than the patch silently missing because it targeted the wrong import path.
-"""
-why = "Patch in the right namespace or the real code runs; mock only boundaries or tests break on every refactor."
-
-[[option]]
-id = "patch-at-definition-site"
-label = "patch at the canonical definition path regardless of import style"
-directive = "Always target the canonical module where the object is defined (e.g., patch('lib.helper') even when mymodule does `from lib import helper`)."
-why = "Incorrect: when the consuming module has already bound the name, patching the origin has no effect on the code under test."
-
-[[option]]
-id = "mock-internals"
-label = "mock internal functions to isolate the unit"
-directive = "Replace internal private helpers and implementation details with mocks to narrow the unit under test."
-why = "Ties tests to implementation structure; every refactor breaks tests even when external behavior is preserved."
+qualifies = "The fault is a patch with no effect, because the tested module holds its own reference to the real function. What a team mocks, only outside services or its own functions too, is its choice. Coverage is by review of the code."
 
 [[sources]]
 url = "https://docs.python.org/3/library/unittest.mock.html"
-title = "Python stdlib: unittest.mock (Where to patch)"
+title = "Python documentation: unittest.mock: Where to patch: patch where an object is looked up"
 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/how-to/monkeypatch.html"
 title = "pytest: How to monkeypatch/mock modules and environments"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/advanced/testing-dependencies/"
+title = "FastAPI: Testing Dependencies with Overrides"
+
+[decision]
+question = "Does a mock replace what the tested code calls, and what does the team mock?"
+default = "patch-at-usage-namespace"
+why = "`from mailer import send` gives the module its own name for the function. A patch of `mailer.send` changes the name in `mailer` and not that one, so the real function still runs. Python's documentation describes exactly this case. How much to mock is another question. This rule advises to mock outside services and to run your own code for real, because such tests survive a rebuild of the code. The Python documentation takes no side there."
+
+[[option]]
+id = "patch-at-usage-namespace"
+label = "Mocks replace the name where the tested code looks it up, mostly for outside services"
+directive = "A patch replaces the name that the tested code looks up. The fault is a patch with no effect: `orders.py` contains `from mailer import send`, and the test patches `mailer.send`. The name `send` in `orders.py` still points to the real function, so the test may send a real message, call a paid service or check nothing. The right target is `orders.send`. These are correct and not a fault: `patch(\"mailer.send\")` when the code says `import mailer` and calls `mailer.send()` or when it imports the name inside the function; a patch of an attribute of a class or an object (`patch.object(Mailer, \"send\")`), which works for each user of the class; `monkeypatch`; FastAPI's `app.dependency_overrides`; fakes or mocks that are passed in as parameters; tools that answer HTTP calls in place of the network, such as respx and responses. What a team mocks is its choice: this rule advises to mock outside services, the clock and chance and to run your own code for real, but a mock of your own function is not a fault, and neither is a mock without `spec`, a suite without mocks or a mix of these. When the import in the tested module isn't in the code you see, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Look at how the tested module gets the name. If it says `from mailer import send`, patch the name in
+that module (`patch("orders.send")`). If it says `import mailer` and calls `mailer.send()`, patch
+`mailer.send`.
+
+Until now the real function ran in this test. Check what it did: messages that went out, charges at
+a provider, rows in a shared database. Take real keys out of the test environment before you run the
+test again. After the change the code gets a mock object where it got a real result, so set
+`return_value` to what the code expects. With `autospec=True` a call with wrong parameters fails.
+
+Verify in the test that the mock was really called (`mock.assert_called_once()`).
+"""
+effort = "low"
+why = "The mock really stands in for the call, and tests that run your own code survive a rebuild of it."
+
+[[option]]
+id = "patch-at-definition-site"
+violates = true
+label = "A patch replaces a name that the tested code doesn't use, so the real function runs"
+directive = "The tested module has imported a function by name (`from mailer import send`), and the test patches it in the module where it is defined (`mailer.send`)."
+remediation = """
+Look at how the tested module gets the name. If it says `from mailer import send`, patch the name in
+that module (`patch("orders.send")`). If it says `import mailer` and calls `mailer.send()`, patch
+`mailer.send`.
+
+Until now the real function ran in this test. Check what it did: messages that went out, charges at
+a provider, rows in a shared database. Take real keys out of the test environment before you run the
+test again. After the change the code gets a mock object where it got a real result, so set
+`return_value` to what the code expects. With `autospec=True` a call with wrong parameters fails.
+
+Verify in the test that the mock was really called (`mock.assert_called_once()`).
+"""
+effort = "low"
+why = "The patch has no effect and the real function runs in the test. It may send a real message or call a paid service, or the test passes without checking what it was written for."
+
+[[option]]
+id = "mock-internals"
+label = "Tests also mock the project's own functions"
+directive = "Tests replace functions of the project itself to look at one part alone."
+why = "A legitimate choice that keeps tests fast and small. Such tests often have to change when the code is rebuilt."

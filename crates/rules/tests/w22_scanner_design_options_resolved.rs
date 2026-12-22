@@ -55,12 +55,8 @@ const REWRITTEN: &[(&str, &str)] = &[
     ),
     // Moved here from DELETED after the pre-existing W12 security gate
     // (`req_w12_security_rules_are_defect_kind_with_exactly_one_violates_option`) caught that
-    // these three are security rules required to KEEP a violates option so they can report a
+    // these two are security rules required to KEEP a violates option so they can report a
     // fault. Fable's delete classification had not accounted for that invariant; the test did.
-    (
-        "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-        "table-rls-disabled-and-never-restored",
-    ),
     (
         "SUPABASE-RLS-PERMISSIVE-TRUE-1",
         "anon-or-public-policy-grants-write-via-true-predicate",
@@ -75,8 +71,6 @@ const REWRITTEN: &[(&str, &str)] = &[
 const DELETED: &[&str] = &[
     "SUPABASE-EXPOSURE-MATVIEW-1",
     "SUPABASE-EXPOSURE-SCHEMAS-1",
-    "SUPABASE-RLS-ENABLED-1",
-    "SUPABASE-RLS-POLICY-DISABLED-1",
     "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
 ];
 

@@ -1,6 +1,6 @@
 id = "IAC-TERRAFORM-WILDCARD-IAM-POLICY-1"
-version = 1
-title = "Access policies defined in Terraform never allow every action on every resource"
+version = 2
+title = "Roles and users for software in Terraform are never allowed every action on every resource"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
@@ -15,75 +15,112 @@ applies_to = { paths = ["**/*.tf", "**/*.tf.json", "**/*.tfvars", "**/*.tfvars.j
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to identity and access policies written in Terraform: AWS IAM policies, inline role, user and group policies and `aws_iam_policy_document` data sources, plus attachments of the AWS managed `AdministratorAccess` policy to a role a workload assumes. The fault is an allow statement whose actions include the full wildcard `*` and whose resources include `*`. A statement that names a service wildcard such as `s3:*` on named resources is broader than it should be but is outside this rule. A deliberate emergency administrator role for people, protected by multi factor sign in and named as such, is outside the rule. Deny statements with wildcards are correct and are never a finding. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
+qualifies = "Applies to AWS IAM policies in Terraform: policy resources, inline policies, `aws_iam_policy_document` data sources and attachments of the managed `AdministratorAccess` policy. The fault is an allow for every action on every resource held by software. Administrators for people, organization policies, permissions boundaries, key policies and endpoint policies only limit access or belong to a person and are outside the rule. A wildcard for one service is broader than it should be but isn't this fault. No mechanical detector ships for this rule; coverage comes from reading the Terraform files."
 
 [[sources]]
 url = "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html"
-title = "AWS Identity and Access Management User Guide: Security best practices in IAM (apply least-privilege permissions)"
+title = "AWS IAM User Guide: Security best practices in IAM (apply least-privilege permissions)"
 
 [[sources]]
 url = "https://docs.aws.amazon.com/securityhub/latest/userguide/iam-controls.html"
-title = "AWS Security Hub controls for AWS Identity and Access Management: IAM.1, IAM policies should not allow full \"*\" administrative privileges (maps to CIS AWS Foundations Benchmark v1.4.0 recommendation 1.16)"
+title = "AWS Security Hub controls for IAM: IAM.1, IAM policies should not allow full administrative privileges"
 
 [[sources]]
-url = "https://www.cisecurity.org/benchmark/amazon_web_services"
-title = "CIS Amazon Web Services Foundations Benchmark v1.4.0, recommendation 1.16: Ensure IAM policies that allow full \"*:*\" administrative privileges are not attached"
+url = "https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-policy-generation.html"
+title = "AWS IAM User Guide: IAM Access Analyzer policy generation (and what it leaves out)"
 
 [[sources]]
-url = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
-title = "NIST SP 800-53 Rev. 5, Security and Privacy Controls for Information Systems and Organizations: control AC-6, Least Privilege"
+url = "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_last-accessed.html"
+title = "AWS IAM User Guide: Refine permissions using last accessed information"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-default.html"
+title = "AWS KMS Developer Guide: Default key policy"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-access.html"
+title = "AWS PrivateLink Guide: Control access to VPC endpoints using endpoint policies"
+
+[[sources]]
+url = "https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws"
+title = "GitHub Docs: Configuring OpenID Connect in Amazon Web Services (limiting which workflow can assume a role)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/269.html"
 title = "CWE-269: Improper Privilege Management"
 
 [decision]
-question = "Does any access policy in this Terraform configuration allow every action on every resource?"
+question = "Is any role or user for software in this Terraform configuration allowed to do everything in the account?"
 default = "policies-name-specific-actions-and-resources"
 why = """
-An allow statement with action `*` and resource `*` grants full control of the account: reading
-every data store, creating new users and keys, deleting backups and turning off logging. Whatever
-holds that policy (an application role, a build pipeline, a function) becomes a single point of
-total failure, because a flaw in that one component hands an attacker everything. It is usually
-written to get past a permissions error quickly and then never narrowed. Naming the actions a
-workload really performs and the resources it performs them on limits what any one compromise can
-reach, and it makes the workload's access readable in review.
+A role that may do everything turns every weakness of its holder into control of the whole
+account. If someone tricks the app into running their code or finds one of its keys, they can read
+every database, create users and delete the backups. An app needs a short list of actions on a few
+resources. With a policy that names them, the same break-in reaches only what the app itself works
+with.
 """
 
 [[option]]
 id = "policies-name-specific-actions-and-resources"
-label = "Access policies allow named actions on named resources, with no statement allowing everything"
+label = "Roles and users for software get policies that name their actions and resources, not full access to the account"
 directive = """
-No access policy declared in Terraform contains an allow statement whose actions include `*` and
-whose resources include `*`. This covers `aws_iam_policy`, `aws_iam_role_policy`,
-`aws_iam_user_policy` and `aws_iam_group_policy` documents, `statement` blocks in
-`aws_iam_policy_document` data sources and JSON policy documents built with `jsonencode`. Roles
-that applications, functions and pipelines assume are not attached to the AWS managed
-`AdministratorAccess` policy. Each statement lists the actions the workload performs and the
-resources it performs them on. Full administrator access is held only by a named emergency administrator role
-for people, protected by multi factor sign in.
+No role or user that software uses is allowed every action on every resource. The fault is an
+`Allow` statement with the action `*` and the resource `*`, or an attachment of the managed
+`AdministratorAccess` policy, on a role for a server, a container, a function or a job, on a user
+whose access keys an app or a script uses or on a pipeline role that isn't limited as described
+below. Whoever takes over that software or finds its key then controls the whole account. It is
+critical when the holder is reachable from the internet or uses a long lived access key, and high
+otherwise.
+These are correct and not a fault: `Deny` statements with wildcards; an organization policy
+(`aws_organizations_policy`), a permissions boundary or an endpoint policy that allows `*`,
+because each only limits and grants nothing by itself; `kms:*` on `*` in a key policy, where `*`
+means that key; actions such as `ec2:Describe*` or `cloudwatch:PutMetricData` on `*`, which often
+accept no narrower resource; a wildcard for one service such as `s3:*`, which is broad but isn't
+this fault; an administrator role, group or permission set for people; an emergency administrator
+role that is named as such; a role that runs Terraform for the account, when its trust policy
+admits only one repository with a protected branch or a named environment and a comment or
+document says why it has full access.
+When the code doesn't show who uses the role or user, the finding says so. When the policy text
+comes from a module or a variable that isn't visible, the answer is "not determined" and no fault
+is asserted.
 """
 remediation = """
-Replace the `*` action and `*` resource in the policy in `<path>` with the specific actions the
-workload calls and the specific resources it calls them on. Use the provider's access analysis or
-the service's access logs to list what the role has actually used, then grant only that. Verify by
-running `terraform plan` and confirming the statement no longer allows `*` on `*`, then run the
-workload and confirm it still completes without an access denied error.
+Don't take the wide policy away first. List what the role or user in `<path>` really does: AWS IAM
+Access Analyzer can write a policy from up to 90 days of CloudTrail events, and the last accessed
+information shows which services were used. Neither is complete. The generated policy leaves out
+reading and writing S3 objects and `iam:PassRole`, and a job that runs once a quarter doesn't show
+up. So read the code as well and add rare jobs, error paths and deploy steps. Write one statement
+per task with named actions and named resources and try it on a role in a test environment.
+In production attach the new policy, detach the wide one in a quiet hour and keep it ready to
+attach again. Watch the logs for `AccessDenied` for some weeks, also through the next monthly or
+quarterly job, and only then delete the wide policy. Before you narrow the role that deploys or
+the last administrator, make sure someone else can still sign in as administrator. Verify that
+`terraform plan` shows only the policy changes and that the app, its jobs and a deploy work.
 """
 effort = "medium"
-why = "A policy limited to named actions and resources caps the damage of any single compromised role, key or pipeline at what that workload legitimately needed."
+why = "With named actions and resources, someone who takes over one part of the app reaches only what that part works with and not the whole account."
 
 [[option]]
 id = "policy-allows-every-action-on-every-resource"
 violates = true
-label = "An access policy allows every action on every resource"
-directive = "An access policy contains an allow statement with action `*` on resource `*`. The same fault covers a workload role attached to a full administrator policy."
+label = "A role or user for software is allowed every action on every resource"
+directive = """
+A role or user that software uses has an `Allow` statement for the action `*` on the resource `*`
+or the managed `AdministratorAccess` policy, and it isn't a deploy role whose trust is limited to
+one repository with a protected branch or a named environment.
+"""
 remediation = """
-Replace the `*` action and `*` resource in the policy in `<path>` with the specific actions the
-workload calls and the specific resources it calls them on. Use the provider's access analysis or
-the service's access logs to list what the role has actually used, then grant only that. Verify by
-running `terraform plan` and confirming the statement no longer allows `*` on `*`, then run the
-workload and confirm it still completes without an access denied error.
+Don't take the wide policy away first. List what the role or user in `<path>` really does: AWS IAM
+Access Analyzer can write a policy from up to 90 days of CloudTrail events, and the last accessed
+information shows which services were used. Neither is complete. The generated policy leaves out
+reading and writing S3 objects and `iam:PassRole`, and a job that runs once a quarter doesn't show
+up. So read the code as well and add rare jobs, error paths and deploy steps. Write one statement
+per task with named actions and named resources and try it on a role in a test environment.
+In production attach the new policy, detach the wide one in a quiet hour and keep it ready to
+attach again. Watch the logs for `AccessDenied` for some weeks, also through the next monthly or
+quarterly job, and only then delete the wide policy. Before you narrow the role that deploys or
+the last administrator, make sure someone else can still sign in as administrator. Verify that
+`terraform plan` shows only the policy changes and that the app, its jobs and a deploy work.
 """
 effort = "medium"
-why = "Whatever holds this policy has full control of the cloud account, so one stolen key or one flaw in that component lets an attacker read every data store, create new credentials for themselves and delete backups and logs."
+why = "Whoever takes over the holder controls the whole account: every database can be read, new users can be created and backups can be deleted."

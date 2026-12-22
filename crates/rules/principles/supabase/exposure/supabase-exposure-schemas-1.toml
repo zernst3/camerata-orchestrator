@@ -1,6 +1,6 @@
 id = "SUPABASE-EXPOSURE-SCHEMAS-1"
-version = 6
-title = "Extra PostgREST-exposed schemas widen the API surface to tables that may never have been RLS-reviewed"
+version = 7
+title = "An internal schema isn't listed among the schemas that the API exposes"
 domain = "supabase:exposure"
 layer = "platform"
 enforcement = "structured"
@@ -10,67 +10,52 @@ inspectable = true
 # Config rule: the subject is a value in supabase/config.jsonc or supabase/config.toml (or the Terraform that sets it); a
 # finding needs the value to be present and wrong.
 applies_to = { paths = ["**/supabase/config.toml", "**/supabase/config.jsonc", "**/supabase/config.json", "**/*.tf", "**/*.hcl"] }
-# Severity floor. Rationale: an extra exposed schema widens the PostgREST surface to tables the
-# team may still assume are unreachable, but it is a review prompt rather than a demonstrated
-# exposure — whether those tables actually lack RLS is the neighbouring rules' question. Medium.
+# Severity floor. Listing an internal schema widens what the API can reach, but the API roles still
+# need rights on the objects in it. Whether its tables are protected is reported by the Row Level
+# Security rules. Medium.
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a config scan: the `[api] schemas = [...]` list in supabase/config.jsonc or supabase/config.toml (default `[\"public\", \"storage\", \"graphql_public\"]`, per Supabase's own CLI config reference). Any schema named beyond the default set widens the tables reachable through PostgREST. This rule's parse result feeds every other supabase/rls/* and supabase/exposure/* rule's exposed-schema set. It is the source of truth for 'is this table/view/function API-reachable' rather than any rule hardcoding `public`. Conformance holds when the schemas list is either the default or every additional schema listed has been deliberately reviewed for RLS coverage on its tables."
+qualifies = "Applies to the list `[api] schemas` in `supabase/config.toml` or `supabase/config.jsonc` and to the same setting in Terraform. The fault is an internal schema on the list, such as `auth`, `vault` or an own schema for internals. Not a fault: Supabase's default list (`public`, `storage`, `graphql_public`), `pgmq_public`, a schema made for the API such as `api` and any schema that the app reads through the API. The list also tells the other Supabase rules which tables, views and functions the API can reach; whether those are protected is their question. The file describes the local stack and can differ from the hosted project."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/api/using-custom-schemas"
-title = "Supabase docs: Using custom schemas: exposing an additional schema via the API settings 'Exposed schemas' list"
+title = "Supabase docs: Using Custom Schemas: the exposed schemas of a hosted project are set in the Data API settings"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/api/securing-your-api"
+title = "Supabase docs: Securing your API: a dedicated schema such as api defines the API surface, internal tables and helper functions remain in schemas that aren't exposed"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/local-development/cli/config"
-title = "Supabase docs: CLI config reference: [api] schemas in supabase/config.jsonc or supabase/config.toml"
+title = "Supabase docs: CLI config reference: api.schemas (default public, storage, graphql_public)"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/queues/expose-self-hosted-queues"
+title = "Supabase docs: Expose queues: pgmq_public is added to the exposed schemas"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/managing-user-data"
+title = "Supabase docs: User Management: for security, the Auth schema is not exposed in the API"
 
 [decision]
-question = "Has every schema listed in [api] schemas beyond the default set been reviewed for RLS coverage on its tables?"
+question = "Does the list of schemas that the API exposes contain a schema that holds internals?"
 default = "flag-non-default-exposed-schemas-and-feed-scope"
-why = """
-Supabase's CLI config reference documents `[api] schemas` directly as "Schemas to expose in your
-API. Tables, views and functions in this schema will get API endpoints," defaulting to
-`["public", "storage", "graphql_public"]`. Every schema added to that list gets a PostgREST
-endpoint for every table, view and function inside it. The same access surface `public` has by
-default, extended to tables that the rest of the team (and this scan's other rules) may still
-implicitly assume are `public`-only. A team that adds a second schema for a new feature and never
-mentally re-applies "does everything in here have RLS" has silently widened its attack surface
-without a corresponding review step.
-
-This rule has a load-bearing SECOND job beyond its own finding: its parse of `[api] schemas`
-supplies the exposed-schema SET that SUPABASE-RLS-ENABLED-1, SUPABASE-RLS-POLICY-DISABLED-1,
-SUPABASE-RLS-NO-POLICY-1, SUPABASE-RLS-VIEW-INVOKER-1, SUPABASE-AUTH-USERS-EXPOSED-1 and
-SUPABASE-EXPOSURE-MATVIEW-1 all consume. None of those rules should hardcode `public` as the only
-exposed schema; they should read this rule's parsed schema list instead, so a project with a
-custom-schemas setup gets correctly-scoped findings across the whole group rather than false
-negatives on tables in a second exposed schema.
-"""
+why = "Each schema on the list gets API endpoints for the tables, views and functions in it. Supabase recommends a schema of its own for the API and keeping internal tables and helper functions in schemas that aren't exposed. An extra schema is therefore no fault in itself, but an internal one on the list takes that boundary away."
 
 [[option]]
 id = "flag-non-default-exposed-schemas-and-feed-scope"
-label = "Every schema exposed through the API beyond the default set has been reviewed for RLS coverage"
-directive = """
-`[api] schemas` in `supabase/config.jsonc` or `supabase/config.toml` lists the schemas PostgREST
-serves, defaulting to `["public", "storage", "graphql_public"]`. Every schema added beyond that
-default becomes reachable through the API for each table, view and function on which the API roles
-hold grants. So adding one is paired with the review that goes with it: each table in the new schema
-has Row Level Security enabled and policies held to the same standard as the `public` tables, rather
-than inheriting an assumption, made when `public` was the only exposed schema, that nothing in here
-is reachable. A schema that was exposed by accident is removed from the list instead.
-"""
+label = "The API exposes only schemas that were made for it"
+directive = "`[api] schemas` in `supabase/config.toml` or `supabase/config.jsonc` (or the same setting in Terraform) lists the schemas whose tables, views and functions get API endpoints. The fault is a list that names an internal schema: `auth`, `vault` or a schema of the project's own that was made to keep tables or helper functions away from the API, such as `private` or `internal`. Everything in it on which the API roles have rights can then be read or called from outside. These are correct and not a fault: `public`, `storage` and `graphql_public`, which are Supabase's default; `pgmq_public`, which Supabase's queues use; a schema made for the API, such as `api`; any other schema that the app reads through the API (`.schema('<name>')`). Whether the tables in an exposed schema have Row Level Security is covered by the convention on that and not by this one. When neither the name nor the code shows what a schema is for, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Either remove `<schema>` from the `[api] schemas` list in `supabase/config.jsonc` or `supabase/config.toml` if it was
-exposed unintentionally, or, if it needs to stay exposed, review every table in `<schema>` and
-confirm each has Row Level Security enabled with policies that match the same standard as your
-`public` schema tables. Verify by re-checking the `supabase/config.jsonc` or `supabase/config.toml` file's `[api] schemas` list
-reflects only the schemas you intend PostgREST to serve.
+Search the code for `.schema('<schema>')` and for API calls with that schema in the `Accept-Profile`
+or `Content-Profile` header. Server code that uses the Supabase client goes through the same API and
+stops working too, also with the secret key; a direct database connection doesn't. If something in
+`<schema>` is needed through the API, first offer just that part in `public` or in a schema made for
+the API, with its own rights and Row Level Security, and move the calls. Then take `<schema>` off
+the `[api] schemas` list and off **Exposed schemas** in the Data API settings of the Supabase
+dashboard, because the file and the hosted project can differ. No data is moved or deleted by this.
+Verify on a test project that the app still works and that an API request to `<schema>` is refused.
 """
-why = "A widened API surface via extra exposed schemas is a real, repo-detectable risk in its own right, and using this rule's parse as the single source of truth for 'what counts as exposed' keeps every other rule in the group correctly scoped instead of each independently (and inconsistently) assuming public is the only exposed schema."
-
-# Design note (W22, 2026-10-20): this rule previously carried a second `[[option]]`
-# describing a REJECTED scanner/corpus design, not a client-code state. Removed — a
-# single-option defect is the right shape here, the fault is the absence of the option
-# above. The rejected design was: " this produces false negatives on any project using Supabase's documented custom-schemas feature — a table in a legitimately-exposed second schema with no RLS would be silently skipped by every RLS r
-
+effort = "low"
+why = "Internal tables and helper functions stay out of reach, and what the API offers is easy to see in one place."

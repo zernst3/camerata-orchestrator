@@ -1,6 +1,6 @@
 id = "SEC-NO-OPEN-REDIRECT-1"
-version = 3
-title = "A redirect target derived from user input is checked against an allowlist before the response is issued"
+version = 4
+title = "A redirect target that comes from user input is checked before the browser is sent there"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
@@ -9,6 +9,7 @@ inspectable = true
 cwe = ["CWE-601"]
 default = true
 verification = "grounded"
+qualifies = "Applies to redirects and navigations whose target comes from user input: a next, returnTo or redirect_uri parameter, a form field, a cookie. The fault is a target that can lead to a foreign site because nothing or only the beginning of the text is checked. A fixed list, a parsed comparison of the origin, a framework's local-only helper and a path put behind the app's own fixed address are correct. Coverage is a review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/601.html"
@@ -16,31 +17,46 @@ title = "CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"
-title = "OWASP Unvalidated Redirects and Forwards Cheat Sheet"
+title = "OWASP Unvalidated Redirects and Forwards Cheat Sheet: use a helper that rejects non-local targets, or compare the parsed address with an allowlist"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html"
+title = "OWASP OAuth 2.0 Protocol Cheat Sheet: no redirect to arbitrary addresses taken from a query parameter"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/auth/social-login/auth-google"
+title = "Supabase documentation: Login with Google: a sign-in callback that accepts only a path and puts it behind the app's own origin"
 
 [decision]
-question = "Is a redirect target (a next/returnTo/redirect_uri query param, a stored callback URL or similar) ever handed to a redirect response without validating it against a known-safe allowlist of internal paths or registered hosts?"
+question = "When the target of a redirect comes from user input, does the code make sure that it stays on the app's own site or on an address the app has approved?"
 default = "allowlist-redirect-targets"
 why = """
-An open redirect lets an attacker craft a link on the victim's own trusted domain that bounces the
-browser to an attacker-controlled site, used to make phishing links and OAuth token theft look
-trustworthy. The defect is almost always the same shape: a query parameter or stored value is read
-and handed straight to a 3xx redirect or a client-side location assignment with only a same-origin
-substring check (or no check at all), which attacker-controlled input such as //evil.com or
-https:evil.com routinely bypasses. The fix is to validate the target against an allowlist of
-internal relative paths or explicitly registered external hosts before issuing the redirect, never
-a substring/prefix check on the raw string.
+An open redirect lets an attacker build a link that starts with your trusted domain and ends on
+their site. Such links are used for phishing and for stealing sign-in codes. The usual cause is a
+query parameter that goes straight into a redirect, or a check of only the first characters:
+`//evil.example` and `/\\evil.example` both begin with a slash, and a browser reads both as another
+site. Two kinds of check work. One is a fixed list of targets. The other lets a URL parser decide:
+resolve the value against the app's own address and accept it only when the origin is still the
+app's own.
 """
 
 [[option]]
 id = "allowlist-redirect-targets"
-label = "Validate every redirect target against an allowlist before redirecting"
-directive = "Every redirect target sourced from user input (query parameters, form fields or a stored callback URL) is checked against an allowlist of internal relative paths or explicitly registered external hosts before the redirect response is issued; anything that fails the check redirects to a fixed, safe default instead."
+label = "A redirect target from user input is checked against a list, by a parsed comparison of the origin or by a local-only helper before the redirect"
+directive = "A redirect target that comes from user input (a query parameter, a form field, a cookie) is checked before the browser is sent there. The fault is such a value handed to a redirect, a Location header or `window.location` with no check or with a check that a foreign address passes: `startsWith('/')` alone also accepts `//evil.example` and `/\\evil.example`, and `includes('example.com')` accepts `example.com.evil.example`. An attacker can then send people a link that starts on your domain and ends on their page. Putting unchecked input directly behind the app's address is the same fault, because `https://app.example.com` followed by `@evil.example` or `.evil.example` is another site. These are correct and not a fault: a lookup in a fixed list of paths or approved hosts; parsing the value against the app's own address and comparing the result (`new URL(next, base).origin === base`, with `base` being the bare origin); a framework helper that accepts only local targets, such as Django's `url_has_allowed_host_and_scheme()` or ASP.NET Core's `LocalRedirect`; a value that must begin with a slash and is put behind the app's own origin (`next.startsWith('/')`, then a redirect to `origin + next`), which is what the common sign-in callback does; a constant target or one with only an id from the request in the path; an address that a provider's API returned to the server, such as a payment page or a sign-in page; a redirect to a stored address when that is the product's feature, such as a short link. A value that fails the check may lead to a fixed page or be refused with an error. When the check may sit in a function that isn't in the code, the answer is \"not determined\"."
 remediation = """
-Replace the raw redirect target with a lookup against an allowlist of internal paths (or
-registered OAuth callback hosts); if the requested target is not on the allowlist, redirect to a
-fixed safe default (e.g. the app's home page) instead of the untrusted value. Verify by confirming
-a payload such as //evil.com or https:evil.com as the redirect parameter no longer leaves the
-application's own origin.
+First find out which targets are in use, for example in sent emails, in the web app and in mobile
+apps: paths, full addresses of your own domains, links that open the app. Links people already have
+should keep working.
+For targets on your own site, resolve the value against the app's fixed address and compare: `const
+url = new URL(next, base)`, then continue only if `url.origin === base` and redirect to `url.href`.
+Catch the error `new URL` throws for an invalid value. Take `base`, such as
+`https://app.example.com`, from a setting. For other hosts or for links that open an app, keep a
+list of the exact addresses you allow. Everything else goes to a fixed page or is refused. A server
+that signs users in to other apps (OAuth) shows an error and does not redirect to an unknown
+address.
+Verify on a test copy with `//evil.example`, `/\\evil.example`, `https://evil.example`,
+`@evil.example` and `javascript:alert(1)`: none may leave your site or run. Then confirm that a real
+target such as `/orders/42?tab=items` still arrives with its parameters.
 """
-why = "A same-origin substring or prefix check is routinely bypassed by protocol-relative URLs and scheme-confusion tricks; an allowlist of exact internal paths or registered hosts is the only check that does not depend on correctly anticipating every bypass shape."
+why = "A URL parser reads the value the same way the browser does, and a fixed list allows only what you wrote down. Neither depends on guessing every trick in the text."

@@ -33,7 +33,7 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "def order_list(request):",
         fault: "class OrderList(ListAPIView):",
-        named: "exempts its own views from this middleware, so those still need `IsAuthenticated`",
+        named: "Django REST Framework views are exempt from it and keep their permission classes",
     },
     Case {
         rule: "PYTHON-TESTING-MOCK-BOUNDARIES-1",
@@ -41,15 +41,15 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "reply = httpx.get(",
         fault: "from httpx import get",
-        named: "patch `mymodule.helper`, not `lib.helper`",
+        named: "The name `send` in `orders.py` still points to the real function",
     },
     Case {
-        rule: "PYTHON-FLASK-REQUEST-VALIDATION-1",
+        rule: "ARCH-BOUNDARY-VALIDATION-1",
         name: "flask_wtforms",
         ext: "py",
         allowed: "if form.validate_on_submit():",
         fault: "add_review(request.form[\"text\"], request.form[\"stars\"])",
-        named: "validates its input against a declared schema before any business logic runs",
+        named: "a request value that reaches a write, an outside call or a decision with no check of its type, shape or range",
     },
     Case {
         rule: "PYTHON-FLASK-ERROR-HANDLERS-1",
@@ -57,31 +57,15 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "@app.errorhandler(HTTPException)",
         fault: "@app.errorhandler(Exception)",
-        named: "otherwise it turns every 404 and 405 into a 500",
+        named: "A handler for `Exception` also catches Flask's own HTTP errors and turns every 404 and 405 into a 500",
     },
     Case {
-        rule: "PYTHON-TESTING-NO-FLAKY-1",
+        rule: "TESTING-DETERMINISTIC-1",
         name: "no_flaky",
         ext: "py",
         allowed: "path = save_invoice(invoice, tmp_path)",
         fault: "assert invoice.due_date.year == date.today().year",
-        named: "Tests assert on values that depend on datetime.now()",
-    },
-    Case {
-        rule: "PYTHON-TESTING-FIXTURES-CONFTEST-1",
-        name: "fixtures_conftest",
-        ext: "py",
-        allowed: "class OrderTests(TestCase):",
-        fault: "@pytest.fixture",
-        named: "in a suite that otherwise shares setup through pytest fixtures",
-    },
-    Case {
-        rule: "PYTHON-TESTING-UNIT-LAYOUT-1",
-        name: "unit_layout",
-        ext: "txt",
-        allowed: "tests/test_orders.py\ntests/test_prices.py",
-        fault: "src/shop/test_orders.py",
-        named: "mixed with production code or at the repo root",
+        named: "the real time or date, such as a check that fails at midnight or in another month",
     },
     Case {
         rule: "CICD-SECRETS-VIA-SECRETS-STORE-1",
@@ -89,15 +73,7 @@ const CASES: &[Case] = &[
         ext: "yml",
         allowed: "id-token: write",
         fault: "AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}\njobs:",
-        named: "a secret is set in the `env` block of the whole workflow",
-    },
-    Case {
-        rule: "PYTHON-SERVICE-LAYER-1",
-        name: "service_layer",
-        ext: "py",
-        allowed: "    def cancel(self):",
-        fault: "return JsonResponse({\"error\": \"a shipped order cannot be cancelled\"}, status=409)",
-        named: "Business rules and persistence orchestration are written inside view functions",
+        named: "a secret in the `env` block of the whole workflow",
     },
     Case {
         rule: "PYTHON-TESTING-FILE-NAMING-1",
@@ -105,7 +81,7 @@ const CASES: &[Case] = &[
         ext: "txt",
         allowed: "orders/tests/tests_checkout.py",
         fault: "orders/tests/checkout_checks.py",
-        named: "any file name that matches that runner's pattern, `test*.py`",
+        named: "A file, a function or a class with tests has a name that the runner doesn't collect with the project's settings",
     },
     Case {
         rule: "TESTING-DETERMINISTIC-1",
@@ -113,7 +89,7 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "owner=\"search team\", fix_by=\"2031-01-31\"",
         fault: "@pytest.mark.quarantine\n",
-        named: "with no owner and no date for the fix",
+        named: "neither a comment nor an issue says why or what is planned",
     },
     Case {
         rule: "CICD-NO-SECRETS-ON-FORK-PR-1",
@@ -129,15 +105,65 @@ const CASES: &[Case] = &[
         ext: "tf",
         allowed: "\"~> 6.0\"",
         fault: "\"~> 5.100\"",
-        named: "leaves `publicly_accessible` unset while the project pins the AWS provider below version 6",
+        named: "`publicly_accessible` not set on `aws_redshift_cluster` with an AWS provider below version 6",
     },
     Case {
-        rule: "PYTHON-DJANGO-SELECT-RELATED-1",
+        rule: "SQL-DB-NPLUSONE-1",
         name: "fetch_peers",
         ext: "py",
         allowed: "\"customer\": order.customer.name",
         fault: "for tag in order.tags.all()",
         named: "It does not batch ManyToMany",
+    },
+];
+
+/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// doesn't show enough to judge it. Neither file may be reported.
+struct Silent {
+    rule: &'static str,
+    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    name: &'static str,
+    ext: &'static str,
+    /// Code only the `_right` file has.
+    allowed: &'static str,
+    /// Code only the `_unsafe` file has.
+    other: &'static str,
+    /// The words by which the rule leaves the `_unsafe` file alone.
+    accepted: &'static str,
+    /// What the rule still reports beside it.
+    still_a_fault: &'static str,
+}
+
+const SILENT: &[Silent] = &[
+    // One suite uses fixtures and test classes, and each cleans up after itself.
+    Silent {
+        rule: "PYTHON-TESTING-FIXTURES-CONFTEST-1",
+        name: "fixtures_conftest",
+        ext: "py",
+        allowed: "class OrderTests(TestCase):",
+        other: "@pytest.fixture",
+        accepted: "`setUp`, `tearDown` and `setUpTestData` in `unittest.TestCase` or Django's `TestCase`, also beside fixtures in one suite",
+        still_a_fault: "nothing puts it back and other tests use it",
+    },
+    // The place of a test file is a habit.
+    Silent {
+        rule: "PYTHON-TESTING-UNIT-LAYOUT-1",
+        name: "unit_layout",
+        ext: "txt",
+        allowed: "tests/test_orders.py\ntests/test_prices.py",
+        other: "src/shop/test_orders.py",
+        accepted: "test files next to the code they test or in the root of a small project",
+        still_a_fault: "At most a remark is due when a project documents one place for its tests and new files don't follow it",
+    },
+    // The view does the work, and the app has no function for it.
+    Silent {
+        rule: "ARCH-WORKFLOW-ONE-PATH-1",
+        name: "service_layer",
+        ext: "py",
+        allowed: "    def cancel(self):",
+        other: "return JsonResponse({\"error\": \"a shipped order cannot be cancelled\"}, status=409)",
+        accepted: "or holds a short business rule, when the app has no function for that same task",
+        still_a_fault: "does the same work with steps of its own and leaves out or changes something the function does",
     },
 ];
 
@@ -160,7 +186,11 @@ fn judged_text(rule: &Rule) -> String {
         text.push(option.label.clone());
         text.push(option.directive.clone());
     }
-    text.join("\n")
+    // The texts wrap their lines, so a phrase is looked for with one space between two words.
+    text.join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[tokio::test]
@@ -183,12 +213,37 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
     }
 }
 
+#[tokio::test]
+async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
+    let corpus = load_corpus(&corpus_path()).await.expect("the corpus loads");
+    for pair in SILENT {
+        let rule = corpus.get_by_id(pair.rule).expect(pair.rule);
+        for words in [pair.accepted, pair.still_a_fault] {
+            assert!(
+                judged_text(rule).contains(words),
+                "{}: does not say `{words}`",
+                pair.rule
+            );
+        }
+        let right = read(&format!("{}_right.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        assert!(right.contains(pair.allowed), "{}: right", pair.name);
+        assert!(!right.contains(pair.other), "{}: right", pair.name);
+        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+    }
+}
+
 #[test]
 fn every_file_belongs_to_a_case() {
     let mut wanted = vec!["shared.requirements.txt".to_string()];
     for case in CASES {
         wanted.push(format!("{}_right.{}", case.name, case.ext));
         wanted.push(format!("{}_unsafe.{}", case.name, case.ext));
+    }
+    for pair in SILENT {
+        wanted.push(format!("{}_right.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
     }
     for name in HELD_ELSEWHERE {
         wanted.push(format!("{name}_right.py"));

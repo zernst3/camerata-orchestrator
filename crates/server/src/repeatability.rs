@@ -6,6 +6,7 @@
 //! Pure: no I/O, no model, deterministic output order (every list is sorted), so the text and
 //! JSON a caller renders from a [`RunDiff`] read the same for the same two inputs.
 
+use camerata_rules::merged_ids::{current_id, same_rule};
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -29,13 +30,14 @@ pub const RUN_MATCH_WINDOW: usize = 5;
 /// The identity two runs agree on: repo, path and the content fingerprint of the finding's
 /// rule id and snippet ([`crate::suppression::fingerprint`], the one baselines use). The line
 /// is left out on purpose: the fingerprint survives a line moving, and a model that quotes the
-/// same code at a neighbouring line has found the same thing.
+/// same code at a neighbouring line has found the same thing. A rule that was merged since counts as
+/// the rule that covers it now.
 pub fn finding_match_key(f: &Finding) -> String {
     format!(
         "{}\u{0}{}\u{0}{}",
         f.repo,
         f.path,
-        crate::suppression::fingerprint(&f.rule_id, &f.snippet)
+        crate::suppression::fingerprint(current_id(&f.rule_id), &f.snippet)
     )
 }
 
@@ -208,7 +210,7 @@ pub(crate) fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
                 !second_used[*k]
                     && g.repo == f.repo
                     && g.path == f.path
-                    && g.rule_id == f.rule_id
+                    && same_rule(&g.rule_id, &f.rule_id)
                     && g.line.abs_diff(f.line) <= RUN_MATCH_WINDOW
             })
             .min_by_key(|(_, &si)| second[si].line.abs_diff(f.line))

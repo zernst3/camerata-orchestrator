@@ -152,7 +152,7 @@ pub struct RuleLedgerEntry {
     /// `skip_reason` (which only ever means "why this rule did NOT run" and is cleared the
     /// moment `ran` becomes true), this field exists for a rule that DOES have a registered
     /// checker but did not get a credited deterministic verdict for THIS repo (today: a
-    /// config-gated architectural checker — `ARCH-HANDLER-NO-DB-1`, `ARCH-API-DTOS-1`,
+    /// config-gated architectural checker — `ARCH-API-DTOS-1`,
     /// `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` — with no
     /// `.camerata/architecture.toml` present). Set via [`ScanLedger::note_config_gated_rule`]
     /// BEFORE the rule's `ran` fact is known (the semantic phase settles that later), so a
@@ -3697,7 +3697,7 @@ pub const CORPUS_LOAD_FAILED_NOTE: &str =
 
 /// The honest [`RuleLedgerEntry::coverage_note`] text for a CI-tier rule whose registered
 /// architectural checker is CONFIG-GATED and could not produce a deterministic verdict for
-/// this repo because `.camerata/architecture.toml` is absent — `ARCH-HANDLER-NO-DB-1`,
+/// this repo because `.camerata/architecture.toml` is absent —
 /// `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today. This
 /// is NOT the `NO_WIRED_DETECTOR_REASON` shape — a real checker exists and is registered
 /// (`camerata_checks::arch_checker::any_registered_checker_answers` confirms it); it just
@@ -4741,7 +4741,7 @@ mod tests {
         let mut ledger = ScanLedger::new();
         ledger.record_rule(
             "",
-            "PYTHON-PARAMETERIZED-SQL-1",
+            "ARCH-NO-PAN-STORAGE-1",
             RuleTier::Deterministic,
             false,
             Some("declares mechanical enforcement but has no wired detector".to_string()),
@@ -4751,7 +4751,7 @@ mod tests {
         assert!(ledger.healthy_rule_ids().is_empty());
         let excluded = ledger.excluded_rules();
         assert_eq!(excluded.len(), 1);
-        assert_eq!(excluded[0].0, "PYTHON-PARAMETERIZED-SQL-1");
+        assert_eq!(excluded[0].0, "ARCH-NO-PAN-STORAGE-1");
         assert!(excluded[0].1.contains("no wired detector"));
     }
 
@@ -5214,7 +5214,7 @@ mod tests {
 
     // ── Config-gated architectural rules (the five-rule misclassification) ─────────────
     //
-    // `ARCH-HANDLER-NO-DB-1`, `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`, and
+    // `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1` and
     // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` each have a REGISTERED checker
     // (`camerata_checks::arch_checker::any_registered_checker_answers` confirms it), but that
     // checker is config-gated and produces nothing without `.camerata/architecture.toml`. The
@@ -5223,10 +5223,9 @@ mod tests {
     // repo), then a LATER `record_rule` call once the semantic phase settles `ran`/
     // `findings_emitted`. These tests drive exactly that two-call sequence.
 
-    const CONFIG_GATED_FOUR: [&str; 4] = [
-        "ARCH-HANDLER-NO-DB-1",
-        "ARCH-API-DTOS-1",
+    const CONFIG_GATED: [&str; 3] = [
         "ARCH-STRICT-LAYERING-1",
+        "ARCH-API-DTOS-1",
         "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
     ];
 
@@ -5235,18 +5234,18 @@ mod tests {
     ) {
         let mut ledger = ScanLedger::new();
         // Deterministic phase: no detector channel for this repo, but a real checker exists.
-        ledger.note_config_gated_rule("", "ARCH-HANDLER-NO-DB-1");
+        ledger.note_config_gated_rule("", "ARCH-STRICT-LAYERING-1");
         // Semantic phase settles it later: the model reviewed it and found nothing this run.
         ledger.record_rule(
             "",
-            "ARCH-HANDLER-NO-DB-1",
+            "ARCH-STRICT-LAYERING-1",
             RuleTier::Semantic,
             true,
             None,
             5,
             0,
         );
-        let entry = ledger.rule("ARCH-HANDLER-NO-DB-1").expect("recorded");
+        let entry = ledger.rule("ARCH-STRICT-LAYERING-1").expect("recorded");
         assert!(entry.ran, "the semantic pass genuinely reviewed it");
         assert_eq!(entry.tier, RuleTier::Semantic);
         assert!(
@@ -5364,7 +5363,7 @@ mod tests {
     /// `skip_reason` — the literal misclassification the real scan exhibited.
     #[test]
     fn none_of_the_four_config_gated_rules_ever_classify_as_no_wired_detector() {
-        for id in CONFIG_GATED_FOUR {
+        for id in CONFIG_GATED {
             let mut ledger = ScanLedger::new();
             ledger.note_config_gated_rule("", id);
             ledger.record_rule("", id, RuleTier::Semantic, true, None, 4, 0);
@@ -5653,10 +5652,10 @@ mod tests {
 
         // A rule that only had the config-gated note keeps it.
         let mut other = ScanLedger::new();
-        other.note_config_gated_rule("", "ARCH-HANDLER-NO-DB-1");
+        other.note_config_gated_rule("", "ARCH-STRICT-LAYERING-1");
         other.record_rule(
             "",
-            "ARCH-HANDLER-NO-DB-1",
+            "ARCH-STRICT-LAYERING-1",
             RuleTier::Semantic,
             true,
             None,
@@ -5665,7 +5664,7 @@ mod tests {
         );
         assert_eq!(
             other
-                .rule("ARCH-HANDLER-NO-DB-1")
+                .rule("ARCH-STRICT-LAYERING-1")
                 .and_then(|e| e.coverage_note.as_deref()),
             Some(CONFIG_GATED_NOTE)
         );

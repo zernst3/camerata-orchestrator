@@ -1,58 +1,90 @@
 id = "ORCH-CONFORMANCE-1"
-version = 4
-title = "Codified architectural commitments are enforced gates, not advisory documents"
+version = 5
+title = "Changes written by a coding agent are checked by a tool or a person before they go into the main branch"
 domain = "agentic"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
+max_severity = "medium"
 inspectable = true
 default = true
-qualifies = "Not enforceable by any off-the-shelf linter: this is a process commitment about the change pipeline itself, enforced by the orchestration system (e.g. Camerata's own governance gate and waiver log), not by a third-party tool with a citable rule-id. It is codified and reviewed at PR/pipeline-config time: a deterministic gate (a lint rule, a type-system constraint, an AST scan, a CI-run AI reviewer reading against the codified commitments, or a combination) is wired into the change pipeline, and a durable waiver log exists. Conformance holds when the pipeline configuration names that gate and a change that violates a known commitment is demonstrably blocked, escalated, or waivered with the violation and reviewer recorded, rather than merged silently. It fails when the commitments live only as documents that reviewers cite ad hoc with no enforced step on the agent's output."
+qualifies = "Applies only when the repository itself shows that a coding agent writes changes and that these changes go into the main branch by themselves, for example through a workflow that runs an agent and then pushes or merges. The fault is that nothing stands in between: no type check, linter, test or build, no second reviewer and no person. An instruction file for an agent, such as AGENTS.md or CLAUDE.md, is no fault by itself, with or without a check for each of its lines. A record of exceptions is a good habit and isn't required. Whether a review is required before a merge is a setting that the files don't show. Coverage is by review of the workflow files."
 verification = "grounded"
 
 [[sources]]
-url = "AGENTS.md"
-title = "AGENTS.md: ORCH-CONFORMANCE-1 (codified architectural commitments are enforced gates)"
+url = "https://code.claude.com/docs/en/memory.md"
+title = "Claude Code docs: Memory: instruction files are context and not enforced configuration"
 
 [[sources]]
-url = "docs/RATIONALE.md"
-title = "docs/RATIONALE.md: §2 The approach: two deterministic layers (the enforcement thesis)"
+url = "https://code.claude.com/docs/en/best-practices.md"
+title = "Claude Code docs: Best practices: give the agent a check to run and enforce the rules that can't have exceptions"
 
 [[sources]]
-url = "https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/"
-title = "Ford, Parsons, Kua: Building Evolutionary Architectures (fitness functions as enforced, executable governance)"
+url = "https://martinfowler.com/articles/evo-arch-forward.html"
+title = "Martin Fowler: Foreword to Building Evolutionary Architectures: fitness functions that monitor the state of the architecture"
 
 [decision]
-question = "How are the project's codified architectural commitments checked against agent-authored changes?"
+question = "What checks a change that a coding agent wrote before it goes into the main branch?"
 default = "codified-architectural-commitments-are-enforced"
-why = "A commitment that nobody checks degrades into a commitment nobody respects. The reason architectural commitments get codified upstream of the agent is to constrain the autonomous output downstream; that constraint requires a checking step, or the codification adds no signal beyond a verbal preference the agent may or may not respect on any given run. The waiver mechanism is the relief valve: real edge cases get acknowledged and recorded, not silently violated, so the rule library learns over time which commitments needed refinement and which held up. Holding commitments as advisory and citing them ad hoc when reviewers happen to notice violations works at small human-review scale but degrades at AI throughput, as ad hoc citations become inconsistent and selective across hundreds of changes. Enforcing mechanically with no waiver mechanism is overrigid and pushes legitimate edge cases into rule-rewriting cycles or silent bypasses outside the recorded path, defeating the very durability the enforcement step was meant to create. Keeping commitments only in the agent's prompt context with no separate check lets the rules drift between runs because nothing verifies adherence after the agent's turn ends; the next session may simply have forgotten or selectively recalled them."
+why = "A coding agent reads the project's written rules as context. It mostly follows them and sometimes doesn't. A check outside the agent finds the cases in which it didn't. That can be a type check, a linter, a test, a second reviewer or a person who reads the change. In a small team a person who reads each change is enough. When many changes come in by themselves, a rule that matters should be checked by a tool, because people miss more the more they have to read."
 
 [[option]]
 id = "codified-architectural-commitments-are-enforced"
-label = "Architectural commitments are enforced as gates on every change, with any waiver recorded"
-directive = "The architectural commitments the project codifies for its autonomous agents are enforced as gates on changes, not held as advisory documents. A deterministic check (a lint rule, a type-system constraint, an AST scan, an AI reviewer reading against the rules or a combination of those) is wired into the change pipeline. A change that violates a commitment is rejected, escalated or carries an explicit waiver naming the commitment, the violation and the reviewer who waived it. Waivers are recorded in a durable log so periodic human review can sweep them and decide whether the commitment needs refinement."
+label = "Changes by a coding agent pass at least one check before they go into the main branch"
+directive = "A change that a coding agent wrote passes at least one check outside the agent before it goes into the main branch: a type check, a linter, a test, a build, a second reviewer or a person. The fault is a workflow or a script in the repository that lets an agent change the code and then pushes to the main branch or merges by itself, with none of these in between: a change that breaks the app or one of the project's own written rules then goes in unseen. These are correct and not a fault: a project with no coding agent; an instruction file such as AGENTS.md or CLAUDE.md, also when no tool checks each of its lines; an agent that opens a pull request for a person to read; an agent on a developer's computer, whose work the developer commits; checks with no way to record an exception; a linter rule that is switched off at one place with a comment; a bot that only updates dependencies, formatting, translations or generated files. When a merge is automatic but the settings of the main branch may require checks or a review, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Wire the project's codified architectural commitments into the change pipeline as an enforced gate (a lint rule, a type-system constraint, an AST scan or an AI reviewer checking the diff against the rules), not as a document reviewers only consult ad hoc. Configure the gate so a violating change is rejected, escalated or requires an explicit, auditable waiver rather than merging silently. Verify by introducing a deliberate violation of a codified commitment and confirming the pipeline blocks or flags it before merge.
+Let the agent at <path> open a pull request and not push to the main branch. Run the checks that the
+project already has on it (types, linter, tests, build) and require them in the settings of the main
+branch. Check first that they pass on the main branch today, because a required check that fails there
+stops every change, also an urgent one. For work that is already open, finish or rebase it after the
+checks are in place. A person can read each change, or the changes may merge by themselves once the
+checks pass. Turn the few written rules that matter most, such as which part may not import which, into
+a linter rule or a test. Start such a rule as a warning, clean up the old places and make it an error
+after that. Verify in a test repository, or on a branch that is thrown away and never merged, that a
+change which breaks a rule on purpose is stopped.
 """
-why = "A commitment that nobody checks degrades into a commitment nobody respects."
+effort = "medium"
+why = "A check outside the agent finds the changes in which it didn't follow the project's rules, before they reach users."
 
 [[option]]
 id = "architectural-commitments-are-held-as-advisory-d"
-violates = true
-label = "Advisory documents (ad hoc citations)"
-directive = "architectural commitments are held as advisory documents that reviewers cite ad hoc when they happen to notice violations during code review, with no mechanical or systematic enforcement step"
-why = "At AI throughput, advisory commitments are cited inconsistently and selectively across hundreds of changes, so nothing reliably holds a change to them. Advisory-only works only at small human-review scale."
+label = "The project's written rules are guidance, and a person who reads the change looks for breaches"
+directive = "The project's written rules are guidance, and a person who reads each change looks for breaches. This is a sound choice for a small team. A linter, tests or a second reviewer beside it are correct too. The fault is only a workflow or a script that lets an agent change the code and puts it into the main branch by itself, with no check and no person in between. When the settings of the main branch may require a review, the answer is \"not determined\"."
+remediation = """
+Require one review before a merge into the main branch in its settings, also for pull requests that an
+agent opens. When only one person works on the project, use the checks for this and not a review, because
+nobody can approve their own pull request. Keep the written rules short, and name in a review the rule
+that a change breaks. Turn a rule that is broken again and again into a linter rule or a test. Verify in
+a test repository that an agent's pull request can't be merged without the review.
+"""
+effort = "low"
+why = "A person sees the change as a whole and can judge an exception. It works as long as someone has the time to read every change."
 
 [[option]]
 id = "architectural-commitments-are-mechanically-enfor"
-violates = true
-label = "Enforce without waivers"
-directive = "architectural commitments are mechanically enforced on every change with no waiver mechanism; a violation either rewrites the rule upstream or is rejected outright"
-why = "Enforcement without a waiver mechanism is overrigid; it pushes legitimate edge cases into rule-rewriting cycles or silent bypasses outside the recorded path, defeating the durability the enforcement step was meant to create."
+label = "The project's rules are checked by a tool on every change, with no written way to make an exception"
+directive = "The project's rules are checked by a tool on every change, and a breach stops the change. There is no written way to make an exception: the team changes the rule or the code. This is a sound choice, and strict type checks work the same way. The fault is only a workflow or a script that lets an agent change the code and puts it into the main branch by itself, with no check and no person in between. When the settings of the main branch may require checks, the answer is \"not determined\"."
+remediation = """
+Require the checks for the main branch in its settings, after you have made sure that they pass there
+today. When a rule stops correct work, change the rule in a pull request of its own and don't switch the
+check off. Decide who may merge past a failed check when production is down. Verify in a test repository
+that a change which breaks a rule on purpose is stopped.
+"""
+effort = "low"
+why = "The same rule holds for every change, and nobody has to remember it. A rule that is too strict costs time until it is changed."
 
 [[option]]
 id = "architectural-commitments-live-only-in-the-agent"
 violates = true
-label = "Prompt-only (no verification)"
-directive = "architectural commitments live only in the agent's prompt context for each run, with no separate verification step on the agent's output"
-why = "Prompt-only commitments drift between runs because nothing verifies adherence after the agent's turn ends; the next session may simply forget or selectively recall them."
+label = "A coding agent's changes go into the main branch by themselves, with no check and no person in between"
+directive = "A workflow or a script in the repository lets a coding agent change the code and then pushes to the main branch or merges by itself, with no type check, linter, test or build, no second reviewer and no person in between. The project's rules stand only in the agent's instructions."
+why = "Nobody notices when the agent makes a mistake or doesn't follow the project's rules. The change goes into the main branch and from there to users, and the mistake shows only when something breaks."
+remediation = """
+Let the agent at <path> open a pull request and not push to the main branch. Run the checks that the
+project already has on it (types, linter, tests, build) and require them in the settings of the main
+branch. Check first that they pass on the main branch today, because a required check that fails there
+stops every change, also an urgent one. A person can read each change, or the changes may merge by
+themselves once the checks pass. Verify in a test repository, or on a branch that is thrown away and
+never merged, that a change which breaks a rule on purpose is stopped.
+"""
+effort = "medium"

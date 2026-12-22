@@ -1,10 +1,11 @@
 id = "SQL-ENUM-TEXT-CONSTRAINT-1"
-version = 6
+version = 7
 title = "A column with a closed list of values that the app defines is limited to them in the database"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
+max_severity = "medium"
 inspectable = true
 # Token-efficiency rank 8: the deterministic locator that finds this rule's candidate sites, so
 # the scan sends it those statements with context instead of whole files. Every SQL statement that

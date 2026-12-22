@@ -33,7 +33,7 @@ use camerata_server::report_export::{self, DispositionWire, ReportOptions};
 
 const RULE_RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
 const RULE_RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
+const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-ENABLED-1";
 
 /// The migration file + line the fixture's `CREATE TABLE public.profiles` statement sits at
 /// — the last (and only) statement establishing its RLS state, since RLS is never enabled

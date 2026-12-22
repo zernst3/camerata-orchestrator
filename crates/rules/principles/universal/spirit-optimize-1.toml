@@ -1,57 +1,74 @@
 id = "SPIRIT-OPTIMIZE-1"
-version = 6
-title = "Optimization by default"
+version = 7
+title = "Costly work whose result is the same for every item is done once and not again in a loop"
 domain = "universal"
 layer = "universal"
 enforcement = "prose"
-kind = "defect"
-# Our own recommendation with no publisher behind it, so low at most (#1221, the owner's answer 5).
+kind = "decision_with_floor"
+# Our own recommendation; the publisher pages below name the weakness only, so low at most (#1221, the owner's answer 5).
 max_severity = "low"
 inspectable = true
 default = true
-# `policy`, not `grounded`: the CWE pages below define the inefficiency weaknesses to avoid (N+1
-# style data access, excessive loop resource consumption); none of them says new code should be
-# built with parallel async, caching or indexing from day one. That default is this project's own
-# stance, and CWE-1089 in fact warns against too many indices. Only the owner sets `verified`.
+# `policy`, not `grounded`: the CWE pages below define the inefficiency weaknesses to avoid (excessive
+# resource use in a loop, many single data accesses); none of them says new code should be
+# built with parallel async, caching or indexing from day one. Only the owner sets `verified`.
 verification = "policy"
-qualifies = "A recommendation of this project and not a published requirement. What has a rule of its own on this list is reported under that rule and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1). Where such a rule is not on this list, the case is reported here."
-
-[[sources]]
-url = "https://cwe.mitre.org/data/definitions/1073.html"
-title = "MITRE CWE-1073: Non-SQL Invokable Control Element with Excessive Number of Data Resource Accesses"
-relevance = "Defines the N+1 style weakness the default option's batched-queries wording avoids (a function that issues a large number of data accesses through a data manager instead of using efficient database capabilities). It describes a weakness to avoid; it does not say the efficient pattern must be built in from day one."
+qualifies = "A recommendation. Choosing the faster way at once and measuring first are both fine. The only thing pointed out is costly work that a loop repeats although one run would do. What has a rule of its own is reported there and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1)."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1050.html"
 title = "MITRE CWE-1050: Excessive Platform Resource Consumption within a Loop"
-relevance = "Defines the weakness of a loop body or condition that consumes platform resources such as sessions, locks or file descriptors. Supports avoiding per-iteration resource use; it says nothing about caching or parallelism as a default."
+relevance = "Defines the weakness of a loop whose body consumes platform resources such as sessions, locks or file descriptors. It is the marked fault. It says nothing about caching or parallelism as a default."
 
 [[sources]]
-url = "https://cwe.mitre.org/data/definitions/1049.html"
-title = "MITRE CWE-1049: Excessive Data Query Operations in a Large Data Table"
-relevance = "Defines the weakness of a query with many joins and sub-queries on a large table. Related to the query-shape half of the rule; it does not prescribe indexing, and CWE-1089 (a large table with an excessive number of indices) shows the standard treats over-indexing as a weakness too."
+url = "https://cwe.mitre.org/data/definitions/1073.html"
+title = "MITRE CWE-1073: Non-SQL Invokable Control Element with Excessive Number of Data Resource Accesses"
+relevance = "Defines the N+1 style weakness, which counts here only when SQL-DB-NPLUSONE-1 is not on the list."
 
 [[sources]]
-url = "AGENTS.md"
-title = "Project policy: performant patterns such as parallel async work, caching, indexing and avoiding N+1 queries are the default shape of new code"
+url = "https://supabase.com/docs/guides/auth/server-side/creating-a-client"
+title = "Supabase documentation: Creating a client for server-side auth: a new client for each request is right"
 
 [decision]
-question = "When are performant patterns such as parallel async, caching and indexing introduced into new code?"
+question = "When does new code get the faster form: at once or after measuring?"
 default = "optimization-by-default"
-why = "When AI carries the cost of writing the performant version, the Knuth-era 'premature optimization' calculus flips: the optimization is now nearly free and prevents the firefighting that reactive perf work costs later (5x+). Reactive optimization after problems surface is the known-expensive negative case: by the time a perf problem is observable to users or operators, the bad pattern has usually been copied across the codebase and the cleanup has to follow it everywhere, at far higher cost than baking the performant pattern in from day one."
+why = "Some fast forms cost nothing: a file that is read once before a loop is as easy to follow as one that is read in it. For everything that makes the code harder to follow, measuring first is the better way, because most code is never slow enough to matter. So both ways are fine. What helps nobody is a loop that repeats a costly step with the same result each time."
 
 [[option]]
 id = "optimization-by-default"
-label = "Optimization by default"
-directive = "Prefer the faster pattern as the default shape of new code instead of a fix after profiling. This is a recommendation. What has a rule of its own on this list is reported under that rule and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1). Where such a rule is not on this list, the case is reported here."
+label = "The faster form is chosen at once where the code stays as easy to follow"
+directive = "Where the faster form is as easy to follow, new code uses it at once. The only thing to point out is a loop in code that serves requests or handles many items, and that repeats a costly step for each item although one run would do: it opens a new database connection or builds a new client for each item, reads and parses the same file again or asks an outside service for the same value again. This is a recommendation and low at most. These are correct and not a fault: simple code that is written first and made faster after measuring; code without a cache; a client that is made once for each request, as Supabase requires for signed-in users on the server; a connection that a loop borrows from a pool and gives back; a step whose result differs from item to item; a search in a short list inside a loop, or in a list whose length the code doesn't show; a loop over a few fixed items; scripts, migrations, seeds and tests; a result that the framework or a library remembers by itself. When the code doesn't show whether the step is costly or its result the same, the answer is \"not determined\" and nothing is reported. What has a rule of its own is reported there and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1). One database query for each row belongs to SQL-DB-NPLUSONE-1 and is pointed out here only when that convention isn't on this list."
 remediation = """
-Use the faster pattern at <path> now, as long as the code stays as easy to follow. Calls that could run together, queries for each row, indexes and caching follow the rule that covers them. Verify by timing the changed code before and after: it should be faster and give the same result.
+Move the costly step at <path> in front of the loop, do it once and use its result for all items. First make
+sure that it really is the same for every item. Whatever belongs to one user or one request, such as a
+database client with the user's session, stays inside that request: never move it to the top of the file,
+where all users would share it. Close a connection after the loop, also when an item fails. When one item
+changes what the next one reads, leave the loop as it is. Don't add a cache just for this. Verify on a test
+copy that the result is the same as before, also for an empty list and for a failing item, and that the run
+takes less time.
 """
-why = "When AI carries the cost of writing the performant version, the Knuth-era 'premature optimization' calculus flips: the optimization is now nearly free and prevents the firefighting that reactive perf work costs later (5x+)."
+effort = "low"
+why = "Costs nothing when it is written, and nobody has to come back for it."
 
 [[option]]
 id = "performant-patterns-are-added-reactively-after-p"
+label = "Simple code comes first and is made faster after measuring"
+directive = "Code is written in the simplest form first. Where a measurement or a complaint shows that it is slow, that place is made faster."
+why = "Keeps the code easy to follow and spends the work where it counts. It needs somebody who notices when a page gets slow."
+
+[[option]]
+id = "costly-step-is-repeated-for-each-item"
 violates = true
-label = "Add performant patterns reactively after profiling"
-directive = "performant patterns are added reactively after problems surface, with code written in whatever shape is convenient first and tuned later when profiling identifies the hot path"
-why = "Reactive optimization is the known-expensive case: by the time a perf problem is observable to users, the bad pattern has typically been copied across the codebase and the cleanup has to follow it everywhere, at far higher cost than baking the performant pattern in from day one."
+label = "A loop repeats a costly step for each item although one run would do"
+directive = "A loop in code that serves requests or handles many items opens a connection, builds a client, reads the same file or asks an outside service for the same value again for each item."
+remediation = """
+Move the costly step at <path> in front of the loop, do it once and use its result for all items. First make
+sure that it really is the same for every item. Whatever belongs to one user or one request, such as a
+database client with the user's session, stays inside that request: never move it to the top of the file,
+where all users would share it. Close a connection after the loop, also when an item fails. When one item
+changes what the next one reads, leave the loop as it is. Don't add a cache just for this. Verify on a test
+copy that the result is the same as before, also for an empty list and for a failing item, and that the run
+takes less time.
+"""
+effort = "low"
+why = "The run gets slower with each item for no gain, and with many items it can use up connections or the limit of an outside service."
