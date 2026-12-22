@@ -763,6 +763,8 @@ pub(in crate::cockpit) fn FindingsTable(
     // The rows the release gate holds, when the screen shares them (work order E): marked red in
     // the status column and the row's edge. Only the gate's own read says which rows are held.
     let held_ctx = try_use_context::<crate::cockpit::export_gate::HeldRows>();
+    // Bumping it has the export panel read the gate again.
+    let gate_refresh = try_use_context::<crate::cockpit::tree::ShellRefresh>();
     let has_held = held_ctx.is_some();
     let held_reasons: std::collections::HashMap<String, String> = held_ctx
         .map(|h| camerata_ui_core::tree::export::held_reasons(&h.gate.read()))
@@ -1270,14 +1272,25 @@ pub(in crate::cockpit) fn FindingsTable(
             // for a missing decision on a major (critical or high) or unsure row.
             let mut needs_decision = std::collections::HashSet::new();
             if group {
-                let gate_read = held_ctx.is_some_and(|h| *h.loaded.peek());
-                let Some(h) = held_ctx.filter(|_| gate_read) else {
+                use crate::cockpit::export_gate::GateRead;
+                let read = held_ctx.map(|h| *h.read.peek());
+                let Some(h) = held_ctx.filter(|_| read == Some(GateRead::Read)) else {
+                    // A read that failed is made again, so trying again can work.
+                    let next = match gate_refresh {
+                        Some(mut refresh) if read == Some(GateRead::Failed) => {
+                            refresh.0 += 1;
+                            "The gate is being read again: try again in a moment."
+                        }
+                        _ => "Wait for the export panel to load, then try again.",
+                    };
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Warning,
-                        "The release gate has not been read, so this group decision cannot tell \
-                         which findings need a decision of their own. Nothing was decided. Wait \
-                         for the export panel to load, then try again.",
+                        format!(
+                            "The release gate has not been read, so this group decision cannot \
+                             tell which findings need a decision of their own. Nothing was \
+                             decided. {next}"
+                        ),
                     );
                     return false;
                 };
@@ -2585,7 +2598,7 @@ fn HeldGalleryPage(props: HeldGalleryProps) -> Element {
             filter: Signal::new(props.filter_on),
             show_requests: Signal::new(0),
             table_keys: Signal::new(None),
-            loaded: Signal::new(true),
+            read: Signal::new(crate::cockpit::export_gate::GateRead::Read),
         }
     });
     rsx! {

@@ -1050,6 +1050,9 @@ impl DecisionSync {
 /// Read the decision store into the screen: migrate an old draft's dispositions once the server
 /// can, show the decisions with the queued changes over them, and set the banner when the store
 /// could not be read. `queue` is the draft's (first load) or the live bridge's (a retry).
+///
+/// A decision made on the screen while the store is being read stays: it goes over what was read,
+/// and the write-through stores it like any other.
 pub(super) async fn apply_decision_load(
     queue: camerata_ui_core::decisions::DraftQueue,
     bridge: std::rc::Rc<std::cell::RefCell<camerata_ui_core::decisions::DecisionBridge>>,
@@ -1058,18 +1061,27 @@ pub(super) async fn apply_decision_load(
     mut banner: Signal<Option<&'static str>>,
     mut project_id: Signal<String>,
 ) {
+    let before = dispositions.peek().clone();
     let pid = fetch_active_project()
         .await
         .map(|p| p.id)
         .unwrap_or_default();
     project_id.set(pid.clone());
-    let loaded = if pid.is_empty() {
+    let mut loaded = if pid.is_empty() {
         camerata_ui_core::decision_sync::load_decisions(&NoProject, &queue).await
     } else {
         camerata_ui_core::decision_sync::load_decisions(&HttpDecisions { project_id: pid }, &queue)
             .await
     };
-    dispositions.set(loaded.shown);
+    let now = dispositions.peek().clone();
+    let made = camerata_ui_core::decisions::changes_since(&before, &now);
+    // Each keeps the moment and the run it was made on.
+    let stamps = bridge.borrow().draft_queue(&now).stamps;
+    loaded.bridge.restore_stamps(&stamps, &made);
+    dispositions.set(camerata_ui_core::decisions::overlay_pending(
+        loaded.shown,
+        &made,
+    ));
     availability.set(Some(loaded.bridge.availability()));
     banner.set(loaded.banner);
     *bridge.borrow_mut() = loaded.bridge;

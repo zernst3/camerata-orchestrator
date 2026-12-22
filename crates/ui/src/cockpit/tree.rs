@@ -1020,6 +1020,10 @@ pub(crate) struct DoorRequest(pub Signal<Option<Door>>);
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ShellRefresh(pub Signal<u32>);
 
+/// A screen's count of the reads it has asked for, shared by the tasks that make them: only the
+/// answer to the newest read of a view is shown.
+pub(crate) type SharedReads = Rc<std::cell::RefCell<camerata_ui_core::latest_read::LatestReads>>;
+
 /// The tree lane with its signals and its I/O.
 #[component]
 pub(crate) fn TreeHost(
@@ -1073,13 +1077,23 @@ pub(crate) fn TreeHost(
 
     // The tree: load it, and load it again after every write. What loaded stays when a reload
     // fails.
+    // Only the answer to the newest read of the tree is shown. The pages of sites have several
+    // reads of one group out at once (the next page, a jump), all of them wanted, so they are told
+    // apart by the write they were asked after (`SitesRequest::epoch`) and not by a ticket.
+    let reads = use_hook(SharedReads::default);
     let reload_tree = use_callback({
         let api = api.clone();
         move |()| {
             let api = api.clone();
+            let reads = reads.clone();
+            let ticket = reads.borrow_mut().ask("tree");
             tree_loading.set(true);
             spawn(async move {
-                match api.reads.tree().await {
+                let answer = api.reads.tree().await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
                     Ok(t) => {
                         // Closed sub-groups whose node changed are read again; the others are
                         // left alone (a decision must not cost a read of every group).

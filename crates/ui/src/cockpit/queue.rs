@@ -49,7 +49,7 @@ use dioxus::prelude::*;
 use super::review_shell::LaneControl;
 use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
-use super::tree::{DoorRequest, ShellRefresh, UndoBanner};
+use super::tree::{DoorRequest, SharedReads, ShellRefresh, UndoBanner};
 
 /// The DOM id of the queue's focusable region. Tabbing into it arms the keys.
 pub(crate) const QUEUE_REGION_ID: &str = "camerata-queue-region";
@@ -910,13 +910,20 @@ pub(crate) fn QueueHost(
         }
     });
 
+    let reads = use_hook(SharedReads::default);
     let reload = use_callback({
         let api = api.clone();
         move |()| {
             let api = api.clone();
+            let reads = reads.clone();
+            let ticket = reads.borrow_mut().ask("queue");
             loading.set(true);
             spawn(async move {
-                match read_queue(&*api.reads).await {
+                let answer = read_queue(&*api.reads).await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
                     Ok(v) => {
                         view.set(Some(v));
                         error.set(None);
