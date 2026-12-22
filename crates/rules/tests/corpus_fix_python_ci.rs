@@ -269,6 +269,19 @@ const FIXES: &[Fix] = &[
             "patterns/appfactories/",
         ],
     },
+    Fix {
+        rule: "PYTHON-TESTING-PARAMETRIZE-1",
+        silent: &[
+            "@pytest.mark.parametrize(('arg1', 'arg2'), [...])",
+        ],
+        reported: &[
+            "Do not copy-paste the test body",
+        ],
+        gone: &[
+            "parametrize('arg1,arg2,...', [...])",
+            "scales quadratically with case count",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
