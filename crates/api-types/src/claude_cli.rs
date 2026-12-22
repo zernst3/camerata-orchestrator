@@ -187,7 +187,7 @@ impl PromptWriter {
             // The child closed its input before the whole prompt was written, so it cannot have
             // answered the whole prompt: the same failure as a writer stuck past the grace.
             Ok(Ok(Err(e))) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata] the claude CLI closed its input before the whole prompt was written: {e}"
                 );
                 Err(std::io::Error::new(
@@ -570,6 +570,36 @@ mod tests {
             .unwrap();
         assert!(w.finish().await.is_ok());
         assert_eq!(got, sent);
+    }
+
+    /// A writer still stuck once the child has exited (something else holds the pipe open) is
+    /// given up on at the grace, exactly, and the call is told the prompt was not fully written.
+    /// On tokio's paused clock time moves only when every task waits on a timer (#1021), so the
+    /// time the wait took is the grace the code gave it, never how busy the machine was.
+    #[tokio::test(start_paused = true)]
+    async fn a_writer_stuck_after_the_child_exited_is_given_up_on_at_the_grace() {
+        let writer = PromptWriter::start(StalledWriter, b"prompt".to_vec());
+        let handle = writer.handle.as_ref().unwrap().abort_handle();
+        let started = tokio::time::Instant::now();
+        let err = writer
+            .finish()
+            .await
+            .expect_err("a write still stuck after the grace did not reach the child whole");
+        assert_eq!(
+            started.elapsed(),
+            PROMPT_WRITE_GRACE,
+            "the stuck writer is waited on for the grace, no longer"
+        );
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+        assert!(err.to_string().contains("not fully written"), "{err}");
+        // The abort lands the next time the runtime runs the task: a count of turns, not a time.
+        for _ in 0..1_000 {
+            if handle.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(handle.is_finished(), "the stuck writer was aborted");
     }
 
     /// A call that is killed or dropped leaves no writer behind.

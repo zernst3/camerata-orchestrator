@@ -681,10 +681,10 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `ssh`, `id_`, `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`, `gnupg`, `aws`) with
   each placeholder standing for any letter; a window with an `OTHER_SCRIPT` placeholder must also
   hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
-  `mixed_readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
+  `names::readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
   with each run of placeholders (placeholders side by side) in a role of its own, kept, removed,
-  read as `.` or read as `-`, and a run of two or more also kept at every shorter length down to
-  one (`run_roles`; the placeholders that may imitate a Latin letter are kept first), every
+  read as `.` or read as `-`, and a run of two or more also kept at shorter lengths down to one
+  (`run_roles`; the placeholders that may imitate a Latin letter are kept first), every
   combination of roles across the runs; a reading with a kept run also goes through
   `could_hide_watched_word` (`se\u{0483}crets.yml`, `\u{A4F8}env`, `prod\u{2219}secret.exs`, and
   since #1004 two characters in different roles: `prod\u{2219}se\u{0483}crets.exs`, a separator
@@ -692,12 +692,63 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   one run of two read as one character). Up to `MAX_PLACEHOLDER_RUNS` (6) runs and
   `MAX_READINGS` (16,384) readings are read every way (six runs of up to two characters each
   always fit); a name with more runs, or with runs long enough to need more readings, cannot be
-  read every way and fails closed as `UnsureLookAlike`. **Qualifier and environment words
+  read every way and fails closed as `UnsureLookAlike`. **What the readings cost (#1064).**
+  `names::readings` makes the readings one at a time (`Readings`, an iterator; the reading with
+  every run kept whole first), and `hides_a_rule` stops at the first that hides a rule, so a name
+  left out makes no more readings (a name with six runs whose first reading spells `t?ken` makes
+  one, not 12,500). A run is kept at shortened lengths 1 to `MAX_SHORTENED_RUN` only:
+  `LONGEST_COMPLETING_WORD` plus two, 13 since `development` (11 letters) became a word a
+  placeholder may complete (the issue's 8 predates that). Past it a shortened run reads the same:
+  every check is a window no longer than the longest word or a rule that sees a run only as there
+  or not there, and a shortened run keeps its `UNREAD` placeholders before its `OTHER_SCRIPT`
+  ones (an `UNREAD` one fits every window an `OTHER_SCRIPT` one fits). Two cases. (a) Files and
+  the last folder step (`hides_a_rule`) ask `could_hide_watched_word` of every reading, and three
+  `UNREAD` side by side always spell `key`, so a run with three or more leaves the name out at its
+  first reading; only runs with at most two matter, and once such a run is longer than the
+  longest word no window reaches across it, and the windows at its ends see the same characters
+  at every longer length. (b) The strong folder check (`hides_a_strong_folder_rule`) never asks
+  `could_hide_watched_word`, so there a shortened run may hold any number of `UNREAD` and a word
+  may be completed in the middle of it. What is left of the run on each side of that word is read
+  as a whole side (kept, removed, read as a dot or a hyphen) and at the bound even the longest word
+  has room for a placeholder on both sides, so the choices are the same as at every longer length:
+  none left, left only, right only or both. At longest plus one the longest word had no room for both, and
+  the answers stayed the same only because a shorter environment word does the same work for
+  every rule (round 1 review on PR 1088); plus two does not depend on that. The cap still counts
+  every length as before, so which names fail closed at it did not change. A reading that holds no watched word as it is skips the rules
+  (`names::holds_watched_word`, `LookAlikePath::meets`): every rule needs one, which is also what
+  makes `could_hide_watched_word` enough for a swapped letter, and
+  `every_rule_needs_a_watched_word` holds the rules to it on every name in the copy tests. No
+  refusal is lost: `copy_reading_cost_tests.rs` keeps the path as it was (`EVERY_WAY`: every
+  reading built first by `names::mixed_readings_every_way`, test builds only, every length read,
+  the rules asked about every reading) and asserts it gives the same answer as the copy's
+  (`LookAlikePath::PRUNED`) for `exclusion_rule` and `folder_rule` on every name in the copy
+  tests' string literals that is not plain ASCII and on generated names with runs of 2 to 20
+  characters beside the letters of watched, qualifier and environment words, and with folder
+  shaped names (`secrets{run}x`, `{run}secrets`, `key{run}x`) around runs of 3 to 20 `UNREAD`,
+  whole or broken by one CJK character. Because the answers alone would not show a bound one too
+  low today, `the_longest_word_is_read_with_a_placeholder_left_on_both_sides_in_the_middle_of_a_run`
+  asks the readings for the longest word with a placeholder left on both sides directly; it fails
+  at longest plus one. A per-thread count
+  of readings made (test builds only) proves the first-match stop and the bound; a loose
+  watchdog (120 s, about 2 s in a debug build) runs 432 multi-word names in Chinese, Japanese,
+  Korean, Cyrillic and Greek. In a release build the worst copied name (six runs of two CJK
+  characters, 15,625 readings) went from about 150 ms to about 75 ms. A window with an
+  `OTHER_SCRIPT` placeholder needs a letter or digit the fold read (`window_fits`): a separator
+  does not count, so `说明_文档.md` (two CJK characters before `_` once spelled `id_`) is copied,
+  while `i口_rsa` and `口d_rsa` still count. **Qualifier and environment words
   (review round 2 on PR 1015, #1026, #1063).** `names::completes_a_word` reads a kept run as the
   letters of a watched word, a `KEY_QUALIFIERS` word or an `ENVIRONMENT_WORDS` name
   (`completing_words`) wherever it fits a window of that word, and asks the rules about the name
   so read: `secrets-pr\u{13A4}d.js`, `token-pr\u{13A4}d.js`, `secrets-stagi\u{13C1}g.js` and
-  `secrets-\u{13A2}a.js` are `UnsureLookAlike`. Only a completion a rule meets counts, so a short
+  `secrets-\u{13A2}a.js` are `UnsureLookAlike`. The placeholders left beside a completed word in
+  its run are read kept, removed, as `.` and as `-` (`completion_meets_rule`, #1063): a separator
+  look-alike right before a swapped letter is one run with it, which no whole-run role reads as a
+  separator and a letter, so `key\u{2219}\u{13C2}rod.js` (read `key-prod.js`),
+  `my\u{2219}\u{13C2}pikey.py` (read `my-apikey.py`) and the folder `secrets\u{2219}\u{13C2}rod/` are
+  `UnsureLookAlike`, while `my\u{2219}\u{13C2}pi.py` and `report\u{2219}\u{13C2}rod.js` are copied
+  (a qualifier or environment word alone meets no rule). A sweep in `copy_neighbour_tests.rs`
+  swaps each letter of every qualifier and environment word (alone, with a mark, with a separator
+  look-alike on either side) beside a key, token or secret word. Only a completion a rule meets counts, so a short
   Cyrillic name whose unreadable letter could spell `qa` and `token_s\u{13AC}ssion.py` (a word
   after the key word) are copied. A folder whose rules give only a weaker rule, or none, is
   `UnsureLookAlike` when a reading or such a completion makes it a strong-rule folder
@@ -810,8 +861,12 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   last and bounded, so the 16 KiB diagnostics cap (`CheckOutcome::push_diagnostics` keeps the
   tail) never cuts the "likely broke" sentence, the opt-in or the phase's own output, however many
   files the folder rule left out (review round 1 on PR 1015). On the rerun `opted_in` lists every
-  file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
-  (`crates/secrets/Cargo.toml`) gets no note. **A left-out source file (#1026).** Each qualifier
+  file let back in. Since #1064 a lockfile left out the same way counts too
+  (`copy::is_lockfile`: `PACKAGE_LOCKFILES`, such as `Cargo.lock`, `package-lock.json`,
+  `yarn.lock`, `go.sum`, `poetry.lock`), since a locked build breaks on it: the note names the
+  manifests, then the lockfiles ("left out a lockfile: crates/secret-store/Cargo.lock" when the
+  manifest was opted in and the lockfile was not, "a package manifest and a lockfile" with
+  both). A manifest below a strong `SecretFolder` (`crates/secrets/Cargo.toml`) gets no note. **A left-out source file (#1026).** Each qualifier
   word adds false refusals (`client` and `session` most of all: `session_token.py` is often
   ordinary code), which the product owner accepted only with the same remedy: when a phase fails
   and the copy left out any file with a source code extension (`copy::is_source_file`, by any
@@ -1715,7 +1770,8 @@ Two endpoints cancel a run or scan job, both idempotent, both returning `204 No 
 - `POST /api/runs/:id/cancel` — cancels a dev run; the run transitions to terminal
   `Cancelled` state and the streamed child process is killed.
 - `POST /api/onboard/audit/job/:id/cancel` — cancels an onboarding scan; the scan
-  aborts between detection passes.
+  aborts between detection passes. The job reads `stopping` until its body has let go of the
+  run's lock, then `cancelled` (#947, see "Stop reads stopping until the lock is free").
 
 `RunStatus` has two terminal variants beyond `Done`:
 - `Failed { reason: String }` — the run ended because of an error, including an
@@ -2010,6 +2066,54 @@ snapshot taken before #479 and checks that an export with a mapping on every rul
 identical to one without. The gates run on the bundled corpus only: whatever renders a mapping
 (feature C) must run `rules_with_invalid_framework_refs` on the rules it renders first, or
 refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
+
+**The framework wording contract (#487).** The client package never says a client is compliant
+or certified with a framework, by construction. The contract lives once, in
+`crates/rules/src/frameworks/wording.rs`:
+`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+certification, certify, conformity, conforms, conformant and accredited, whole words with case
+ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
+passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+names a framework of the registry by its id, its name or a reference in one of its forms; a
+sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
+break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
+name that holds a word, as its exact text plus a one line reason; today one source title).
+`framework_claim_hits` returns every hit with its byte range; `framework_claim_hits_about` reads
+every sentence as naming a framework, for text that speaks of one as a whole. The two fixed
+sentences are held here too: `FRAMEWORK_REFERENCES_DISCLAIMER` (wherever references appear) and
+`FRAMEWORK_LIMITS_NOTE` (any view organized by framework). Two gates hold text to it: the corpus
+test `rules_with_framework_claim_words` (`crates/rules/tests/framework_wording.rs`) over every
+text field of every mapping, read as text about the mapping's framework, naming the rule and the
+field (the same test holds every rule text field a package prints, `printed_rule_text`: the
+title, the decision's question and why, each option's label, directive, why and remediation and
+each source's title, through `rule_text_with_framework_claim_words`; a rule's own id is not a
+hit); and the release gate check `framework_claim_words` (check 20 below,
+`crates/server/src/release_gate/framework_claims.rs`) over every client file. The registry the
+gate reads is compiled in (`FrameworkRegistry::bundled`). The check excuses a hit only inside the
+client's quoted code (`snippet`, `Code seen`), in an id field (`is_identifier_field`: `id`,
+`parent`, `group_path`, a key ending `_id` or `_ids`, a header ending "id" or "ids"), inside a
+whole occurrence of a rule id of the bundled corpus (`rule_id_ranges`: matched exactly, neither
+neighbour a letter, digit, `-` or `_`; the ids come from the `CORPUS_LOCK.toml` compiled into the
+rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and a longer token that only
+contains it is not; a tickets.csv label that is such an id in lower case is excused too, every
+other label is read) or inside a whole occurrence of one of the client's own names
+(`OWNED_KEYS` in
+`json/inspection.json`, compared with white space removed so a wrapped path still matches). A
+name that holds a contract word and more (`acme/compliance-service`, "Compliance Partners Ltd")
+is excused wherever it stands. A name that is only a contract word (a repository called
+`compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
+an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
+nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+names the word and the name and says how to fix it: for the client's name, give the fuller name
+in the inspection's settings; for another name, write it in code form in a sentence the
+operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+report disclaimer and the PDF footer say "not an assurance" where they said "not a
+certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
+its stage name `STAGE_DEEP` say the same), and the review tree labels the
+`arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
+The count surfaces drift test reads today's corpus version as the snapshot's own, since a rule
+wording change moves the corpus version (a provenance hash) and no count.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
@@ -5052,6 +5156,26 @@ emit-only (`inspectable = false`): they never enter the AI pass or the scan ledg
 never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
 two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
 
+**No vulnerability feed request offline or from a test (#986).** Every feed request (CISA KEV,
+FIRST EPSS, endoflife.date, the NVD) goes through `vuln_intel::HttpFetcher::get`, which refuses
+before it opens any connection when the process is a cargo test binary or `CAMERATA_OFFLINE` is set
+(`vuln_intel::feed_fetch_refusal`). The refusal is a failed fetch: the feed falls back to a fresh
+cache or is stamped not checked with its usual Coverage line; the operator log names the
+cause. osv-scanner asks OSV.dev about every dependency it reads, so under the offline switch the
+dependency audit does not start it for a scan (provisioning still checks the installed copy): the
+repository gets the fixed "dependency audit (osv-scanner) did not run on this repo" note and never
+a clean result; the operator log says Camerata was offline. Before this,
+`crates/cli/tests/inspect_provisions_tools.rs` (the test
+`a_python_repo_gets_ruff_provisioned_before_the_first_model_call_and_the_pass_runs`, which runs the
+inspection in its own test process over a fake osv-scanner) asked for `www.cisa.gov`, and a spawned
+offline `camerata inspect` asked for `www.cisa.gov`, `endoflife.date` and `services.nvd.nist.gov`.
+`crates/cli/tests/offline_binary_fetches_no_vulnerability_feed.rs` runs that inspection with every
+proxy variable pointed at a recording listener and requires that no host was asked for and that
+the saved stamp shows the runtime feeds refused; `vuln_intel::tests::the_production_fetcher_never_connects_from_a_test_process`
+and `dep_audit::tests::offline_the_audit_never_starts_osv_scanner_for_a_scan` hold the two layers.
+The cache a refused fetch falls back to is `camerata_dir()/vuln-intel`, which in a test process is
+the redirected test folder (#985), so such a test never reads the real cache either.
+
 **The workbook is partitioned by finding KIND**, which replaced a single flat
 findings sheet on 2026-10-11. A row renders where its own columns mean something,
 and in exactly one place. Worksheets, in the order `build_workbook` adds them:
@@ -5489,8 +5613,9 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
-| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 20 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 21 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 22 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
@@ -5503,6 +5628,8 @@ tool claim part of finding content, decision records behind merged rows (8), con
 the rest of the manifest check, provenance (with the rule that an internal README carries the
 provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
 operator paths kept out.
+
+An internal package also skips framework claim words (20).
 
 **A rule corpus that did not load in full (#628).** Before anything is built,
 `build_product_package` refuses an inspection whose rule corpus did not load in full when it started:
@@ -5854,7 +5981,8 @@ program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
 `pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements.
 `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and a cargo test process can
 neither reach the official fetcher nor provision into the real tooling folder
-(`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve fake
+(`crates/cli/tests/no_test_downloads.rs`). The same switch keeps a run off the network for vulnerability data (#986): see the
+vulnerability feeds rule below. The test fixtures (`pinned_tools::fixtures`) serve fake
 archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
 `camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
 
@@ -7808,12 +7936,42 @@ SIGHUP ended the process with no stop and no record of the live batches. Two edg
 (`operator_stop/hangup.rs`): a process started with SIGHUP ignored (`nohup`, `trap '' HUP`) keeps
 it ignored, so the listener does not install a SIGHUP handler. The setting is read by
 `camerata_sighup_probe::sighup_ignored` (the one unsafe exception, below); when it cannot be read
-the handler is installed as before.
+the handler is installed as before. A SIGHUP handler that cannot be installed (#944) leaves the
+Ctrl+C and SIGTERM handlers in place and prints "hang-up handling is off": closing the terminal
+then ends the run with no stop note, so the line says to keep the terminal open or start the run
+under `nohup` (`Signals::install_with`). Only a Ctrl+C or SIGTERM handler that cannot be installed
+turns the whole listener off ("Ctrl+C could not be set up to stop this run cleanly").
 And on the first SIGHUP each standard stream that was a terminal at start is pointed at
-`/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on: a write to a hung up
-terminal fails with EIO and `eprintln!` panics on it, which could end the process with 101
-mid-cancel. Which streams are terminals is read at start, because `isatty` on a hung up terminal
-fails. A stream redirected to a file or a pipe is left alone. The first signal calls `RunControl::stop`, the same stop as the app's
+`/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on. Which streams are terminals
+is read at start, because `isatty` on a hung up terminal fails. A stream redirected to a file or a
+pipe is left alone.
+
+**Prints that never panic** (`crates/cli/src/print.rs`, #944). A write to a hung up terminal fails
+with EIO and a write to a pipe whose reader went away fails with EPIPE; `println!` and `eprintln!`
+panic on either, which ends the process with 101, writes no stop note and leaves the live batches
+running. Moving the streams to `/dev/null` on SIGHUP does not cover a print between the hang-up
+and the listener hearing it, nor a run whose SIGHUP is ignored (`trap '' HUP` leaves stderr on the
+dead terminal, and no SIGHUP ever comes). So every print of the command line goes through
+`camerata::outln!`, `camerata::out!` and `camerata::errln!`, which write the same text and drop a
+failed write; the listener's own lines included. The `camerata` library denies
+`clippy::print_stdout` and `clippy::print_stderr` crate wide, and `main.rs` denies them on the
+inspect, resume, plan-only, repeatability and `--recheck-saved --dry-run` handlers, so a new bare
+print there fails the clippy gate. The deliberate exceptions, each marked with an `allow` in
+`lib.rs`, are the demo and developer commands (`build_demo`, `corpus_cmd`, `corpus_sources_cmd`,
+`deploy_demo`, `eval_cmd`, `live_demo`, `maintenance_demo`, `po_demo`, `projects_live`,
+`worktracker_demo`, `worktracker_live`) and the rest of `main.rs`. The pipeline future also prints
+from `camerata-server` (the batch progress lines, a checkpoint that could not be written),
+`camerata-llm` (retries, waits, credentials), `camerata-checks` and `camerata-api-types`. Each of
+these four crates holds its own private (`pub(crate)`) copy of the two writers in its `print.rs`,
+with the same `outln!`, `out!` and `errln!` macros. It denies the two lints outside its tests
+(`#![cfg_attr(not(test), deny(...))]` in its `lib.rs`; test code never runs inside an inspection).
+The copies are deliberate (no shared crate and no shared public function for two three-line
+functions) and must stay identical: `crates/cli/tests/print_copies_match.rs` compares each copy's
+writers, between `// -- writers` and `// -- end of writers`, with the command line's and fails when
+one differs. Prints in `camerata-agent` and `camerata-intake` serve governed development runs, not
+an inspection. They are outside this rule for now. `crates/cli/tests/inspect_hangup_e2e.rs` holds a
+run that prints into the dead terminal before its SIGHUP is heard: it still exits 129 with a stop
+note naming every live batch. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
 in the failure report and in the run's notes. While the stop cancels, the pipeline is still
@@ -8041,6 +8199,30 @@ The guard's own tests never touch a real folder: they build a stand-in (a made-u
 folder, with `TMPDIR` pointed at a sibling folder so the home counts as outside the temp folder, as
 a real home does) in `run_store/tests/real_state_guard.rs` and
 `crates/cli/tests/spawned_binary_refuses_a_real_state_override.rs`.
+
+The app data folder has the same guard (#985). On macOS the default app data folder is the default
+state folder, so a binary given only `CAMERATA_STATE_DIR` could still read and write the real
+projects, settings and schedule history. A Camerata binary a test started (the same marks:
+`NEXTEST_RUN_ID`, `CARGO_TARGET_TMPDIR` from a runner that passes it on or `CAMERATA_TEST_SPAWN`)
+with no `CAMERATA_DATA_DIR` and a platform data folder outside the temp folder refuses when it first
+resolves the folder (`data_dir::data_dir`): it prints one line, `[camerata] Refused: a test started
+this Camerata binary without CAMERATA_DATA_DIR, ...` with the real folder in it. It exits with the
+same code 86 before it reads or writes anything there. A cargo test binary itself (the test's own
+process) is redirected as it is for the state folder: with no `CAMERATA_DATA_DIR` and the platform
+folder outside the temp folder it gets `<temp>/camerata-test-data`, so every store an in process
+test opens, the `vuln-intel` cache included, lives under `<temp>/camerata-test-data/camerata`.
+This guard covers the default folder only: a `CAMERATA_DATA_DIR` override is checked by the
+override tripwire above, which refuses an override inside the real app data folder (#1134). A
+test that wants its own folder sets the variable to a temp folder through
+`camerata_test_env::EnvGuard`. The rule is one pure function (`data_dir::data_guard`: off;
+redirect; refuse) and
+`app_dirs::tests::a_cargo_test_binary_without_the_variable_resolves_under_the_temp_dir` proves the
+redirect in process. `crates/cli/tests/spawned_binary_refuses_the_real_data_dir.rs` plays
+both triggers on a made-up home whose app data folder holds a schedule history, and the case done
+right. The source scan in `spawned_binary_gets_a_temp_state_dir.rs` requires `CAMERATA_DATA_DIR` on
+every spawn of a built binary as it requires the state folder (`every_spawn_of_a_built_binary_sets_a_data_folder`);
+a spawn that leaves it unset on purpose carries `// deliberately unsets the data folder` and an
+`env_remove` of the variable.
 
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the
@@ -8853,8 +9035,8 @@ checks: doubling the rows at most doubles the count plus a fixed allowance of 1,
 overshoot is 123 for the collapse, 1,167 for the grouping pair tests, 441 for `write_links` and 0 for
 the keying; the `group_semantic` and tree assembly counts and the total come in slightly under
 twice), and the second doubling adds at most 2 percent more than twice what the first added, so a
-constant term cannot hide a quadratic. The count does not depend on the load of the machine. The
-120 s watchdog at the end of the test only stops a hang.
+constant term cannot hide a quadratic. The count does not depend on the load of the machine. Each
+pass runs on its own thread under a 600 s watchdog that only stops a hang.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
@@ -9637,7 +9819,7 @@ Three states, none of which reads as "no model calls". `AiCallMap::NotBuilt` is 
 
 **Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist, and every file it could not read to `Found::unread` with the reason, which the map keeps as `unread`: a file is never dropped on the registry path, #835) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458 (filled by #835 with the call-site extractor of 6u), #459, #460, #461, #724 and #786 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
 
-**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. Beside every case that must give an entry in the map (#458, #723 and #786) the key has a `no entry` twin in the same file (#835): a call site that must give none, `twin_of` naming its case (`no-entry-twin-of-<case>`; the same client listing its models, a function or method of the same SDK that calls no model, or a fetch to the app's own endpoint). `model_calls/tests/sample_twins.rs` fails when a call-site case has no twin and when a twin has an entry. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
+**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. Beside every case that must give an entry in the map (#458, #723 and #786) the key has a `no entry` twin in the same file (#835): a call site that must give none, `twin_of` naming its case (`no-entry-twin-of-<case>`; the same client listing its models, a function or method of the same SDK that calls no model, or a fetch to the app's own endpoint). `model_calls/tests/sample_twins.rs` fails when a call-site case has no twin and when a twin has an entry. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it. The proof fixture `acme-spa-supabase` (#853) uses the same key format with more fields; section 13 lists both keyed fixture apps.
 
 ## 6s. Fix states (#404)
 
@@ -10601,6 +10783,8 @@ with a 3 second wait for a slot,
 then the shared `Busy` outcome (`unavailable`). It is a process-wide static rather than a field
 of `AppState` so `read_git_blob_at`, which has no state, shares it. `tests/git_env_isolation.rs`
 sets `GIT_DIR` and `GIT_CONFIG_*` in a process of its own and checks the builder ignores them.
+
+**Product git runs maintenance in the foreground** (`workspace::GIT_FOREGROUND_MAINTENANCE`, `workspace::git_command`, `workspace::git_blocking_command`, #1226). Since git 2.47 the automatic maintenance a commit or a fetch starts is detached: a `git maintenance run --auto --detach` process takes `.git/objects/maintenance.lock` a moment after the command has returned, so a folder removed or copied right after the command can meet the lock being made or removed (`Directory not empty`, `NotFound`; #1208 was the copy side). Every git the product starts while it runs (the build script's read only calls aside) carries `-c maintenance.autoDetach=false` before the subcommand, so the maintenance run happens before git returns and no process outlives the command. The setting is per command: nothing is written to a user's git configuration, and the user's repository still gets its maintenance. The product does not turn maintenance off (`maintenance.auto`, `gc.auto`) and does not retry a removal on `Directory not empty`, which would hide the race. `git_command` (async) and `git_blocking_command` (the greenfield scaffold and the demo repository) both start from `git_program`, the one place product code names the `git` program, so a new call site cannot forget the setting; `tests/git_foreground_maintenance.rs` scans the product sources and fails on any other spawn. A git older than 2.47 does not know the key and ignores it (git ignores configuration keys it does not know), and there the setting changes nothing, so it is harmless. The same test file traces the git the product starts on this machine (`GIT_TRACE`) and fails when a commit starts a detached maintenance run, and removes a folder at once after 120 commits.
 
 **The code viewer UI** (`crates/ui/src/cockpit/viewer.rs` and `viewer/`; every judgment in
 `camerata_ui_core::viewer`). `CodeViewer` is props-only and SSR-tested; `CodeViewerHost` owns the
@@ -13643,6 +13827,54 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   (git is not a Camerata binary, so `camerata_test_env::offline_command` has nothing to switch
   off), with the ambient git variables removed and no system or global configuration read.
   `camerata-test-env` stays a dev-dependency only.
+
+  **Keyed fixture apps.** Two made-up apps carry a key: one TOML file per planted case under
+  `planted/` (id, issue, rule id, file, a marker comment on the planted line and what the
+  inspection must produce), each planted defect with a twin it must not flag.
+  - `crates/checks/tests/fixtures/acme-ai-sample/`, the keyed sample app of the AI extractors and
+    rules (section 6r).
+  - `crates/server/tests/fixtures/acme-spa-supabase/`, the proof fixture (#853): a React and Vite
+    single-page app that calls Supabase from the browser, with migrations (tables, policies, two
+    views, `SECURITY DEFINER` functions), an export of the database in `supabase/schemas/`, a
+    minified bundle and a lockfile, and Deno edge functions for Stripe. The page's check list is
+    the fixture's `site-checks.toml`: one entry per page sentence, with the words, where they were
+    taken (the page, #853's table or the review), the rule ids it maps to and `on_page = false`
+    for a check the page does not name yet. The app plants one defect and one twin, in a file of
+    its own, for each rule of each entry, including the secret search over files the inspection
+    does not read (a key baked into a minified bundle, a clean lockfile), the database export (a
+    table whose row level security the export shows off, though the migrations turned it on, and
+    a policy that exists only in a client's export placed as
+    `supabase/schemas/client_dashboard_export.sql`, the interim operator step of #1119) and the
+    service role key in browser code as well as behind a `VITE_` name.
+    Its key adds `claim` (the entry it proves), `found_by` (`deterministic`, the security floor
+    and the architectural checkers, or `finder`, the model finder), `pruned` (a file the
+    inspection does not read), `why` (the explanation, kept out of the app) and `range` (for a
+    finder defect that is something missing, the smallest enclosing function or statement, where
+    any row of the rule counts; declared before any recording). Every entry the page names holds
+    the page's own words.
+    `crates/server/tests/acme_spa_supabase_proof.rs` pins the list to the app: stack detection
+    through `onboard::scan_repos` gives every domain the page relies on and the proposal
+    pre-checks every rule; routing (`scan_routing::files_for_rule` with `applies_to` and the
+    candidate locator) sends each rule the file and line of each case, and leaves every `pruned`
+    file out; the deterministic half of `onboard::audit_repos_with_llm` reports each
+    `deterministic` case at its line and nothing of its rule in a twin's file; and the finder over
+    the same entry point carries each `finder` case to its line. The finder's model answers a scan
+    pass only with the rows whose rule the pass lists and whose line it shows, so a row reaches
+    the report only through the real routing, locators, parsing, grounding and merge. On every
+    build those rows are the key's own; the model's judgment is the replay of a live run's rows
+    (`recorded/finder-replies.json`, refused when made on an older copy of the app), which an
+    operator makes through `camerata inspect` on the CLI backend, as the test file's `finder`
+    module says. Until that first paid run is recorded the replay test is `#[ignore]`d and
+    listed on the test-ignore allowlist, so the finder-only checks are not proven on a live
+    model before the recording exists. Once the recording is committed, remove the ignore
+    attribute and its allowlist row; the replay then runs on every build. The recording writes
+    the made-up key as its token and refuses, writing nothing, when a secret-shaped value is
+    still in it. The tests copy the app to a temporary folder
+    without the key, the check list, the recordings or the marker comments (line numbers
+    unchanged), and the app's own comments describe what each file does and never which file is
+    planted or clean, so a model is never told the answer. They write a made-up service-role JWT
+    (`camerata_secrets::fixtures::jwt`) in place of the `{{SERVICE_ROLE_JWT}}` token, so the
+    repository holds no key-shaped literal.
 - **Full-flow E2E integration tests**: hermetic whole-pipeline walks that thread ONE scenario
   through the seams the other suites prove in isolation, in order, together. These are NOT browser
   tests; they drive the in-process native `AppState`, never a real model:
@@ -13810,16 +14042,14 @@ Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source
 address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
 markers in the model input guard, as the Anthropic builder is.
 
-**Timing in the shared suite (#704, #629, #994).** The gate runs on busy machines (a 16 GB Mac at
-load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as
-much as what the code costs. New tests follow the three patterns below. A loose watchdog far above
-the expected time, which only stops a hang, is allowed (the 120 s bounds in
+**Timing in the shared suite (#704, #629, #994, #1021).** The gate runs on busy machines (a 16 GB
+Mac at load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a
+core as much as what the code costs. New tests follow the three patterns below. A loose watchdog
+far above the expected time, which only stops a hang, is allowed (the 120 s bounds in
 `ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
 300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
-checks #704, #629 and #994 named are converted. The wall-time checks #1021 tracked are settled in the list below (the #1021 checks). The
-assertions of `Highlighted` at the 250 ms default budget in `highlight.rs`
-(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs` are still
-open and are not part of #1021. The #994 conversions:
+checks #704, #629 and #994 named are converted, and so are the tight wall-time checks #1021 tracked
+(the #1021 conversions below, which keep one wall-time bound). The #994 conversions:
 
 - `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
   tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
@@ -13848,36 +14078,6 @@ open and are not part of #1021. The #994 conversions:
   moves only when every task sleeps, so a stop that waited out the drain ends exactly `STOP_DRAIN`
   after the signal.
 
-**The #1021 checks.** Each listed check is either event based, or keeps its wall-time bound with
-a mutant proving the bound catches the fault it exists for. No bound was raised. A kept bound still
-measures wall time, so a busy machine can fail it; the mutant proof shows the bound is what catches
-the regression. The mutant results are in `docs/MUTATION_TESTING.md` (the #1021 row).
-
-- `rate_limit.rs`, four tests (event based): the clock is paused with `start_paused`. A call that
-  does not block completes on its first poll under a zero-length timeout, so no wall time is
-  measured. The parking test checks the third call is still parked 29 s in and is released by the
-  first refill token at 30 s. The keying test also checks that a third call of either spelling parks.
-- Kept bounds, each with a mutant:
-  - `key_reader.rs`, a hung helper under 6 s: with the deadline check removed the helper runs its
-    30 s sleep and the bound fails. The module is compiled on macOS only, so its proof was run on
-    Linux with the platform gates widened locally and not committed.
-  - `cli_system_prompt_tests.rs`, a stuck prompt writer under 6 s: a grace four times longer takes
-    9.2 s.
-  - `stream_tests.rs`, the header idle window under 3 s: a window ten times longer fails at the bound.
-  - `held_tree/tests.rs`, 30,000 rows under 1.5 s: a placement loop that rescans every placed row
-    takes 5.98 s.
-  - `listener_tests.rs`, the window plus 500 ms: a 1 s delay on the exit path ends at 3.02 s against
-    a 2.5 s window.
-  - `listener_tests.rs`, under 3.5 s after a third Ctrl+C: with the cut removed the forced exit
-    waits out the cancel and takes 7.0 s.
-  - `listener_tests.rs`, a second signal on a settled stop under 2 s: a 2.5 s delay fails at 2.50 s.
-  - `inspect_stop_signal_e2e.rs`, the three 10.5 s bounds: the same 1 s exit delay ends the stop at
-    11.04 to 11.05 s.
-  - `clickthrough/app_server.rs`, a call to the dead address under 2 s: a 2.5 s delay on the
-    response fails at 2.55 s.
-  - `clickthrough/app_server.rs`, the OpenRouter lookup inside its 2 s poll: a 2.5 s delay before
-    the lookup ends the poll with nothing recorded.
-
 The three patterns:
 
 - **An ordering proof** when the test is about what happens when a bound passes. The command line
@@ -13894,7 +14094,7 @@ The three patterns:
 - **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
   of the report; the review tree scale test, #1174, where the count of comparisons at 7,500, 15,000
   and 30,000 rows replaces the 3.5 times timing ratio, see section 6l).
-- **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
+- **A work meter** when the test truly measures speed (`camerata_test_env::work_meter`). While the
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
   the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
@@ -13917,6 +14117,80 @@ fails at the flag count in 0.90 s; with the wallet scan's prefix cap removed, th
 fails at the byte count (8.2 GB read against 449 bytes a run) in under a second; with
 `kill_on_drop` off, the hung `--version` test fails with the child still running; with the drain
 loop waiting for the run alone, the paused-clock drain test fails with 7 s waited.
+
+**The #1021 conversions.** The tight wall-time checks the #994 review left are converted to the same
+patterns. None of the converted checks keeps a wall time, and each new check fails on the regression
+it exists for (`docs/MUTATION_TESTING.md`, the #1021 rows). One wall-time bound is kept, with a mutant
+proving it catches the fault it exists for: in `clickthrough/app_server.rs` the OpenRouter lookup must
+be recorded inside its 2 s poll (a 2.5 s delay before the lookup ends the poll with nothing recorded).
+It still measures wall time, so a busy machine can fail it.
+
+- `rate_limit.rs`, four tests (event based): the clock is paused with `start_paused`. A call that
+  does not block completes on its first poll under a zero-length timeout, so no wall time is
+  measured. The parking test checks the third call is still parked 29 s in and is released by the
+  first refill token at 30 s. The keying test also checks that a third call of either spelling parks.
+- `PromptWriter::finish` and `cli_system_prompt_tests.rs` (under 6 s against a started process):
+  a paused-clock test in `claude_cli.rs` holds a stuck writer to exactly `PROMPT_WRITE_GRACE`. The
+  process test proves "not for long" by order: the grandchild holding the pipe lives ten minutes
+  until the test ends it; the call must return while it still lives (120 s watchdog).
+- `stream_tests.rs` (under 3 s, a 1 s idle window against a 4 s delay): the server is a local
+  listener that accepts each connection and never answers. A call that ends at all ended on its
+  idle window; the listener saw both attempts and the retry wait was asked once (60 s watchdog).
+- `key_reader.rs` (under 6 s against a `sleep 30` helper): the helper loop takes what gives up
+  on it (`run_reader_until`), as the version probe does since #994: the timer in production, the
+  helper writing its pid in the test. The helper sleeps ten minutes, so a read that returns
+  "timed out" before the 60 s watchdog was given up on, and a give-up without the kill would wait
+  for the helper all the same. The production timer has its own test. These tests are macOS only;
+  the Mac gate runs them.
+- `held_tree/tests.rs` (30,000 rows under 1.5 s): the work meter, which moved from the server's
+  `review_view` to `camerata_test_env::work_meter` so the cockpit core shares it. The budget is
+  380 units (about 140 when quiet, 0.55 s; the old bound's 2.7 times headroom). The meter's own
+  self-test compares the medians of five interleaved pairs of 40 and 80 units (#1102), so one
+  stalled window cannot flip it.
+- The operator stop `listener_tests.rs`: the window's arithmetic is proved by calling the
+  listener's `listen` directly on a paused clock. A forced exit at the window's end is done within
+  the window and gives its cancels exactly the time left (1 s, not the cancel's own 7 s); with no
+  run to reach, one signal ends the listener exactly `STOP_EXIT_WINDOW` after it. The test that one
+  more Ctrl+C cuts the forced cancels short has the provider press it the moment the cancel is
+  asked (an event), and reads the cut from the note ("the process exited before the provider
+  answered the cancel", where a waited-out cancel says it did not answer within 7 seconds). The
+  test that a second Ctrl+C after a settled stop exits at once proves it by order: the window could
+  end the process only 58 s after the first signal, and the test waits 30 s at most.
+- `inspect_stop_signal_e2e.rs` (three "within 10.5 s"): the real process exits with the signal's
+  code no sooner than `STOP_EXIT_WINDOW` after the signal was sent, a lower bound load cannot
+  break, under a 45 s watchdog. That the window's end is never later is the paused-clock listener
+  test above.
+- `clickthrough/app_server.rs` (under 2 s): a count. The dead address refused exactly one request,
+  so the call made one attempt and nothing retried it (60 s watchdog).
+- `brand_template_review.rs` (under 10 s against a stand-in Typst): order. The stand-in writes a
+  partial PDF and lives ten minutes, so an export that fails at all was stopped at its 300 ms
+  budget, and the stand-in must be gone once it failed (the old bound did not check that the
+  compile was killed; `kill_on_drop(false)` passed it). 60 s watchdogs.
+- `onboard/source_file.rs` (the `Highlighted` assertions of the small file and the windowed file
+  tests): no change. Both already read within the tests' 600 s highlight budget
+  (`TEST_HIGHLIGHT_BUDGET`, since #610). The test
+  `a_zero_highlight_budget_always_skips_and_keeps_the_text` holds `decorate` to the budget it is
+  given.
+- `highlight.rs` (`every_language_yields_keyword_string_and_comment_spans` and four more tests that
+  read spans at the 250 ms default budget): they now highlight within the same 600 s
+  `TEST_HIGHLIGHT_BUDGET`, since their subject is what the highlighter marks, not how fast.
+  `a_zero_budget_is_skipped_not_slow` and the watchdog test still hold the budget, and
+  `highlight_asks_for_the_default_budget` holds `highlight` to `DEFAULT_BUDGET` (250 ms): a test
+  build records the budget `highlight_with_budget` was last asked for, so no clock is read.
+- `api_base_tests.rs` (three "under 2 s" against the dead address): a count, as in
+  `clickthrough/app_server.rs`. Each call's requests reached the dead address exactly once, so
+  nothing waited on a retry (60 s watchdogs).
+- `part_c_tests.rs` (`complete_cli_backend_still_kills_a_genuinely_wedged_process`, under 15 s
+  across four 1 s windows): order. Each try of the fake `claude` writes its pid and sleeps 600 s,
+  so a call that returns before the 120 s watchdog was ended by its own window, and every written
+  pid must be gone afterwards (the kill). The four tries are proven by the retry waits; 1 to 4 pids
+  are accepted, since a try's shell may not reach its `echo` inside its 1 s window under load.
+- `review_tree/scale_tests.rs` (30,000 rows within 3.5 times the wall time of 15,000): the
+  counted bound of #1174 (the work counts at 7,500, 15,000 and 30,000 rows, see section
+  6l), which replaced the wall-time ratio. The old 120 s line checked the time after the pass and
+  failed with no bug under load (one 15,000 row pass took 204 s), so each pass now runs on its own
+  thread under a 600 s watchdog that only stops a hang.
+
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
@@ -14208,14 +14482,71 @@ lets go of the run's lock before the job reads done or failed, on every way out 
 body ends by calling `JobStore::finish` or `JobStore::fail`, but what it holds is let go only when
 its future ends: the run store (the lock, and the end of its segment written to `run.json` on drop),
 the model seam that shares it and the run control it is attached to. So the job's runner holds the
-end (`JobStore::hold_end`) while the body runs and applies it (`JobStore::release_end`) once the
-body's future has ended, and the run control lets go of the store when the body ends
-(`ReleaseStoreOnDrop`), since the cancel watch's task can hold the control a moment longer. A
-plan of "Run what remains" made the instant the job reads its end is therefore never refused as
-busy, and the `run.json` it reads already holds the segment's end. This holds for a panic too: the
-panic guard's own `fail` is held the same way. The cockpit's Stop is the one exception: `JobStore::cancel` marks the
-job cancelled at the click, while the body is still on its way out, so a resume asked in that
-moment can still be refused as busy and goes ahead when asked again.
+end (`JobStore::hold_end`, called before the body's task is spawned, so a Stop that lands before the
+task first runs is held too) while the body runs and applies it (`JobStore::release_end`) once the
+body's future has ended, and the run control lets go of the store once the job has finished its
+cancel watch after the body (`CancelWatch::finish`, #947), since the watch's task can hold the
+control a moment longer. A plan of "Run what remains" made the instant the job reads its end is
+therefore never refused as busy, and the `run.json` it reads already holds the segment's end. This
+holds for a panic too: the panic guard's own `fail` is held the same way.
+
+*Stop reads stopping until the lock is free (#947).* The cockpit's Stop
+(`POST /api/onboard/audit/job/:id/cancel`, `JobStore::cancel`) sets the job's cancel flag. While the
+job's body runs (its end is held), the job reads `stopping`, not `cancelled`: the body still holds
+the run's lock while the run control's stop and the batch stage cancel each live batch at the
+provider, so the run has not stopped yet and a resume would be refused as busy. Each cancel is
+bounded. The run control's stop cancels its live batches side by side, each within `CANCEL_TIMEOUT`
+(7 seconds). The stage's own cancel (`stage_batch::cancel_at_provider`) is bounded by
+`StageSettings::cancel_timeout` (`CANCEL_TIMEOUT` by default; the test support
+`with_stage_cancel_timeout` sets it, and the job carries it into its task); a cancel the provider
+does not answer in time is treated as one that failed, with the stage's note "could not be cancelled
+at the provider (the provider did not answer the cancel within 7 seconds)". The body's end does not
+end the stop: the job keeps the body's cancel watch (`stop_on_cancel`) and, after the body and
+before `release_end`, finishes it (`CancelWatch::finish`): a stop that has begun is let end (it
+holds the batch APIs it cancels through and so the run's store and lock until then), any other
+watch is aborted and the job waits until the watch's task is gone. The control lets go of the store
+only then, so the stop's note on the run's record ("these batches could not be canceled and may
+still be billed: ...") is written first. The one wait a stop does not bound is the Engine finder's
+scan pass: its own batch is polled, not cancelled, until the provider has ended it (`batch_mode.rs`,
+the scan pass's `poll_and_fetch_since` with `cancellable` off), so with the Engine finder a stop
+lasts until then. `JobStore::release_end` switches `stopping` to `cancelled` once the body's future
+has ended and let go of the lock, and the job reads its end there (the test hook `on_end_for_tests`
+sees it), so a plan of "Run what remains" made the instant the job reads `cancelled` is never
+refused as busy. The held flag is read and the status written under the job metadata lock, the lock
+`release_end` clears the flag under, so a Stop that lands as the body lets go reads `cancelled` at
+once and never leaves a job reading `stopping` for good. A late `finish` or `fail` from the body
+never changes a `stopping` job (no report, no failure message). A job with no body running reads
+`cancelled` at the click, as before. A stopping job still counts as running for its project
+(`has_running_for_project`, so deleting the source is refused) and is not dropped as finished
+(`remove_finished_for_project`). In the cockpit, `poll_job` treats `stopping` as not an end: the
+Bombe stays on, the run block reads "Stopping..." with the note `STOPPING_NOTE` and no second Stop,
+the stall warning is not shown, and `IncompletePassesBanner` keeps **Run what remains** off with the
+same note (its `stopping` prop). The saved inspections panel's wait (`wait_until_job_ends`) waits
+through `stopping` the same way
+(`saved_inspections::tests::waiting_for_a_job_ends_when_it_is_done_failed_or_gone` feeds it running,
+stopping, stopping, cancelled). Neither waits on a stop for good: after `STOPPING_POLL_LIMIT` polls
+in a row that read `stopping` (80, two minutes at one poll every second and a half; three in a test
+build) `poll_job` ends its wait with `STOPPING_OVERDUE_MESSAGE` under the heading "Scan still
+stopping" (`JobFailureKind::StopOverdue`, no hint) and keeps the job id, as on a lost contact, and
+`wait_until_job_ends` returns (its `stopping_limit`). Covered by
+`cockpit_stopping_tests::a_stopped_app_inspection_reads_stopping_until_its_run_lock_is_free` (a fake
+batch API holds the provider's cancel open),
+`a_stop_whose_cancel_the_provider_never_answers_reads_cancelled_after_the_bound` (a stage batch
+whose cancel never answers, with a one second bound: the job reads `stopping`, then `cancelled` with
+no run locked, and the run's record names the batch as possibly still billed),
+`a_stop_before_the_job_first_runs_reads_stopping_then_cancelled` (a current-thread runtime, so the
+Stop lands between the spawn and the task's first poll), the `jobs::end_hold` unit tests, the
+cockpit's `resume_button_tests` (`a_stop_that_never_ends_is_reported_overdue_and_the_wait_ends`
+among them) and the click-through
+`stop_scan_reads_stopping_until_the_run_lets_go_then_run_what_remains_plans`
+(`crates/ui/tests/clickthrough/stopping.rs`), whose batch API (put in front of the rehearsal's by
+`BATCH_FRONT` in `app_server.rs`) holds the cancel open until the test lets it answer. The test sets
+the front in its stack's `prepare` under the harness's serial lock and the server that stack
+starts takes it, so no other whole-app click-through in the same process gets the held cancel; that
+stack's requests also run with a long stage cancel bound, so the held cancel is not cut short while
+the browser reads the screen. The results screen picks up a job still in flight when it mounts; it
+now reads the job id before it polls, since a borrow held across the poll made the poll's own
+clearing of the id panic at the job's end.
 
 *One app scan start: the synchronous audit route is gone (#829).* `POST /api/onboard/audit`
 (`onboard_audit` and its body `onboard_audit_in_run`) ran an inspection inside the request and
@@ -14329,7 +14660,7 @@ the start (and the plan) is refused as for any such pattern, and the refusal add
 as "acme-repo/src/**"`. All three restore paths, a resume, a rerun
 (`--rerun-deterministic`) and a recheck (`--recheck-saved`), restore the saved arguments through
 `repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
-clone folder the run read stays an operator root of the release gate (check 21) and none of them
+clone folder the run read stays an operator root of the release gate (check 22) and none of them
 reads another folder of the same name. Fail closed: each of the three refuses a saved folder that
 is relative (a run saved by an older build), "run <id> saved its repository folder as the relative
 path P, so Camerata cannot tell which folder the run read or keep that folder out of the client

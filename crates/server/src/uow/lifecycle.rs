@@ -318,7 +318,9 @@ impl UowStore {
                 Err(e) => {
                     // Hook failure is non-fatal: the sign-off is already persisted.
                     // Log to stderr and continue.
-                    eprintln!("[camerata] post-story doc hook failed for {story_id}: {e:#}");
+                    crate::print::errln!(
+                        "[camerata] post-story doc hook failed for {story_id}: {e:#}"
+                    );
                 }
             }
         }

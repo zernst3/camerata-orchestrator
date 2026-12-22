@@ -1,0 +1,9 @@
+id = "admin-client-uses-service-role-key-in-browser"
+issue = 853
+claim = "service-role-key-never-in-browser-code"
+rule_id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
+file = "src/lib/adminClient.ts"
+marker = "planted: admin-client-uses-service-role-key-in-browser"
+expect = "finding"
+found_by = "finder"
+why = "Browser code builds a Supabase client from the service role key, and the admin screen imports it, so the key ships in the bundle to every visitor and bypasses row level security."

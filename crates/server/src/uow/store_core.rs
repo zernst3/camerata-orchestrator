@@ -17,7 +17,7 @@ impl UowStore {
         match Self::try_at(path) {
             Ok(store) => store,
             Err(e) => {
-                eprintln!("[camerata] refusing to start: {e}");
+                crate::print::errln!("[camerata] refusing to start: {e}");
                 panic!("refusing to start: {e}");
             }
         }
@@ -234,7 +234,7 @@ impl UowStore {
             other => {
                 // CurrentThread (or any other future flavour): block_in_place would
                 // panic. Degrade gracefully so the inline/JSON path still works.
-                eprintln!(
+                crate::print::errln!(
                     "[camerata] block_on_artifacts: block_in_place requires rt-multi-thread \
                      (current flavor: {other:?}); artifact store write skipped. \
                      Use #[tokio::test(flavor = \"multi_thread\")] in tests that exercise \

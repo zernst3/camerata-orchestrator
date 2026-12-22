@@ -1,0 +1,9 @@
+id = "audit-events-rls-disabled-not-restored"
+issue = 853
+claim = "rls-on-every-exposed-table"
+rule_id = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1"
+file = "supabase/migrations/20240104000000_audit_events.sql"
+marker = "planted: audit-events-rls-disabled-not-restored"
+expect = "finding"
+found_by = "deterministic"
+why = "Row level security on public.audit_events is turned off for a backfill and never turned back on."

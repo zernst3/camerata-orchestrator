@@ -44,8 +44,10 @@ fn a_guard_points_every_url_at_a_local_address_until_it_is_dropped() {
     );
 }
 
-/// The whole point: a model call made while the guard is held (a refusal that regressed) fails in
-/// well under a second, with a message naming the call, instead of waiting on the network.
+/// The whole point: a model call made while the guard is held (a refusal that regressed) fails at
+/// once, with a message naming the call, instead of waiting on the network. "At once" is a count,
+/// not a clock (#1021): the dead address refused exactly one request, so the call was answered on
+/// its first attempt and never retried. The 60 s timeout only stops a hang.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn a_model_call_under_the_guard_fails_at_once_naming_the_call() {
@@ -55,24 +57,25 @@ async fn a_model_call_under_the_guard_fails_at_once_naming_the_call() {
         "the guard must point the client at a local address before any call is tried"
     );
     let llm = Llm::for_backend(Backend::Api, Some("sk-ant-test-value".to_string()));
-    let started = std::time::Instant::now();
+    let before = refused_calls().len();
     let outcome = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(60),
         llm.complete(LlmRequest::new("hello").with_model("claude-sonnet-5-5")),
     )
     .await
     .expect("the call must fail at once, not wait on a dead connection");
-    let elapsed = started.elapsed();
+    let refused = refused_since(before);
     let err = format!(
         "{:#}",
         outcome.expect_err("no model answers on the dead address")
     );
+    assert_eq!(
+        refused,
+        vec!["Anthropic API POST /v1/messages".to_string()],
+        "the dead address answered the one request, with no retry: {err}"
+    );
     assert!(err.contains("POST /v1/messages"), "names the call: {err}");
     assert!(err.contains("test rig"), "says why: {err}");
-    assert!(
-        elapsed < std::time::Duration::from_secs(2),
-        "failed after {elapsed:?}: {err}"
-    );
 }
 
 /// A Camerata binary a test starts runs offline (`camerata_test_env::offline_command`); in a test
@@ -123,14 +126,13 @@ async fn a_made_up_openrouter_keys_call_fails_at_once_against_the_dead_address_a
         registry,
     );
     let before = refused_calls().len();
-    let started = std::time::Instant::now();
+    // The 60 s timeout only stops a hang; "at once" is the refusal count below (#1021).
     let outcome = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(60),
         completer.complete(LlmRequest::new("hello").with_model(model)),
     )
     .await
     .expect("the call must fail at once, not wait on the network");
-    let elapsed = started.elapsed();
     let err = format!(
         "{:#}",
         outcome.expect_err("no model answers on the dead address")
@@ -145,10 +147,6 @@ async fn a_made_up_openrouter_keys_call_fails_at_once_against_the_dead_address_a
         vec!["OpenRouter API POST /api/v1/chat/completions".to_string()],
         "the dead address counts the call, so a harness's no-model-calls check sees it"
     );
-    assert!(
-        elapsed < std::time::Duration::from_secs(2),
-        "failed after {elapsed:?}: {err}"
-    );
 }
 
 /// #914: the model registry's OpenRouter lookups (the model list, the provider catalog and a
@@ -162,8 +160,9 @@ async fn the_registrys_openrouter_lookups_under_the_guard_go_to_the_dead_address
     let registry = crate::model_registry::ModelRegistry::new();
     let key = "sk-or-v1-made-up-test-value";
     let before = refused_calls().len();
-    let started = std::time::Instant::now();
-    let (models, endpoints) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    // The 60 s timeout only stops a hang; "at once" is the refusal count below (#1021): each
+    // lookup reached the dead address exactly once.
+    let (models, endpoints) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         (
             registry.refresh_openrouter(key).await,
             registry
@@ -173,7 +172,6 @@ async fn the_registrys_openrouter_lookups_under_the_guard_go_to_the_dead_address
     })
     .await
     .expect("every lookup must fail at once, not wait on the network");
-    let elapsed = started.elapsed();
     assert!(models.is_empty(), "no model list came back: {models:?}");
     assert!(endpoints.is_empty(), "no endpoint came back: {endpoints:?}");
     assert_eq!(
@@ -184,7 +182,6 @@ async fn the_registrys_openrouter_lookups_under_the_guard_go_to_the_dead_address
             "OpenRouter API GET /api/v1/models/acme/example-model/endpoints".to_string(),
         ]
     );
-    assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
 }
 
 /// #914: an OpenRouter or OpenAI URL built under the guard is on the dead address, under the

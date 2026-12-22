@@ -1212,6 +1212,7 @@ dependencies = [
  "reqwest 0.12.28",
  "reqwest 0.13.5",
  "rust_xlsxwriter",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -1304,6 +1305,7 @@ name = "camerata-ui-core"
 version = "0.0.0"
 dependencies = [
  "camerata-api-types",
+ "camerata-test-env",
  "chrono",
  "serde",
  "serde_json",

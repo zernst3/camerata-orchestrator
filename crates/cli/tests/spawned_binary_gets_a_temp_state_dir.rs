@@ -26,6 +26,33 @@ const NOT_OURS: &str = "not a Camerata binary";
 /// comment, and is accepted only with an `env_remove` of the state variable on the same command.
 const UNSET_ON_PURPOSE: &str = "deliberately unsets the state folder";
 
+/// #985: the app data folder variable, held to every spawn as the state folder variable is.
+const DATA: &str = "CAMERATA_DATA_DIR";
+
+/// The data folder's counterpart of [`UNSET_ON_PURPOSE`].
+const DATA_UNSET_ON_PURPOSE: &str = "deliberately unsets the data folder";
+
+/// A folder variable the scan requires on every spawn of a built binary: its name, the name of
+/// the Rust constant that holds it and the comment that marks a spawn leaving it unset on
+/// purpose.
+struct Folder {
+    var: &'static str,
+    constant: &'static str,
+    unset_marker: &'static str,
+}
+
+const STATE_FOLDER: Folder = Folder {
+    var: STATE,
+    constant: "STATE_DIR_ENV",
+    unset_marker: UNSET_ON_PURPOSE,
+};
+
+const DATA_FOLDER: Folder = Folder {
+    var: DATA,
+    constant: "DATA_DIR_ENV",
+    unset_marker: DATA_UNSET_ON_PURPOSE,
+};
+
 /// `assert_cmd`'s spawn of a built binary, split so this file's own source does not hold it.
 const CARGO_BIN: &str = concat!("Command::", "cargo_bin(");
 
@@ -82,13 +109,18 @@ fn starts_a_function(line: &str) -> bool {
     rest.starts_with("fn ")
 }
 
+/// [`unguarded_spawns_of`] for the state folder.
+fn unguarded_spawns(text: &str) -> Vec<usize> {
+    unguarded_spawns_of(text, &STATE_FOLDER)
+}
+
 /// The 1 based line numbers of the spawns in `text` that may start a built binary without
-/// `CAMERATA_STATE_DIR` on the same command. A spawn site is a `Command::new(...)` or an
+/// `folder`'s variable (`CAMERATA_STATE_DIR` or `CAMERATA_DATA_DIR`) on the same command. A spawn site is a `Command::new(...)` or an
 /// [`OFFLINE_HELPER`] call (its program may sit on the next line) whose program is not a string literal and whose line (or the line
 /// above) does not carry [`NOT_OURS`], or a [`CARGO_BIN`] call. Its command reaches from its line
 /// to the next spawn site or the next function, and the variable must be set in that span (by
-/// name or by the `STATE_DIR_ENV` constant).
-fn unguarded_spawns(text: &str) -> Vec<usize> {
+/// name or by its constant, `STATE_DIR_ENV` or `DATA_DIR_ENV`).
+fn unguarded_spawns_of(text: &str, folder: &Folder) -> Vec<usize> {
     let lines: Vec<&str> = text.lines().collect();
     let code = |line: &str| !line.trim_start().starts_with("//");
     let spawn = |i: usize| -> bool {
@@ -141,14 +173,14 @@ fn unguarded_spawns(text: &str) -> Vec<usize> {
             .collect();
         let span = flat.match_indices(".env(").any(|(at, m)| {
             let arg = flat[at + m.len()..].split(',').next().unwrap_or("");
-            arg.contains(STATE) || arg.contains("STATE_DIR_ENV")
+            arg.contains(folder.var) || arg.contains(folder.constant)
         });
         let removed = flat.match_indices(".env_remove(").any(|(at, m)| {
             let arg = flat[at + m.len()..].split(')').next().unwrap_or("");
-            arg.contains(STATE)
+            arg.contains(folder.var)
         });
-        let deliberate = (lines[site].contains(UNSET_ON_PURPOSE)
-            || (site > 0 && lines[site - 1].contains(UNSET_ON_PURPOSE)))
+        let deliberate = (lines[site].contains(folder.unset_marker)
+            || (site > 0 && lines[site - 1].contains(folder.unset_marker)))
             && removed;
         if !span && !deliberate {
             out.push(site + 1);
@@ -184,6 +216,86 @@ fn every_spawn_of_a_built_binary_sets_a_state_folder() {
          with `// {UNSET_ON_PURPOSE}` and an `env_remove`:\n{}",
         offenders.join("\n")
     );
+}
+
+/// #985: the same scan for the app data folder. A built binary a test started with no
+/// `CAMERATA_DATA_DIR` refuses the real app data folder at run time; this catches the spawn in
+/// the source first, under any runner, as the state folder scan does.
+#[test]
+fn every_spawn_of_a_built_binary_sets_a_data_folder() {
+    let mut spawning = 0;
+    let mut offenders = Vec::new();
+    for path in workspace_test_sources() {
+        let text = fs::read_to_string(&path).unwrap();
+        if !refers_to_a_built_binary(&text) {
+            continue;
+        }
+        spawning += 1;
+        for line in unguarded_spawns_of(&text, &DATA_FOLDER) {
+            offenders.push(format!("{}:{line}", path.display()));
+        }
+    }
+    assert!(
+        spawning >= 3,
+        "the scan saw {spawning} spawning test file(s)"
+    );
+    assert!(
+        offenders.is_empty(),
+        "these spawns may start a built binary without `{DATA}` on the same command, so it \
+         would read or write the real app data folder of the machine running the tests. Set \
+         it, mark a spawn of another program with `// {NOT_OURS}`, or one that unsets it on \
+         purpose with `// {DATA_UNSET_ON_PURPOSE}` and an `env_remove`:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// The data folder scan reads its own variable, constant and marker: the state folder's do not
+/// satisfy it, and its own do.
+#[test]
+fn the_data_folder_scan_reads_its_own_variable_and_marker() {
+    let new = "Command::new";
+    let env = format!("env!(\"CARGO_BIN_EXE_{}\")", "camerata");
+    let state_only = format!(
+        "fn one() {{\n    let a = {new}({env})\n        .env(\"{STATE}\", dir)\n        \
+         .output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns_of(&state_only, &DATA_FOLDER), vec![2]);
+    assert_eq!(unguarded_spawns(&state_only), Vec::<usize>::new());
+    let data = format!(
+        "fn two() {{\n    let a = {new}({env})\n        .env(\"{DATA}\", dir)\n        \
+         .output();\n}}\n"
+    );
+    assert_eq!(
+        unguarded_spawns_of(&data, &DATA_FOLDER),
+        Vec::<usize>::new()
+    );
+    let by_constant = format!(
+        "fn three() {{\n    let a = {new}({env})\n        .env(app_dirs::DATA_DIR_ENV, dir)\n        \
+         .output();\n}}\n"
+    );
+    assert_eq!(
+        unguarded_spawns_of(&by_constant, &DATA_FOLDER),
+        Vec::<usize>::new()
+    );
+    // The state folder's marker does not excuse a missing data folder; the data folder's does,
+    // only with the removal.
+    let wrong_marker = format!(
+        "fn four() {{\n    // {UNSET_ON_PURPOSE}\n    let a = {new}({env})\n        \
+         .env_remove(\"{DATA}\")\n        .output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns_of(&wrong_marker, &DATA_FOLDER), vec![3]);
+    let marked = format!(
+        "fn five() {{\n    // {DATA_UNSET_ON_PURPOSE}\n    let a = {new}({env})\n        \
+         .env_remove(\"{DATA}\")\n        .output();\n}}\n"
+    );
+    assert_eq!(
+        unguarded_spawns_of(&marked, &DATA_FOLDER),
+        Vec::<usize>::new()
+    );
+    let marked_bare = format!(
+        "fn six() {{\n    // {DATA_UNSET_ON_PURPOSE}\n    let a = {new}({env}).output();\n}}\n"
+    );
+    assert_eq!(unguarded_spawns_of(&marked_bare, &DATA_FOLDER), vec![3]);
 }
 
 /// The scan is per spawn site: a second spawn in a file (and a function) that already sets the
@@ -454,6 +566,8 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
             .env_remove("XDG_CACHE_HOME")
             .env_remove(other)
             .env_remove(TEST_SPAWN)
+            // The app data folder is not what these tests are about: a temp one of its own (#985).
+            .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
             .env("HOME", &fx.home)
             .env("TMPDIR", &fx.tmp)
             .env(harness_var, "1")
@@ -480,6 +594,8 @@ fn a_binary_started_through_the_offline_helper_without_a_state_folder_refuses() 
         // No harness variable: only the helper's mark says a test started it.
         .env_remove("NEXTEST_RUN_ID")
         .env_remove("CARGO_TARGET_TMPDIR")
+        // The app data folder is not what these tests are about: a temp one of its own (#985).
+        .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp);
     let output = cmd.output().unwrap();
@@ -498,6 +614,8 @@ fn a_binary_started_by_a_test_with_a_state_folder_runs_on_it() {
         .arg(fx.root.path().join("out"))
         .env("CAMERATA_STATE_DIR", &state)
         .env("NEXTEST_RUN_ID", "1")
+        // The app data folder is not what these tests are about: a temp one of its own (#985).
+        .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp)
         .output()
@@ -542,6 +660,8 @@ fn a_binary_a_test_started_refuses_one_real_folder_serving_as_both_defaults() {
         .env_remove(TEST_SPAWN)
         .env("XDG_DATA_HOME", &same)
         .env("XDG_CACHE_HOME", &same)
+        // The app data folder is not what these tests are about: a temp one of its own (#985).
+        .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp)
         .env("NEXTEST_RUN_ID", "1")

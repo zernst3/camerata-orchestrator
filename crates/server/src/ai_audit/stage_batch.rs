@@ -223,6 +223,11 @@ pub struct StageSettings {
     pub max_body_bytes: usize,
     /// The projected input dollars of one item, for the spend-limit gate on a batch.
     pub per_item_usd: Option<f64>,
+    /// How long a cancelled job waits for the provider to answer the cancel of one live batch
+    /// ([`crate::operator_stop::CANCEL_TIMEOUT`] by default). The job's body, and so the run's
+    /// lock, waits on it: after a Stop the job reads "stopping" until the body has ended (#947),
+    /// so a provider that never answers must not hold it there.
+    pub cancel_timeout: Duration,
 }
 
 impl Default for StageSettings {
@@ -233,8 +238,43 @@ impl Default for StageSettings {
             rate_limit_pause: DEFAULT_RATE_LIMIT_PAUSE,
             max_body_bytes: max_batch_body_bytes(),
             per_item_usd: None,
+            cancel_timeout: stage_cancel_timeout(),
         }
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+tokio::task_local! {
+    static STAGE_CANCEL_TIMEOUT: Duration;
+}
+
+/// The stage's bound on one cancel at the provider: [`crate::operator_stop::CANCEL_TIMEOUT`], or
+/// what [`with_stage_cancel_timeout`] put in scope (test support).
+fn stage_cancel_timeout() -> Duration {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Ok(bound) = STAGE_CANCEL_TIMEOUT.try_with(|b| *b) {
+        return bound;
+    }
+    crate::operator_stop::CANCEL_TIMEOUT
+}
+
+/// TEST SUPPORT: run `fut` with every stage's cancel bound ([`StageSettings::cancel_timeout`]) set
+/// to `bound`: long, for a test that holds the provider's cancel open until it lets it answer;
+/// short, for one whose provider never answers. An app inspection reads it when it is started and
+/// carries it into its own task (task-locals do not cross `tokio::spawn`). Never compiled into
+/// production.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn with_stage_cancel_timeout<F: std::future::Future>(
+    bound: Duration,
+    fut: F,
+) -> F::Output {
+    STAGE_CANCEL_TIMEOUT.scope(bound, fut).await
+}
+
+/// TEST SUPPORT: the bound [`with_stage_cancel_timeout`] put in scope here, if any.
+#[cfg(any(test, feature = "test-support"))]
+pub fn stage_cancel_timeout_in_scope() -> Option<Duration> {
+    STAGE_CANCEL_TIMEOUT.try_with(|b| *b).ok()
 }
 
 /// How a post-scan stage (detail rewrites, fix generation, alternatives) sends a round, and the
@@ -831,18 +871,34 @@ async fn cancel_live_batch<Id>(
     cancel_at_provider(ctx, api, batch_id).await;
 }
 
-/// Ask the provider to cancel `batch_id`; when it cannot be cancelled, say so on the ledger.
+/// Ask the provider to cancel `batch_id`; when it cannot be cancelled, say so on the ledger. The
+/// ask is bounded by [`StageSettings::cancel_timeout`]: a provider that does not answer in time is
+/// treated as a cancel that failed, so a stopped job's body never waits on it (#947).
 async fn cancel_at_provider(ctx: &StageCtx<'_>, api: &dyn BatchApi, batch_id: &str) {
-    if let Err(e) = api.cancel_batch(batch_id).await {
-        let note = format!(
-            "The job was cancelled but batch {batch_id} could not be cancelled at the provider \
-             ({}); it may still run and be billed. Cancel it in the Anthropic console.",
-            disclosable_error(&format!("{e:#}"))
-        );
-        eprintln!("[camerata-server] {note}");
-        if let Some(m) = ctx.meter {
-            m.record_note(note);
-        }
+    let bound = ctx.settings.cancel_timeout;
+    let reason = match tokio::time::timeout(bound, api.cancel_batch(batch_id)).await {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => disclosable_error(&format!("{e:#}")),
+        Err(_elapsed) => format!(
+            "the provider did not answer the cancel within {}",
+            whole_seconds(bound)
+        ),
+    };
+    let note = format!(
+        "The job was cancelled but batch {batch_id} could not be cancelled at the provider \
+         ({reason}); it may still run and be billed. Cancel it in the Anthropic console."
+    );
+    crate::print::errln!("[camerata-server] {note}");
+    if let Some(m) = ctx.meter {
+        m.record_note(note);
+    }
+}
+
+/// `bound` in whole seconds, as a person reads it ("1 second", "7 seconds").
+fn whole_seconds(bound: Duration) -> String {
+    match bound.as_secs() {
+        1 => "1 second".to_string(),
+        n => format!("{n} seconds"),
     }
 }
 
@@ -922,12 +978,12 @@ fn usage_only(resp: &LlmResponse) -> LlmResponse {
     }
 }
 
-fn checkpoint_trouble(ctx: &StageCtx<'_>, what: &str, err: &std::io::Error) {
+pub(super) fn checkpoint_trouble(ctx: &StageCtx<'_>, what: &str, err: &std::io::Error) {
     let note = format!(
         "A stage checkpoint could not be written ({what}: {err}); a resume of this stage will send \
          the items it covers again."
     );
-    eprintln!("[camerata-server] {note}");
+    crate::print::errln!("[camerata-server] {note}");
     if let Some(m) = ctx.meter {
         m.record_note(note);
     }
@@ -964,7 +1020,7 @@ fn replay_checkpoint<S: StageItems>(
             book.done.insert(id.clone());
             book.resumed.push(id.clone());
         } else {
-            eprintln!(
+            crate::print::errln!(
                 "[camerata-server] stage {}: the stored reply for {id} was turned down on resume; \
                  sending the item again",
                 stage.label()
@@ -1471,7 +1527,7 @@ impl<'a> Repricer<'a> {
                  spend limit could count it.",
                 self.model
             );
-            eprintln!("[camerata-server] {note}");
+            crate::print::errln!("[camerata-server] {note}");
             if let Some(m) = meter {
                 m.record_note(note);
             }
@@ -1697,7 +1753,7 @@ fn disclose_orphaned_submissions(stage: Stage, ctx: &StageCtx<'_>) {
             intent.items.len(),
             stage.label()
         );
-        eprintln!("[camerata-server] {note}");
+        crate::print::errln!("[camerata-server] {note}");
         if let Some(m) = ctx.meter {
             m.record_note(note);
         }
@@ -1766,7 +1822,7 @@ fn meter_stale_rows(
          since the batch was submitted). Their replies were set aside unused; what they cost is \
          counted in this ledger and toward the spend limit."
     );
-    eprintln!("[camerata-server] {note}");
+    crate::print::errln!("[camerata-server] {note}");
     if let Some(m) = ctx.meter {
         m.record_note(note);
     }
@@ -1834,7 +1890,7 @@ where
             done_before: book.finished(),
             total: Some(book.total),
         };
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] stage {}: resuming batch {} ({} items) by polling it, not \
              submitting it again",
             stage.label(),
@@ -1886,7 +1942,7 @@ where
                     record.batch_id,
                     members.len()
                 );
-                eprintln!("[camerata-server] {note}");
+                crate::print::errln!("[camerata-server] {note}");
                 if let Some(m) = ctx.meter {
                     m.record_note(note);
                 }
@@ -2004,7 +2060,7 @@ fn read_held_reply<H: HeldRows>(
              was written for them, and their share of what the reply cost was wasted.",
             members.len()
         );
-        eprintln!("[camerata-server] {note}");
+        crate::print::errln!("[camerata-server] {note}");
         if let Some(m) = ctx.meter {
             m.record_note(note);
             m.record_wasted_share(stage, &resp, gone as f64 / members.len() as f64);
@@ -2091,7 +2147,7 @@ pub async fn resume_held<H: HeldRows>(stage: Stage, h: &mut H, ctx: &StageCtx<'_
             done_before: 0,
             total: None,
         };
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] stage {}: resuming batch {} ({} calls) by polling it, not \
              submitting it again",
             stage.label(),
@@ -2128,7 +2184,7 @@ pub async fn resume_held<H: HeldRows>(stage: Stage, h: &mut H, ctx: &StageCtx<'_
                     record.batch_id,
                     open_keys(h).len()
                 );
-                eprintln!("[camerata-server] {note}");
+                crate::print::errln!("[camerata-server] {note}");
                 if let Some(m) = ctx.meter {
                     m.record_note(note);
                 }
@@ -2243,7 +2299,7 @@ fn read_held_rows<H: HeldRows>(
              again in this run's rounds.",
             record.batch_id
         );
-        eprintln!("[camerata-server] {note}");
+        crate::print::errln!("[camerata-server] {note}");
         if let Some(m) = ctx.meter {
             m.record_note(note);
         }
@@ -2298,7 +2354,7 @@ fn fail_for_billing<Id: Clone + Ord>(
          Waiting or sending again fixes neither the account nor the credit; a resume sends the \
          item"
     );
-    eprintln!("[camerata-server] stage {}: {reason}", stage.label());
+    crate::print::errln!("[camerata-server] stage {}: {reason}", stage.label());
     if let Some(m) = ctx.meter {
         m.record_note(reason.clone());
         m.record_stage_not_run(ctx.repo, admission_name(stage), true);
@@ -2518,7 +2574,7 @@ where
                 sub.len(),
                 disclosable_error(&format!("{e:#}"))
             );
-            eprintln!("[camerata-server] {note}");
+            crate::print::errln!("[camerata-server] {note}");
             if let Some(m) = ctx.meter {
                 m.record_note(note);
             }
@@ -2535,7 +2591,7 @@ where
              model's minimum cacheable size; later batches of this run are not warmed.",
             stage.label()
         );
-        eprintln!("[camerata-server] {note}");
+        crate::print::errln!("[camerata-server] {note}");
         if let Some(m) = ctx.meter {
             m.record_note(note);
         }
@@ -2573,7 +2629,7 @@ where
         ctx.settings.max_body_bytes,
     );
     if ranges.len() > 1 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] stage {}: {} items do not fit one batch submission, splitting into \
              {} sub-batches",
             stage.label(),
@@ -2604,7 +2660,7 @@ where
         }
         if let Some(m) = ctx.meter {
             if let Some(why) = m.batch_refusal_reason(projected_input_usd(ctx, sub)) {
-                eprintln!("[camerata-server] {why}");
+                crate::print::errln!("[camerata-server] {why}");
                 m.record_note(why.clone());
                 m.record_stage_not_run(ctx.repo, admission_name(stage), true);
                 for w in sub {
@@ -2652,7 +2708,7 @@ where
         // limit would refuse is never submitted because a warm call came first.
         if let Some(m) = ctx.meter {
             if let Some(why) = m.batch_refusal_reason(projected_input_usd(ctx, sub)) {
-                eprintln!("[camerata-server] {why}");
+                crate::print::errln!("[camerata-server] {why}");
                 m.record_note(why.clone());
                 m.record_stage_not_run(ctx.repo, admission_name(stage), true);
                 for w in sub {
@@ -2711,7 +2767,7 @@ where
                         break Err(e);
                     }
                     let wait = failure::retry_after_of(&e).unwrap_or(ctx.settings.rate_limit_pause);
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-server] stage {}: batch submission rate limited, waiting {wait:?}",
                         stage.label()
                     );
@@ -2752,7 +2808,7 @@ where
                     stage.label(),
                     sub_cids.join(", ")
                 );
-                eprintln!("[camerata-server] {note}");
+                crate::print::errln!("[camerata-server] {note}");
                 if let Some(m) = ctx.meter {
                     m.record_note(note);
                 }
@@ -2795,7 +2851,7 @@ where
                 continue;
             }
         };
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] stage {}: submitted batch {batch_id} ({} items)",
             stage.label(),
             sub.len()
@@ -2866,7 +2922,7 @@ where
                              batches of this run are not warmed.",
                             stage.label()
                         );
-                        eprintln!("[camerata-server] {note}");
+                        crate::print::errln!("[camerata-server] {note}");
                         if let Some(m) = ctx.meter {
                             m.record_note(note);
                         }

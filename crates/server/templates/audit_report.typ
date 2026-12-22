@@ -194,7 +194,7 @@
     #align(center)[#d.confidentiality.line]
     #v(-6pt)
     #align(center)[
-      #if d.cover.brand != none [#d.cover.brand ]inspection report (advisory, not a certification), page #counter(page).display()
+      #if d.cover.brand != none [#d.cover.brand ]inspection report (advisory, not an assurance), page #counter(page).display()
     ]
   ],
 )

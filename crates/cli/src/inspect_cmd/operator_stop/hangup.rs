@@ -4,9 +4,11 @@
 //!   listener does not take SIGHUP over ([`ignored_at_start`]), so closing the terminal does not
 //!   stop a run its operator meant to outlive it.
 //! - Once the terminal is gone, a write to it fails with EIO and `eprintln!` / `println!` panic,
-//!   which could end the process mid-cancel with 101 instead of 129. On the first SIGHUP each
-//!   standard stream that was a terminal is pointed at `/dev/null` ([`TerminalStreams::quiet`]);
-//!   a stream redirected to a file or a pipe is left alone.
+//!   which could end the process mid-cancel with 101 instead of 129. The command line prints
+//!   through `crate::errln!` and its kin, which drop a failed write (#944); on the first SIGHUP
+//!   each standard stream that was a terminal is also pointed at `/dev/null`
+//!   ([`TerminalStreams::quiet`]), so a print made elsewhere goes nowhere too. A stream
+//!   redirected to a file or a pipe is left alone.
 //!
 //! SIGHUP's setting is read by `camerata_sighup_probe` with one read-only `sigaction` call (the
 //! workspace's one unsafe exception, in a crate of its own). When it cannot be read SIGHUP is
@@ -21,6 +23,17 @@ pub(super) fn ignored_at_start() -> bool {
 /// then taken over, so a closed terminal still stops the run cleanly.
 fn ignored(read: Option<bool>) -> bool {
     read == Some(true)
+}
+
+/// The line printed when SIGHUP's handler could not be installed (#944): Ctrl+C and SIGTERM
+/// still stop the run cleanly, a closed terminal ends it with no stop note.
+#[cfg(unix)]
+pub(super) fn off_line(e: &std::io::Error) -> String {
+    format!(
+        "camerata inspect: hang-up handling is off (SIGHUP could not be set up: {e}). Closing \
+         this terminal ends the run with no stop note; keep it open or start the run under \
+         nohup. Ctrl+C and SIGTERM still stop it cleanly."
+    )
 }
 
 /// Which standard streams were terminals when the listener started. Read then and not at the

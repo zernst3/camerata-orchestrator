@@ -141,7 +141,7 @@ impl CredentialStore for ProductionBacking {
             Self::Keychain(s, cfg) => crate::key_reader::get_with_reader(
                 name,
                 cfg,
-                &|m| eprintln!("[camerata-llm] {m}"),
+                &|m| crate::print::errln!("[camerata-llm] {m}"),
                 || s.get(name),
             ),
             Self::Memory(s) => s.get(name),
@@ -180,7 +180,7 @@ impl KeyringCredentialStore {
                 crate::key_reader::KeyReaderConfig::production(),
             );
             if matches!(backing, ProductionBacking::Memory(_)) {
-                eprintln!(
+                crate::print::errln!(
                     "[camerata-llm] {NO_KEYCHAIN_ENV}=1: the OS keychain is not read or written \
                      in this process; a credential comes from its env var alone"
                 );
@@ -403,7 +403,7 @@ fn warn_keychain_unavailable_once(cred_name: &str, env_var: &str, e: &Credential
         return;
     }
     seen.push(cred_name.to_string());
-    eprintln!(
+    crate::print::errln!(
         "[camerata-llm] keychain read of `{cred_name}` failed ({e}); falling back to {env_var} \
          (this is logged once per process)"
     );

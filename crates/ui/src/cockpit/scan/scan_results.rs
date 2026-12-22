@@ -78,7 +78,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
     let mut audit_spend_limit =
         use_signal(|| camerata_ui_core::scan::DEFAULT_SPEND_LIMIT_TEXT.to_string());
-    // Deep compliance & security tier (#55): opt-in, the most expensive tier.
+    // Deep security review tier (#55): opt-in, the most expensive tier.
     // Runs three extra whole-repo passes (SOC-2 gap analysis, deep security audit,
     // threat model) after the standard audit and attaches the results as `report.deep`.
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
@@ -106,6 +106,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut job_failed_message = use_signal(|| Option::<String>::None);
     // The rule file a refused start names (#816), for the failure banner's Show.
     let job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    // True while the job reads "stopping" (#947), set by `poll_job`.
+    let job_stopping = use_signal(|| false);
     // The Rules screen's band for the same file: a later start clears it too.
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
     // The in-flight async job id (app-scope, survives navigation). RESUME: if a job was
@@ -178,6 +180,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         scan_idle_ms,
                         job_failed_message,
                         job_failed_rule_file,
+                        job_stopping,
                         loading_count,
                     )
                     .await;
@@ -215,6 +218,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         scan_idle_ms,
                         job_failed_message,
                         job_failed_rule_file,
+                        job_stopping,
                         loading_count,
                     )
                     .await;
@@ -228,7 +232,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         });
     });
     use_future(move || async move {
-        if let Some(jid) = active_audit_job.peek().clone() {
+        // Read first, then polled: an `if let` on the peek would hold its borrow across the whole
+        // poll, and the poll's own `active_audit_job.set(None)` at the job's end would panic.
+        let resumed = active_audit_job.peek().clone();
+        if let Some(jid) = resumed {
             auditing.set(true);
             poll_job(
                 jid,
@@ -241,6 +248,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 scan_idle_ms,
                 job_failed_message,
                 job_failed_rule_file,
+                job_stopping,
                 loading_count,
             )
             .await;
@@ -1625,6 +1633,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         scan_idle_ms,
                                         job_failed_message,
                                         job_failed_rule_file,
+                                        job_stopping,
                                         loading_count,
                                     )
                                     .await;
@@ -1769,7 +1778,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
                 // While the audit runs the background Bombe machine activates via
                 // the global loading guard — just show the text label inline.
-                if auditing() {
+                if auditing() && job_stopping() {
+                    // Stop was clicked: the run is canceling its work at the provider (#947).
+                    div { class: "audit-thinking audit-stopping",
+                        span { class: "audit-thinking-label", "Stopping\u{2026}" }
+                        span { class: "audit-stopping-note", {STOPPING_NOTE} }
+                    }
+                } else if auditing() {
                     div { class: "audit-thinking",
                         span { class: "audit-thinking-label", "Camerata is inspecting your code\u{2026}" }
                         button {
@@ -1785,7 +1800,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // Scan stall warning: shown when the job has been idle above the threshold.
                 // The server sends idle_ms; we show a warning if it's over 2 minutes (120s).
                 if let Some(idle) = scan_idle_ms() {
-                    if idle > 120_000 && auditing() {
+                    if idle > 120_000 && auditing() && !job_stopping() {
                         div { class: "run-stall-warning scan-stall-warning",
                             div { class: "run-stall-warning-head",
                                 span { class: "run-stall-icon", "\u{26a0}" }
@@ -1884,6 +1899,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     run_id: audited.as_ref().and_then(|a| a.run_id.clone()),
                     plan: resume_plan_shown(),
                     busy: auditing(),
+                    stopping: job_stopping(),
                     on_plan: Some(on_plan),
                     on_resume: Some(on_resume),
                 }
@@ -2316,7 +2332,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     }
                 }
 
-                // ── Deep compliance & security tier output (#55) ──────────────────────
+                // ── Deep security review tier output (#55) ────────────────────────────
                 // Shown only when the audit ran with deep:true and the server returned the
                 // three-lens report. Everything here is ADVISORY — never a SOC-2 report or
                 // a penetration test. The disclaimer at the top of each lens makes this explicit.
@@ -2330,7 +2346,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     if let Some(deep) = audited.as_ref().and_then(|a| a.deep.clone()) {
                         rsx! {
                         div { class: "deep-tier-panel",
-                            p { class: "deep-tier-heading", "Deep compliance & security tier (ADVISORY)" }
+                            p { class: "deep-tier-heading", "Deep security review tier (ADVISORY)" }
                             // Tier-level disclaimer — surfaced prominently before any findings.
                             if !deep.disclaimer.is_empty() {
                                 p { class: "deep-tier-disclaimer", "{deep.disclaimer}" }

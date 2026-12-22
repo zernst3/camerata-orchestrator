@@ -31,6 +31,10 @@
 //! router, which is the property the first paragraph above describes and which has
 //! not changed.
 
+// #944: no bare print in this crate; prints go through `print::{outln, out, errln}`, which never
+// panic. Test code may print (it never runs inside an inspection). A deliberate exception carries
+// a named `allow` with its reason.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 // Forging a `release_gate::ReleaseAssembly` without its private field takes `unsafe`
 // (`mem::zeroed`, `transmute`). The workspace lint table forbids it too; saying it here keeps the
 // rule in the crate's own source (#281).
@@ -2450,13 +2454,17 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // or the project itself has no such file to find (none is kept between calls).
     let swept = camerata_api_types::claude_cli::sweep_leftover_system_prompts();
     if swept > 0 {
-        println!("removed {swept} leftover system prompt folder(s) from an earlier run");
+        crate::print::outln!(
+            "removed {swept} leftover system prompt folder(s) from an earlier run"
+        );
     }
     // Each process's empty working folder for `claude` calls outlives it (#82): remove the ones
     // a gone process left.
     let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
     if swept > 0 {
-        println!("removed {swept} leftover empty working folder(s) from an earlier run");
+        crate::print::outln!(
+            "removed {swept} leftover empty working folder(s) from an earlier run"
+        );
     }
     // A scan's private copy of a repository (its mirror) is removed when the scan ends. A process
     // killed while its tools run skips that, so the copy of the client's source would outlive it
@@ -2464,7 +2472,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // run still alive. Before anything here starts a scan.
     let swept = scan_mirror::sweep_leftover_at_start().await;
     if swept > 0 {
-        println!("removed {swept} leftover scan mirror folder(s) from an earlier run");
+        crate::print::outln!("removed {swept} leftover scan mirror folder(s) from an earlier run");
     }
     let state = AppState::from_env();
 
@@ -2671,7 +2679,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
 
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("camerata-server listening on http://{addr}");
+    crate::print::outln!("camerata-server listening on http://{addr}");
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -2911,9 +2919,22 @@ pub(crate) async fn start_audit_job(
     // TEST SUPPORT: a test's scripted model client, carried into the job's own task the same way.
     #[cfg(any(test, feature = "test-support"))]
     let test_run_model = crate::network_wait::app_run_model_in_scope();
+    // TEST SUPPORT: a test's bound on a stage's cancel at the provider (#947), carried the same way.
+    #[cfg(any(test, feature = "test-support"))]
+    let test_cancel_timeout = crate::ai_audit::stage_batch::stage_cancel_timeout_in_scope();
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
+    // #942: the job reads done or failed only once the body has ended and let go of what it held
+    // (the run store, which holds the run's lock): its end is held until then. Held here, before
+    // the spawn, so a Stop that lands before the task first runs reads stopping too (#947).
+    jobs.hold_end(&jid);
+    // #947: the cancel watch the body starts, kept here so the job finishes it after the body
+    // (whichever way the body ends) and before it reads its end: a stop under way still holds the
+    // run's lock through the batches it cancels.
+    let cancel_watch: Arc<std::sync::Mutex<Option<crate::operator_stop::CancelWatch>>> =
+        Arc::default();
+    let body_cancel_watch = cancel_watch.clone();
     let job_body = async move {
         // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
         // rationale): everything below runs the entire AI + deterministic pipeline in this
@@ -2923,9 +2944,6 @@ pub(crate) async fn start_audit_job(
         // never got to handle.
         let body_jobs = jobs.clone();
         let body_jid = jid.clone();
-        // #942: the job reads done or failed only once the body has ended and let go of what it
-        // held (the run store, which holds the run's lock): its end is held until then.
-        jobs.hold_end(&jid);
         let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
         // Boxed (#738): the panic guard, the agent override and the stage efforts each hold the
         // body by value, and in a debug build every one of their poll frames keeps a slot the
@@ -3305,7 +3323,7 @@ pub(crate) async fn start_audit_job(
                         Some(store)
                     }
                     Err(e) => {
-                        eprintln!(
+                        crate::print::errln!(
                             "[camerata-server] this scan cannot be saved ({e}); on the API backend it \
                              runs but cannot be resumed, on the Claude Code backend it does not \
                              start"
@@ -3362,21 +3380,25 @@ pub(crate) async fn start_audit_job(
             // The run's seam, built by the one function the command line uses: journaled into
             // the run folder, with the long network wait around every send (#582).
             let run_control = std::sync::Arc::new(crate::operator_stop::RunControl::new());
-            // #942: the control lets go of the run's folder on every way out of the body. The
-            // cancel watch below shares the control, and its task outlives the body for a moment.
-            let _release_store = crate::operator_stop::ReleaseStoreOnDrop(run_control.clone());
+            // #942: the control lets go of the run's folder on every way out of the body: the
+            // cancel watch below, which shares the control, lets go of it once the job has
+            // finished the watch after the body (#947), so a stop under way writes its note first.
             let run_seam =
                 crate::network_wait::run_model_seam(base, run_store.clone(), run_control.clone());
             let model_seam: &dyn crate::llm::LlmPort = run_seam.as_ref();
             // The cockpit's Stop is a flag on the job: it reaches the run's control, so a cancel
             // refuses every later send and ends a network wait with no other send (#583).
-            let _cancel_watch = {
+            {
                 let jobs = body_jobs.clone();
                 let id = body_jid.clone();
-                crate::operator_stop::stop_on_cancel(run_control.clone(), move || {
-                    jobs.is_cancel_requested(&id)
-                })
-            };
+                *body_cancel_watch
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
+                    crate::operator_stop::stop_on_cancel(run_control.clone(), move || {
+                        jobs.is_cancel_requested(&id)
+                    }),
+                );
+            }
             // The review tree's stage 2 reads the final report with the run's own controls, and
             // never runs where the compliance gate blocked the AI review.
             let review_controls = run_controls.clone();
@@ -3850,7 +3872,23 @@ pub(crate) async fn start_audit_job(
             body_jobs.finish(&body_jid, report);
         });
         run_job_body_with_panic_guard(&jobs, &jid, body).await;
+        let watch = cancel_watch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(watch) = watch {
+            watch.finish().await;
+        }
         jobs.release_end(&jid);
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    let job_body = async move {
+        match test_cancel_timeout {
+            Some(bound) => {
+                crate::ai_audit::stage_batch::with_stage_cancel_timeout(bound, job_body).await;
+            }
+            None => job_body.await,
+        }
     };
     tokio::spawn(crate::ai_audit::with_run_stage_efforts(
         stage_efforts,
@@ -4150,7 +4188,7 @@ fn deep_report_markdown(mut deep: crate::ai_audit::DeepReport, soc2_enabled: boo
 fn render_deep_report_markdown(deep: &crate::ai_audit::DeepReport, soc2_enabled: bool) -> String {
     let mut md = String::new();
     md.push_str(&format!("**{DEEP_REPORT_OPERATOR_LABEL}**\n\n"));
-    md.push_str("# Camerata Deep Compliance & Security Report\n\n");
+    md.push_str("# Camerata Deep Security Review Report\n\n");
     md.push_str(&format!("> **{}**\n\n", DEEP_REPORT_ADVISORY));
 
     for lens in &deep.lenses {
@@ -5784,6 +5822,10 @@ mod cockpit_resume_tests;
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
 
+/// #947: the cockpit's Stop reads "stopping" until the run's lock is free.
+#[cfg(test)]
+mod cockpit_stopping_tests;
+
 #[cfg(test)]
 mod live_scan_view_tests;
 
@@ -5824,3 +5866,6 @@ mod draft_tests;
 
 #[cfg(test)]
 mod tests;
+
+/// Prints that never panic (#944): a private copy of the command line's writers.
+pub(crate) mod print;

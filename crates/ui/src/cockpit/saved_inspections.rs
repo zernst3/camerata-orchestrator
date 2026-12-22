@@ -50,24 +50,39 @@ fn state_folder_block(folder: &StateFolder) -> Element {
     }
 }
 
-/// Wait until the audit job `job_id` is no longer running (done, failed or cancelled), or until it
-/// has vanished (the server restarted). `status` asks the server for the job's status, `None` when
-/// the job is unknown; `pause` waits between asks. The Bombe is held by the caller.
-pub(super) async fn wait_until_job_ends<S, SF, P, PF>(mut status: S, mut pause: P)
-where
+/// Wait until the audit job `job_id` is no longer running or stopping (done, failed or
+/// cancelled), until it has vanished (the server restarted) or until it has read stopping
+/// `stopping_limit` times in a row (a stuck stop, #947: the list then shows the run as it is).
+/// `status` asks the server for the job's status, `None` when the job is unknown; `pause` waits
+/// between asks. The Bombe is held by the caller.
+pub(super) async fn wait_until_job_ends<S, SF, P, PF>(
+    mut status: S,
+    mut pause: P,
+    stopping_limit: u32,
+) where
     S: FnMut() -> SF,
     SF: std::future::Future<Output = Option<String>>,
     P: FnMut() -> PF,
     PF: std::future::Future<Output = ()>,
 {
     let mut misses = 0u32;
+    let mut stopping = 0u32;
     loop {
         pause().await;
         match status().await {
             Some(state) => {
                 misses = 0;
-                if state != "running" {
+                // A stopped job reads `stopping` until its run's lock is free (#947).
+                if !super::scan::job_is_live(&state) {
                     return;
+                }
+                if state == super::scan::JOB_STOPPING {
+                    stopping += 1;
+                    if stopping >= stopping_limit {
+                        return;
+                    }
+                } else {
+                    stopping = 0;
                 }
             }
             None => {
@@ -85,6 +100,7 @@ pub(super) async fn wait_for_audit_job(job_id: &str) {
     wait_until_job_ends(
         || async { audit_job_poll(job_id).await.map(|js| js.job.status) },
         || tokio::time::sleep(std::time::Duration::from_millis(1500)),
+        super::scan::STOPPING_POLL_LIMIT,
     )
     .await;
 }
@@ -1018,9 +1034,57 @@ mod tests {
                 async move { Some(if n < 3 { "running" } else { "done" }.to_string()) }
             },
             || async {},
+            u32::MAX,
         )
         .await;
         assert_eq!(asks.get(), 3, "kept asking while it ran");
+
+        // A stopped job reads `stopping` while its run still holds the lock (#947): the wait goes
+        // on through it and ends at `cancelled`.
+        let asks = Cell::new(0u32);
+        wait_until_job_ends(
+            || {
+                asks.set(asks.get() + 1);
+                let state = ["running", "stopping", "stopping", "cancelled"]
+                    [(asks.get() as usize - 1).min(3)];
+                async move { Some(state.to_string()) }
+            },
+            || async {},
+            u32::MAX,
+        )
+        .await;
+        assert_eq!(asks.get(), 4, "kept asking while the job was stopping");
+
+        // A stop that never ends (#947): the wait gives up after the limit of stopping answers in
+        // a row, so the panel is never left waiting on it.
+        let asks = Cell::new(0u32);
+        let gave_up = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            wait_until_job_ends(
+                || {
+                    asks.set(asks.get() + 1);
+                    let state = if asks.get() == 1 {
+                        "running"
+                    } else {
+                        "stopping"
+                    };
+                    async move { Some(state.to_string()) }
+                },
+                tokio::task::yield_now,
+                5,
+            ),
+        )
+        .await;
+        assert!(
+            gave_up.is_ok(),
+            "the wait never gave up on the stop ({} asks)",
+            asks.get()
+        );
+        assert_eq!(
+            asks.get(),
+            6,
+            "gave up after five stopping answers in a row"
+        );
 
         let asks = Cell::new(0u32);
         wait_until_job_ends(
@@ -1029,6 +1093,7 @@ mod tests {
                 async { None }
             },
             || async {},
+            u32::MAX,
         )
         .await;
         assert_eq!(

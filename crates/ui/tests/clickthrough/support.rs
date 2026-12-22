@@ -749,6 +749,7 @@ impl Stack {
             // Every spawned binary gets a temp state folder: it never resolves (or moves) the
             // real state folders of the machine running the tests (issue 342).
             .env("CAMERATA_STATE_DIR", &state_dir)
+            .env("CAMERATA_DATA_DIR", &data_dir)
             .output()
             .expect("the seed command runs");
         let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
@@ -838,6 +839,7 @@ impl Stack {
             .env("CAMERATA_NO_KEYCHAIN", "1")
             // The same state folder as the server, so the app's folder check agrees with it.
             .env("CAMERATA_STATE_DIR", &state_dir)
+            .env("CAMERATA_DATA_DIR", &data_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
             .env_remove("OPENAI_API_KEY")
@@ -1441,12 +1443,15 @@ impl Stack {
     pub fn assert_no_model_calls(&self) {
         // The usage meter counts the replies of the finder and of the batch rows (#197), and in a
         // whole-app stack the recorded judgments give those. Each recorded answer is exactly one
-        // call on the meter, so the count stays exact: one more is a real call.
+        // call on the meter, so the count stays exact: one more is a real call. A batch row counts
+        // once it was answered (the rehearsal bills each row at its first answer), not when it
+        // was accepted: a row of a batch canceled before it answered is no reply (#947), and
+        // counting it would let a real call hide behind it.
         let recorded = match &self._server {
             Server::InProcess(s) => {
                 s.finder.turns.load(std::sync::atomic::Ordering::SeqCst)
                     + s.batches
-                        .accepted
+                        .billed
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .len()

@@ -52,16 +52,14 @@ pub fn scaffold_greenfield_blocking(
         .map_err(|e| anyhow::anyhow!("could not create {}: {e}", dest.display()))?;
 
     // 2. `git init` the new directory.
-    let git_init = std::process::Command::new("git")
+    let git_init = crate::workspace::git_blocking_command(dest)
         .args(["init", "-b", "main"])
-        .current_dir(dest)
         .output()
         .map_err(|e| anyhow::anyhow!("git init failed: {e}"))?;
     if !git_init.status.success() {
         // Older git versions don't support `-b main`; fall back to plain `init`.
-        let git_init2 = std::process::Command::new("git")
+        let git_init2 = crate::workspace::git_blocking_command(dest)
             .arg("init")
-            .current_dir(dest)
             .output()
             .map_err(|e| anyhow::anyhow!("git init failed: {e}"))?;
         if !git_init2.status.success() {
@@ -88,9 +86,8 @@ pub fn scaffold_greenfield_blocking(
     }
 
     // 5. Stage all files.
-    let add = std::process::Command::new("git")
+    let add = crate::workspace::git_blocking_command(dest)
         .args(["add", "-A"])
-        .current_dir(dest)
         .output()
         .map_err(|e| anyhow::anyhow!("git add: {e}"))?;
     if !add.status.success() {
@@ -100,13 +97,11 @@ pub fn scaffold_greenfield_blocking(
 
     // 6. Initial commit. We need a user identity; use a fallback when the environment
     //    has no global git config (common in CI/test environments).
-    let _ = std::process::Command::new("git")
+    let _ = crate::workspace::git_blocking_command(dest)
         .args(["config", "user.email", "camerata@example.com"])
-        .current_dir(dest)
         .output();
-    let _ = std::process::Command::new("git")
+    let _ = crate::workspace::git_blocking_command(dest)
         .args(["config", "user.name", "Camerata"])
-        .current_dir(dest)
         .output();
 
     let commit_msg = format!(
@@ -114,9 +109,8 @@ pub fn scaffold_greenfield_blocking(
          Governance baked in from commit zero via Camerata.\n\
          Rules: AGENTS.md, CONVENTIONS.md, .camerata/rules.json"
     );
-    let commit = std::process::Command::new("git")
+    let commit = crate::workspace::git_blocking_command(dest)
         .args(["commit", "-m", &commit_msg])
-        .current_dir(dest)
         .output()
         .map_err(|e| anyhow::anyhow!("git commit: {e}"))?;
     if !commit.status.success() {
@@ -125,9 +119,8 @@ pub fn scaffold_greenfield_blocking(
     }
 
     // 7. Read the short sha of the initial commit.
-    let commit_sha = std::process::Command::new("git")
+    let commit_sha = crate::workspace::git_blocking_command(dest)
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(dest)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();

@@ -176,7 +176,9 @@ fn github_from_token(token: Option<String>) -> Option<ProviderHandle> {
     let transport = match ReqwestTransport::new(config.auth_header()) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("[camerata-server] failed to build GitHub transport: {e}; using native");
+            crate::print::errln!(
+                "[camerata-server] failed to build GitHub transport: {e}; using native"
+            );
             return None;
         }
     };

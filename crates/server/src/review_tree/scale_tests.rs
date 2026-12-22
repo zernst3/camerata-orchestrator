@@ -4,8 +4,8 @@
 //! What the check covers: every counted site in `work_count` (the collapse's followers, the
 //! grouping's pair tests, the rest of `group_semantic`, `write_links`, the tree assembly and the
 //! keying, which includes the shared site key helper) and the whole-pipeline total, at three
-//! sizes. Each site and the total must pass the same per-doubling growth check. The 120 s watchdog
-//! at the end of the test only stops a hang.
+//! sizes. Each site and the total must pass the same per-doubling growth check. Each pass runs on
+//! its own thread under a 600 s watchdog that only stops a hang.
 
 use std::time::Instant;
 
@@ -14,6 +14,12 @@ use super::*;
 use crate::onboard::Finding;
 
 const ROWS: usize = 30_000;
+
+/// A loose watchdog over each pass: it only stops a pass that would otherwise run on, never a
+/// speed bound (#1021); the speed check is the counted work. A pass takes about 5 s (15,000
+/// rows) and 10 s (30,000) in a debug build when quiet, and one took 204 s under 16 busy loops on
+/// 4 cores, so the old 120 s line failed with no bug; 600 s is the test budgets' value.
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// 30,000 rows over 1,400 ordinary files (about 20 each), plus one 2,000-row generated file (the
 /// large-file path), over 40 rules (a quarter of them model-named), with captured objects shared
@@ -76,52 +82,77 @@ fn synthetic_report(n: usize) -> Vec<Finding> {
 fn run(n: usize) -> (std::time::Duration, [u64; work_count::COUNT]) {
     let rows = synthetic_report(n);
     assert_eq!(rows.len(), n);
-    let tools = ToolMap::builtin();
-    // Counted from here: the rows above are made by the test, not by the code under test.
-    work_count::reset();
+    // One pass of the pipeline over `n` rows on its own thread under `WATCHDOG`. The rows are
+    // built on the test thread; the work and the count run on the worker thread (the count is per
+    // thread). Returns the pass's wall time (for the log only, never asserted) and the counts.
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let tools = ToolMap::builtin();
+        // Counted from here: the rows above are made by the test, not by the code under test.
+        work_count::reset();
 
-    let t = Instant::now();
-    let collapsed = collapse_identical(rows, &tools);
-    let collapse_time = t.elapsed();
-    assert_eq!(
-        collapsed.rows.len() + collapsed.collapsed.len(),
-        n,
-        "rows_in == rows_out + collapsed"
-    );
-    assert!(!collapsed.collapsed.is_empty(), "the duplicates collapse");
+        let t = Instant::now();
+        let collapsed = collapse_identical(rows, &tools);
+        let collapse_time = t.elapsed();
+        assert_eq!(
+            collapsed.rows.len() + collapsed.collapsed.len(),
+            n,
+            "rows_in == rows_out + collapsed"
+        );
+        assert!(!collapsed.collapsed.is_empty(), "the duplicates collapse");
 
-    // Group per repo, as the scan does.
-    let t = Instant::now();
-    let mut by_repo: std::collections::BTreeMap<String, Vec<Finding>> = Default::default();
-    for f in collapsed.rows {
-        by_repo.entry(f.repo.clone()).or_default().push(f);
-    }
-    let mut alloc = SubgroupAllocator::new();
-    let mut grouped: Vec<Finding> = Vec::new();
-    let mut sub_nodes = Vec::new();
-    for (_repo, repo_rows) in by_repo {
-        let n = repo_rows.len();
-        let (g, nodes) = group_semantic(repo_rows, &[], &tools, &mut alloc);
-        assert_eq!(g.len(), n, "grouping returns every row");
-        grouped.extend(g);
-        sub_nodes.extend(nodes);
-    }
-    let group_time = t.elapsed();
+        // Group per repo, as the scan does.
+        let t = Instant::now();
+        let mut by_repo: std::collections::BTreeMap<String, Vec<Finding>> = Default::default();
+        for f in collapsed.rows {
+            by_repo.entry(f.repo.clone()).or_default().push(f);
+        }
+        let mut alloc = SubgroupAllocator::new();
+        let mut grouped: Vec<Finding> = Vec::new();
+        let mut sub_nodes = Vec::new();
+        for (_repo, repo_rows) in by_repo {
+            let n = repo_rows.len();
+            let (g, nodes) = group_semantic(repo_rows, &[], &tools, &mut alloc);
+            assert_eq!(g.len(), n, "grouping returns every row");
+            grouped.extend(g);
+            sub_nodes.extend(nodes);
+        }
+        let group_time = t.elapsed();
 
-    let t = Instant::now();
-    let mut report = crate::onboard::build_report(
-        vec!["acme/svc0".into(), "acme/svc1".into(), "acme/svc2".into()],
-        Vec::new(),
-        1,
-        grouped,
-    );
-    report.tree = Some(ReviewTree {
-        nodes: sub_nodes,
-        ..ReviewTree::default()
+        let t = Instant::now();
+        let mut report = crate::onboard::build_report(
+            vec!["acme/svc0".into(), "acme/svc1".into(), "acme/svc2".into()],
+            Vec::new(),
+            1,
+            grouped,
+        );
+        report.tree = Some(ReviewTree {
+            nodes: sub_nodes,
+            ..ReviewTree::default()
+        });
+        report.attach_tree();
+        report.assign_site_keys();
+        let tree_time = t.elapsed();
+
+        let counts = work_count::counts();
+        let _ = done.send((
+            report,
+            collapsed.collapsed.len(),
+            counts,
+            collapse_time,
+            group_time,
+            tree_time,
+        ));
     });
-    report.attach_tree();
-    report.assign_site_keys();
-    let tree_time = t.elapsed();
+    let (report, collapsed, counts, collapse_time, group_time, tree_time) =
+        finished.recv_timeout(WATCHDOG).unwrap_or_else(|e| match e {
+            std::sync::mpsc::RecvTimeoutError::Timeout => {
+                panic!("{n} rows did not finish within the {WATCHDOG:?} watchdog")
+            }
+            std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                panic!("{n} rows: the worker thread panicked before finishing")
+            }
+        });
 
     let tree = report.tree.as_ref().unwrap();
     // Full coverage and uniqueness: the union of every node's members is exactly the row keys,
@@ -136,12 +167,10 @@ fn run(n: usize) -> (std::time::Duration, [u64; work_count::COUNT]) {
     let total = collapse_time + group_time + tree_time;
     eprintln!(
         "{n}-row scale: collapse {collapse_time:?}, group {group_time:?}, tree+keys {tree_time:?}, total {total:?}; \
-         {} rows out, {} collapsed, {} nodes",
+         {} rows out, {collapsed} collapsed, {} nodes",
         report.findings.len(),
-        collapsed.collapsed.len(),
         tree.nodes.len()
     );
-    let counts = work_count::counts();
     eprintln!("{n}-row scale work: {counts:?}");
     (total, counts)
 }
@@ -210,10 +239,8 @@ fn thirty_thousand_rows_collapse_group_and_build_a_tree_in_linear_work() {
     // Not a speed check: a watchdog far above the time it takes (about 15 s in a debug build),
     // which only stops a run that hangs. The growth is proved by the counts above, never by a
     // clock, so a loaded machine cannot fail it.
-    assert!(
-        full_time.as_secs() < 120,
-        "30,000 rows must group in reasonable debug time, took {full_time:?}"
-    );
+    // The pass time is logged by `run`; the 600 s watchdog is the only time bound (#1021).
+    let _ = full_time;
 }
 
 /// The counts of a made-up cost `cost(rows)` at the three sizes the scale test runs.

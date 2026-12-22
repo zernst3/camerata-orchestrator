@@ -42,7 +42,8 @@ use camerata_server::ai_audit::agent_finder::run::{
 use camerata_server::ai_audit::agent_finder::{
     AgentRun, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room,
 };
-use camerata_server::ai_audit::BatchSeam;
+use camerata_server::ai_audit::stage_batch::with_stage_cancel_timeout;
+use camerata_server::ai_audit::{BatchApi, BatchSeam};
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
 use camerata_server::pinned_tools::fixtures::FakeTools;
@@ -64,6 +65,19 @@ const NO_FAULTS: Scale = Scale {
     ..APP_SMALL
 };
 
+/// What a lane puts in front of the rehearsal's batch API (#947 holds the provider's cancel open).
+/// A lane sets it in its stack's `prepare`, which runs under the harness's serial lock, and the
+/// stack that opens next takes it, so it reaches that one stack only. `None`, as every other lane
+/// leaves it, serves the rehearsal's own.
+pub static BATCH_FRONT: Mutex<Option<BatchFront>> = Mutex::new(None);
+
+/// Puts a lane's own batch API in front of the rehearsal's.
+pub type BatchFront = fn(Arc<Batches>) -> Arc<dyn BatchApi>;
+
+/// The stages' cancel bound on a stack whose lane put a batch API in front (#947): long enough
+/// that a cancel the lane holds is never cut short while the browser reads the screen.
+const HELD_CANCEL_BOUND: Duration = Duration::from_secs(600);
+
 /// The environment variable a lane sets to give the server a Claude Code session folder (#889).
 pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 
@@ -72,16 +86,22 @@ pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
+    /// The stages' cancel bound (#947), for a lane that put a batch API in front: its held cancel
+    /// must outlast the browser's reading of the screen. `None` keeps the app's own.
+    cancel_bound: Option<Duration>,
 }
 
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
-    with_agent_factory_override(
+    let run = with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
-    )
-    .await
+    );
+    match judgments.cancel_bound {
+        Some(bound) => with_stage_cancel_timeout(bound, run).await,
+        None => run.await,
+    }
 }
 
 /// The proxy every provider client of an in-process server is pointed at. It refuses each
@@ -396,8 +416,14 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
+        let front = lock(&BATCH_FRONT).take();
         let judgments = Judgments {
-            model: Arc::new(BatchSeam::new(batches.clone())),
+            // A lane's own batch API holds its cancel until the lane lets it answer.
+            cancel_bound: front.map(|_| HELD_CANCEL_BOUND),
+            model: Arc::new(BatchSeam::new(match front {
+                Some(front) => front(batches.clone()),
+                None => batches.clone() as Arc<dyn BatchApi>,
+            })),
             finder: {
                 let shared = finder.clone();
                 let gate = finder_gate.clone();
@@ -558,28 +584,31 @@ fn the_whole_app_server_sends_a_made_up_keys_call_to_the_dead_address() {
         Some(crate::support::made_up_secret(&["sk", "ant", "test"])),
     );
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let started = std::time::Instant::now();
-    let outcome = runtime
-        .block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                llm.complete(
-                    camerata_server::llm::LlmRequest::new("hello").with_model("claude-sonnet-5-5"),
-                ),
-            )
-            .await
-        })
-        .expect("the call must fail at once, not wait on a closed connection");
+    let dead_at_call = camerata_server::api_base::refused_calls().len();
+    // "At once" is a count, not a wall time (#1021): the dead address refused exactly one
+    // request, so the call made one attempt and no retry or wait repeated it. The 60 s watchdog
+    // only stops a hang (a call waiting on a closed connection through the transport's retries).
+    let outcome = runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            llm.complete(
+                camerata_server::llm::LlmRequest::new("hello").with_model("claude-sonnet-5-5"),
+            ),
+        )
+        .await
+    });
+    let refused = camerata_server::api_base::refused_calls();
+    assert_eq!(
+        refused.get(dead_at_call..).unwrap_or_default(),
+        ["Anthropic API POST /v1/messages".to_string()],
+        "the call must fail at once, on one refusal from the dead address, not retry ({outcome:?})"
+    );
+    let outcome = outcome.expect("the call must fail at once, not wait on a closed connection");
     let err = format!(
         "{:#}",
         outcome.expect_err("no model answers on the dead address")
     );
     assert!(err.contains("POST /v1/messages"), "names the call: {err}");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "failed after {:?}: {err}",
-        started.elapsed()
-    );
     assert!(
         Refusals::shared()
             .since(proxy_at_start)
