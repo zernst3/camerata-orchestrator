@@ -794,6 +794,7 @@ dependencies = [
  "serial_test",
  "tempfile",
  "tokio",
+ "toml",
  "tower",
  "wiremock",
  "zip",

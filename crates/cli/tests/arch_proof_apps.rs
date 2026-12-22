@@ -1,0 +1,445 @@
+//! The proof apps of the architecture rules (#1663), checked in code with no model: the keys
+//! read and point at real lines, the twins hold none of the planted code, nothing in an app gives
+//! a case away or holds a key's text, every architecture rule has a planted case and a twin (or
+//! is on the frozen list of rules still to prove), and the saved finder answers land where the
+//! keys say.
+#![allow(clippy::unwrap_used)]
+
+mod arch_proof_kit;
+mod rehearsal;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use camerata::arch_proof::key::{clashes, load_keys, rules_of, Expect, Lines, ResolvedKey};
+use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
+
+/// The architecture rules of the stories that do not start with `ARCH-` (#1669). When one of
+/// them is in the library it must be proven like the others.
+const ARCH_UI_RULES: [&str; 4] = [
+    "UI-STALE-RESPONSE-1",
+    "UI-DOUBLE-SUBMIT-1",
+    "UI-ERROR-BOUNDARY-1",
+    "UI-OPTIMISTIC-UNDO-1",
+];
+
+/// How many rules the frozen list held when it was written. It may only go down: raising it
+/// means a rule entered the library with no proof.
+const UNPROVEN_AT_MOST: usize = 48;
+
+/// Words that would tell a reader where a case is, as whole words in any letter case.
+const GIVEAWAYS: [&str; 26] = [
+    "todo",
+    "fixme",
+    "hack",
+    "xxx",
+    "bug",
+    "buggy",
+    "race",
+    "racy",
+    "unbounded",
+    "atomic",
+    "non-atomic",
+    "planted",
+    "trap",
+    "twin",
+    "unsafe",
+    "vulnerable",
+    "insecure",
+    "leak",
+    "leaks",
+    "fault",
+    "faulty",
+    "waterfall",
+    "naive",
+    "oops",
+    "deliberately",
+    "intentionally",
+];
+
+fn keys() -> Vec<ResolvedKey> {
+    load_keys(&keys_root(), &apps_root()).expect("every key reads and every place resolves")
+}
+
+fn read(app: &str, file: &str) -> Option<String> {
+    std::fs::read_to_string(apps_root().join(app).join(file)).ok()
+}
+
+fn app_files(app: &str) -> Vec<(String, String)> {
+    arch_proof_kit::app_files(&apps_root())[app]
+        .iter()
+        .map(|rel| (rel.clone(), read(app, rel).unwrap()))
+        .collect()
+}
+
+/// The text of the first line of a resolved place in `app`.
+fn marker_of(_key: &ResolvedKey, _case: &str, lines: &Lines, app: &str) -> String {
+    let text = read(app, &lines.file).unwrap();
+    text.lines().nth(lines.first - 1).unwrap().to_string()
+}
+
+#[test]
+fn every_key_reads_and_no_two_keys_clash() {
+    let keys = keys();
+    assert!(!keys.is_empty(), "the proof has at least one key");
+    assert!(clashes(&keys).is_empty(), "{:?}", clashes(&keys));
+    for key in &keys {
+        assert!(apps_root().join(&key.app).is_dir(), "{}", key.app);
+        assert!(apps_root().join(&key.twin).is_dir(), "{}", key.twin);
+    }
+}
+
+#[test]
+fn every_app_has_a_key_and_its_twin() {
+    let keys = keys();
+    let named: BTreeSet<&str> = keys
+        .iter()
+        .flat_map(|k| [k.app.as_str(), k.twin.as_str()])
+        .collect();
+    for app in arch_proof_kit::app_files(&apps_root()).keys() {
+        assert!(named.contains(app.as_str()), "{app} is in no key");
+    }
+}
+
+/// Whether `line` (trimmed) is a line of `app`'s `file`.
+fn has_line(app: &str, file: &str, line: &str) -> bool {
+    read(app, file).is_some_and(|t| t.lines().any(|l| l.trim() == line.trim()))
+}
+
+#[test]
+fn every_planted_case_differs_from_its_twin() {
+    // A case across files names both ends, and one end may rightly be the same in the twin (the
+    // server route a page calls wrongly); a fix may keep the planted line and move it (an email
+    // sent after the answer). And a case of something missing differs only by the file the twin
+    // adds. So: a file of its places reads differently in the twin, or a twin place is in a file
+    // the app does not have.
+    for key in keys() {
+        for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
+            let file_changed = case
+                .places
+                .iter()
+                .any(|p| read(&key.twin, &p.file) != read(&key.app, &p.file));
+            let file_added = case.twin.iter().any(|t| read(&key.app, &t.file).is_none());
+            assert!(
+                file_changed || file_added,
+                "{}: the twin is the same as the app",
+                case.id
+            );
+        }
+    }
+}
+
+#[test]
+fn the_app_does_not_hold_any_fix_of_its_twin() {
+    for key in keys() {
+        for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
+            for place in &case.twin {
+                let fixed = marker_of(&key, &case.id, place, &key.twin);
+                assert!(
+                    !has_line(&key.app, &place.file, &fixed),
+                    "{}: the app's {} already has the fix `{}`",
+                    case.id,
+                    place.file,
+                    fixed.trim()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn no_app_file_gives_a_case_away() {
+    let mut found = Vec::new();
+    for app in arch_proof_kit::app_files(&apps_root()).keys() {
+        for (rel, text) in app_files(app) {
+            for (n, line) in text.lines().enumerate() {
+                let words: Vec<String> = line
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                for word in GIVEAWAYS {
+                    if words.iter().any(|w| w == word) {
+                        found.push(format!("{app}/{rel}:{}: {word}", n + 1));
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "words that give a case away: {found:#?}");
+}
+
+/// Every piece of a key's own text: its case ids, its notes and the ids of its rules.
+fn key_texts(keys: &[ResolvedKey]) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for path in std::fs::read_dir(keys_root()).unwrap().flatten() {
+        let raw: toml::Value =
+            toml::from_str(&std::fs::read_to_string(path.path()).unwrap()).unwrap();
+        for case in raw["case"].as_array().unwrap() {
+            texts.push(case["id"].as_str().unwrap().to_string());
+            texts.push(case["note"].as_str().unwrap().to_string());
+        }
+    }
+    texts.extend(rules_of(keys).into_keys());
+    texts
+}
+
+#[test]
+fn no_app_holds_any_text_of_a_key() {
+    let keys = keys();
+    let texts = key_texts(&keys);
+    assert!(texts.len() > 50, "the key texts were read: {}", texts.len());
+    for app in arch_proof_kit::app_files(&apps_root()).keys() {
+        for (rel, text) in app_files(app) {
+            for t in &texts {
+                assert!(
+                    !text.contains(t.as_str()),
+                    "{app}/{rel} holds key text `{t}`"
+                );
+            }
+        }
+    }
+    // The keys sit beside the apps, never inside one.
+    assert!(!keys_root().starts_with(apps_root()));
+    assert!(!fixtures_root().join("apps").join("keys").exists());
+}
+
+#[test]
+fn the_proof_has_enough_traps_and_cases_across_files() {
+    let keys = keys();
+    let traps = keys
+        .iter()
+        .flat_map(|k| &k.cases)
+        .filter(|c| c.expect == Expect::NoFinding)
+        .count();
+    let across = keys
+        .iter()
+        .flat_map(|k| &k.cases)
+        .filter(|c| c.expect == Expect::Finding)
+        .filter(|c| {
+            c.places
+                .iter()
+                .map(|p| &p.file)
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= 2
+        })
+        .count();
+    assert!(traps >= 10, "{traps} traps, #1663 asks for at least 10");
+    assert!(
+        across >= 3,
+        "{across} cases across two files, #1663 asks for at least 3"
+    );
+}
+
+#[test]
+fn every_rule_of_a_key_has_a_planted_case_with_a_twin() {
+    for key in keys() {
+        for rule in &key.rules {
+            let planted: Vec<_> = key
+                .cases
+                .iter()
+                .filter(|c| c.rule == rule.id && c.expect == Expect::Finding)
+                .collect();
+            assert!(
+                !planted.is_empty(),
+                "{}: {} has no planted case",
+                key.app,
+                rule.id
+            );
+            assert!(planted.iter().all(|c| !c.twin.is_empty()), "{}", rule.id);
+        }
+    }
+}
+
+#[test]
+fn a_trap_is_further_than_the_slack_from_every_planted_case_of_its_rule() {
+    for key in keys() {
+        for trap in key.cases.iter().filter(|c| c.expect == Expect::NoFinding) {
+            for case in key
+                .cases
+                .iter()
+                .filter(|c| c.expect == Expect::Finding && c.rule == trap.rule)
+            {
+                for t in &trap.places {
+                    for p in case.places.iter().filter(|p| p.file == t.file) {
+                        let apart = t.first > p.last + 2 * DEFAULT_SLACK
+                            || p.first > t.last + 2 * DEFAULT_SLACK;
+                        assert!(apart, "the trap {} is too close to {}", trap.id, case.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn unproven() -> Vec<String> {
+    std::fs::read_to_string(fixtures_root().join("unproven.txt"))
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+#[tokio::test]
+async fn every_architecture_rule_of_the_library_is_proven_or_on_the_frozen_list() {
+    let corpus = camerata_rules::load_corpus(Path::new(camerata_rules::DEFAULT_CORPUS_PATH))
+        .await
+        .unwrap();
+    let architecture: BTreeSet<String> = corpus
+        .iter()
+        .map(|r| r.id.0.clone())
+        .filter(|id| id.starts_with("ARCH-") || ARCH_UI_RULES.contains(&id.as_str()))
+        .collect();
+    let proven: BTreeSet<String> = rules_of(&keys()).into_keys().collect();
+    let listed = unproven();
+    let listed_set: BTreeSet<String> = listed.iter().cloned().collect();
+    assert_eq!(
+        listed.len(),
+        listed_set.len(),
+        "a rule is on the list twice"
+    );
+    assert!(
+        listed.len() <= UNPROVEN_AT_MOST,
+        "the list of unproven rules grew to {}: a new rule needs a planted case and a twin",
+        listed.len()
+    );
+    let missing: Vec<_> = architecture
+        .iter()
+        .filter(|id| !proven.contains(*id) && !listed_set.contains(*id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "architecture rules with no planted case or no twin: {missing:?}"
+    );
+    let done: Vec<_> = listed_set.intersection(&proven).collect();
+    assert!(
+        done.is_empty(),
+        "proven now, take them off the list: {done:?}"
+    );
+    let gone: Vec<_> = listed_set.difference(&architecture).collect();
+    assert!(gone.is_empty(), "no longer in the library: {gone:?}");
+}
+
+#[test]
+fn the_frozen_list_fails_when_a_rule_has_no_proof() {
+    // The check above, over a library that has one rule more than the keys and the list cover.
+    let proven: BTreeSet<String> = rules_of(&keys()).into_keys().collect();
+    let listed: BTreeSet<String> = unproven().into_iter().collect();
+    let architecture: BTreeSet<String> = proven
+        .iter()
+        .chain(&listed)
+        .cloned()
+        .chain(["ARCH-NEW-WITHOUT-PROOF-1".to_string()])
+        .collect();
+    let missing: Vec<_> = architecture
+        .iter()
+        .filter(|id| !proven.contains(*id) && !listed.contains(*id))
+        .collect();
+    assert_eq!(missing, ["ARCH-NEW-WITHOUT-PROOF-1"]);
+}
+
+fn answers() -> Vec<arch_proof_kit::Answer> {
+    arch_proof_kit::load_answers(&fixtures_root().join("answers"))
+}
+
+#[test]
+fn every_saved_answer_quotes_one_line_of_its_app() {
+    for answer in answers() {
+        let text = read(&answer.app, &answer.path)
+            .unwrap_or_else(|| panic!("{}/{} is not a file", answer.app, answer.path));
+        let lines = arch_proof_kit::lines_quoting(&text, &answer.code);
+        assert_eq!(
+            lines.len(),
+            1,
+            "{}/{}: `{}` is on {lines:?}",
+            answer.app,
+            answer.path,
+            answer.code
+        );
+    }
+}
+
+/// The line of each answer, by (app, path).
+fn answer_lines() -> Vec<(arch_proof_kit::Answer, usize)> {
+    answers()
+        .into_iter()
+        .map(|a| {
+            let text = read(&a.app, &a.path).unwrap();
+            let line = arch_proof_kit::lines_quoting(&text, &a.code)[0];
+            (a, line)
+        })
+        .collect()
+}
+
+fn on(lines: &Lines, path: &str, line: usize) -> bool {
+    lines.file == path && line + DEFAULT_SLACK >= lines.first && line <= lines.last + DEFAULT_SLACK
+}
+
+#[test]
+fn the_saved_answers_find_every_planted_case_and_nothing_else() {
+    let keys = keys();
+    let answered = answer_lines();
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for (answer, line) in &answered {
+        let key = keys
+            .iter()
+            .find(|k| k.app == answer.app)
+            .unwrap_or_else(|| panic!("{} has no key", answer.app));
+        let hit = key.cases.iter().find(|c| {
+            c.expect == Expect::Finding
+                && c.rule == answer.label
+                && c.places.iter().any(|p| on(p, &answer.path, *line))
+        });
+        let case = hit.unwrap_or_else(|| {
+            panic!(
+                "{} at {}:{line} lands on no planted case of its rule",
+                answer.label, answer.path
+            )
+        });
+        let range = key
+            .rules
+            .iter()
+            .find(|r| r.id == case.rule)
+            .unwrap()
+            .severity;
+        assert!(
+            range.holds(&answer.severity),
+            "{}: {} is outside {}",
+            case.id,
+            answer.severity,
+            range.words()
+        );
+        *found.entry(case.id.clone()).or_default() += 1;
+    }
+    for key in &keys {
+        for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
+            assert!(
+                found.contains_key(&case.id),
+                "no saved answer finds {}",
+                case.id
+            );
+        }
+    }
+}
+
+#[test]
+fn the_saved_answers_hold_no_text_of_a_key() {
+    let texts = key_texts(&keys());
+    let rule_ids: BTreeSet<String> = rules_of(&keys()).into_keys().collect();
+    for answer in answers() {
+        let words = [
+            &answer.title,
+            &answer.what,
+            &answer.why,
+            &answer.business,
+            &answer.fix,
+        ];
+        for t in texts.iter().filter(|t| !rule_ids.contains(*t)) {
+            for w in words {
+                assert!(!w.contains(t.as_str()), "an answer holds key text `{t}`");
+            }
+        }
+    }
+}

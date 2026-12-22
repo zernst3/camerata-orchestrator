@@ -1,0 +1,302 @@
+//! The problems a finished inspection exported, as the compare needs them.
+//!
+//! A run is read from its client package (the ZIP `camerata inspect --export` writes), from its
+//! saved `report.json` (all a run held for reviewer decisions leaves) or from its
+//! `json/all-findings.json` on its own. The file is read loosely: only the fields the
+//! compare needs, so a field a later version adds does not break it. A row that lacks one of
+//! them fails the read, naming the row.
+
+use std::path::Path;
+
+use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
+use camerata_server::onboard::Finding;
+use camerata_server::run_store::REPORT_FILE;
+use serde_json::Value;
+
+use super::ProofError;
+
+/// The mark the export puts before a rule the finder named itself, one the library does not
+/// have. A rule of a key not yet in the library comes back under it in the playback.
+const FINDER_NAMED: &str = "AI-";
+
+/// The kinds of row that report no problem: the rule could not be assessed, the code follows a
+/// convention, or it follows none.
+const NOT_A_REPORT: [&str; 3] = ["not_assessed", "convention_observed", "no_convention"];
+
+/// A place a row also points to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlsoAt {
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+}
+
+/// One exported row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The repository's name, `owner/name` or `name`.
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+    /// The rule the row counts under (the library rule it was fitted to, else its own), then any
+    /// rule folded into it. A rule the finder named itself counts under the name it gave, without
+    /// the export's `AI-` mark.
+    pub rules: Vec<String>,
+    pub severity: String,
+    /// The row's kind: `defect`, `deviation`, `not_assessed` and so on.
+    pub kind: String,
+    pub also: Vec<AlsoAt>,
+}
+
+impl Row {
+    /// Whether the row reports a problem. A not assessed row, an observed convention and a row
+    /// that says there is no convention report none.
+    pub fn is_report(&self) -> bool {
+        !NOT_A_REPORT.contains(&self.kind.as_str())
+    }
+
+    /// The app the row's repository belongs to.
+    pub fn app(&self) -> &str {
+        app_of(&self.repo)
+    }
+}
+
+/// What the compare reads of one finished run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RunInput {
+    pub rows: Vec<Row>,
+    /// Every repository the run inspected, from the package's provenance. A clean repository has no
+    /// row, so the rows alone cannot say it was inspected.
+    pub repos: Vec<String>,
+}
+
+/// The rows of `json/all-findings.json`. `run` names the run in an error.
+pub fn rows_from_json(text: &str, run: &str) -> Result<Vec<Row>, ProofError> {
+    let fail = |problem: String| ProofError::Run {
+        run: run.to_string(),
+        problem,
+    };
+    let value: Value = serde_json::from_str(text)
+        .map_err(|e| fail(format!("{ALL_FINDINGS_JSON} is not JSON: {e}")))?;
+    let Some(items) = value.as_array() else {
+        return Err(fail(format!("{ALL_FINDINGS_JSON} is not a list of rows")));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(n, item)| {
+            row_of(item).map_err(|field| fail(format!("row {} has no {field}", n + 1)))
+        })
+        .collect()
+}
+
+/// A rule id without the export's mark of a rule the finder named itself.
+fn unmarked(id: &str) -> String {
+    id.strip_prefix(FINDER_NAMED).unwrap_or(id).to_string()
+}
+
+/// One row, or the first field it lacks.
+fn row_of(item: &Value) -> Result<Row, &'static str> {
+    let text = |field: &'static str| item[field].as_str().map(str::to_string).ok_or(field);
+    let line = item["line"].as_u64().ok_or("line")? as usize;
+    let own = text("rule_id")?;
+    let fitted = item["fitted_rule_id"].as_str().unwrap_or_default();
+    let first = if fitted.is_empty() {
+        own.as_str()
+    } else {
+        fitted
+    };
+    let mut rules = vec![unmarked(first)];
+    for folded in item["fix_merged_rules"].as_array().into_iter().flatten() {
+        if let Some(id) = folded.as_str().map(unmarked) {
+            if !rules.contains(&id) {
+                rules.push(id);
+            }
+        }
+    }
+    let also = item["also_locations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            Some(AlsoAt {
+                repo: a["repo"].as_str()?.to_string(),
+                path: a["path"].as_str()?.to_string(),
+                line: a["line"].as_u64()? as usize,
+            })
+        })
+        .collect();
+    Ok(Row {
+        repo: text("repo")?,
+        path: text("path")?,
+        line,
+        rules,
+        severity: text("severity")?.to_ascii_lowercase(),
+        kind: text("kind")?,
+        also,
+    })
+}
+
+/// The repositories of a package's `json/inspection.json` (`provenance.repos`).
+pub fn repos_from_inspection_json(text: &str, run: &str) -> Result<Vec<String>, ProofError> {
+    let fail = |problem: String| ProofError::Run {
+        run: run.to_string(),
+        problem,
+    };
+    let value: Value = serde_json::from_str(text)
+        .map_err(|e| fail(format!("{INSPECTION_JSON} is not JSON: {e}")))?;
+    let repos = value["provenance"]["repos"]
+        .as_array()
+        .ok_or_else(|| fail(format!("{INSPECTION_JSON} names no inspected repository")))?;
+    Ok(repos
+        .iter()
+        .filter_map(|r| r.as_str().map(str::to_string))
+        .collect())
+}
+
+/// A finished run, read from any of the forms a run leaves:
+/// - its client package (`.zip`), read whole;
+/// - its run folder, or the `report.json` in it: the saved report, which a run held for reviewer
+///   decisions keeps although the release gate wrote no package; or the state folder the run
+///   was saved under, when it holds that one run;
+/// - an `all-findings.json` on its own, whose repositories are then the ones its rows name (a
+///   clean repository is then not seen, which the compare says).
+pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
+    let run = path.display().to_string();
+    let fail = |problem: String| ProofError::Run {
+        run: run.clone(),
+        problem,
+    };
+    let file = if path.is_dir() {
+        saved_report_in(path).map_err(&fail)?
+    } else {
+        path.to_path_buf()
+    };
+    let bytes = std::fs::read(&file).map_err(|e| fail(format!("{}: {e}", file.display())))?;
+    if file.extension().is_some_and(|x| x == "json") {
+        let text = String::from_utf8(bytes).map_err(|e| fail(e.to_string()))?;
+        // A saved report is an object; an exported findings file is a list.
+        if text.trim_start().starts_with('{') {
+            return rows_from_report(&text, &run);
+        }
+        let rows = rows_from_json(&text, &run)?;
+        let mut repos: Vec<String> = rows.iter().map(|r| r.repo.clone()).collect();
+        repos.sort();
+        repos.dedup();
+        return Ok(RunInput { rows, repos });
+    }
+    let entries = camerata_server::release_gate::read_zip_entries(&bytes)
+        .map_err(|e| fail(format!("not a client package: {e}")))?;
+    let entry = |name: &str| -> Result<String, ProofError> {
+        let bytes = entries
+            .get(name)
+            .ok_or_else(|| fail(format!("the package has no {name}")))?;
+        String::from_utf8(bytes.clone()).map_err(|e| fail(format!("{name}: {e}")))
+    };
+    let rows = rows_from_json(&entry(ALL_FINDINGS_JSON)?, &run)?;
+    let repos = repos_from_inspection_json(&entry(INSPECTION_JSON)?, &run)?;
+    Ok(RunInput { rows, repos })
+}
+
+/// The rows and the repositories of a saved run's `report.json` (the run folder's sealed report,
+/// which a run held for reviewer decisions keeps although it wrote no package).
+///
+/// Each finding is read as the run store wrote it and counted as its export row would be: under
+/// the library rule it was fitted to, else its own; then the rules of the finder's rows folded
+/// into it (a tool's rows are not rules). The severity is the row's saved one, which the scan
+/// already bounded by its rule; the export's own bounds that need no rule (the deviation ceiling,
+/// the unlocated downgrade) do not touch a located problem, which is what a planted case is.
+pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
+    let fail = |problem: String| ProofError::Run {
+        run: run.to_string(),
+        problem,
+    };
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| fail(format!("{REPORT_FILE} is not JSON: {e}")))?;
+    let repos = value["repos"]
+        .as_array()
+        .ok_or_else(|| fail(format!("{REPORT_FILE} has no repos")))?
+        .iter()
+        .filter_map(|r| r.as_str().map(str::to_string))
+        .collect();
+    let findings = value["findings"]
+        .as_array()
+        .ok_or_else(|| fail(format!("{REPORT_FILE} has no findings")))?;
+    let rows = findings
+        .iter()
+        .enumerate()
+        .map(|(n, item)| {
+            serde_json::from_value::<Finding>(item.clone())
+                .map(|f| saved_row(&f))
+                .map_err(|e| fail(format!("finding {} does not read: {e}", n + 1)))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(RunInput { rows, repos })
+}
+
+/// One saved finding as the compare counts it.
+fn saved_row(f: &Finding) -> Row {
+    let own = camerata_server::rule_fit::grouping_rule_id(f);
+    let mut rules = vec![unmarked(own)];
+    for folded in f.flagged_by.iter().filter(|b| b.tool.is_none()) {
+        let id = unmarked(&folded.rule_id);
+        if !rules.contains(&id) {
+            rules.push(id);
+        }
+    }
+    // The kind as the export writes it: its tag, and `defect` for a row with none.
+    let kind = f
+        .kind
+        .as_ref()
+        .and_then(|k| serde_json::to_value(k).ok())
+        .and_then(|v| v["kind"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "defect".to_string());
+    Row {
+        repo: f.repo.clone(),
+        path: f.path.clone(),
+        line: f.line,
+        rules,
+        severity: f.severity.to_ascii_lowercase(),
+        kind,
+        also: f
+            .also_locations
+            .iter()
+            .map(|a| AlsoAt {
+                repo: a.repo.clone(),
+                path: a.path.clone(),
+                line: a.line,
+            })
+            .collect(),
+    }
+}
+
+/// The saved report a folder holds: a run folder's own, or that of the one run under a state
+/// folder's `runs/` (an inspection run with a new, empty `CAMERATA_STATE_DIR`). A state folder
+/// with more than one run fails: which run is meant is not guessed.
+fn saved_report_in(dir: &Path) -> Result<std::path::PathBuf, String> {
+    let own = dir.join(REPORT_FILE);
+    if own.is_file() {
+        return Ok(own);
+    }
+    let mut runs: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("runs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join(REPORT_FILE))
+        .filter(|p| p.is_file())
+        .collect();
+    match runs.len() {
+        1 => Ok(runs.remove(0)),
+        0 => Err(format!(
+            "no {REPORT_FILE} in it or in a run under its runs folder"
+        )),
+        n => Err(format!(
+            "{n} saved runs under its runs folder: name the run folder"
+        )),
+    }
+}
+
+/// The app a repository name belongs to: its last part.
+pub fn app_of(repo: &str) -> &str {
+    repo.rsplit('/').next().unwrap_or(repo)
+}

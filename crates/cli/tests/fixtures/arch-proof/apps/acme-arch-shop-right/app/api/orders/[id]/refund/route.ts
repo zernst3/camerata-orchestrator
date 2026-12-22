@@ -1,0 +1,46 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { paylane } from "@/lib/paylane";
+
+export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await requireAdmin();
+  if (!admin) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const { id } = await params;
+
+  // Mark the order first so a refund is never lost if the request below fails part way.
+  const { data: order, error } = await supabaseAdmin
+    .from("orders")
+    .update({ status: "refund_requested" })
+    .eq("id", id)
+    .in("status", ["paid", "shipped", "delivered"])
+    .select("id, payment_id, total_cents")
+    .maybeSingle();
+  if (error) {
+    return NextResponse.json({ error: "Could not update the order" }, { status: 500 });
+  }
+  if (!order) {
+    return NextResponse.json({ error: "This order cannot be refunded" }, { status: 409 });
+  }
+
+  try {
+    await paylane.refund({
+      charge: order.payment_id,
+      amount: order.total_cents,
+      idempotencyKey: `refund-${order.id}`,
+    });
+  } catch (err) {
+    console.error("Paylane refund failed", err);
+    return NextResponse.json({ error: "The refund did not go through" }, { status: 502 });
+  }
+
+  await supabaseAdmin
+    .from("orders")
+    .update({ status: "refunded" })
+    .eq("id", order.id)
+    .eq("status", "refund_requested");
+
+  return NextResponse.json({ refunded: true });
+}
