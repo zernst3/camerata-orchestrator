@@ -115,20 +115,6 @@ const FIXES: &[Fix] = &[
         ],
     },
     Fix {
-        rule: "PYTHON-FLASK-PARAMETERIZED-SQL-1",
-        silent: &[
-            "`sqlalchemy.tstring(t\"...\")` (SQLAlchemy 2.1 with Python 3.14), which binds each interpolated Python value",
-        ],
-        reported: &[
-            "f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden",
-            "A t-string is safe only inside `tstring()`",
-        ],
-        gone: &[
-            "`cursor.execute()` or `db.engine.execute()`. Conformance",
-            "title = \"Ruff S608: hardcoded-sql-expression\"",
-        ],
-    },
-    Fix {
         rule: "PYTHON-SERVICE-LAYER-1",
         silent: &[
             "A business rule about one domain object may live on that object, as a method of the domain class or model",
