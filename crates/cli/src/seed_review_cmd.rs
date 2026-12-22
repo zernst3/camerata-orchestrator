@@ -28,6 +28,8 @@ pub enum VariantArg {
     /// The Agent Pack's project: a made-up client's sample repository, its clone holding the
     /// files a coding tool reads and one released inspection of it, on a client engagement.
     Pack,
+    /// The base project and 10,000 generated sites in 40 rules, to try the Tree at size.
+    Scale,
     /// The clean project, its inspection saved before key values were recorded (#924): every
     /// export is refused until the key-value check of the saved inspection makes the record.
     CleanBeforeKeyValues,
@@ -41,6 +43,7 @@ impl From<VariantArg> for Variant {
             VariantArg::Clean => Variant::Clean,
             VariantArg::MovedClean => Variant::MovedClean,
             VariantArg::Pack => Variant::Pack,
+            VariantArg::Scale => Variant::Scale,
             VariantArg::CleanBeforeKeyValues => Variant::CleanBeforeKeyValues,
         }
     }

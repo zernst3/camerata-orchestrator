@@ -111,3 +111,34 @@ fn secret_hits_carry_the_path_shape_and_redacted_form_never_the_value() {
         "Stripe live secret key"
     );
 }
+
+/// Object keys repeat from row to row, so a clean key is searched once. A key that is itself a
+/// secret is still reported at every place it stands, and never echoed in a path.
+#[test]
+fn a_secret_used_as_a_key_is_found_in_every_row_that_repeats_it() {
+    let key = planted(SecretShape::StripeLiveSecretKey).value;
+    let mut row = serde_json::Map::new();
+    row.insert("title".to_string(), json!("plain"));
+    row.insert(key.clone(), json!({ "title": key }));
+    let value = json!([row.clone(), { "title": "plain" }, row]);
+    for paths in [
+        find_secrets_in_json(&value)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>(),
+        crate::find_secret_hits_in_json(&value)
+            .into_iter()
+            .map(|hit| hit.path)
+            .collect(),
+    ] {
+        assert_eq!(
+            paths,
+            [
+                "$[0].<redacted key>",
+                "$[0].<redacted key>.title",
+                "$[2].<redacted key>",
+                "$[2].<redacted key>.title",
+            ]
+        );
+    }
+}

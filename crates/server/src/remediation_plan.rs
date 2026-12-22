@@ -460,26 +460,31 @@ fn order_units(units: &mut [PlannedUnit]) {
 
 /// Step 5b. Two units of one repository that edit a common file must land in order: the later
 /// one in the sorted order depends on each earlier one it shares a file with. Direct edges only.
+///
+/// Each file keeps the units that edit it, so a unit is compared with the units it meets there and
+/// not with every unit: the review shell plans thousands of Fixes on a large inspection (#683).
 fn link_dependencies(units: &mut [PlannedUnit], notes: &mut Vec<String>) {
-    let files: Vec<HashSet<String>> = units
-        .iter()
-        .map(|u| u.findings.iter().map(|f| f.path.clone()).collect())
-        .collect();
+    let mut editors: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for later in 0..units.len() {
-        let mut edges = Vec::new();
-        for earlier in 0..later {
-            if units[earlier].repo == units[later].repo
-                && !files[earlier].is_disjoint(&files[later])
-            {
-                edges.push(earlier);
-                notes.push(format!(
-                    "uow for {b} edits files also edited by {a}; land {a} first.",
-                    a = units[earlier].rule_ids[0],
-                    b = units[later].rule_ids[0]
-                ));
-            }
+        let unit = &units[later];
+        let files: BTreeSet<&str> = unit.findings.iter().map(|f| f.path.as_str()).collect();
+        // In the order of the units, whichever file they share.
+        let mut edges: BTreeSet<usize> = BTreeSet::new();
+        for file in files {
+            let editing = editors
+                .entry((unit.repo.clone(), file.to_string()))
+                .or_default();
+            edges.extend(editing.iter().copied());
+            editing.push(later);
         }
-        units[later].depends_on = edges;
+        notes.extend(edges.iter().map(|&earlier| {
+            format!(
+                "uow for {b} edits files also edited by {a}; land {a} first.",
+                a = units[earlier].rule_ids[0],
+                b = unit.rule_ids[0]
+            )
+        }));
+        units[later].depends_on = edges.into_iter().collect();
     }
 }
 
@@ -971,6 +976,50 @@ mod tests {
         let p = plan(findings, &HashMap::new(), &PlanOptions::default());
         let order: Vec<&str> = p.units.iter().map(primary).collect();
         assert_eq!(order, vec!["ZED", "ALPHA", "BETA", "GAMMA", "DELTA"]);
+    }
+
+    /// The links and their notes are those of the rule read pair by pair, in the same order, on a
+    /// plan where units meet in none, one and several files and in two repositories (#683).
+    #[test]
+    fn the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds() {
+        let findings: Vec<PlanFinding> = (0..400usize)
+            .map(|i| {
+                let repo = if i % 3 == 0 { "o/b" } else { "o/a" };
+                let path = format!("src/f{}.rs", (i * 7) % 90);
+                let severity = ["critical", "high", "medium", "low"][i % 4];
+                pf(repo, &path, i + 1, &format!("RULE-{}", i % 61), severity)
+            })
+            .collect();
+        let p = plan(findings, &HashMap::new(), &PlanOptions::default());
+        let files = |u: &PlannedUnit| -> HashSet<String> {
+            u.findings.iter().map(|f| f.path.clone()).collect()
+        };
+        let mut notes = Vec::new();
+        let mut most_shared = 0;
+        for (later, unit) in p.units.iter().enumerate() {
+            let mut edges = Vec::new();
+            for (earlier, other) in p.units[..later].iter().enumerate() {
+                let shared = files(other).intersection(&files(unit)).count();
+                if other.repo == unit.repo && shared > 0 {
+                    most_shared = most_shared.max(shared);
+                    edges.push(earlier);
+                    notes.push(format!(
+                        "uow for {} edits files also edited by {}; land {} first.",
+                        primary(unit),
+                        primary(other),
+                        primary(other)
+                    ));
+                }
+            }
+            assert_eq!(unit.depends_on, edges, "unit {later}");
+        }
+        assert!(notes.len() > 50 && most_shared > 1, "{}", notes.len());
+        let said: Vec<&String> = p
+            .notes
+            .iter()
+            .filter(|n| n.starts_with("uow for "))
+            .collect();
+        assert_eq!(said, notes.iter().collect::<Vec<_>>());
     }
 
     #[test]

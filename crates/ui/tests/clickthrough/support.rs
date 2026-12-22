@@ -808,12 +808,25 @@ struct Proxy {
     /// Requests sent up whose response has not started to come back. Zero means the liveview
     /// build is not waiting on the server for anything.
     inflight: Arc<AtomicUsize>,
+    /// The read whose answer comes late, when a test has asked for one.
+    late: Late,
 }
+
+/// Text in the target of the next read whose ANSWER is held back, and for how long. The server
+/// reads at once, so the answer is as old as the wait when it lands ([`Stack::answer_late`]).
+type Late = Arc<Mutex<Option<(String, Duration)>>>;
 
 /// A read the proxy holds back before it reaches the server (and the log): the path it ends with
 /// how long to hold it, and whether only the first such read is held (the later ones, such as a
 /// poll, pass at once). A test uses it to make a boot read land late on purpose.
+///
+/// With the delay [`FAIL_ONCE`] the proxy does not hold the read: it answers the first one whose
+/// target contains the text with a 503 and never sends it up (a read that fails once, so a test
+/// can show the app says so and retries it).
 type Hold = Option<(String, Duration, bool)>;
+
+/// The `Hold` delay that means "fail the first matching read once" (see [`Hold`]).
+const FAIL_ONCE: Duration = Duration::MAX;
 
 /// The reads the app repeats on a timer while it is open (the usage meter, the connection and
 /// notification watchers). They are logged like any other, but the proxy does not count them in
@@ -838,6 +851,9 @@ impl Proxy {
         let stop_flag = stop.clone();
         let inflight = Arc::new(AtomicUsize::new(0));
         let inflight_all = inflight.clone();
+        let failed_already = Arc::new(AtomicBool::new(false));
+        let late = Late::default();
+        let late_all = late.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -857,9 +873,24 @@ impl Proxy {
                 // is set when its head goes up and cleared by the first response bytes.
                 let waiting = Arc::new(AtomicBool::new(false));
                 let (waiting_up, inflight_up) = (waiting.clone(), inflight_all.clone());
+                // How long this connection's next answer waits.
+                let answer_wait = Arc::new(Mutex::new(Duration::ZERO));
+                let hooks = Hooks {
+                    failed_already: failed_already.clone(),
+                    late: late_all.clone(),
+                    answer_wait: answer_wait.clone(),
+                };
                 let inflight_down = inflight_all.clone();
                 std::thread::spawn(move || {
-                    pump_requests(client_up, upstream, &log, &hold, &waiting_up, &inflight_up);
+                    pump_requests(
+                        client_up,
+                        upstream,
+                        &log,
+                        &hold,
+                        &waiting_up,
+                        &inflight_up,
+                        &hooks,
+                    );
                 });
                 std::thread::spawn(move || {
                     let (mut from, mut to) = (upstream_down, client);
@@ -869,6 +900,10 @@ impl Proxy {
                             Ok(0) | Err(_) => break,
                             Ok(n) => n,
                         };
+                        let wait = std::mem::take(
+                            &mut *answer_wait.lock().unwrap_or_else(PoisonError::into_inner),
+                        );
+                        std::thread::sleep(wait);
                         if waiting.swap(false, Ordering::SeqCst) {
                             inflight_down.fetch_sub(1, Ordering::SeqCst);
                         }
@@ -887,6 +922,7 @@ impl Proxy {
             port,
             stop,
             inflight,
+            late,
         }
     }
 }
@@ -899,6 +935,27 @@ impl Drop for Proxy {
     }
 }
 
+/// What one connection shares with the proxy: the read that failed once and the late answer.
+struct Hooks {
+    failed_already: Arc<AtomicBool>,
+    late: Late,
+    /// How long this connection's next answer waits.
+    answer_wait: Arc<Mutex<Duration>>,
+}
+
+impl Hooks {
+    /// A request goes up: when it is the one whose answer comes late, say so to the way down.
+    fn sent(&self, target: &str) {
+        let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, wait)) = late.take_if(|(needle, _)| target.contains(needle.as_str())) {
+            *self
+                .answer_wait
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = wait;
+        }
+    }
+}
+
 /// Copy client bytes to the server, logging each request head as it passes.
 fn pump_requests(
     mut client: TcpStream,
@@ -907,6 +964,7 @@ fn pump_requests(
     hold: &Hold,
     waiting: &AtomicBool,
     inflight: &AtomicUsize,
+    hooks: &Hooks,
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
@@ -966,6 +1024,22 @@ fn pump_requests(
                 heads.push(req);
             }
         }
+        // A read told to fail once is answered here and never reaches the server.
+        if let Some((needle, delay, _)) = hold {
+            if *delay == FAIL_ONCE
+                && heads.len() == 1
+                && heads[0].target.contains(needle.as_str())
+                && !hooks.failed_already.swap(true, Ordering::SeqCst)
+            {
+                log.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend(heads);
+                let _ = client.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: keep-alive\r\n\r\n",
+                );
+                continue;
+            }
+        }
         // A background poll is not waited on: its response clears nothing it did not set.
         let waited_on = heads.iter().any(|r| !is_background_poll(r));
         if waited_on && !waiting.swap(true, Ordering::SeqCst) {
@@ -980,9 +1054,12 @@ fn pump_requests(
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .iter()
                     .any(|r| r.path().ends_with(ends_with.as_str()));
-            if matches && !seen_before {
+            if *delay != FAIL_ONCE && matches && !seen_before {
                 std::thread::sleep(*delay);
             }
+        }
+        for head in &heads {
+            hooks.sent(&head.target);
         }
         // Logged before the bytes go up, so a response can never beat its own log entry.
         log.lock()
@@ -1239,6 +1316,9 @@ fn start_is_on_js() -> String {
 enum Mount {
     /// The review lanes of the seeded project (`--project`).
     Review,
+    /// The same, for an inspection so big that the Tree reads for a long time: the page is not
+    /// waited on to go quiet.
+    ReviewStreaming,
     /// The whole app, from the Projects home (`--app`).
     App,
 }
@@ -1299,6 +1379,18 @@ impl Stack {
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0);
         std::fs::write(&file, (now + 10_000).to_string()).expect("the undo clock file");
+    }
+
+    /// Move the review timer's clocks forward by `ms` (#1544): to the timer, `ms` of time pass at
+    /// once. Real time keeps running on top.
+    #[allow(dead_code)]
+    pub fn move_review_clock(&self, ms: u64) {
+        let file = self._logs.path().join("review-clock");
+        let now: u64 = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0);
+        std::fs::write(&file, (now + ms).to_string()).expect("the review clock file");
     }
 
     /// Seed `seed` into a fresh folder, start the server and the liveview build of the review
@@ -1363,6 +1455,33 @@ impl Stack {
         Self::open_with(
             seed,
             Some((ends_with.to_string(), delay, false)),
+            |_| {},
+            Mount::Review,
+        )
+    }
+
+    /// Hold back the ANSWER of the next read whose target contains `needle`: the server reads
+    /// now, and what it read lands `delay` later, after whatever was saved meanwhile.
+    pub fn answer_late(&self, needle: &str, delay: Duration) {
+        *self
+            ._proxy
+            .late
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((needle.to_string(), delay));
+    }
+
+    /// The same as [`Self::open`], for a seed whose Tree reads for a long time (see
+    /// [`Mount::ReviewStreaming`]).
+    pub fn open_streaming(seed: Seed) -> Self {
+        Self::open_with(seed, None, |_| {}, Mount::ReviewStreaming)
+    }
+
+    /// The same as [`Self::open`], with the first read whose target contains `needle` failing
+    /// with a 503 once (and every later one answered as normal).
+    pub fn open_failing_once(seed: Seed, needle: &str) -> Self {
+        Self::open_with(
+            seed,
+            Some((needle.to_string(), FAIL_ONCE, true)),
             |_| {},
             Mount::Review,
         )
@@ -1467,7 +1586,7 @@ impl Stack {
         prepare(&data_dir);
 
         let (server_guard, server_port) = match mount {
-            Mount::Review => {
+            Mount::Review | Mount::ReviewStreaming => {
                 let (child, port) =
                     start_server_process(server_bin, &data, &state_dir, &work, &logs);
                 (Server::Process(child), port)
@@ -1508,7 +1627,7 @@ impl Stack {
         let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
         let mut liveview = camerata_test_env::offline_command(liveview_binary());
         match mount {
-            Mount::Review => {
+            Mount::Review | Mount::ReviewStreaming => {
                 liveview.args(["liveview", "--project", &project, "--port", "0"]);
             }
             Mount::App => {
@@ -1522,8 +1641,13 @@ impl Stack {
         // a test closes them with `close_undo_windows`.
         let undo_clock = logs.path().join("undo-clock");
         std::fs::write(&undo_clock, "0").expect("the undo clock file");
+        // The review timer's clocks run on real time, moved forward by what this file says (#1544):
+        // a test lets idle minutes pass at once with `move_review_clock`.
+        let review_clock = logs.path().join("review-clock");
+        std::fs::write(&review_clock, "0").expect("the review clock file");
         let lv_child = liveview
             .env("CAMERATA_UNDO_CLOCK_FILE", &undo_clock)
+            .env("CAMERATA_REVIEW_CLOCK_FILE", &review_clock)
             .env(
                 "CAMERATA_BFF_URL",
                 format!("http://127.0.0.1:{}", proxy.port),
@@ -1618,6 +1742,11 @@ impl Stack {
             Mount::Review => {
                 self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
                 self.settle(before, &["/review/tree"]);
+            }
+            // The Tree keeps reading sites for as long as the inspection is big: it never goes
+            // quiet, so the test waits on what it expects instead.
+            Mount::ReviewStreaming => {
+                self.wait_for("the lane tabs", "T.has('.triage-tab', 'Tree')");
             }
             Mount::App => {
                 self.wait_for_screen(&PROJECTS_HOME);
@@ -2190,7 +2319,11 @@ impl Stack {
             let (failure, retry) = match self.tab.find_element("[data-t-click]") {
                 Err(e) => {
                     let text = e.to_string();
-                    let retry = text.contains("detached") || text.contains("No node");
+                    // "No element found": the node re-drawn after the mark lost it. Nothing was
+                    // pressed yet, so it is marked again like any other re-drawn target.
+                    let retry = text.contains("detached")
+                        || text.contains("No node")
+                        || text.contains("No element found");
                     (format!("the marked element is gone: {text}"), retry)
                 }
                 Ok(_) => {

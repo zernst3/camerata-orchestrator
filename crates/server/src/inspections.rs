@@ -193,7 +193,7 @@ pub(crate) struct NamedEntry {
     pub id: String,
     /// The run its report came from.
     pub run_id: Option<String>,
-    /// Whether a later entry of the project exists.
+    /// Whether this is not the project's latest entry.
     pub earlier: bool,
 }
 

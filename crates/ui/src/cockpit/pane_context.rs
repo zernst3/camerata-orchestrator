@@ -32,6 +32,9 @@ pub(super) async fn fetch_batch(
     {
         REQUESTS.with(|c| c.set(c.get() + 1));
         REQUESTED.with(|r| r.borrow_mut().extend(items.iter().map(|i| i.line)));
+        if !SENDS.with(std::cell::Cell::get) {
+            return None;
+        }
     }
     let resp = reqwest::Client::new()
         .post(format!(
@@ -123,6 +126,17 @@ thread_local! {
     /// Test seam: the line of each context request this thread has started, in order.
     pub(super) static REQUESTED: std::cell::RefCell<Vec<usize>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// Test seam: whether this thread's requests go out at all (see [`send_requests_here`]).
+    static SENDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Let this test's context requests go to the server `CAMERATA_BFF_URL` names. Any other test's
+/// find no server. That name is the whole process's, and every screen with a side pane asks for
+/// the code around a row by itself, so a test that only draws one would otherwise send its request
+/// to the server of whichever test runs beside it, which counts what it receives.
+#[cfg(test)]
+pub(super) fn send_requests_here() {
+    SENDS.with(|s| s.set(true));
 }
 
 /// The context window to draw under the focused finding's snippet, or `None` (draw nothing new).
@@ -459,6 +473,7 @@ mod tests {
     }
 
     async fn serve(status: &'static str, delay_ms: u64) -> MockServer {
+        send_requests_here();
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/onboard/finding-context/batch"))
@@ -469,6 +484,21 @@ mod tests {
             .mount(&server)
             .await;
         server
+    }
+
+    /// A test that names no server sends nothing to the one another test has up (here the same
+    /// address, as the parallel test sees it), and the pane counts it as a server that is down.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_test_that_names_no_server_sends_nothing_to_another_tests_server() {
+        let server = serve("ok", 0).await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        SENDS.with(|s| s.set(false));
+        assert!(fetch_context(&target(10), None).await.is_none());
+        assert_eq!(posted(&server).await.len(), 0);
+        send_requests_here();
+        assert!(fetch_context(&target(10), None).await.is_some());
+        assert_eq!(posted(&server).await.len(), 1);
     }
 
     /// Let timers, requests and effects run for about `ms`.
@@ -523,6 +553,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn three_moves_inside_200ms_issue_one_request_for_the_last_finding() {
         // Nothing listens here: the request fails at once, which is all the count needs.
+        send_requests_here();
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
         REQUESTS.with(|c| c.set(0));
         REQUESTED.with(|r| r.borrow_mut().clear());
@@ -785,6 +816,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[serial_test::serial(process_env)]
     async fn an_unreachable_server_leaves_the_pane_as_it_was() {
+        send_requests_here();
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
         let mut vdom = VirtualDom::new(app);
         vdom.rebuild_in_place();
