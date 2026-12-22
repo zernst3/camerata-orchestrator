@@ -104,6 +104,7 @@ fn report() -> ScanReport {
             model_sessions: Vec::new(),
             scanned_with: None,
             inspection_started_at: None,
+            batch_highlight_budget_seconds: None,
         },
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),

@@ -234,6 +234,7 @@ fn ac6_no_ai_library_means_no_inventory_not_an_empty_one() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     assert_eq!(model_call_inventory(&repo, AiAppDomain::NotArmed), None);
     let empty: Vec<(String, String)> = vec![("src/a.ts".into(), "export const a = 1;\n".into())];
@@ -241,6 +242,7 @@ fn ac6_no_ai_library_means_no_inventory_not_an_empty_one() {
         &RepoView {
             spec: "acme/acme-shop",
             files: &empty,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         },
         AiAppDomain::Armed,
     )

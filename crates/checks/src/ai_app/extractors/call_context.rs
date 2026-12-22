@@ -43,7 +43,7 @@ pub fn fill_context(repo: &RepoView<'_>, map: &mut AiInventory) {
     if map.call_sites().is_empty() {
         return;
     }
-    let runtimes = RepoRuntimes::new(repo.files);
+    let runtimes = RepoRuntimes::new(repo.files, &repo.highlight_budget);
     for site in map.call_sites_mut() {
         site.context.runtime = runtimes.runtime_of(site.location().file.as_str());
     }

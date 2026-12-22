@@ -104,6 +104,7 @@ async fn run_with(
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let plan = plan_routes(rules, files, true);
     let repo_map = RepoMap::new(files, &run_nonce(), repo_map::REPO_TREE_TOKEN_BUDGET);
@@ -718,6 +719,7 @@ async fn run_batch(
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let plan = plan_routes(rules, files, true);
     let repo_map = RepoMap::new(files, &run_nonce(), repo_map::REPO_TREE_TOKEN_BUDGET);

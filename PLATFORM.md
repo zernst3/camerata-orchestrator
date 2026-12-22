@@ -340,6 +340,7 @@ graph TD
     app_core --> fleet
     app_core --> liveness
     app_core --> worktracker
+    camerata_check --> api_types
     camerata_check --> checks
     camerata_check --> rules
     checks --> ai_detect
