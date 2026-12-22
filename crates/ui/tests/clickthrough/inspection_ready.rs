@@ -3,8 +3,9 @@
 //! asserts what the screen shows at each point, with the fake agent driver (the recorded
 //! judgments of the zero-token rehearsal): no model is ever called.
 //!
-//! One file per step. Navigation shared by more than one step lives in `support.rs`
-//! (`Stack::create_project`, `Stack::open_preflight`, `Stack::watch_toasts`), never copied here.
+//! One file per step. Navigation shared by more than one step lives in `inspection_steps.rs`
+//! (`Stack::create_project`, `Stack::open_preflight`) and `site_detail.rs`
+//! (`Stack::open_site_detail`), never copied here.
 
 #[path = "inspection_ready/create_project.rs"]
 mod create_project;

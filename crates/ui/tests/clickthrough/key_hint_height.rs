@@ -4,11 +4,41 @@
 //! hint, Escalations and Engine Check, at the two widths the visual gate draws and at narrower
 //! windows, where the shorter hint of the Engine Check wraps too.
 
+use headless_chrome::protocol::cdp::Emulation;
+
 use super::support::{js_str, Seed, Stack};
 
 /// The widths checked: the two of the visual gate, then narrower windows, where these shorter
 /// hints wrap as the tree's does at the wide two. Escalations wraps at 600, Engine Check at 380.
 const WIDTHS: [u32; 6] = [1440, 1000, 600, 420, 380, 340];
+
+/// Draw the page in a window of `width` by `height` from now on, as a person who resizes the
+/// app's window would see it (#1550). Returns once the page has that width.
+fn resize(stack: &Stack, width: u32, height: u32) {
+    stack
+        .tab
+        .call_method(Emulation::SetDeviceMetricsOverride {
+            width,
+            height,
+            device_scale_factor: 1.0,
+            mobile: false,
+            scale: None,
+            screen_width: None,
+            screen_height: None,
+            position_x: None,
+            position_y: None,
+            dont_set_visible_size: None,
+            screen_orientation: None,
+            viewport: None,
+            display_feature: None,
+            device_posture: None,
+        })
+        .expect("Chrome resizes the page");
+    stack.wait_for(
+        &format!("the page to be {width} wide"),
+        &format!("window.innerWidth === {width}"),
+    );
+}
 
 /// The hint's height as the page draws it now.
 fn hint_height(stack: &Stack) -> f64 {
@@ -24,7 +54,7 @@ fn widths_where_the_hint_moves(stack: &Stack, region: &str) -> Vec<(u32, f64, f6
     let region = js_str(region);
     let mut moved = Vec::new();
     for width in WIDTHS {
-        stack.resize(width, 1000);
+        resize(stack, width, 1000);
         stack.js(&format!(
             "document.getElementById({region}).focus({{ preventScroll: true }})"
         ));

@@ -47,7 +47,6 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         "the Inspection settings to load",
         "!!document.querySelector('#is-model-finder_model')",
     );
-    stack.watch_toasts();
 
     // The sections and the model rows of the Agent finder, as the operator reads them.
     let page = stack.page_text();
@@ -119,7 +118,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
 
     // Where it runs: the backend flips to CLI and back, each with its toast and its line.
     stack.click("#backend-seg-CLI", "");
-    stack.wait_for_toast("Backend set to CLI for this project.");
+    stack.wait_toast("Backend set to CLI for this project.");
     assert!(stack
         .text(".backend-editor")
         .contains("CLI selected. Runs on your Claude Code subscription."));
@@ -134,7 +133,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         .contains("On. Client work runs only on the Anthropic API with Claude models"));
     // Back to the API: the conflict goes.
     stack.click("#backend-seg-API", "");
-    stack.wait_for_toast("Backend set to API for this project.");
+    stack.wait_toast("Backend set to API for this project.");
     stack.wait_for(
         "the conflict line to go",
         "!T.has('.inspection-settings-conflict', '')",
@@ -170,7 +169,7 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
     );
     stack.enter("#inspection-client-name", CLIENT);
     stack.key("Tab");
-    stack.wait_for_toast("Client name saved.");
+    stack.wait_toast("Client name saved.");
     let project = get_json(&format!("{}/api/projects", stack.server))
         .as_array()
         .and_then(|all| {

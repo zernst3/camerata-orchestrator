@@ -44,7 +44,6 @@ fn meter_calls(stack: &Stack) -> String {
 fn the_cost_reads_the_same_in_the_nav_meter_actual_cost_and_spent() {
     let stack = Stack::open_app(CLEAN_INSPECT);
     stack.open_project("Acme Portal", &INSPECTION);
-    stack.watch_toasts();
     stack.propose_rules();
     stack.press_inspect();
     stack.inspect_with_limit(LIMIT);
@@ -124,7 +123,6 @@ fn the_export_package_is_saved_where_the_operator_chose_and_holds_the_findings()
     // The button is drawn before the gate has been read, so the page is let to settle on that
     // read (and the decisions it needs) before Export is pressed.
     stack.settle(before, &["/review/export-gate"]);
-    stack.watch_toasts();
     stack.wait_for(
         "the Export button",
         "T.count('.export-clear .btn-run') === 1 && T.count('.export-blocked') === 0",
@@ -134,7 +132,7 @@ fn the_export_package_is_saved_where_the_operator_chose_and_holds_the_findings()
     // and the toast says so.
     let export = start_export(&stack);
     let zip_bytes = finish_export(&stack, export);
-    stack.wait_for_toast("Product export saved.");
+    stack.wait_toast("Product export saved.");
     let calls = stack.platform_calls();
     let save = calls
         .iter()
