@@ -891,10 +891,57 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      fails, the inspection stops. It is never reported as a coverage note. When the app still shows
      what the stopped run found, every rule of a tool that did not run reads as not run, never as
      checked and clean.
-   - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
-     it runs, and a tool is used only while they still match. A changed or damaged file means the tool
-     is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
-     is refused with the tool's name, and nothing is installed.
+   - **A damaged install is not run.** A tool is used only while every file of its install still
+     matches what was installed, the files it runs included. A changed or damaged file refuses the
+     tool, as the next bullet says; Camerata does not download it again by itself. A download or
+     archive that is cut short is refused with the tool's name, and nothing is installed.
+   - **A changed install is not run.** Each install also records every other entry in its folder
+     (the CPython standard library, semgrep's environment, the eslint packages, everything): each
+     folder and file with its permission bits, and each file with the SHA-256 of its contents. An
+     install with a file Camerata cannot read gets no record and is not used. The whole folder is
+     checked again when an inspection starts and before each use. A file or folder that is missing,
+     added or changed since the install (contents or permission bits) means the tool is not run, with
+     one sentence naming the tool and the first such file, for example "python was not run because
+     pinned/python-3.12.16+20261110/python/lib/python3.12/os.py was changed after Camerata installed
+     it." The sentence names the file, never what is in it.
+     - **When the inspection starts,** a changed install refuses it, client or internal, with that
+       sentence, before any model call and before any tool is started.
+     - **During a run** (the folder changed after the inspection started), the tool's part is a
+       failed part: its rules read **Not assessed** with the sentence as the reason, the client
+       export stays locked and a resume runs the tool again. The dependency audit and the PDF say
+       the same when it is osv-scanner or typst.
+     - **To clear it,** look at the named file, then click **Reinstall** with the tool's name (for
+       example **Reinstall ruff**). The button sits beside the sentence wherever it shows: on the
+       banner of the inspection that did not start, under the list of failed parts, under the
+       coverage notes (the dependency audit's osv-scanner among them) and under a refused PDF
+       export. The second way is the command `camerata tools reinstall <tool>` (for example
+       `camerata tools reinstall ruff`). Both move the tool's folder aside, never deleting it, to
+       `changed/<tool>-<UTC time>` in the tooling folder, then install the pinned version again with
+       the same checks and a new record. They say "ruff was installed again. The changed copy is kept
+       at changed/ruff-20261212T101500Z; you may delete it." A second reinstall keeps both changed
+       copies. Then start the inspection again, or click **Run what remains**, which runs the tools
+       part again.
+     - **Offline** (`CAMERATA_OFFLINE=1`) the button and the command refuse with the offline sentence
+       ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so nothing was
+       downloaded.") and change nothing.
+     - **Nothing else reinstalls a tool:** the record is rebuilt only by the button, the command or
+       deleting the tool's folder under `pinned/` (or `eslint/`) by hand, after which the next
+       inspection installs it. Camerata does not install over a changed folder by itself. Reinstall
+       while no inspection is running: a run that is using the tool at that moment has its tools part
+       fail, and **Run what remains** runs it again.
+     - **On a Mac** the usual cause of "was added to its install" is a `.DS_Store` file, which Finder
+       writes into a folder someone opened. Reinstall the tool as above.
+     - **What it catches:** damage and a file written into the folder by another program or by an
+       older Camerata build. It also catches any change by something that does not also rewrite the
+       record.
+       **What it does not catch:** the record sits in the same folder with the same owner, so a
+       program running as your user can change a tool file and rewrite the record to match; and a
+       change made after the check (between the check and the tool's start, or while the tool runs)
+       is seen only at the next use.
+     - An install made by an earlier Camerata, before this check, has no record and is installed once
+       more on its next use (offline, that is a refusal until the machine can download). The check
+       reads every file of the tool, about 600 MB for semgrep with its CPython; within one run each
+       file is read once.
    - **Two runs at once:** a run that needs a tool another Camerata run is installing prints "Waiting for
      another Camerata run to finish installing ruff." (with that tool's name) and waits up to 30 minutes.
    - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and
@@ -1700,7 +1747,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   one). When the row heading the place is held or needs a decision of its own (major, that is Critical or High or unsure),
   **Only this rule here** is written on that row by name, the ruling its hold needs; the plan line
   says so. **Nothing is wrong at this place, for any rule** rules on that held row by name as well,
-  alone or beside the place record, so the row does not stay held. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. The refused place record writes nothing. When the row heading the place is held, its own ruling by name is written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
+  alone or beside the place record, so the row does not stay held. A rule you added at the place with **Add a finding** takes part in a decision at that place like any other rule there. If a finding is added at the place after you opened its prompt (in another tab, say), committing is refused with "This place changed since you opened it: 1 row added. Look again and decide." and the screen reads the place again. A row whose hold changed after you opened the prompt (ruled on in another tab, say) is refused the same way, with "This place changed since you opened it: the held state of 1 row changed. Look again and decide."; the row heading the place, ruled on by name in the same commit, is not counted as a hold change. The refused place record writes nothing. When the row heading the place is held and the place record is refused for one of these reasons, its own ruling by name was written first and stands: the message says so and Undo takes it back. The plan line names the rules a ruling about one rule leaves "Still open,
   each as a problem of its own", and the rules a whole-place ruling leaves for their own ruling
   ("Left open: ..."). The severity read is the one the row shows, so a severity you set counts. A
   rule already ruled out at the place keeps its ruling when you rule the place out again, or when
@@ -1882,7 +1929,9 @@ matches. Open its rule group in the tree first."
 
 **Move to a rule group (key U).** "Move this site to a rule group" lets the operator pick another
 group of the same rule or **New rule group** (give its label, which is also its cause, for example
-"test fixtures"). A reason is required. Both groups then have new member counts.
+"test fixtures"). A reason is required. Both groups then have new member counts. If you then
+decide the new group, **Undo edit** on the move is refused until you undo the decision on that
+group: the message says "Undo the decision on this group first." Nothing is revoked automatically.
 
 **Add finding (key A).** "Add a finding the engine missed". Fields: Repo, File (or **Choose file**),
 Line, **Load code** (the code at that line is read-only and the finding quotes it), Rule, Kind,
@@ -2616,6 +2665,10 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   as `camerata inspect --resume --max-cost-usd` does. The cost panel then names the limit that
   covers what remains ("resume with a spend limit of at least ..."). The export stays locked until
   every part is done.
+- **Reinstall** with a tool's name (button, under the list of parts) shows when a tools part
+  failed because the tool's install changed after Camerata installed it: it installs that tool
+  again, keeping the changed copy under `changed/` in the tooling folder (see "A changed install is
+  not run" in §3). Click **Run what remains** after it to run the tools part again.
 - **Make a diagnostic bundle** (button, under the list of parts) saves the bundle a developer needs
   to fix a failed part: counts, rule ids and hashed paths from the run record and the inspection's
   own ledger and failure report, never client code. It is the bundle `camerata diagnose bundle`
@@ -2688,7 +2741,7 @@ camerata run import --run <RUN-ID>
 - **Close the app first.** The app reads its store when it opens, so an import made while it is
   open shows only once the app is opened again. The app can import a run itself, with no restart:
   open the project whose repositories are exactly the run's and press **Import into a project** on
-  the run's row on its Inspection screen (see "Command line runs outside every project" in section
+  the run's row on its Inspection screen (see "Runs outside every project" in section
   5a for a run no project holds yet).
 - **Which project.** The inspection goes into the one project whose repositories include every
   repository of the run and no other. When there is none, create the project in the app with
@@ -3101,9 +3154,9 @@ When it finishes the operator gets the **deletion record**: what was removed, fr
 inspected commit. Use **Copy record** or **Save record as .txt** to hand it to the client. The same
 record is under **View deletion record** on the card afterwards.
 
-**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions. A project's **Delete source** takes the saved runs that covered its checkout (a command line run included) with their sessions, and **Delete project and all its data** does the same: its confirmation first says "This also removes N command line runs of the same checkout" and names them. No delete of a project touches a run that covered none of its checkouts. Under a project that holds every repository the run inspected, the Inspection screen lists the run under **Saved runs with Claude Code session files** with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says "The Claude Code session files of run X were removed from this machine. Its findings, reports and any checkout stay." A run with no session file reads "Run X had no Claude Code session files on this machine. Nothing was removed." A run that covers a folder in no project, and every pass of `camerata repeatability`, is listed on the Projects home under **Command line runs outside every project** (see below). A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written) is refused before anything is sent to the model.
+**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions. A project's **Delete source** takes the saved runs that covered its checkout (a command line run included) with their sessions, and **Delete project and all its data** does the same: its confirmation first says "This also removes N command line runs of the same checkout" and names them. No delete of a project touches a run that covered none of its checkouts. Under a project that holds every repository the run inspected, the Inspection screen lists the run under **Saved runs with Claude Code session files** with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says "The Claude Code session files of run X were removed from this machine. Its findings, reports and any checkout stay." A run with no session file reads "Run X had no Claude Code session files on this machine. Nothing was removed." A run that covers a folder in no project, and every pass of `camerata repeatability`, is listed on the Projects home under **Runs outside every project** (see below). A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written) is refused before anything is sent to the model.
 
-**Command line runs outside every project.** A run that no project lists (made on the command line over a folder no project holds, or a pass of `camerata repeatability`) and that nobody imported is listed at the bottom of the Projects home under **Command line runs outside every project**. Each row says when the run started, its repositories, whether it is complete, its backend and where it was made ("2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."), then whether its Claude Code session files remain ("Claude Code session files remain on this machine: 2 of the 2 sessions listed." or "No Claude Code session files are listed for this run."). A run that keeps a list of sessions has **Delete source**, with the same confirmation and result line as on the Inspection screen and on the command line; once it is done the row is read again and says that no session file is listed. A run made by `camerata inspect` also has **Import into a project**. A run is in this list because no project holds its repositories, so here the import is refused and the line on the row names the repositories a project needs ("No project in the app holds exactly the repositories of run X (acme/widget). Create a project with exactly these repositories, open it and press Import into a project on this run's row on its Inspection screen."). That is the way to import it: create a project with exactly those repositories, open it and on its Inspection screen find the run under **Command line runs to import into this project** (or, when it kept Claude Code sessions, under **Saved runs with Claude Code session files**). Press **Import into a project** on its row, read "Camerata will import this run's findings into this project for review. The run's saved files stay as they are." and press **Import**. It is the same import as `camerata run import`: the run must be finished, and a refusal is shown on the row with its reason. When it goes through, the row says what was imported ("Imported run X into project Acme (...) as inspection ... with N findings. Open the project to review it.") and offers the import no more. The import goes straight into the open app, with no need to close it. The list is empty, and not shown, when there is no such run. On the command line the same list is:
+**Runs outside every project.** A run that no project lists (made on the command line over a folder no project holds, or a pass of `camerata repeatability`) and that nobody imported is listed at the bottom of the Projects home under **Runs outside every project**. So is a run made in the app before runs recorded their project, when no single project now holds its repositories (two projects hold them, or none holds them all): its row reads "... Claude Code subscription, app." with the note "No single project holds this run's repositories." and offers **Delete source** only; placing such a run in a project is not offered yet. Each row says when the run started, its repositories, whether it is complete, its backend and where it was made ("2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."), then whether its Claude Code session files remain ("Claude Code session files remain on this machine: 2 of the 2 sessions listed." or "No Claude Code session files are listed for this run."). A run that keeps a list of sessions has **Delete source**, with the same confirmation and result line as on the Inspection screen and on the command line; once it is done the row is read again and says that no session file is listed. A run made by `camerata inspect` also has **Import into a project**. A run is in this list because no project holds its repositories, so here the import is refused and the line on the row names the repositories a project needs ("No project in the app holds exactly the repositories of run X (acme/widget). Create a project with exactly these repositories, open it and press Import into a project on this run's row on its Inspection screen."). That is the way to import it: create a project with exactly those repositories, open it and on its Inspection screen find the run under **Command line runs to import into this project** (or, when it kept Claude Code sessions, under **Saved runs with Claude Code session files**). Press **Import into a project** on its row, read "Camerata will import this run's findings into this project for review. The run's saved files stay as they are." and press **Import**. It is the same import as `camerata run import`: the run must be finished, and a refusal is shown on the row with its reason. When it goes through, the row says what was imported ("Imported run X into project Acme (...) as inspection ... with N findings. Open the project to review it.") and offers the import no more. The import goes straight into the open app, with no need to close it. A saved run whose record cannot be read (it was damaged, or saved by a version of Camerata that reads it differently) but that keeps a list of Claude Code sessions is listed here too, by its id, with the note "The run record could not be read." No project can place such a run, so this is the place to remove its session files: it has **Delete source** and no import. Once its session files are removed nothing is left to list, so its row leaves the list and the result line ("The Claude Code session files of run X were removed from this machine. ...") stays above the list. The list is empty, and not shown, when there is no such run. On the command line the same list is:
 
 ```bash
 camerata run outside
@@ -3111,7 +3164,7 @@ camerata run outside
 
 It prints one block per run (its id, when it started, its repositories, its backend and where it was made, then the line about its session files) and the two commands that delete a run's session files and import it. `--json` prints the rows as JSON. It reads only and changes nothing.
 
-**`camerata repeatability` on the Claude Code subscription.** Each of its two passes is a saved run of its own, so its Claude Code sessions are on that run's list like any run's. The report names each run ("saved as run <run id>") and ends with the line "Each run's Claude Code sessions hold the repository's source. Remove them with `camerata run delete-source --run <id>` for each saved run above." Run that command once per run; a project's **Delete source** also removes them when the project holds the repository. These runs have no report and are never resumed: `camerata inspect --resume latest` passes over them, no project lists them and the Projects home lists them under **Command line runs outside every project** (with **Delete source**, and no import, since they have no report). Given by its id to `camerata inspect --resume`, `--rerun-deterministic` or `--recheck-saved`, such a run is refused with words that say it is a pass of `camerata repeatability` and what to run instead: `camerata repeatability` again to measure again, or `camerata inspect` for a report. If the state folder cannot hold the two runs, the command is refused before anything is sent to the model and says to make the state folder writable. On the API backend no session file exists, so nothing is saved.
+**`camerata repeatability` on the Claude Code subscription.** Each of its two passes is a saved run of its own, so its Claude Code sessions are on that run's list like any run's. The report names each run ("saved as run <run id>") and ends with the line "Each run's Claude Code sessions hold the repository's source. Remove them with `camerata run delete-source --run <id>` for each saved run above." Run that command once per run; a project's **Delete source** also removes them when the project holds the repository. These runs have no report and are never resumed: `camerata inspect --resume latest` passes over them, no project lists them and the Projects home lists them under **Runs outside every project** (with **Delete source**, and no import, since they have no report). Given by its id to `camerata inspect --resume`, `--rerun-deterministic` or `--recheck-saved`, such a run is refused with words that say it is a pass of `camerata repeatability` and what to run instead: `camerata repeatability` again to measure again, or `camerata inspect` for a report. If the state folder cannot hold the two runs, the command is refused before anything is sent to the model and says to make the state folder writable. On the API backend no session file exists, so nothing is saved.
 
 If the operator linked the repo to a folder themselves (Repo health, "choose the folder"), Delete works on
 that folder. It can aim at any clone, anywhere on disk, whose `origin` is the project's repo: that
@@ -6034,6 +6087,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
 | "A rule group needs a name." / "The site is already in that rule group." / "A new rule group needs a label." | A move was refused. | Fix the name or pick another group. |
+| "Undo the decision on this group first." | The move made a rule group that now carries a live decision. | Undo the decision on that group, then undo the move. |
 | "A merge needs a reason. Say why these are one problem." / "A site cannot be merged into itself." / "Pick the site to merge into." / "No loaded site matches. Open its rule group in the tree first." | A merge was refused. | Open the target's group, pick it, give a reason. |
 | "A finding needs a repo and a file path" / "a line number" / "a headline and an explanation" / "Load the code at that line first: the finding quotes it." / "That line is blank or past the end of the file." / "A finding the engine missed needs a reason." | An added finding is incomplete. | Fill the field; press **Load code**. |
 | "Finding added, but the evidence check held it..." | The quoted code was not found at that line. | Decide the row; it stays out of every export until then. |

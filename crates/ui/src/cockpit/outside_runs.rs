@@ -1,4 +1,4 @@
-//! The Projects home's list of saved command line runs that sit outside every project (#906).
+//! The Projects home's list of saved runs that sit outside every project (#906, #997).
 //!
 //! A run of `camerata inspect` over folders no project holds, or a pass of `camerata
 //! repeatability`, has no row under any project, so its Claude Code session files (their prompts
@@ -182,10 +182,18 @@ pub(super) fn OutsideRunsList(
     on_changed: EventHandler<()>,
     on_imported: EventHandler<String>,
 ) -> Element {
-    // Runs whose sessions this panel removed: their row keeps the result line after the list is
-    // read again, though the run no longer offers the delete.
-    let mut removed = use_signal(std::collections::BTreeSet::<String>::new);
-    if runs.is_empty() && imported.is_none() {
+    // Runs whose sessions this panel removed, with the server's sentence. A row still listed keeps
+    // its own result line after the list is read again, though the run no longer offers the
+    // delete. A run whose record cannot be read leaves the list once its list is gone (#997, the
+    // product owner's ruling), so its sentence is shown above the list instead and outlives it.
+    let mut removed = use_signal(std::collections::BTreeMap::<String, String>::new);
+    let gone: Vec<String> = removed
+        .read()
+        .iter()
+        .filter(|(id, _)| !runs.iter().any(|run| &run.id == *id))
+        .map(|(_, line)| line.clone())
+        .collect();
+    if runs.is_empty() && imported.is_none() && gone.is_empty() {
         return rsx! {};
     }
     rsx! {
@@ -195,20 +203,28 @@ pub(super) fn OutsideRunsList(
             if let Some(line) = imported {
                 p { class: "onboard-gate-hint outside-run-import-result", "{line}" }
             }
+            for line in gone {
+                p { class: "onboard-gate-hint saved-run-delete-result outside-run-delete-result",
+                    "{line}"
+                }
+            }
             ul { class: "saved-inspection-list outside-runs-list",
                 for run in runs.iter() {
                     {
                         let id = run.id.clone();
-                        let deletable = run.can_delete_source || removed.read().contains(&id);
+                        let deletable = run.can_delete_source || removed.read().contains_key(&id);
                         rsx! {
                             li { key: "{run.id}", class: "outside-run-row",
                                 span { class: "outside-run-line", "{run.line()}" }
+                                if let Some(note) = &run.note {
+                                    p { class: "outside-run-note", "{note}" }
+                                }
                                 p { class: "outside-run-sessions", "{run.session_files_line}" }
                                 if deletable {
                                     RunDeleteSource {
                                         run_id: run.id.clone(),
-                                        on_removed: move |_| {
-                                            removed.write().insert(id.clone());
+                                        on_removed: move |line: String| {
+                                            removed.write().insert(id.clone(), line);
                                             on_changed.call(());
                                         },
                                     }

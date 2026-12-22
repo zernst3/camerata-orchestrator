@@ -429,6 +429,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     // package and the triage log share it: one record serves every export.
     let mut needs_check: Signal<Option<String>> = use_signal(|| None);
     let check_project = project_id.clone();
+    // The last export's refusal, kept for the "Reinstall <tool>" button when it is a changed
+    // Typst install (#709, #1115); cleared by the next export.
+    let mut export_refusal = use_signal(|| Option::<String>::None);
 
     rsx! {
         div { class: "audit-export-panel",
@@ -488,6 +491,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                         let pb = prepared_by();
                         let so = summary_override();
                         loading.set(true);
+                        export_refusal.set(None);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
                             let override_opt = if so.trim().is_empty() { None } else { Some(so) };
@@ -525,7 +529,10 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                     }
                                 }
                                 Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
-                                Err(r) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message),
+                                Err(r) => {
+                                    export_refusal.set(Some(r.message.clone()));
+                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message);
+                                }
                             }
                             loading.set(false);
                         });
@@ -534,6 +541,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 }
             }
             super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
+            if let Some(refusal) = export_refusal() {
+                super::ReinstallToolButton { id: "export-reinstall".to_string(), text: refusal }
+            }
             OperatorFiles { project_id: operator_project, inspection: operator_inspection, needs_check }
         }
     }

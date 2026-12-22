@@ -1934,7 +1934,7 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
             "/api/inspections/:id/delete-source",
             post(delete_run_source),
         )
-        // Command line runs outside every project (#906): listed, and imported from the app.
+        // Runs outside every project (#906, #997): listed, and imported from the app.
         .route(
             "/api/inspections/outside",
             get(crate::client_source::outside_runs::list_route),
@@ -2395,6 +2395,8 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
         .merge(crate::routes::rewrite_advisory_routes())
         // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.
         .merge(crate::routes::diagnostic_bundle_routes())
+        // A pinned tool's reinstall (#1115): `routes/tool_reinstall_route.rs`.
+        .merge(crate::routes::tool_reinstall_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::native_units::unknown_native_unit_gate,
@@ -3397,11 +3399,18 @@ pub(crate) async fn start_audit_job(
                         if let Some(p) = &prior {
                             store.save_prior_manifest(p);
                         }
-                        let _ = rs::prune_runs(
+                        let pruned = rs::prune_runs(
                             &project_key,
                             rs::DEFAULT_KEEP_RUNS,
                             state.storage_roots.claude_projects_dir.as_deref(),
                         );
+                        for (run_id, why) in &pruned.failed {
+                            eprintln!(
+                                "[camerata-server] the saved-run cleanup could not remove run \
+                                 {run_id} ({why}); it is kept and the next cleanup or delete \
+                                 finishes it"
+                            );
+                        }
                         Some(store)
                     }
                     Err(e) => {
@@ -5957,6 +5966,8 @@ mod git_read_notes_tests;
 mod intel_refusal_tests;
 #[cfg(test)]
 mod site_key_paths_tests;
+#[cfg(test)]
+mod tool_reinstall_route_tests;
 
 #[cfg(test)]
 mod draft_tests;
