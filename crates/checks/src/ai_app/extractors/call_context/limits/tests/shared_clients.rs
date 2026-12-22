@@ -155,3 +155,35 @@ fn a_helper_of_another_file_that_keeps_its_client_is_followed() {
         );
     }
 }
+
+/// Plain Node and Express code loads its libraries with `require` (review of PR 1746).
+#[test]
+fn a_library_loaded_with_require_is_an_import() {
+    for load in [
+        "const OpenAI = require(\"openai\");",
+        "const { OpenAI } = require(\"openai\");",
+        "const OpenAI = require(\"openai\").default;",
+    ] {
+        for (options, want) in [
+            ("", "none / library / n/a"),
+            (", max_tokens: 5", "set:5 / library / n/a"),
+        ] {
+            assert_eq!(
+                super::one(
+                    "server.js",
+                    &format!("const express = require(\"express\");\n{load}\nconst openai = new OpenAI();\nconst app = express();\napp.post(\"/ask\", async (req, res) => res.json(await openai.chat.completions.create({{ model: \"gpt-4o\", messages: req.body.messages{options} }})));\n")
+                ),
+                want,
+                "{load} {options}"
+            );
+        }
+    }
+    let shared = "const OpenAI = require(\"openai\");\nconst openai = new OpenAI({ timeout: 9000 });\nmodule.exports = { openai };\n";
+    let ask = "const { openai } = require(\"./openai\");\nexports.ask = () => openai.chat.completions.create({ model: \"gpt-4o\", messages: [] });\n";
+    let found = super::one_of(&[("lib/openai.js", shared), ("lib/ask.js", ask)]);
+    // `module.exports` is not followed: the time limit is open there, never reported.
+    assert!(
+        found.starts_with("none / ") && !found.contains("/ none"),
+        "{found}"
+    );
+}

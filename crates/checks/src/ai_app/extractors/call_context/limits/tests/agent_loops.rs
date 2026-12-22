@@ -1,6 +1,6 @@
 //! The limit on the number of steps: loops written by hand and the ones a library runs.
 
-use super::{all, one, sites, table};
+use super::{all, one, one_of, sites, table};
 
 /// A hand-written tool loop in TypeScript, with `head` as the loop's head and `extra` in it.
 fn loop_ts(head: &str, extra: &str) -> String {
@@ -244,4 +244,164 @@ fn the_loops_line_is_on_the_map() {
     let found = sites(&[("src/agent.ts", source.as_str())]);
     let at = found[0].limits.agent_loop.as_ref().unwrap();
     assert_eq!((at.file.as_str(), at.line), ("src/agent.ts", 6));
+}
+
+/// A loop written around one body, with the call in it.
+fn free_loop(before: &str, head: &str, body: &str) -> String {
+    format!("import OpenAI from \"openai\";\nconst openai = new OpenAI();\nexport async function run(messages, job) {{\n  {before}\n  {head} {{\n{body}\n  }}\n}}\n")
+}
+
+const ASK: &str = "    const r = await openai.chat.completions.create({ model: \"gpt-4o\", messages, tools: TOOLS, max_tokens: 5 });\n    const m = r.choices[0].message;\n    messages.push(m);\n";
+const FEED: &str = "    for (const c of m.tool_calls) messages.push({ role: \"tool\", tool_call_id: c.id, content: await use(c) });";
+const STOP: &str = "    if (!m.tool_calls) return m.content;\n";
+
+fn steps(source: &str) -> String {
+    one("src/agent.ts", source)
+        .rsplit(" / ")
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn wrong(cases: &[(&str, String, &str)]) -> Vec<String> {
+    cases
+        .iter()
+        .filter_map(|(name, source, want)| {
+            let got = steps(source);
+            let holds = got == *want || (*want == "set" && got.starts_with("set:"));
+            (!holds).then(|| format!("{name}: want {want}, got {got}"))
+        })
+        .collect()
+}
+
+/// A loop that something other than the model can end is never reported (review of PR 1746).
+#[test]
+fn a_loop_that_something_else_can_end_is_open_or_limited() {
+    let cases = [
+        ("a spend check in each step", free_loop("", "while (true)", &format!("    if (!(await credits.charge(job.userId))) return;\n{ASK}{STOP}{FEED}")), "open"),
+        ("a check in a function", free_loop("", "while (true)", &format!("    if (await tooMany(job)) break;\n{ASK}{STOP}{FEED}")), "open"),
+        ("a flag of the job", free_loop("", "while (true)", &format!("    if (job.stopped) return;\n{ASK}{STOP}{FEED}")), "open"),
+        ("counted down in the head", free_loop("let left = 6;", "while (left--)", &format!("{ASK}{STOP}{FEED}")), "set"),
+        ("the last step may use no tool", free_loop("let n = 0;", "while (true)", &format!("    const last = n >= 6;\n    const r = await openai.chat.completions.create({{ model: \"gpt-4o\", messages, tools: TOOLS, tool_choice: last ? \"none\" : \"auto\", max_tokens: 5 }});\n    const m = r.choices[0].message;\n    n++;\n{STOP}{FEED}")), "open"),
+        ("an error ends it", free_loop("", "while (true)", &format!("    try {{\n{ASK}{STOP}{FEED}\n    }} catch (e) {{ return null; }}")), "open"),
+        ("tokens used", free_loop("", "while (true)", &format!("{ASK}    if (r.usage.total_tokens > 90000) return m.content;\n{STOP}{FEED}")), "open"),
+        ("each round is a new job", free_loop("", "while (true)", &format!("    const messages = await jobs.next();\n{ASK}{STOP}{FEED}")), "open"),
+        ("a condition of the job", free_loop("", "while (!job.cancelled)", &format!("{ASK}{STOP}{FEED}")), "open"),
+    ];
+    let wrong = wrong(&cases);
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A second call in the loop that offers no tools: the model cannot ask again.
+#[test]
+fn a_loop_whose_other_call_has_no_tools_is_open() {
+    let source = free_loop("", "while (true)", &format!("{ASK}{FEED}\n    const last = await openai.chat.completions.create({{ model: \"gpt-4o\", messages, max_tokens: 5 }});\n    if (last.choices[0].message.content) return last;"));
+    let found = all("src/agent.ts", &source);
+    assert!(found.iter().all(|l| !l.ends_with("none")), "{found:?}");
+}
+
+/// Endless loops the first version did not see (review of PR 1746).
+#[test]
+fn an_endless_loop_is_found_behind_what_looks_like_a_limit() {
+    let cases = [
+        ("text that is collected", free_loop("let text = \"\";", "while (true)", &format!("{ASK}    text += m.content;\n    if (text !== \"\") return text;\n{FEED}")), "none"),
+        ("the length of the answer", free_loop("", "while (true)", &format!("{ASK}    if (m.content && m.content.length > 20) return m.content;\n{FEED}")), "none"),
+        ("a list built from the answer", free_loop("", "while (true)", &format!("{ASK}    const calls = m.tool_calls ?? [];\n    if (calls.length === 0) return m.content;\n{FEED}")), "none"),
+        ("a switch on the reason", free_loop("", "while (true)", &format!("{ASK}    switch (r.choices[0].finish_reason) {{ case \"stop\": return m.content; default: break; }}\n{FEED}")), "none"),
+        ("a small function over the answer", free_loop("", "while (true)", &format!("{ASK}    if (!m.tool_calls.some((c) => c.type === \"function\")) return m.content;\n{FEED}")), "none"),
+        ("a flag set from the answer", free_loop("let done = false;", "while (!done)", &format!("{ASK}    if (!m.tool_calls) done = true;\n    else {FEED}")), "none"),
+        ("the calls go on and the last line returns", free_loop("", "while (true)", &format!("{ASK}    if (m.tool_calls) {{\n{FEED}\n      continue;\n    }}\n    return m.content;")), "none"),
+    ];
+    let wrong = wrong(&cases);
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// The model is asked again inside the loop over its tool calls: that loop is no limit, and the
+/// one around it has none.
+#[test]
+fn a_loop_over_the_tool_calls_is_no_limit_on_the_steps() {
+    let source = "import OpenAI from \"openai\";\nconst openai = new OpenAI();\nexport async function run(messages) {\n  let r = await ask(messages);\n  while (r.tool_calls) {\n    for (const c of r.tool_calls) {\n      messages.push({ role: \"tool\", tool_call_id: c.id, content: await use(c) });\n      r = await ask(messages);\n    }\n  }\n}\nasync function ask(messages) {\n  return (await openai.chat.completions.create({ model: \"gpt-4o\", messages, tools: TOOLS, max_tokens: 5 })).choices[0].message;\n}\n";
+    assert_eq!(steps(source), "none");
+}
+
+/// A bounded agent inside an endless worker is bounded.
+#[test]
+fn a_counted_agent_inside_an_endless_worker_is_limited() {
+    let source = "from openai import OpenAI\nclient = OpenAI()\ndef work(queue):\n    while True:\n        messages = queue.wait()\n        for _ in range(8):\n            r = client.chat.completions.create(model=\"gpt-4o\", messages=messages, tools=TOOLS, max_tokens=5)\n            if not r.choices[0].message.tool_calls:\n                break\n            messages.append({\"role\": \"tool\", \"content\": use(r)})\n";
+    assert_eq!(one("app/worker.py", source), "set:7 / library / set:6");
+}
+
+/// The Responses API calls the conversation `input`, and OpenAI's guide keeps it in `input_list`
+/// (https://developers.openai.com/api/docs/guides/function-calling).
+#[test]
+fn the_conversation_may_be_called_input() {
+    let ts = "import OpenAI from \"openai\";\nconst openai = new OpenAI();\nexport async function run(q) {\n  const input = [{ role: \"user\", content: q }];\n  while (true) {\n    const r = await openai.responses.create({ model: \"gpt-4o\", input, tools: TOOLS, max_output_tokens: 5 });\n    input.push(...r.output);\n    const calls = r.output.filter((o) => o.type === \"function_call\");\n    if (!calls.length) return r.output_text;\n    for (const c of calls) input.push({ type: \"function_call_output\", call_id: c.call_id, output: await use(c) });\n  }\n}\n";
+    assert_eq!(steps(ts), "none");
+    let py = "from openai import OpenAI\nclient = OpenAI()\ndef run(q):\n    input_list = [{\"role\": \"user\", \"content\": q}]\n    while True:\n        r = client.responses.create(model=\"gpt-4o\", input=input_list, tools=TOOLS, max_output_tokens=5)\n        input_list += r.output\n        calls = [o for o in r.output if o.type == \"function_call\"]\n        if not calls:\n            return r.output_text\n        for c in calls:\n            input_list.append({\"type\": \"function_call_output\", \"call_id\": c.call_id, \"output\": use(c)})\n";
+    assert_eq!(one("app/agent.py", py), "set:6 / library / none");
+}
+
+/// The call in one file and the loop in another, the most common way to lay out an agent.
+#[test]
+fn a_loop_in_another_file_is_found_through_its_import() {
+    let llm = "import OpenAI from \"openai\";\nconst openai = new OpenAI();\nexport async function callModel(messages) {\n  return openai.chat.completions.create({ model: \"gpt-4o\", messages, tools: TOOLS, max_tokens: 5 });\n}\n";
+    let agent = |import: &str, call: &str, head: &str| {
+        format!("{import}\nexport async function run(messages) {{\n  {head} {{\n    const r = await {call}(messages);\n    const m = r.choices[0].message;\n    if (!m.tool_calls) return m.content;\n    for (const c of m.tool_calls) messages.push({{ role: \"tool\", tool_call_id: c.id, content: await use(c) }});\n  }}\n}}\n")
+    };
+    for (import, call, head, want) in [
+        (
+            "import { callModel } from \"./llm\";",
+            "callModel",
+            "while (true)",
+            "set:4 / library / none",
+        ),
+        (
+            "import * as llm from \"./llm\";",
+            "llm.callModel",
+            "while (true)",
+            "set:4 / library / none",
+        ),
+        (
+            "import { callModel } from \"@/lib/llm\";",
+            "callModel",
+            "for (let i = 0; i < 6; i++)",
+            "set:4 / library / set:src/lib/agent.ts:3",
+        ),
+        (
+            "import { callModel } from \"./other\";",
+            "callModel",
+            "while (true)",
+            "set:4 / library / n/a",
+        ),
+    ] {
+        let agent = agent(import, call, head);
+        assert_eq!(
+            one_of(&[
+                ("src/lib/llm.ts", llm),
+                ("src/lib/agent.ts", agent.as_str())
+            ]),
+            want,
+            "{import} {head}"
+        );
+    }
+    let py_llm = "from openai import OpenAI\nclient = OpenAI()\ndef call_model(messages):\n    return client.chat.completions.create(model=\"gpt-4o\", messages=messages, tools=TOOLS, max_tokens=5)\n";
+    let py_agent = "from app.llm import call_model\ndef run(messages):\n    while True:\n        r = call_model(messages)\n        if not r.choices[0].message.tool_calls:\n            return r\n        messages.append({\"role\": \"tool\", \"content\": use(r)})\n";
+    assert_eq!(
+        one_of(&[("app/llm.py", py_llm), ("app/agent.py", py_agent)]),
+        "set:4 / library / none"
+    );
+    // A method is called on an object, which is not followed: the answer is open, never silent.
+    let class = "import OpenAI from \"openai\";\nexport class Llm {\n  client = new OpenAI();\n  async callModel(messages) {\n    return this.client.chat.completions.create({ model: \"gpt-4o\", messages, tools: TOOLS, max_tokens: 5 });\n  }\n}\n";
+    let uses = agent(
+        "import { Llm } from \"./llm\";",
+        "new Llm().callModel",
+        "while (true)",
+    );
+    assert_eq!(
+        one_of(&[
+            ("src/lib/llm.ts", class),
+            ("src/lib/agent.ts", uses.as_str())
+        ]),
+        "set:5 / library / open"
+    );
 }

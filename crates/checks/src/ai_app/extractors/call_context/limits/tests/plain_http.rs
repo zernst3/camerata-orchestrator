@@ -246,3 +246,32 @@ fn a_session_with_a_replaced_function_is_open() {
         "set:6 / open / n/a"
     );
 }
+
+/// Requests that write no answer are not asked for a limit on it (review of PR 1746).
+#[test]
+fn files_stores_and_counted_tokens_need_no_limit() {
+    for url in [
+        "https://api.openai.com/v1/files",
+        "https://api.openai.com/v1/vector_stores/vs_1/files",
+        "https://api.openai.com/v1/threads",
+        "https://api.openai.com/v1/models/gpt-4o",
+    ] {
+        assert_eq!(
+            super::one(
+                "src/a.ts",
+                &format!(
+                    "export const a = (b) => fetch(\"{url}\", {{ method: \"POST\", body: b }});\n"
+                )
+            ),
+            "n/a / n/a / n/a",
+            "{url}"
+        );
+    }
+    assert_eq!(
+        super::one(
+            "src/a.ts",
+            "import Anthropic from \"@anthropic-ai/sdk\";\nconst c = new Anthropic();\nexport const a = (messages) => c.messages.countTokens({ model: \"claude-opus-4-1\", messages });\n"
+        ),
+        "n/a / n/a / n/a"
+    );
+}
