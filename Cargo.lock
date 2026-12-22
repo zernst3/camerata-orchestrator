@@ -885,6 +885,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "camerata-ai-detect",
+ "camerata-api-types",
  "camerata-core",
  "camerata-liveness",
  "camerata-rules",

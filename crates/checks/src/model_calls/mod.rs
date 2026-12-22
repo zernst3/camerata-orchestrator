@@ -133,6 +133,7 @@ use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
 pub use crate::ai_app::inventory::{Coverage, MapCoverage, NotReadKind};
+pub(crate) use ecma::normalize_specifier;
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// The library of a plain HTTP entry whose request this extractor does not read (#723): a model

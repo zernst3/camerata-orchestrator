@@ -82,7 +82,7 @@ fn worth_parsing(source: &str) -> bool {
 /// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts, builds and
 /// versions dropped (`npm:openai@4`, `jsr:@openai/openai` and `https://esm.sh/v135/openai@4.20.0`
 /// are all `openai`). The forms are in [`super::specifier`] (#723).
-pub(super) fn normalize_specifier(specifier: &str) -> String {
+pub(crate) fn normalize_specifier(specifier: &str) -> String {
     super::specifier::module_of(specifier)
 }
 
