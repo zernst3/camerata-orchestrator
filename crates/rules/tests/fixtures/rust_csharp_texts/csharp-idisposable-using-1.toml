@@ -1,0 +1,24 @@
+rule = "CSHARP-IDISPOSABLE-USING-1"
+gone = [
+    "no try-finally blocks",
+]
+
+[[silent]]
+code = "Stream? s = null; try { s = File.OpenRead(p); Check(s); return s; } catch { s?.Dispose(); throw; }"
+because = "A method that returns the disposable object, hands it to a new owner or keeps it in a field does not wrap it in using"
+
+[[silent]]
+code = "var http = httpClientFactory.CreateClient(\"mail\");"
+because = "HttpClient instances from IHttpClientFactory need no using"
+
+[[silent]]
+code = "await using var tx = await db.Database.BeginTransactionAsync();"
+because = "Types that implement IAsyncDisposable use `await using`"
+
+[[reported]]
+code = "var conn = new SqlConnection(cs); try { conn.Open(); } finally { conn.Dispose(); }"
+because = "IDisposable objects that never leave the method are created and then released in an explicit try-finally block"
+
+[[reported]]
+code = "var reader = new StreamReader(path); return reader.ReadToEnd();"
+because = "IDisposable resources are declared with the `using` keyword"
