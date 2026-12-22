@@ -1,6 +1,6 @@
 //! #1193, step A8 (in part): triage in the Review tree after a real inspection. The operator runs
 //! the inspection, opens Review, opens the tree down to a rule's sub-group, opens a site and
-//! decides it five ways: keep (Confirmed), ignore, tech debt, false positive, and merge a
+//! decides it five ways: keep (Confirmed), ignore, tech debt, false positive and merge a
 //! duplicate into another site. At each decision the screen reads the decision on the site's
 //! detail, the strip's counts move by exactly one, and the server's decision file holds the
 //! record with its reason.

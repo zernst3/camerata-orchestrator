@@ -494,7 +494,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    files, Finishing) and a message names the folder when it is done.
 
    - **A private repository needs the GitHub token saved in Settings first** (the GitHub Token row).
-     Camerata uses it only for this clone, holds it in memory while the clone runs, and never writes it
+     Camerata uses it only for this clone, holds it in memory while the clone runs and never writes it
      into the clone, a message or a log. Without it a public repository still clones.
    - **No workspace folder yet?** Camerata does not open an empty folder picker. It says no workspace
      folder is set and offers one, `<your home folder>/Camerata/repos` by default. **Use this folder**
@@ -573,7 +573,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **A failed Propose rules says why and offers Retry.** When Propose rules cannot finish, a red
    notice appears under the button with one plain sentence for the cause and a **Retry** button. The
    causes are: no model key ("Add an Anthropic key in Settings, then press Retry"), the model
-   refused the request, the service could not be reached, the attempt took too long, and no
+   refused the request, the service could not be reached, the attempt took too long and no
    repository could be read (the sentence names it and says to check that its folder is still
    there). A failure Camerata cannot place still shows a sentence with what it saw, and Retry. The
    rules you had chosen before the failure stay chosen: a failed attempt changes nothing on the

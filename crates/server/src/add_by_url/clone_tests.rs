@@ -1,7 +1,7 @@
 //! The clone behind "Add a repository by GitHub address" (#1186), against a remote the test
 //! serves on a loopback port. The token in every test is made up when the test runs; the tests
 //! search for it after a clone and after each failure: in the requests the remote received, in
-//! the clone's own files, in the log, and in every message.
+//! the clone's own files, in the log and in every message.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

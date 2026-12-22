@@ -32,7 +32,7 @@ impl std::fmt::Debug for Token {
     }
 }
 
-/// The forms the token can take inside text: itself, percent-encoded, and the base64 of the
+/// The forms the token can take inside text: itself, percent-encoded and the base64 of the
 /// `user:token` pair an `Authorization: Basic` header carries.
 fn forms(token: &str) -> Vec<String> {
     let engine = base64::engine::general_purpose::STANDARD;

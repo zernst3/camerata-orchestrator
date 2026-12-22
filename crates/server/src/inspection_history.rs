@@ -204,7 +204,7 @@ pub fn rows(entries: &[InspectionEntry], unfinished: &[InspectionSummary]) -> Ve
 /// The query of the list route.
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct HistoryQuery {
-    /// Text the row must hold: a repository, the state word, the date, or the id.
+    /// Text the row must hold: a repository, the state word, the date or the id.
     #[serde(default)]
     pub q: Option<String>,
     /// One state word: `complete`, `stopped`, `failed` or `running`.
