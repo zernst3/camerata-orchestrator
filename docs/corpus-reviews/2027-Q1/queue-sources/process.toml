@@ -1,0 +1,128 @@
+# Corpus review, Q1 2027, issue #1221. Domain: process. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 4 rules. CURRENT 3, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1):
+# - PROCESS-ADO-LINK-1 [Fact, medium] was SHIFTED
+#   Accept.
+#
+# Where the first verdict or its advice is wrong:
+# - PROCESS-ADO-LINK-1: The verdict is right, but it says that the report changes. The rule has
+#   inspectable = false, so a scan never judges it.
+#
+# CURRENT: PROCESS-BRANCH-NAMING-1, PROCESS-COMMIT-DOC-1, PROCESS-CONVENTIONAL-COMMIT-1.
+
+[[entry]]
+rule = "PROCESS-ADO-LINK-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. Confirmed on the Microsoft page: AB# in a pull request title does not create a link on the work item. commitlint opened and fits. The rule is not inspectable, so no client report changes, only the check that a project wires itself."
+since = "unknown, read in the current page"
+should_say = "In the first directive replace \"and every PR title when PR coverage is in use\" with \"and every PR description when PR coverage is in use\". Add: \"In Azure Boards a reference in the title alone creates no link.\""
+seriousness = "medium"
+recommend = "Fact. Accept."
+
+[[entry.sources]]
+title = "Link GitHub commits, PRs, branches and issues to work items: Azure Boards: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github?view=azure-devops"
+cited = "https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github"
+version = "2026-07-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "commitlint"
+address = "https://commitlint.js.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PROCESS-BRANCH-NAMING-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Microsoft's guide lists the prefixes feature/, bugfix/ and hotfix/ and GitHub gives a workflow the branch name. The cited article uses release-* and hotfix-* and no prefix for feature branches and its author added in 2020 that teams with continuous delivery should prefer a simpler workflow. Microsoft's guide is the better source."
+
+[[entry.sources]]
+title = "Vincent Driessen: A successful Git branching model"
+address = "https://nvie.com/posts/a-successful-git-branching-model/"
+version = "2010-01-05, note of 2020-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Contexts reference: GitHub Docs"
+address = "https://docs.github.com/en/actions/reference/workflows-and-actions/contexts"
+cited = "https://docs.github.com/en/actions/learn-github-actions/contexts#github-context"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Git branching guidance: Azure Repos: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/azure/devops/repos/git/git-branching-guidance?view=azure-devops"
+version = "2026-02-17"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PROCESS-COMMIT-DOC-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. commitlint has rules for an empty and for a short body and the article asks for a body that explains what and why. The article also says that not every commit needs a body, for example a typo fix. The rule is an opt-in choice of the project, so this is a limit to mention and not a contradiction."
+
+[[entry.sources]]
+title = "Chris Beams: How to Write a Git Commit Message"
+address = "https://cbea.ms/git-commit/"
+version = "2014-08-31"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.sources]]
+title = "commitlint"
+address = "https://commitlint.js.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Rules: commitlint"
+address = "https://commitlint.js.org/reference/rules.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PROCESS-CONVENTIONAL-COMMIT-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. The specification is at version 1.0.0 and asks for exactly the shape in the rule: a type, an optional scope, an optional exclamation mark, a colon and a description."
+
+[[entry.sources]]
+title = "Conventional Commits: specification"
+address = "https://www.conventionalcommits.org/"
+version = "1.0.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "commitlint"
+address = "https://commitlint.js.org/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
