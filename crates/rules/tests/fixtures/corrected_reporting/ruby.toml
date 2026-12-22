@@ -39,3 +39,11 @@ unsafe = "User.create!(name: 'Alice', email: 'a@example.com', role: 'admin') rep
 unsafe_text = "Where the project uses factories, avoid fixtures (test/fixtures/) and bare Model.create calls in spec bodies."
 not_a_fault = "rails-fixtures"
 gone = ["cannot express dynamic values", "touching every fixture file", "avoid Rails fixtures and bare", "one file per model,,"]
+
+[[case]]
+rule = "RUBY-RAILS-EAGER-LOAD-1"
+correct = "User.preload(:address).limit(5).each { |u| u.address.city }"
+correct_text = "must call `.includes(:association)` or `.preload(:association)`"
+unsafe = "User.limit(5).each { |u| u.address.city }"
+unsafe_text = "Calling `.association` on each record in a loop"
+gone = ["with includes or eager_load at the query site", "without a corresponding `.includes` at the query site"]
