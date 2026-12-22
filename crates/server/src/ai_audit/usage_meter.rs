@@ -764,7 +764,7 @@ pub const STAGE_CALIBRATION: &str = "calibration (verification and hour estimate
 pub const STAGE_DETAIL: &str = "detail regeneration";
 pub const STAGE_FIX: &str = "fix-specific generation";
 pub const STAGE_CLONE_JUDGE: &str = "clone-advisory judge";
-pub const STAGE_DEEP: &str = "deep compliance tier";
+pub const STAGE_DEEP: &str = "deep security review";
 pub const STAGE_FINDER: &str = "agent finder";
 pub const STAGE_GROUP_REVIEW: &str = "group review";
 
