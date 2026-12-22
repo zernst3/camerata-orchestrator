@@ -217,3 +217,18 @@ async fn only_no_store_keeps_a_token_out_of_a_cache() {
     let applies_when = rule.qualifies().unwrap_or_default();
     assert!(!applies_when.contains("equivalent"), "{applies_when}");
 }
+
+#[tokio::test]
+async fn full_loader_is_not_called_safe() {
+    check(&[Case {
+        rule: "SEC-NO-UNSAFE-DESERIALIZATION-1",
+        correct_code: &["yaml.safe_load() or yaml.load(Loader=SafeLoader)"],
+        still_a_fault: &[
+            "yaml.load without SafeLoader",
+            "PyYAML version older than 5.4",
+            "BinaryFormatter",
+        ],
+        gone: &["SafeLoader/FullLoader"],
+    }])
+    .await;
+}
