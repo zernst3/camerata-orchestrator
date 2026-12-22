@@ -63,3 +63,12 @@ correct_text = "A test that uses only the public API may sit in another package.
 unsafe = "src/test/java/com/example/test/OrderServiceTest.java with OrderService.recalculate() made public for it"
 unsafe_text = "Do not make production members public only so that a test in another package can reach them."
 gone = ["every test class sits in the same package", "diverges from Maven convention", "Do not create a separate top-level test package"]
+
+[[case]]
+rule = "JAVA-SPRING-THIN-CONTROLLERS-1"
+correct = "@GetMapping(\"/orders/{id}\") OrderDto get(@PathVariable Long id) { return service.get(id); }"
+correct_text = "either directly (with @ResponseStatus where needed) or in a ResponseEntity."
+unsafe = "@PostMapping(\"/orders\") OrderDto create(@RequestBody NewOrder o) { if (o.total() > limit) { ... } orders.save(...); stock.reduce(...); }"
+unsafe_text = "call repositories directly and construct the response"
+unsafe_in = "fat-controllers-inline-logic"
+gone = ["map the service result to a ResponseEntity with", "cannot be unit-tested without spinning up", "proxy chain to play together", "ambiguous AOP proxy"]
