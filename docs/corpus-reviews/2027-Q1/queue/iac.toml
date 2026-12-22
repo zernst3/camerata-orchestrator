@@ -1,29 +1,31 @@
 # Corpus review Q1 2027: iac. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
-# COUNTS: 9 rules. CURRENT 2, SHIFTED 5, UNCERTAIN 2
-# (of the UNCERTAIN: 1 need a decision and 1 only wait for a source not reachable from here).
-# CURRENT rules with a side remark: 2.
+# COUNTS: 9 rules. CURRENT 0, SHIFTED 5, UNCERTAIN 4
+# UNCERTAIN only because a page could not be opened, with no sign of a change: 2.
+# SHIFTED by seriousness: high 0 medium 1 low 4. UNCERTAIN by seriousness: high 1 medium 1 low 2.
+# CURRENT rules with a side remark: 0.
 #
 # ===== SHIFTED (5) =====
 #
-# IAC-TERRAFORM-ACCESS-LOGGING-1 (v1)
-#   Access logs are still off by default. The current CIS benchmark now asks for them on every
-#   web front end, Network Load Balancers, CloudFront and API Gateway included. The rule says
-#   "Network load balancers are not covered". CloudWatch Logs is accepted as a destination too.
-#   Replaced by: CIS v7.1.0 recommendation 4.10, which covers all AWS web front ends that end or
-#   forward HTTP traffic.
+# IAC-TERRAFORM-ACCESS-LOGGING-1 (v1), medium
+#   Changes what is reported. The rule says "Network load balancers are not covered", but the
+#   current CIS benchmark asks for access logs on every web front end, Network Load Balancers,
+#   CloudFront and API Gateway included.
+#   Should say: Network Load Balancers that forward web traffic, CloudFront distributions and
+#   public API Gateway stages follow the same rule. Delivery to CloudWatch Logs counts as well.
 #   Since: between CIS v6.0.0 and v7.1.0
+#   Recommended: Widen the rule to the front ends that CIS v7.1.0 names.
 #   Proposed change, option default, directive:
 #     - Network load balancers are not covered.
 #     + Network Load Balancers that forward web traffic, CloudFront distributions and public API
 #     + Gateway stages follow the same commitment. Delivery to CloudWatch Logs counts as well.
 #
-# IAC-TERRAFORM-ENCRYPTION-AT-REST-1 (v1)
-#   The duty and the defaults are confirmed: an RDS instance "isn't encrypted" by default. The
-#   cited CIS edition is out of date and MITRE discourages CWE-311 for findings.
-#   Replaced by: CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and
-#   the number changed.
+# IAC-TERRAFORM-ENCRYPTION-AT-REST-1 (v1), low
+#   The advice still holds, because an RDS instance "isn't encrypted" by default. The cited CIS
+#   edition is out of date and MITRE discourages CWE-311 for findings.
+#   Should say: The rule cites CIS v7.1.0, recommendations 3.2.1 and 6.1.1, and CWE-312.
 #   Since: CIS v4.0.1 already used other numbers
+#   Recommended: Change the edition, the numbers and the CWE id.
 #   Proposed change, sources, RDS.3 entry:
 #     - CIS AWS Foundations Benchmark v3.0.0 recommendation 2.3.1
 #     + CIS AWS Foundations Benchmark v7.1.0 recommendation 3.2.1
@@ -36,12 +38,12 @@
 #   Also: The Security Hub page may itself still name v3.0.0. It could not be opened. If so,
 #   cite CIS on its own line.
 #
-# IAC-TERRAFORM-NETWORK-EXPOSURE-1 (v1)
-#   The rule stands. In the cited edition 5.2 covers only IPv4. The recommendation is now 6.3
-#   for IPv4 and 6.4 for IPv6 and the cited edition v3.0.0 is several versions old.
-#   Replaced by: CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and
-#   the number changed.
+# IAC-TERRAFORM-NETWORK-EXPOSURE-1 (v1), low
+#   The advice still holds, but the cited CIS edition v3.0.0 is several versions old and its
+#   recommendation 5.2 covers only IPv4. The current numbers are 6.3 for IPv4 and 6.4 for IPv6.
+#   Should say: The rule cites CIS v7.1.0, recommendations 6.3 and 6.4.
 #   Since: renumbered in v4.0.1 and again in v6.0.0
+#   Recommended: Change the edition and the numbers and add IPv6.
 #   Proposed change, sources:
 #     - CIS Amazon Web Services Foundations Benchmark v3.0.0, recommendation 5.2: Ensure no
 #     - security groups allow ingress from 0.0.0.0/0 to remote server administration ports
@@ -51,12 +53,12 @@
 #   Also: CIS names administration ports only. The database ports rest on Security Hub EC2.19,
 #   which could not be opened. MITRE discourages CWE-284 for findings.
 #
-# IAC-TERRAFORM-PUBLIC-BUCKET-1 (v1)
-#   The rule stands: CIS v7.1.0 still asks for Block Public Access and confirms that new buckets
-#   start private. Only the edition and the number changed.
-#   Replaced by: CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and
-#   the number changed.
+# IAC-TERRAFORM-PUBLIC-BUCKET-1 (v1), low
+#   The advice still holds, because CIS v7.1.0 still asks for Block Public Access. Only the
+#   edition and the number changed.
+#   Should say: The rule cites CIS v7.1.0, recommendation 3.1.4.
 #   Since: renumbered in v6.0.0
+#   Recommended: Change the edition and the number.
 #   Proposed change, sources:
 #     - CIS Amazon Web Services Foundations Benchmark v3.0.0, recommendation 2.1.4: Ensure that
 #     - S3 is configured with 'Block Public Access' enabled
@@ -68,12 +70,12 @@
 #   Also: Google's page could not be opened. For Azure, the setting on the storage account
 #   overrides every container, so check that one first.
 #
-# IAC-TERRAFORM-WILDCARD-IAM-POLICY-1 (v1)
-#   The rule stands: CIS v7.1.0 still asks that no policy with full administrative rights is
-#   attached. The rule cites v1.4.0, which is many editions old.
-#   Replaced by: CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and
-#   the number changed.
+# IAC-TERRAFORM-WILDCARD-IAM-POLICY-1 (v1), low
+#   The advice still holds, because CIS v7.1.0 still asks that no policy with full
+#   administrative rights is attached. The rule cites v1.4.0, which is many editions old.
+#   Should say: The rule cites CIS v7.1.0, recommendation 2.14.
 #   Since: renumbered in v5.0.0, v6.0.0 and v7.1.0
+#   Recommended: Change the edition and the number.
 #   Proposed change, sources:
 #     - CIS Amazon Web Services Foundations Benchmark v1.4.0, recommendation 1.16: Ensure IAM
 #     - policies that allow full "*:*" administrative privileges are not attached
@@ -81,15 +83,14 @@
 #     + policies that allow full "*:*" administrative privileges are not attached
 #   Also: MITRE discourages CWE-269 for findings.
 #
-# ===== UNCERTAIN: a decision for the owner (1) =====
+# ===== UNCERTAIN: a decision for the owner (2) =====
 #
-# IAC-TERRAFORM-DATABASE-EXPOSURE-1 (v1)
-#   The aim is current (CIS v7.1.0, recommendation 3.2.3). One sentence may give false comfort:
-#   "publicly_accessible = false or leave it unset". At the AWS API an unset value means public
-#   for every engine except Aurora when no subnet group or the default one is used.
-#   Question: Does the Terraform provider always send false when the argument is unset? Its
-#   documentation is not reachable from here. Until that is confirmed, ask for an explicit
-#   false.
+# IAC-TERRAFORM-DATABASE-EXPOSURE-1 (v1), high
+#   Changes what is reported. The aim is current, but the rule accepts "leave it unset", while
+#   at the AWS API an unset value can mean public. The pages of AWS and Terraform that would
+#   settle it could not be opened.
+#   Recommended: Ask for an explicit publicly_accessible = false until the default of the
+#   Terraform provider is confirmed.
 #   Proposed change, option default, directive:
 #     - set `publicly_accessible = false` or leave it unset.
 #     + set `publicly_accessible = false` explicitly.
@@ -100,12 +101,12 @@
 #     + RDS instances are not publicly accessible
 #   Also: MITRE discourages CWE-668 for findings.
 #
-# ===== UNCERTAIN: source not reachable from here (1) =====
-#
-# IAC-TERRAFORM-REMOTE-STATE-1 (v1)
-#   Source not reachable from here for the s3 backend, use_lockfile and the deprecation of
-#   dynamodb_table. Microsoft confirms the reasons: state is "stored in plain text and might
-#   contain secrets", local state does not suit a team and locking prevents corruption.
+# IAC-TERRAFORM-REMOTE-STATE-1 (v1), medium
+#   The HashiCorp pages on the s3 backend, use_lockfile and the retirement of dynamodb_table
+#   could not be opened. Microsoft confirms the reasons: state "might contain secrets" and
+#   locking prevents corruption.
+#   Recommended: Check the lock settings at HashiCorp first, because the rule names an argument
+#   that may be on its way out.
 #   Proposed change, cwe:
 #     - CWE-311
 #     + CWE-312
@@ -113,83 +114,117 @@
 #   fault. The rule could say so. Encryption of the state bucket and who may read it are missing
 #   from the directive although CWE-311 is cited.
 #
-# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (2) =====
+# ===== UNCERTAIN: only a page that could not be opened (2) =====
 #
-# ARCH-IAC-1 (v5)
-#   The same guide accepts documented manual steps where they cannot be avoided. A console
+# ARCH-IAC-1 (v5), low
+#   Microsoft and OWASP still ask for infrastructure in code and for secrets in a managed store.
+#   The book page that the rule cites could not be opened.
+#   Recommended: Confirm as current and cite Microsoft's guide, which anyone can open.
+#   Also: The same guide accepts documented manual steps where they cannot be avoided. A console
 #   change made once is therefore not a defect in every case.
 #
-# IAC-TERRAFORM-DELETION-PROTECTION-1 (v1)
-#   For Aurora the setting on an instance has no effect. AWS says it belongs on the cluster, so
-#   an aws_db_instance check must skip Aurora. MITRE discourages CWE-693 for findings.
+# IAC-TERRAFORM-DELETION-PROTECTION-1 (v1), low
+#   AWS still leaves deletion protection off by default and CIS v7.1.0 now has a recommendation
+#   of its own for it. The cited pages of AWS and HashiCorp could not be opened.
+#   Recommended: Confirm as current once the pages open and add the CIS recommendation as a
+#   source.
 #   Proposed addition, sources:
 #     + CIS Amazon Web Services Foundations Benchmark v7.1.0, recommendation 3.2.5: Ensure
 #     + Deletion Protection is Enabled for RDS Instances
+#   Also: For Aurora the setting on an instance has no effect. AWS says it belongs on the
+#   cluster, so an aws_db_instance check must skip Aurora. MITRE discourages CWE-693 for
+#   findings.
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (0) =====
+# none
 #
 
 [[entry]]
 rule = "ARCH-IAC-1"
 rule_version = 5
-verdict = "CURRENT"
-reason = "Microsoft's guides still ask for infrastructure changes \"only through code\" and for secrets in a managed secret store and not in source."
+verdict = "UNCERTAIN"
+reason = "Microsoft and OWASP still ask for infrastructure in code and for secrets in a managed store. The book page that the rule cites could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current and cite Microsoft's guide, which anyone can open."
+
+[[entry.sources]]
+title = "OWASP Secrets Management Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Architecture strategies for using infrastructure as code - Microsoft Azure Well-Architected Framework"
 address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/infrastructure-as-code-design"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: What is infrastructure as code (IaC)?"
 address = "https://learn.microsoft.com/en-us/devops/deliver/what-is-infrastructure-as-code"
 version = "2026-09-04"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for protecting secrets"
 address = "https://learn.microsoft.com/en-us/azure/security/fundamentals/secrets-best-practices"
 version = "2026-12-18"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://www.oreilly.com/library/view/infrastructure-as-code/9781098114664/"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
 why = "host not allowed by the session's network settings"
 
 [[entry]]
 rule = "IAC-TERRAFORM-ACCESS-LOGGING-1"
 rule_version = 1
 verdict = "SHIFTED"
-reason = "Access logs are still off by default. The current CIS benchmark now asks for them on every web front end, Network Load Balancers, CloudFront and API Gateway included. The rule says \"Network load balancers are not covered\". CloudWatch Logs is accepted as a destination too."
-replaced_by = "CIS v7.1.0 recommendation 4.10, which covers all AWS web front ends that end or forward HTTP traffic."
+reason = "Changes what is reported. The rule says \"Network load balancers are not covered\", but the current CIS benchmark asks for access logs on every web front end, Network Load Balancers, CloudFront and API Gateway included."
 since = "between CIS v6.0.0 and v7.1.0"
-
-[[entry.sources]]
-title = "AWS service model in the official botocore package: ELBv2 LoadBalancerAttribute, access_logs.s3.enabled"
-address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
-version = "1.45.6, 2026-12-21"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 4.10, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Microsoft Learn: Microsoft cloud security benchmark - Logging and threat detection"
-address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-logging-threat-detection"
-version = "2026-02-03"
-read_on = "2026-12-22"
+should_say = "Network Load Balancers that forward web traffic, CloudFront distributions and public API Gateway stages follow the same rule. Delivery to CloudWatch Logs counts as well."
+seriousness = "medium"
+recommend = "Widen the rule to the front ends that CIS v7.1.0 names."
 
 [[entry.sources]]
 title = "MITRE CWE-778: Insufficient Logging"
 address = "https://cwe.mitre.org/data/definitions/778.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "AWS service model in the official botocore package: ELBv2 LoadBalancerAttribute, access_logs.s3.enabled"
+address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
+version = "1.45.6, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 4.10, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Microsoft cloud security benchmark - Logging and threat detection"
+address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-logging-threat-detection"
+version = "2026-02-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html"
@@ -211,25 +246,34 @@ why = "host not allowed by the session's network settings"
 rule = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
 rule_version = 1
 verdict = "UNCERTAIN"
-reason = "The aim is current (CIS v7.1.0, recommendation 3.2.3). One sentence may give false comfort: \"publicly_accessible = false or leave it unset\". At the AWS API an unset value means public for every engine except Aurora when no subnet group or the default one is used."
-
-[[entry.sources]]
-title = "AWS service model in the official botocore package: RDS CreateDBInstance PubliclyAccessible, Redshift CreateCluster PubliclyAccessible"
-address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
-version = "1.45.6, 2026-12-21"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 3.2.3, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
+reason = "Changes what is reported. The aim is current, but the rule accepts \"leave it unset\", while at the AWS API an unset value can mean public. The pages of AWS and Terraform that would settle it could not be opened."
+cause = "source not reached"
+seriousness = "high"
+recommend = "Ask for an explicit publicly_accessible = false until the default of the Terraform provider is confirmed."
 
 [[entry.sources]]
 title = "MITRE CWE-668: Exposure of Resource to Wrong Sphere"
 address = "https://cwe.mitre.org/data/definitions/668.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "AWS service model in the official botocore package: RDS CreateDBInstance PubliclyAccessible, Redshift CreateCluster PubliclyAccessible"
+address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
+version = "1.45.6, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 3.2.3, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
@@ -246,26 +290,35 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "IAC-TERRAFORM-DELETION-PROTECTION-1"
 rule_version = 1
-verdict = "CURRENT"
-reason = "AWS still leaves deletion protection off by default for instances and clusters. CIS v7.1.0 now has a recommendation of its own for it (3.2.5, Level 2), which supports a maximum of medium."
-
-[[entry.sources]]
-title = "AWS service model in the official botocore package: RDS CreateDBInstance and CreateDBCluster DeletionProtection, DeleteDBInstance SkipFinalSnapshot"
-address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
-version = "1.45.6, 2026-12-21"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 3.2.5, Level 2 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
+verdict = "UNCERTAIN"
+reason = "AWS still leaves deletion protection off by default and CIS v7.1.0 now has a recommendation of its own for it. The cited pages of AWS and HashiCorp could not be opened."
+cause = "source not reached"
+seriousness = "low"
+recommend = "Confirm as current once the pages open and add the CIS recommendation as a source."
 
 [[entry.sources]]
 title = "MITRE CWE-693: Protection Mechanism Failure"
 address = "https://cwe.mitre.org/data/definitions/693.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "AWS service model in the official botocore package: RDS CreateDBInstance and CreateDBCluster DeletionProtection, DeleteDBInstance SkipFinalSnapshot"
+address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
+version = "1.45.6, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 3.2.5, Level 2 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html"
@@ -283,45 +336,60 @@ why = "host not allowed by the session's network settings"
 rule = "IAC-TERRAFORM-ENCRYPTION-AT-REST-1"
 rule_version = 1
 verdict = "SHIFTED"
-reason = "The duty and the defaults are confirmed: an RDS instance \"isn't encrypted\" by default. The cited CIS edition is out of date and MITRE discourages CWE-311 for findings."
-replaced_by = "CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and the number changed."
+reason = "The advice still holds, because an RDS instance \"isn't encrypted\" by default. The cited CIS edition is out of date and MITRE discourages CWE-311 for findings."
 since = "CIS v4.0.1 already used other numbers"
-
-[[entry.sources]]
-title = "AWS service model in the official botocore package: RDS CreateDBInstance StorageEncrypted, EC2 EnableEbsEncryptionByDefault"
-address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
-version = "1.45.6, 2026-12-21"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendations 3.2.1 and 6.1.1, both Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
+should_say = "The rule cites CIS v7.1.0, recommendations 3.2.1 and 6.1.1, and CWE-312."
+seriousness = "low"
+recommend = "Change the edition, the numbers and the CWE id."
 
 [[entry.sources]]
 title = "NIST SP 800-53 Rev. 5: Security and Privacy Controls: SC-28"
 address = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf"
 version = "Rev. 5, 2020-12-10"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
 
 [[entry.sources]]
 title = "MITRE CWE-311: Missing Encryption of Sensitive Data"
 address = "https://cwe.mitre.org/data/definitions/311.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "AWS service model in the official botocore package: RDS CreateDBInstance StorageEncrypted, EC2 EnableEbsEncryptionByDefault"
+address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
+version = "1.45.6, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendations 3.2.1 and 6.1.1, both Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
 
 [[entry.sources]]
 title = "MITRE CWE-312: Cleartext Storage of Sensitive Information"
 address = "https://cwe.mitre.org/data/definitions/312.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "Microsoft Learn: Microsoft cloud security benchmark - Data protection"
 address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-data-protection"
 version = "2026-02-03"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html"
@@ -335,47 +403,55 @@ why = "host not allowed by the session's network settings"
 address = "https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html"
 why = "host not allowed by the session's network settings"
 
-[[entry.not_opened]]
-address = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
-why = "host not allowed by the session's network settings"
-
 [[entry]]
 rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
 rule_version = 1
 verdict = "SHIFTED"
-reason = "The rule stands. In the cited edition 5.2 covers only IPv4. The recommendation is now 6.3 for IPv4 and 6.4 for IPv6 and the cited edition v3.0.0 is several versions old."
-replaced_by = "CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and the number changed."
+reason = "The advice still holds, but the cited CIS edition v3.0.0 is several versions old and its recommendation 5.2 covers only IPv4. The current numbers are 6.3 for IPv4 and 6.4 for IPv6."
 since = "renumbered in v4.0.1 and again in v6.0.0"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendations 6.3 and 6.4, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "AWS service model in the official botocore package: EC2 AuthorizeSecurityGroupIngress"
-address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
-version = "1.45.6, 2026-12-21"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Microsoft Learn: Azure network security best practices"
-address = "https://learn.microsoft.com/en-us/azure/security/fundamentals/network-best-practices"
-version = "2026-12-16"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Microsoft Learn: Microsoft cloud security benchmark - Network Security"
-address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-network-security"
-version = "2026-02-03"
-read_on = "2026-12-22"
+should_say = "The rule cites CIS v7.1.0, recommendations 6.3 and 6.4."
+seriousness = "low"
+recommend = "Change the edition and the numbers and add IPv6."
 
 [[entry.sources]]
 title = "MITRE CWE-284: Improper Access Control"
 address = "https://cwe.mitre.org/data/definitions/284.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendations 6.3 and 6.4, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.sources]]
+title = "AWS service model in the official botocore package: EC2 AuthorizeSecurityGroupIngress"
+address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
+version = "1.45.6, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Azure network security best practices"
+address = "https://learn.microsoft.com/en-us/azure/security/fundamentals/network-best-practices"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Microsoft cloud security benchmark - Network Security"
+address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-network-security"
+version = "2026-02-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html"
@@ -393,33 +469,43 @@ why = "host not allowed by the session's network settings"
 rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
 rule_version = 1
 verdict = "SHIFTED"
-reason = "The rule stands: CIS v7.1.0 still asks for Block Public Access and confirms that new buckets start private. Only the edition and the number changed."
-replaced_by = "CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and the number changed."
+reason = "The advice still holds, because CIS v7.1.0 still asks for Block Public Access. Only the edition and the number changed."
 since = "renumbered in v6.0.0"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 3.1.4, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "AWS service model in the official botocore package: S3 PublicAccessBlockConfiguration"
-address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
-version = "1.45.6, 2026-12-21"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Microsoft Learn: Remediate anonymous read access to blob data (Azure Resource Manager deployments)"
-address = "https://learn.microsoft.com/en-us/azure/storage/blobs/anonymous-read-access-prevent"
-version = "2026-11-24"
-read_on = "2026-12-22"
+should_say = "The rule cites CIS v7.1.0, recommendation 3.1.4."
+seriousness = "low"
+recommend = "Change the edition and the number."
 
 [[entry.sources]]
 title = "MITRE CWE-732: Incorrect Permission Assignment for Critical Resource"
 address = "https://cwe.mitre.org/data/definitions/732.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 3.1.4, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.sources]]
+title = "AWS service model in the official botocore package: S3 PublicAccessBlockConfiguration"
+address = "https://files.pythonhosted.org/packages/0d/67/b9d2c539eb207be40f02c85bfbf95e4ce1191d4cf1c7b0a8211575c3cfee/botocore-1.45.6-py3-none-any.whl"
+version = "1.45.6, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Remediate anonymous read access to blob data (Azure Resource Manager deployments)"
+address = "https://learn.microsoft.com/en-us/azure/storage/blobs/anonymous-read-access-prevent"
+version = "2026-11-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
@@ -441,25 +527,34 @@ why = "host not allowed by the session's network settings"
 rule = "IAC-TERRAFORM-REMOTE-STATE-1"
 rule_version = 1
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here for the s3 backend, use_lockfile and the deprecation of dynamodb_table. Microsoft confirms the reasons: state is \"stored in plain text and might contain secrets\", local state does not suit a team and locking prevents corruption."
-
-[[entry.sources]]
-title = "Microsoft Learn: Store Terraform state in Azure Storage"
-address = "https://learn.microsoft.com/en-us/azure/developer/terraform/store-state-in-azure-storage"
-version = "2026-09-03"
-read_on = "2026-12-22"
+reason = "The HashiCorp pages on the s3 backend, use_lockfile and the retirement of dynamodb_table could not be opened. Microsoft confirms the reasons: state \"might contain secrets\" and locking prevents corruption."
+cause = "source not reached"
+seriousness = "medium"
+recommend = "Check the lock settings at HashiCorp first, because the rule names an argument that may be on its way out."
 
 [[entry.sources]]
 title = "MITRE CWE-311: Missing Encryption of Sensitive Data"
 address = "https://cwe.mitre.org/data/definitions/311.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Store Terraform state in Azure Storage"
+address = "https://learn.microsoft.com/en-us/azure/developer/terraform/store-state-in-azure-storage"
+version = "2026-09-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "MITRE CWE-312: Cleartext Storage of Sensitive Information"
 address = "https://cwe.mitre.org/data/definitions/312.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://developer.hashicorp.com/terraform/language/manage-sensitive-data"
@@ -477,33 +572,44 @@ why = "host not allowed by the session's network settings"
 rule = "IAC-TERRAFORM-WILDCARD-IAM-POLICY-1"
 rule_version = 1
 verdict = "SHIFTED"
-reason = "The rule stands: CIS v7.1.0 still asks that no policy with full administrative rights is attached. The rule cites v1.4.0, which is many editions old."
-replaced_by = "CIS AWS Foundations Benchmark v7.1.0. The advice is the same, the edition and the number changed."
+reason = "The advice still holds, because CIS v7.1.0 still asks that no policy with full administrative rights is attached. The rule cites v1.4.0, which is many editions old."
 since = "renumbered in v5.0.0, v6.0.0 and v7.1.0"
-
-[[entry.sources]]
-title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 2.14, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
-address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
-version = "v7.1.0 in 5.55.0, 2026-12-11"
-read_on = "2026-12-22"
+should_say = "The rule cites CIS v7.1.0, recommendation 2.14."
+seriousness = "low"
+recommend = "Change the edition and the number."
 
 [[entry.sources]]
 title = "NIST SP 800-53 Rev. 5: Security and Privacy Controls: AC-6"
 address = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf"
 version = "Rev. 5, 2020-12-10"
 read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "Microsoft Learn: Microsoft cloud security benchmark - Privileged Access"
-address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-privileged-access"
-version = "2026-02-03"
-read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
 
 [[entry.sources]]
 title = "MITRE CWE-269: Improper Privilege Management"
 address = "https://cwe.mitre.org/data/definitions/269.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CIS AWS Foundations Benchmark v7.1.0: recommendation 2.14, Level 1 (read as reproduced in the open source tool prowler 5.55.0, not at CIS)"
+address = "https://files.pythonhosted.org/packages/42/aa/3fe88011b617d53e31c9f7898257cd52715c69be34a3c2c65655ed1c90b5/prowler-5.55.0-py3-none-any.whl"
+version = "v7.1.0 in 5.55.0, 2026-12-11"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Microsoft cloud security benchmark - Privileged Access"
+address = "https://learn.microsoft.com/en-us/security/benchmark/azure/mcsb-privileged-access"
+version = "2026-02-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.not_opened]]
 address = "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html"
@@ -515,8 +621,4 @@ why = "host not allowed by the session's network settings"
 
 [[entry.not_opened]]
 address = "https://www.cisecurity.org/benchmark/amazon_web_services"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
 why = "host not allowed by the session's network settings"
