@@ -154,6 +154,8 @@ fn report(
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/webhooks".to_string()],
         stacks: Vec::new(),
