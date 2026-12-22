@@ -6,6 +6,7 @@
 //! something else. Then the read is [`Branch::Perhaps`] and the list of fields is open.
 
 mod about;
+mod early;
 
 use super::Reads;
 use crate::client_server::app::kept::only_reads;
@@ -54,18 +55,26 @@ struct Asking<'r, 'p, 's> {
     reads: &'r Reads<'p, 's>,
     /// The field that is read behind the condition.
     field: Option<&'s str>,
+    /// A condition was passed that only a good answer passes.
+    checked: bool,
     steps: usize,
 }
 
 impl<'s> Reads<'_, 's> {
     /// What the conditions between the call and `node` say about the answer that is read there.
     pub(super) fn branch(&self, node: NodeId, field: Option<&'s str>) -> Branch {
+        self.judged(node, field).0
+    }
+
+    /// The same, and whether a condition that only the good answer passes stands before `node`.
+    pub(super) fn judged(&self, node: NodeId, field: Option<&'s str>) -> (Branch, bool) {
         let mut asking = Asking {
             reads: self,
             field,
+            checked: false,
             steps: MAX_USES,
         };
-        asking.at(node, MAX_FOLLOW)
+        (asking.at(node, MAX_FOLLOW), asking.checked)
     }
 
     /// The field of the data that is read where the data is at `node`.
@@ -196,6 +205,13 @@ impl<'s> Asking<'_, '_, 's> {
         self.steps > 0
     }
 
+    /// The side of a condition the code is on.
+    fn side(&mut self, when: When, holds: bool) -> Branch {
+        let (here, there) = if holds { when } else { (when.1, when.0) };
+        self.checked |= here == Branch::Good && there == Branch::Error;
+        here
+    }
+
     fn at(&mut self, node: NodeId, left: usize) -> Branch {
         let tree = &self.reads.module.tree;
         let mut found = Branch::Good;
@@ -246,12 +262,7 @@ impl<'s> Asking<'_, '_, 's> {
                     match tree.child(outer, "condition") {
                         Some(condition) if condition != inner => {
                             let when = self.asks(condition, left);
-                            let holds = is("consequence") || is("body");
-                            if holds {
-                                when.0
-                            } else {
-                                when.1
-                            }
+                            self.side(when, is("consequence") || is("body"))
                         }
                         _ => Branch::Good,
                     }
@@ -259,8 +270,10 @@ impl<'s> Asking<'_, '_, 's> {
                 "binary_expression" if is("right") => {
                     let operator = tree.child(outer, "operator").map_or("", |o| tree.text(o));
                     match (operator, tree.child(outer, "left")) {
-                        ("&&", Some(first)) => self.asks(first, left).0,
-                        ("||", Some(first)) => self.asks(first, left).1,
+                        ("&&" | "||", Some(first)) => {
+                            let when = self.asks(first, left);
+                            self.side(when, operator == "&&")
+                        }
                         ("??", Some(first)) => self.unrelated(first, left),
                         _ => Branch::Good,
                     }
@@ -384,8 +397,8 @@ impl<'s> Asking<'_, '_, 's> {
                 };
                 match (first, second) {
                     (None, None) => None,
-                    (Some(said), None) => Some(when.0.and(said)),
-                    (None, Some(said)) => Some(when.1.and(said)),
+                    (Some(said), None) => Some(self.side(when, true).and(said)),
+                    (None, Some(said)) => Some(self.side(when, false).and(said)),
                     // It leaves on one of several ways, and which one is about the response.
                     (Some(_), Some(_)) if when != EITHER => Some(Branch::Perhaps),
                     (Some(one), Some(other)) => Some(one.or(other)),
@@ -449,6 +462,7 @@ impl<'s> Asking<'_, '_, 's> {
                 .is_some_and(|last| one != case && self.passed(last, MAX_FOLLOW).is_none());
             found = if ends { None } else { Some(above) };
         }
+        self.checked |= found == Some(Branch::Good);
         found.unwrap_or(Branch::Perhaps)
     }
 

@@ -302,11 +302,12 @@ One rule for both sides: when anything can change the address, the method or the
 | `JSON.stringify` with a list, a function or a `toJSON` | The list keeps those names, or may hold more |
 | The app writes to the answer before it reads it | Those names are not read from the server |
 | A condition on the answer: `!res.ok`, `res.status >= 400` and their opposites, asked directly, through a name (`const { status } = res`), with `&&`, `||` or `? :` or by a `switch` on the status | Read from the condition. The error side is left out |
+| A field that is read before the code asks whether the answer is good: `const m = data.message \|\| "x"` and then `if (!res.ok) throw new Error(m)` | What counts is where the value goes. Only into the error side: left out. Into the good side: read. Used before the question, or no longer followed: it belongs to either answer, so the name is kept and the list may hold more |
 | Any other code between the call and the read that has something to do with the answer: a loop, a `catch`, a jump to a label, `case` with no number, a flag set later | The names are kept and the list may hold more |
 | The answer, or a function that gives it back, goes to code that is not read, or is exported under a name | The list may hold more |
 | `useSWR` with `onSuccess`, `use`, `fallbackData` or a setting that is not shown, also in `SWRConfig` | The list may hold more |
 
-Not looked at: a browser extension, a proxy in front of the app (section 3.2), code a package runs by itself when it is only imported, the cache of SWR when another component reads the same key, and what a cast (`as const`) hides from the compiler.
+Not looked at: a browser extension, a proxy in front of the app (section 3.2), code a package runs by itself when it is only imported, the cache of SWR when another component reads the same key, what a cast (`as const`) hides from the compiler, and a client that is changed in a file the reader does not read (`.vue`, `.svelte`, `.astro`) or that imports it by an alias only the bundler's settings know.
 
 ## 3. The matching rules
 

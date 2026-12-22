@@ -51,6 +51,8 @@ struct Reads<'p, 's> {
     /// [`ANY`] when the key is not shown.
     written: HashSet<&'s str>,
     fields: Fields,
+    /// The places a field is read at with no check of the response before, one list a field.
+    early: Vec<Vec<NodeId>>,
     returned: Option<(At, Answer)>,
     open: Vec<(NodeId, Answer)>,
     seen: HashSet<(NodeId, Answer)>,
@@ -70,6 +72,7 @@ pub(crate) fn read(program: &Program<'_>, call: At, answer: Answer) -> Read {
         data: HashSet::new(),
         written: HashSet::new(),
         fields: Fields::none(),
+        early: Vec::new(),
         returned: None,
         open: vec![(call.node, answer)],
         seen: HashSet::new(),
@@ -91,6 +94,9 @@ impl<'s> Reads<'_, 's> {
     fn finish(mut self) -> Read {
         if self.written.contains(ANY) {
             return Read::not_shown();
+        }
+        if self.reads_too_early() {
+            self.lost();
         }
         if !self.written.is_empty() {
             // Whoever gets the answer next reads what the app wrote to it.
@@ -305,9 +311,15 @@ impl<'s> Reads<'_, 's> {
             .take(MAX_USES)
             .collect();
         let mut found: Option<Branch> = None;
+        let mut early = Vec::new();
+        let mut is_known = false;
         for name in names {
             for node in self.uses(name) {
-                let one = self.branch(node, Some(key));
+                let (one, checked) = self.judged(node, Some(key));
+                if one == Branch::Good {
+                    is_known |= checked;
+                    early.push(node);
+                }
                 found = Some(match found {
                     // Read from the good answer once is read from it.
                     Some(Branch::Good) => Branch::Good,
@@ -319,7 +331,9 @@ impl<'s> Reads<'_, 's> {
         match found {
             Some(Branch::Error) => return,
             Some(Branch::Perhaps) => self.lost(),
-            Some(Branch::Good) | None => {}
+            Some(Branch::Good) if is_known => {}
+            Some(Branch::Good) => self.early.push(early),
+            None => self.early.push(vec![pattern]),
         }
         self.fields.add(key);
     }
@@ -327,11 +341,20 @@ impl<'s> Reads<'_, 's> {
     /// The field `key` is read at `place`.
     fn field(&mut self, place: NodeId, key: &'s str) {
         let tree = &self.module.tree;
-        // `const text = data.message;`
         let mut value = place;
-        while tree.kind(tree.parent(value)).ends_with("_expression")
-            && self.module.bare(tree.parent(value)) == place
-        {
+        // `const text = data.message || "Something went wrong";` and other texts made of it.
+        while matches!(
+            tree.kind(tree.parent(value)),
+            "parenthesized_expression"
+                | "non_null_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "member_expression"
+                | "binary_expression"
+                | "ternary_expression"
+                | "template_substitution"
+                | "template_string"
+        ) {
             value = tree.parent(value);
         }
         let up = tree.parent(value);
@@ -340,7 +363,12 @@ impl<'s> Reads<'_, 's> {
             .filter(|n| tree.is(up, "variable_declarator") && *n != value);
         match name {
             Some(name) => self.named_field(key, name),
-            None => self.fields.add(key),
+            None => {
+                if !self.judged(place, Some(key)).1 {
+                    self.early.push(vec![place]);
+                }
+                self.fields.add(key);
+            }
         }
     }
 
