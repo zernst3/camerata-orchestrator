@@ -1,5 +1,5 @@
 id = "ARCH-SERVER-AUTHZ-1"
-version = 4
+version = 5
 title = "Authorization on the server; UI renders permission hints"
 domain = "permissions"
 layer = "universal"
@@ -7,7 +7,7 @@ enforcement = "architectural"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: it requires a custom CI gate. A project-configured ESLint no-restricted-imports / no-restricted-syntax rule (or stack equivalent) wired to the project's specific permission-code and role-membership helper names, blocking the UI from importing them so client code reads only the server-computed permission flags carried on each resource response. The generic rule-id exists but carries no permission semantics until the project names its own helpers, so this is a bespoke configured check, not a citable off-the-shelf rule. Conformance holds when that gate runs in CI and a client component that re-implements an authorization decision from raw codes fails the build; it fails when no rule blocks client-side introspection and the UI can recompute permissions in the browser."
+qualifies = "The fault is an action with no check on the server. A UI that reads a role or permission only to show or hide controls, while the server enforces the same rule, is not a fault. When the server side of the action isn't in the inspected code, the answer is \"not determined\" and no fault is asserted. Conformance holds when every action that changes or returns protected data checks the caller's role or permission on the server, whatever the UI shows. Permission flags that the server sends with a resource are advice and not a condition. The same goes for a lint rule that keeps permission logic out of client code (ESLint no-restricted-imports or no-restricted-syntax, or the stack equivalent): no off-the-shelf rule knows the project's own helper names, so a project that wants one configures it itself."
 verification = "grounded"
 
 [[sources]]
@@ -15,27 +15,36 @@ url = "CONVENTIONS.md"
 title = "CONVENTIONS.md: §ARCH-SERVER-AUTHZ-1 (authorization on the server; UI renders permission hints)"
 
 [[sources]]
-url = "https://owasp.org/www-project-application-security-verification-standard/"
-title = "OWASP Application Security Verification Standard (ASVS): V4 Access Control"
+url = "https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md"
+title = "OWASP ASVS 5.0.0: V8 Authorization, 8.3.1: authorization rules are enforced at a trusted service layer and not by controls an untrusted consumer could manipulate, such as client-side JavaScript"
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+title = "OWASP Authorization Cheat Sheet: client-side checks may improve the user experience and are never the decisive factor; access control checks are performed server-side"
 
 [decision]
 question = "Where are authorization decisions made, and how does the UI learn what the user may do?"
 default = "authorization-on-the-server-ui-renders-permission-hints"
-why = "UI can't drift from server enforcement when both read the same server-computed truth; avoids leaking RBAC internals to the browser. Client-side permission introspection lets the UI drift from server enforcement (the two evolve independently and eventually disagree), and it leaks the project's RBAC internals to the browser, where they become part of the public attack surface."
+why = "A check in the browser can be skipped: anyone can call the server directly, with any role the page would have hidden the button from. So the check that protects an action runs on the server, on every request. A UI may still read a role or permission to show or hide a control, because nothing depends on that check. The two can drift apart as they evolve, which confuses users and opens nothing as long as the server decides. Permission flags that the server computes and sends with each resource keep them in step."
 
 [[option]]
 id = "authorization-on-the-server-ui-renders-permission-hints"
 label = "Authorization on the server; UI renders permission hints"
-directive = "Each resource response carries server-computed permission flags (e.g. _can: { manage: true }); the UI gates affordances on those flags and never recomputes permission logic client-side. Block client-side permission introspection with lint."
+directive = "Every action that changes or returns protected data checks the caller's role or permission on the server, on every request. The UI reads a role or permission only to show or hide controls and never as the check that protects the action. Permission flags computed by the server and carried on the resource response (e.g. _can: { manage: true }) are the advised way to keep the UI in step with the server."
 remediation = """
-Add server-computed permission flags (for example _can: { manage: true }) to the resource response, and change the UI to gate the affordance on that flag instead of inspecting raw permission codes or role membership client-side. Add a lint rule blocking client-side permission introspection so it doesn't reappear. Verify by confirming the UI's gating logic reads only the server-provided flag and the same decision, if bypassed, is still enforced by the server endpoint.
+Add the check to the server endpoint or function that performs the action: take the caller's
+identity from the session, look up the role or permission there and refuse the request when it is
+missing. Keep the check in the UI only for showing or hiding the control. To keep the two in step,
+the server can send permission flags with the resource (for example _can: { manage: true }). Verify
+by calling the endpoint directly as a user without the permission and confirming that it is
+refused.
 """
 effort = "medium"
-why = "UI can't drift from server enforcement when both read the same server-computed truth; avoids leaking RBAC internals to the browser."
+why = "Only a check on the server holds against a caller who skips the page, so it decides. Hiding a control in the UI is a courtesy to the user, and flags computed by the server keep that courtesy in step with the decision."
 
 [[option]]
 id = "the-ui-inspects-raw-permission-codes-or-role-mem"
 violates = true
-label = "Client-side permission/role inspection for authz"
-directive = "the UI inspects raw permission codes or role membership on the client and re-implements the authorization decision in browser code, rather than gating on server-computed permission flags carried by each resource response"
-why = "Client-side permission introspection lets the UI drift from server enforcement because the two evolve independently and eventually disagree; it also leaks the project's RBAC internals to the browser, where they become part of the public attack surface."
+label = "The only role or permission check for an action runs in the browser"
+directive = "the UI inspects permission codes or role membership in browser code to decide whether the user may perform an action, and the server performs that action without a check of its own"
+why = "The server performs the action for anyone who calls it directly, so the hidden button protects nothing: a signed-in user without the role reaches the action by sending the request the page would have sent."

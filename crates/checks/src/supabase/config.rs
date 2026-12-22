@@ -26,6 +26,13 @@ pub const CONFIG_JSONC: &str = "supabase/config.jsonc";
 /// The plain JSON settings file.
 pub const CONFIG_JSON: &str = "supabase/config.json";
 
+/// Every settings file of a Supabase project, wherever the project stands in the repo.
+pub const SETTINGS_GLOBS: [&str; 3] = [
+    "**/supabase/config.toml",
+    "**/supabase/config.jsonc",
+    "**/supabase/config.json",
+];
+
 /// Why the settings in force could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable {
@@ -44,11 +51,17 @@ pub struct Settings {
     /// [`Settings::unreadable`] is set: `public` is served by default, and for every other schema
     /// the caller has to say that it does not know.
     pub exposed_schemas: BTreeSet<String>,
+    /// The schemas the settings in force name themselves. `None` when they name none, cannot be
+    /// read or are not there, so that nothing is known from them.
+    pub named_schemas: Option<BTreeSet<String>>,
     /// The settings file in force, if the project has one.
     pub file: Option<String>,
     /// Set when the settings in force could not be read.
     pub unreadable: Option<Unreadable>,
 }
+
+/// The schemas a settings file names, or `None` when it names none.
+type Named = Option<BTreeSet<String>>;
 
 /// Read the settings in force from the Supabase directory at the repo root (`supabase/`).
 pub fn read_settings(files: &[(String, String)]) -> Settings {
@@ -87,15 +100,16 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
         (None, None, None) => {
             return Settings {
                 exposed_schemas: default_schemas(),
+                named_schemas: None,
                 file: None,
                 unreadable: None,
             }
         }
     };
-    let (exposed_schemas, unreadable) = match parsed {
-        Ok(schemas) => (schemas, None),
+    let (named, unreadable) = match parsed {
+        Ok(named) => (named.filter(|names| !names.is_empty()), None),
         Err((line, reason)) => (
-            default_schemas(),
+            None,
             Some(Unreadable {
                 file: file.clone(),
                 line,
@@ -104,7 +118,8 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
         ),
     };
     Settings {
-        exposed_schemas,
+        exposed_schemas: named.clone().unwrap_or_else(default_schemas),
+        named_schemas: named,
         file: Some(file),
         unreadable,
     }
@@ -123,9 +138,9 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
 /// producing findings for schemas the storage-specific rules already own. Revisit if a future
 /// pass wants this checker to also read `SUPABASE-EXPOSURE-SCHEMAS-1`'s parse directly.
 ///
-/// A missing `[api]` table and an empty or absent `schemas` array give the default set. Never
-/// panics.
-fn exposed_schemas_in_toml(text: &str) -> Result<BTreeSet<String>, (usize, String)> {
+/// `None` when the file names no schema: a missing `[api]` table or an empty or absent `schemas`
+/// array. Never panics.
+fn exposed_schemas_in_toml(text: &str) -> Result<Named, (usize, String)> {
     // Behind the depth check (#990): a config nested too deep to parse safely is refused unread
     // (the scan's file walk lists it as not read, so it never reaches here there).
     let table = camerata_ai_detect::toml_guard::parse_table(text).map_err(|e| {
@@ -135,23 +150,21 @@ fn exposed_schemas_in_toml(text: &str) -> Result<BTreeSet<String>, (usize, Strin
             (0, "it is not valid TOML".to_string())
         }
     })?;
-    Ok(schemas_or_default(
-        table
-            .get("api")
-            .and_then(|api| api.get("schemas"))
-            .and_then(|s| s.as_array())
-            .map(|names| {
-                names
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            }),
-    ))
+    Ok(table
+        .get("api")
+        .and_then(|api| api.get("schemas"))
+        .and_then(|s| s.as_array())
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        }))
 }
 
 /// The `api.schemas` list of a `supabase/config.jsonc` or `config.json`: the same keys as the TOML
 /// file. Comments and trailing commas are read in both. The reader caps the nesting.
-fn exposed_schemas_in_json(text: &str) -> Result<BTreeSet<String>, (usize, String)> {
+fn exposed_schemas_in_json(text: &str) -> Result<Named, (usize, String)> {
     // An editor may leave a byte order mark, which is not part of the JSON.
     let (value, errors) = json_lite::parse(text.strip_prefix('\u{feff}').unwrap_or(text));
     if let Some(first) = errors.first() {
@@ -163,16 +176,17 @@ fn exposed_schemas_in_json(text: &str) -> Result<BTreeSet<String>, (usize, Strin
     let Some(root @ Json::Object(_)) = value else {
         return Err((0, "it holds no JSON object".to_string()));
     };
-    let names = match last(&root, "api").and_then(|api| last(api, "schemas")) {
-        Some(Json::Array(items)) => Some(
-            items
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
-        ),
-        _ => None,
-    };
-    Ok(schemas_or_default(names))
+    Ok(
+        match last(&root, "api").and_then(|api| last(api, "schemas")) {
+            Some(Json::Array(items)) => Some(
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+            ),
+            _ => None,
+        },
+    )
 }
 
 /// The value of the last member named `key`: a repeated key keeps its last value in JSON.
@@ -185,12 +199,6 @@ fn last<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
             .map(|m| &m.value),
         _ => None,
     }
-}
-
-fn schemas_or_default(names: Option<BTreeSet<String>>) -> BTreeSet<String> {
-    names
-        .filter(|set| !set.is_empty())
-        .unwrap_or_else(default_schemas)
 }
 
 fn default_schemas() -> BTreeSet<String> {

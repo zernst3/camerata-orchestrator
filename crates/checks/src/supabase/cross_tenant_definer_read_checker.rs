@@ -1,7 +1,7 @@
 //! `CrossTenantDefinerReadChecker`: detects `SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1` — a
 //! `SECURITY DEFINER` SQL/plpgsql function that RETURNS rows filtered ONLY by a value supplied
-//! in its OWN parameter list (a parent/tenant/owner id the CALLER provides), is `GRANT
-//! EXECUTE`d to a broad, anonymous-or-any-authenticated-caller role (`anon`/`public`/
+//! in its OWN parameter list (a parent/tenant/owner id the CALLER provides), can be
+//! called by a broad, anonymous-or-any-authenticated-caller role (`anon`/`public`/
 //! `authenticated`), and whose body contains NO server-side predicate tying those rows back to
 //! the CALLER's own identity.
 //!
@@ -36,19 +36,16 @@
 //!    declared parameter names — e.g. `where tenant_id = p_tenant_id`. This is the "cross-
 //!    tenant" shape: the function hands back rows selected by whatever id the CALLER passes in,
 //!    AND
-//! 4. **Broadly reachable, with no caller-identity predicate**: a `GRANT EXECUTE ON FUNCTION
-//!    <this function> TO anon|public|authenticated` exists anywhere in the same scanned SQL
-//!    corpus (the exact cross-file grant-correlation mechanism `dynamic_sql_exec_checker`
-//!    introduced and `privileged_no_authz_checker` reuses), and the body contains NONE of the
+//! 4. **Broadly reachable, with no caller-identity predicate**: `anon`, `public` or
+//!    `authenticated` can call it (the default for a new function, see
+//!    [`super::function_access`]), and the body contains NONE of the
 //!    recognized authorization-predicate idioms (the SAME three signals
 //!    `privileged_no_authz_checker::has_authorization_predicate` answers, reproduced here with
 //!    its item-2 CALL-OR-COMPARISON discipline for the secret/token/signature signal from the
 //!    start — see that module's own doc comment for the full three-signal breakdown).
 //!
-//! Severity is always HIGH — reachability (condition 4's grant half) is baked into the trigger
-//! condition itself here, mirroring `privileged_no_authz_checker`'s identical severity design
-//! (a privileged read-only function with no broad grant is simply out of this rule's scope, not
-//! a lower-severity finding).
+//! Severity is always HIGH: reachability is baked into the trigger condition itself here,
+//! mirroring `privileged_no_authz_checker`'s identical severity design.
 //!
 //! # Safe twins — the class boundary
 //!
@@ -59,8 +56,11 @@
 //! - A `SECURITY DEFINER` function whose body DOES include a caller-identity predicate anywhere
 //!   (`auth.uid()`, a role-check call, a genuine secret/signature comparison) — the exact same
 //!   three signals that exempt the sibling WRITE rule.
-//! - A `SECURITY DEFINER` function granted EXECUTE only to a non-broad, internal/service role —
-//!   never reachable by an anonymous or ordinary authenticated caller in the first place.
+//! - A `SECURITY DEFINER` function that `public`, `anon` and `authenticated` have each lost the
+//!   right to call: never reachable by an anonymous or ordinary authenticated caller.
+//! - A function that `RETURNS boolean` and that no statement grants to a broad role by name. The
+//!   usual `has_role(user, role)` helper that access policies call has this shape in nearly every
+//!   project. It hands back no rows, so the default right alone does not make it a finding.
 //! - A `SECURITY DEFINER` function whose body never equates a column against one of its OWN
 //!   parameters at all (e.g. a fixed aggregate read, or a read filtered only by a hardcoded
 //!   condition) — nothing in the query is caller-controlled, so there is no cross-tenant key to
@@ -80,23 +80,16 @@
 //! cross-function analysis: the function body is the unit of analysis, exactly as in every
 //! other checker in this corpus.
 
-use super::splitter::{parse_dollar_tag, split_statements, SqlStatement};
+use super::function_access::{functions_of, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
+use super::splitter::{parse_dollar_tag, SqlStatement};
+use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_DEFINER_CROSS_TENANT_READ: &str = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1";
 
 const RULE_IDS: &[&str] = &[RULE_DEFINER_CROSS_TENANT_READ];
 
-/// `.sql` anywhere in the repo — see `dynamic_sql_exec_checker`'s identical choice: the
-/// vulnerability is general Postgres/PostgREST, not tied to Supabase's folder convention.
-const INTEREST_GLOBS: &[&str] = &["**/*.sql"];
-
 const DEFAULT_SCHEMA: &str = "public";
-
-/// Roles a `GRANT EXECUTE` to which makes a function reachable by an anonymous or
-/// unauthenticated-by-default API caller. Identical list to `dynamic_sql_exec_checker`'s own
-/// `SENSITIVE_GRANT_ROLES`.
-const SENSITIVE_GRANT_ROLES: &[&str] = &["anon", "public", "authenticated"];
 
 /// Write-statement keywords that make a function body "mutating" — identical to
 /// `privileged_no_authz_checker::MUTATING_KEYWORDS`. A mutating body is the sibling WRITE
@@ -122,39 +115,13 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
     }
 
     fn interest_globs(&self) -> &'static [&'static str] {
-        INTEREST_GLOBS
+        FUNCTION_RULE_GLOBS
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let mut sql_files: Vec<&(String, String)> = repo
-            .files
+        functions_of(repo, parse_create_function_candidate)
             .iter()
-            .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
-            .collect();
-        // Deterministic iteration order across runs — see `dynamic_sql_exec_checker`'s
-        // identical discipline; doesn't affect WHICH functions/grants are found, only order.
-        sql_files.sort_by(|a, b| a.0.cmp(&b.0));
-
-        let mut functions: std::collections::BTreeMap<(String, String), CandidateFunction> =
-            std::collections::BTreeMap::new();
-        let mut granted: std::collections::BTreeSet<(String, String)> =
-            std::collections::BTreeSet::new();
-
-        for (path, content) in &sql_files {
-            for stmt in split_statements(content) {
-                if let Some(f) = parse_create_function_candidate(&stmt, path) {
-                    functions.insert((f.schema.clone(), f.name.clone()), f);
-                } else {
-                    for target in parse_grant_execute_sensitive(&stmt.text) {
-                        granted.insert(target);
-                    }
-                }
-            }
-        }
-
-        functions
-            .values()
-            .filter_map(|f| {
+            .filter_map(|(f, facts)| {
                 if !f.security_definer {
                     return None;
                 }
@@ -165,8 +132,10 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
                 if is_mutating(&stripped) {
                     return None;
                 }
-                let key = (f.schema.clone(), f.name.clone());
-                if !granted.contains(&key) {
+                // The yes-or-no helper that access policies call hands back no rows. Every
+                // project has one, so only a grant by name makes it worth a finding.
+                let helper = facts.returns_boolean && !facts.reach.is_granted_by_name();
+                if facts.reach == Reach::No || helper {
                     return None;
                 }
                 let lower: Vec<char> = stripped.to_ascii_lowercase().chars().collect();
@@ -183,7 +152,7 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
                     line: f.line,
                     object: Some(format!("{}.{}", f.schema, f.name)),
                     severity: SEVERITY_HIGH,
-                    message: message_for(f),
+                    message: message_for(f, facts),
                 })
             })
             .collect()
@@ -207,7 +176,7 @@ struct CandidateFunction {
     line: usize,
 }
 
-fn message_for(f: &CandidateFunction) -> String {
+fn message_for(f: &CandidateFunction, facts: &FunctionFacts) -> String {
     let name = if f.schema == "public" {
         format!("`{}`", f.name)
     } else {
@@ -215,24 +184,26 @@ fn message_for(f: &CandidateFunction) -> String {
     };
     format!(
         "One of your database functions ({name}) is `SECURITY DEFINER` (bypasses Row Level \
-         Security regardless of caller), returns rows filtered by an id supplied in its OWN \
-         parameter list, and is GRANTed EXECUTE to an anonymous or any-authenticated-user role \
-         (anon/public/authenticated) in this same SQL corpus — but its body never checks that \
-         id against the caller's own identity. This is CWE-639 (Authorization Bypass Through \
-         User-Controlled Key): any caller matching the broad grant can substitute ANY id and \
-         read another tenant's, owner's, or user's rows, exactly as an IDOR vulnerability does \
-         in application code — except here the bypass happens INSIDE the database, where the \
-         RLS policies that would otherwise block it never run because `SECURITY DEFINER` \
-         executes with the function owner's privileges. Defined at {}:{}. Fix: add a \
-         server-side identity check inside the function body BEFORE returning rows — e.g. \
-         `if auth.uid() <> (select owner_id from <table> where id = p_id) then raise exception \
-         ...;` — or, if no caller should pass an arbitrary id directly, derive the id from \
-         `auth.uid()` instead of accepting it as a parameter at all. A client-side/UI-only \
-         check is never a substitute: it constrains nothing once the caller can reach the \
-         function directly (e.g. via the PostgREST RPC endpoint), so it provides no actual \
-         authorization. This reflects the migration history in this repo only — confirm \
-         the deployed function definition matches before treating this as settled.",
-        f.file, f.line,
+         Security regardless of caller) and returns rows filtered by an id supplied in its OWN \
+         parameter list, but its body never checks that id against the caller's own identity. \
+         {reach} This is CWE-639 (Authorization Bypass Through User-Controlled Key): anyone who \
+         can call the function can substitute ANY id and read another tenant's, owner's or \
+         user's rows, exactly as an IDOR vulnerability does in application code. Here the \
+         bypass happens INSIDE the database, where the RLS policies that would otherwise block \
+         it never run because `SECURITY DEFINER` executes with the function owner's privileges. \
+         Defined at {}:{}. Fix: add a server-side identity check inside the function body \
+         BEFORE returning rows, e.g. `if auth.uid() <> (select owner_id from <table> where id = \
+         p_id) then raise exception ...;`. A check on `current_user` is not one: inside this \
+         function it is the function's owner. If no caller should pass an arbitrary id \
+         directly, derive the id from `auth.uid()` instead of accepting it as a parameter at \
+         all. A client-side/UI-only check is never a substitute: it constrains nothing once the \
+         caller can reach the function directly (e.g. via the PostgREST RPC endpoint), so it \
+         provides no actual authorization. This reflects the migration history in this repo \
+         only. Confirm the deployed function definition and its grants match before treating \
+         this as settled.",
+        f.file,
+        f.line,
+        reach = facts.reach.sentence(),
     )
 }
 
@@ -344,47 +315,6 @@ fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), u
     Some(((DEFAULT_SCHEMA.to_string(), first), j))
 }
 
-fn extract_paren_inner(chars: &[char], open_idx: usize) -> Option<(Vec<char>, usize)> {
-    if chars.get(open_idx) != Some(&'(') {
-        return None;
-    }
-    let mut depth: i32 = 1;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let start = open_idx + 1;
-    let mut i = start;
-    while i < chars.len() {
-        let ch = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' => quote = Some(ch),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((chars[start..i].to_vec(), i));
-                    }
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    None
-}
-
 fn find_dollar_quoted_body(chars: &[char], from: usize) -> Option<(usize, usize)> {
     let open_idx =
         (from..chars.len()).find(|&i| chars[i] == '$' && parse_dollar_tag(chars, i).is_some())?;
@@ -405,45 +335,25 @@ fn find_dollar_quoted_body(chars: &[char], from: usize) -> Option<(usize, usize)
 }
 
 /// Split `chars` into top-level comma-separated segments — quote-aware and depth-aware.
-/// Identical mechanism to `dynamic_sql_exec_checker::split_top_level_commas`.
 fn split_top_level_commas(chars: &[char]) -> Vec<String> {
     let mut args = Vec::new();
     let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
     let mut start = 0usize;
     let mut i = 0usize;
     while i < chars.len() {
-        let c = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
+        if let Some(end) = quoted_end(chars, i) {
+            i = end;
             continue;
         }
-        match quote {
-            Some(q) => {
-                if c == '\\' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
+        match chars[i] {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                let arg: String = chars[start..i].iter().collect();
+                args.push(arg.trim().to_string());
+                start = i + 1;
             }
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => {
-                    args.push(
-                        chars[start..i]
-                            .iter()
-                            .collect::<String>()
-                            .trim()
-                            .to_string(),
-                    );
-                    start = i + 1;
-                }
-                _ => {}
-            },
+            _ => {}
         }
         i += 1;
     }
@@ -514,9 +424,9 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
     let mut after_params = skip_ws(&lower, after_name);
     let mut params: Vec<String> = Vec::new();
     if lower.get(after_params) == Some(&'(') {
-        if let Some((inner, close_idx)) = extract_paren_inner(&raw, after_params) {
-            params = parse_param_names(&inner);
-            after_params = close_idx + 1;
+        if let Some(close) = closing_paren(&raw, after_params) {
+            params = parse_param_names(&raw[after_params + 1..close]);
+            after_params = close + 1;
         }
     }
 
@@ -539,138 +449,7 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
     })
 }
 
-// ── GRANT EXECUTE ... TO <sensitive role> parsing ───────────────────────────────────────
-//
-// Byte-for-byte the same mechanism as `dynamic_sql_exec_checker::parse_grant_execute_sensitive`
-// — duplicated per this module's stated convention.
-
-fn parse_grant_execute_sensitive(text: &str) -> Vec<(String, String)> {
-    let raw: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = raw.iter().map(|c| c.to_ascii_lowercase()).collect();
-
-    let i = skip_ws(&lower, 0);
-    let Some(i) = match_kw_seq(&lower, i, &["grant"]) else {
-        return Vec::new();
-    };
-    let i = skip_ws(&lower, i);
-    let Some(i) = match_kw_seq(&lower, i, &["execute"]) else {
-        return Vec::new();
-    };
-    let i = skip_ws(&lower, i);
-    let Some(i) = match_kw_seq(&lower, i, &["on"]) else {
-        return Vec::new();
-    };
-    let i = skip_ws(&lower, i);
-    let Some(mut pos) =
-        match_kw_seq(&lower, i, &["function"]).or_else(|| match_kw_seq(&lower, i, &["procedure"]))
-    else {
-        return Vec::new();
-    };
-    pos = skip_ws(&lower, pos);
-
-    let mut targets = Vec::new();
-    while let Some(((schema, name), after_name)) = parse_qualified_name(&raw, pos) {
-        let mut after = skip_ws(&lower, after_name);
-        if lower.get(after) == Some(&'(') {
-            if let Some((_, close_idx)) = extract_paren_inner(&raw, after) {
-                after = close_idx + 1;
-            }
-        }
-        targets.push((schema, name));
-        let after_ws = skip_ws(&lower, after);
-        if lower.get(after_ws) == Some(&',') {
-            pos = skip_ws(&lower, after_ws + 1);
-            continue;
-        }
-        pos = after_ws;
-        break;
-    }
-    if targets.is_empty() {
-        return Vec::new();
-    }
-
-    let Some(to_end) = match_kw_seq(&lower, pos, &["to"]) else {
-        return Vec::new();
-    };
-    let roles_text: String = raw[to_end..].iter().collect();
-    let roles_lower = roles_text.to_ascii_lowercase();
-    let has_sensitive_role = SENSITIVE_GRANT_ROLES
-        .iter()
-        .any(|r| contains_word(&roles_lower, r));
-
-    if has_sensitive_role {
-        targets
-    } else {
-        Vec::new()
-    }
-}
-
-fn contains_word(haystack: &str, word: &str) -> bool {
-    let chars: Vec<char> = haystack.chars().collect();
-    let wchars: Vec<char> = word.chars().collect();
-    if wchars.is_empty() || wchars.len() > chars.len() {
-        return false;
-    }
-    for start in 0..=(chars.len() - wchars.len()) {
-        if chars[start..start + wchars.len()] == wchars[..] {
-            let before_ok =
-                start == 0 || !(chars[start - 1].is_alphanumeric() || chars[start - 1] == '_');
-            let end = start + wchars.len();
-            let after_ok =
-                end == chars.len() || !(chars[end].is_alphanumeric() || chars[end] == '_');
-            if before_ok && after_ok {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 // ── function-body scan: read shape, param filter, authorization predicate ──────────────
-
-/// Strip `--` line comments and `/* */` block comments (non-nesting) from a plpgsql body,
-/// treating `'...'` and `"..."` as opaque. Byte-for-byte the same mechanism as
-/// `privileged_no_authz_checker::strip_sql_comments` — duplicated per this module's convention.
-fn strip_sql_comments(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::with_capacity(body.len());
-    let mut i = 0usize;
-    let mut quote: Option<char> = None;
-    while i < chars.len() {
-        let c = chars[i];
-        if let Some(q) = quote {
-            out.push(c);
-            if c == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
 
 /// Find the next occurrence of `word` (a standalone token) in `chars`, starting at `from`.
 /// Byte-for-byte the same mechanism as `dynamic_sql_exec_checker::find_word_from`.
@@ -884,14 +663,7 @@ fn has_secret_guard_comparison(lower: &[char], substrings: &[&str]) -> bool {
 fn has_authorization_predicate(stripped_body: &str) -> bool {
     let lower_str = stripped_body.to_ascii_lowercase();
 
-    const IDENTITY_SUBSTRINGS: &[&str] = &[
-        "auth.uid(",
-        "auth.jwt(",
-        "auth.role(",
-        "current_user",
-        "session_user",
-        "request.jwt",
-    ];
+    const IDENTITY_SUBSTRINGS: &[&str] = &["auth.uid(", "auth.jwt(", "auth.role(", "request.jwt"];
     if IDENTITY_SUBSTRINGS.iter().any(|s| lower_str.contains(s)) {
         return true;
     }
@@ -951,6 +723,7 @@ mod tests {
         RepoView {
             spec: "test/repo",
             files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         }
     }
 
@@ -1143,13 +916,15 @@ mod tests {
              return query select * from invoices where org_id = p_org_id; \
              end; \
              $$ language plpgsql security definer;\n\
+             revoke execute on function public.get_org_invoices(uuid) from public, anon, authenticated;\n\
              grant execute on function public.get_org_invoices(uuid) to service_role_internal;\n",
         )]);
         assert!(rule_hits(&CrossTenantDefinerReadChecker.check(&view(&f))).is_empty());
     }
 
     #[test]
-    fn no_grant_at_all_is_never_flagged() {
+    fn no_grant_at_all_still_fires() {
+        // PostgreSQL lets every role call a new function until that right is revoked.
         let f = files(vec![(
             "supabase/migrations/0001_fn.sql",
             "create function public.get_org_invoices(p_org_id uuid) \
@@ -1158,6 +933,23 @@ mod tests {
              return query select * from invoices where org_id = p_org_id; \
              end; \
              $$ language plpgsql security definer;\n",
+        )]);
+        let violations = CrossTenantDefinerReadChecker.check(&view(&f));
+        let vs = rule_hits(&violations);
+        assert_eq!(vs.len(), 1, "every role may call a new function: {vs:#?}");
+    }
+
+    #[test]
+    fn revoked_from_every_broad_role_is_never_flagged() {
+        let f = files(vec![(
+            "supabase/migrations/0001_fn.sql",
+            "create function public.get_org_invoices(p_org_id uuid) \
+             returns setof invoices as $$ \
+             begin \
+             return query select * from invoices where org_id = p_org_id; \
+             end; \
+             $$ language plpgsql security definer;\n\
+             revoke execute on function public.get_org_invoices(uuid) from public, anon, authenticated;\n",
         )]);
         assert!(rule_hits(&CrossTenantDefinerReadChecker.check(&view(&f))).is_empty());
     }
@@ -1250,6 +1042,7 @@ mod tests {
              $$ language plpgsql security definer;\n\
              grant execute on function public.unsafe_fn(uuid) to anon;\n\
              grant execute on function public.safe_predicate(uuid) to anon;\n\
+             revoke execute on function public.safe_service_role(uuid) from public, anon, authenticated;\n\
              grant execute on function public.safe_service_role(uuid) to service_role_internal;\n\
              grant execute on function public.safe_invoker(uuid) to anon;\n\
              grant execute on function public.safe_no_filter() to anon;\n",
@@ -1299,6 +1092,7 @@ mod tests {
              end; \
              $$ language plpgsql security definer;\n\
              create function public.other_fn() returns void as $$ begin null; end; $$ language plpgsql;\n\
+             revoke execute on function public.get_org_invoices(uuid) from public, anon, authenticated;\n\
              grant execute on function public.other_fn() to anon;\n",
         )]);
         assert!(rule_hits(&CrossTenantDefinerReadChecker.check(&view(&f))).is_empty());

@@ -559,7 +559,7 @@ pub(crate) async fn answer_escalation(
                         // A failed resume must NOT read as a successful resolution — surface it
                         // as a 409 (the escalation is already resolved in the store, but the
                         // client learns the run did not restart).
-                        match resume_governed_run(&state, &ckpt, &directive).await {
+                        match resume_governed_run(&state, &ckpt, &directive, req.action).await {
                             Ok((new_run_id, _mode)) => {
                                 // The paused run is superseded by the resume run; close it out.
                                 state.runs.mark_done(&ckpt.run_id);

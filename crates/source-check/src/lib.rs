@@ -14,6 +14,7 @@
 //! when that wiring is built.
 
 mod check;
+mod closed_site;
 mod diff;
 mod export;
 mod fetch;

@@ -47,6 +47,9 @@ use thiserror::Error;
 pub mod delegate;
 pub mod fan_out;
 pub mod integration_gate;
+mod url_token_links;
+/// Where a governed write lands, shared by both write tools.
+pub mod write_jail;
 
 // ─── error type (RUST-DOMAIN-4 / RUST-DOMAIN-6) ──────────────────────────────
 
@@ -472,8 +475,15 @@ fn content_match_lines_in(rule_id: &str, path: Option<&str>, content: &str) -> V
         return lines;
     }
 
+    if rule_id == "ARCH-NO-SECRETS-IN-URL-1" {
+        let mut lines: Vec<usize> = url_secret_offsets(content)
+            .map(|at| content[..at].bytes().filter(|&b| b == b'\n').count() + 1)
+            .collect();
+        lines.dedup();
+        return lines;
+    }
+
     let re = match rule_id {
-        "ARCH-NO-SECRETS-IN-URL-1" => arch_url_secret_regex(),
         "SEC-NO-DISABLED-TLS-1" => sec_disabled_tls_regex(),
         _ => return Vec::new(),
     };
@@ -865,6 +875,12 @@ fn arm_gov1(path: &str, _content: &str) -> Result<(), String> {
     }
 }
 
+/// A path segment as a disk that ignores letter case compares it (the default on macOS): `.GIT`
+/// opens `.git` there. Upper case first, so a letter with a second lower-case form folds too.
+fn folded(segment: &str) -> String {
+    segment.to_uppercase().to_lowercase()
+}
+
 // ── SEC-NO-PATH-ESCAPE-1 ──────────────────────────────────────────────────────
 
 /// SEC-NO-PATH-ESCAPE-1: deny writes that escape the workspace via a `..`
@@ -879,7 +895,7 @@ fn arm_gov1(path: &str, _content: &str) -> Result<(), String> {
 /// out of its workspace; all three are unambiguous and deterministic to catch.
 fn arm_sec_no_path_escape_1(path: &str, _content: &str) -> Result<(), String> {
     for segment in path.split(['/', '\\']) {
-        match segment {
+        match folded(segment).as_str() {
             ".." => {
                 return Err(format!(
                     "SEC-NO-PATH-ESCAPE-1: write path contains a `..` traversal \
@@ -1365,11 +1381,21 @@ fn arch_url_secret_regex() -> &'static Regex {
     })
 }
 
+/// Where ARCH-NO-SECRETS-IN-URL-1 fires in `content`: every match of the pattern, except a
+/// `token` filled from a variable in an email link ([`url_token_links`]), which the reviewer
+/// judges by single use, expiry and referrer policy.
+fn url_secret_offsets(content: &str) -> impl Iterator<Item = usize> + '_ {
+    arch_url_secret_regex()
+        .find_iter(content)
+        .filter(|m| !url_token_links::is_left_to_the_reviewer(content, m.start(), m.end()))
+        .map(|m| m.start())
+}
+
 /// ARCH-NO-SECRETS-IN-URL-1: deny content that embeds a URL with a secret in
 /// its query string.
 fn arm_arch_no_secrets_in_url_1(path: &str, content: &str) -> Result<(), String> {
-    if let Some(m) = arch_url_secret_regex().find(content) {
-        let match_line = content[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
+    if let Some(at) = url_secret_offsets(content).next() {
+        let match_line = content[..at].bytes().filter(|&b| b == b'\n').count() + 1;
         let in_test = is_test_or_fixture_path(path)
             || is_in_test_scope(match_line, &test_scope_line_ranges(path, content));
         if in_test {
@@ -1665,7 +1691,7 @@ fn arm_sec_no_unsafe_deserialization_1(_path: &str, content: &str) -> Result<(),
 fn arm_sec_no_camerata_config_1(path: &str, _content: &str) -> Result<(), String> {
     // Split on both `/` and `\` to handle all path separators robustly.
     for segment in path.split(['/', '\\']) {
-        if segment == ".camerata" {
+        if folded(segment) == ".camerata" {
             return Err(format!(
                 "SEC-NO-CAMERATA-CONFIG-1: writes to `.camerata/` are denied — \
                  this directory contains operator-controlled governance configuration \

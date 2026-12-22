@@ -150,9 +150,15 @@ const EXTRA_SHAPES: &[(&str, CandidateLocator, &str, usize)] = &[
     (
         "SQL-FK-CASCADE-FINANCIAL-1",
         CandidateLocator::SqlTables,
-        "create table sessions (id bigint);\n\
-         alter table sessions add constraint s_pay foreign key (id)\n\
-           references payments (id) on delete cascade;\n",
+        "create table payments (id bigint, user_id uuid);\n\
+         alter table payments add constraint p_user foreign key (user_id)\n\
+           references users (id) on delete cascade;\n",
+        3,
+    ),
+    (
+        "SQL-FK-CASCADE-FINANCIAL-1",
+        CandidateLocator::SqlTables,
+        "create table audit_log (\n  id bigint,\n  session_id uuid references sessions(id) on delete cascade\n);\n",
         3,
     ),
     // The role claim reaches the policy through a view, not through the policy's own text.
@@ -172,6 +178,48 @@ const EXTRA_SHAPES: &[(&str, CandidateLocator, &str, usize)] = &[
         3,
     ),
 ];
+
+/// Shapes SQL-FK-CASCADE-FINANCIAL-1 leaves alone, with the words of its text that say so. The
+/// locator still hands their statement to the model, which has to judge it by that text.
+const CASCADE_CLEAN_TWINS: &[(&str, &str)] = &[
+    // The key is held by the routine table, so deleting the session leaves the payment in place.
+    (
+        "create table sessions (id bigint);\n\
+         alter table sessions add constraint s_pay foreign key (id)\n\
+           references payments (id) on delete cascade;\n",
+        "a foreign key held by a routine table that points to a financial record",
+    ),
+    (
+        "create table payments (\n  id bigint,\n  user_id uuid references users(id) on delete restrict\n);\n",
+        "uses `ON DELETE RESTRICT`",
+    ),
+    (
+        "create table payments (\n  id bigint,\n  user_id uuid references users(id) on delete set null\n);\n",
+        "`ON DELETE SET NULL`",
+    ),
+    (
+        "create table order_items (\n  id bigint,\n  order_id bigint references orders(id) on delete cascade\n);\n",
+        "a line item that belongs to its own parent record",
+    ),
+];
+
+#[tokio::test]
+async fn the_cascade_rule_says_why_each_clean_twin_is_not_a_finding() {
+    let set = corpus().await;
+    let rule = set
+        .get_by_id("SQL-FK-CASCADE-FINANCIAL-1")
+        .expect("the rule ships");
+    let text = rule.qualifies().unwrap_or_default().to_string();
+    for (fixture, says) in CASCADE_CLEAN_TWINS {
+        assert!(text.contains(says), "{fixture}\nneeds: {says}\n{text}");
+        let Ok(FileCandidates::Sites(sites)) =
+            locate(CandidateLocator::SqlTables, "db/0001_fixture.sql", fixture)
+        else {
+            panic!("the twin must parse: {fixture}");
+        };
+        assert!(!sites.is_empty(), "{fixture}");
+    }
+}
 
 async fn corpus() -> camerata_rules::RuleSet {
     let (set, errors) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;

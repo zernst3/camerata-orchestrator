@@ -49,6 +49,7 @@ fn a_check_registers_itself_through_its_own_slot() {
     let repo = RepoView {
         spec: "acme/demo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = build_map(&repo, &extractors).unwrap();
     let report = run_checks(&map, &repo, &checks);
@@ -81,6 +82,7 @@ fn an_extractor_registers_itself_and_its_entries_get_ids_before_enriching() {
     let repo = RepoView {
         spec: "acme/demo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = build_map(&repo, &extractors).unwrap();
     assert_eq!(map.call_sites().len(), 3);
@@ -106,6 +108,7 @@ fn an_empty_slot_registers_nothing() {
     let repo = RepoView {
         spec: "acme/demo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = build_map(&repo, &[]).unwrap();
     assert!(map.call_sites().is_empty());
@@ -118,6 +121,7 @@ fn check_order_never_changes_the_report() {
     let repo = RepoView {
         spec: "acme/demo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let extractors = collect_extractors(&[ExtractorSlot {
         file: "demo_slot",
@@ -137,6 +141,7 @@ fn check_order_never_changes_the_report() {
     let reversed_repo = RepoView {
         spec: "acme/demo",
         files: &reversed_files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let other_map = build_map(&reversed_repo, &extractors).unwrap();
     assert_eq!(map, other_map, "file order must not change the map");
@@ -184,6 +189,7 @@ fn an_extractor_that_replaces_or_reorders_entries_while_enriching_is_refused() {
     let repo = RepoView {
         spec: "acme/demo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let cases: [(&str, MapEdit); 3] = [
         ("replaced a call site", |map| {
@@ -277,6 +283,7 @@ fn the_shipped_slots_load_without_panicking() {
     let repo = RepoView {
         spec: "acme/demo",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = build_map(&repo, &registered_extractors()).unwrap();
     let _ = run_checks(&map, &repo, &registered_checks());

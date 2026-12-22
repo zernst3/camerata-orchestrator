@@ -3,17 +3,66 @@
 //! GFM tables + strikethrough enabled so rule tables and doc tables render as
 //! actual HTML tables rather than pipe-delimited text.
 
-use pulldown_cmark::{html, Options, Parser};
+use pulldown_cmark::{html, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 
-/// Render `src` (Markdown) to an HTML string. Safe for use with `dangerous_inner_html`.
+/// Render `src` (Markdown) to an HTML string, safe for `dangerous_inner_html` whoever wrote it:
+///
+/// * HTML in the text is shown as text. Only the elements this renderer makes are built.
+/// * A link keeps its address when that is `http`, `https`, `mailto` or a place on the page.
+///   Any other link is its words.
+/// * An image is a link to it, so showing a text makes no request.
 pub fn md_to_html(src: &str) -> String {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
-    let parser = Parser::new_ext(src, opts);
+    // For each open link or image, whether it became a link (links do not nest).
+    let mut open: Vec<bool> = Vec::new();
+    let events = Parser::new_ext(src, opts).filter_map(|event| match event {
+        Event::Html(text) | Event::InlineHtml(text) => Some(Event::Text(text)),
+        Event::Start(Tag::HtmlBlock) => Some(Event::Start(Tag::Paragraph)),
+        Event::End(TagEnd::HtmlBlock) => Some(Event::End(TagEnd::Paragraph)),
+        Event::Start(
+            Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                ..
+            }
+            | Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                ..
+            },
+        ) => {
+            let keep = !open.contains(&true)
+                && (link_type == LinkType::Email || opens_as_a_page(&dest_url));
+            open.push(keep);
+            keep.then_some(Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                id: CowStr::Borrowed(""),
+            }))
+        }
+        Event::End(TagEnd::Link | TagEnd::Image) => {
+            (open.pop() == Some(true)).then_some(Event::End(TagEnd::Link))
+        }
+        other => Some(other),
+    });
     let mut out = String::new();
-    html::push_html(&mut out, parser);
+    html::push_html(&mut out, events);
     out
+}
+
+/// Whether `url` names a web page, a mail address or a place on the page it is on.
+fn opens_as_a_page(url: &str) -> bool {
+    url.starts_with('#')
+        || url.split_once(':').is_some_and(|(scheme, _)| {
+            ["http", "https", "mailto"]
+                .iter()
+                .any(|known| scheme.eq_ignore_ascii_case(known))
+        })
 }
 
 #[cfg(test)]
@@ -48,6 +97,82 @@ mod tests {
         assert!(
             html.contains("<th>a</th>") || html.contains("<th>a"),
             "header cell missing"
+        );
+    }
+
+    /// The text can come from an issue comment, a repository or a model, and the window it is shown
+    /// in is the app itself. HTML in it is shown as text.
+    #[test]
+    fn html_in_the_text_is_shown_and_not_built() {
+        for src in [
+            "<img src=x onerror=\"go()\">",
+            "before <img src=x onerror=\"go()\"> after",
+            "<script>go()</script>",
+            "| a |\n|---|\n| <iframe src=\"https://example.com\"></iframe> |",
+            "<div\nonclick=\"go()\">\n\ntext\n\n</div>",
+            "- <svg onload=go()>\n- two",
+        ] {
+            let html = md_to_html(src).to_lowercase();
+            for tag in ["<img", "<script", "<iframe", "<div", "<svg"] {
+                assert!(!html.contains(tag), "{src:?} became {html}");
+            }
+            assert!(html.contains("&lt;"), "{src:?} is not shown: {html}");
+        }
+    }
+
+    #[test]
+    fn a_link_keeps_only_an_address_a_browser_opens_as_a_page() {
+        for src in [
+            "[a](javascript:go())",
+            "[a](JavaScript:go())",
+            "[a](java&#115;cript:go())",
+            "[a](data:text/html,x)",
+            "[a](file:///etc/hosts)",
+            "[a](vbscript:x)",
+            "[a](//example.com)",
+            "[a][r]\n\n[r]: javascript:go()",
+            "<javascript:go()>",
+        ] {
+            let html = md_to_html(src);
+            assert!(!html.contains("href"), "{src:?} became {html}");
+        }
+        for (src, href) in [
+            (
+                "[a](https://example.com/x?y=1)",
+                "https://example.com/x?y=1",
+            ),
+            ("[a](HTTP://example.com)", "HTTP://example.com"),
+            ("<https://example.com>", "https://example.com"),
+            ("[a](mailto:a@example.com)", "mailto:a@example.com"),
+            ("[a](#setup)", "#setup"),
+        ] {
+            let html = md_to_html(src);
+            assert!(
+                html.contains(&format!("href=\"{href}\"")),
+                "{src:?} became {html}"
+            );
+        }
+    }
+
+    /// Showing a text never makes a request: an image is a link to it, with its own words.
+    #[test]
+    fn an_image_is_a_link_and_is_not_loaded() {
+        let html = md_to_html("![a chart](https://example.com/a.png?x=1)");
+        assert!(!html.contains("<img"), "{html}");
+        assert!(
+            html.contains("<a href=\"https://example.com/a.png?x=1\">a chart</a>"),
+            "{html}"
+        );
+        let html = md_to_html("![a chart](data:image/svg+xml,x)");
+        assert!(
+            html.contains("a chart") && !html.contains("data:"),
+            "{html}"
+        );
+        // Inside a link there is no second link: the words stay in the outer one.
+        let html = md_to_html("[![build](https://example.com/b.svg)](https://example.com/ci)");
+        assert_eq!(
+            html,
+            "<p><a href=\"https://example.com/ci\">build</a></p>\n"
         );
     }
 

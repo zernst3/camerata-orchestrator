@@ -1,21 +1,6 @@
 use super::*;
 
-/// Lexically normalize a path: resolve `.` and `..` WITHOUT touching the filesystem
-/// (so it works for not-yet-created files).
-fn normalize_lexical(p: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for comp in p.components() {
-        match comp {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
+use camerata_gateway::write_jail::normalize_lexical;
 
 /// Resolve symlinks in the EXISTING ancestor prefix of `p`, rejoining the canonical
 /// existing prefix with the remaining not-yet-created tail. Canonicalizing the deepest
@@ -47,10 +32,10 @@ pub(super) fn canonicalize_existing_prefix(p: &Path) -> PathBuf {
 
 /// Resolve `path` to the absolute location it must be WRITTEN to inside `worktree`, or
 /// return an error when it escapes the jail. Relative paths resolve against the worktree;
-/// absolute paths are taken as-is. Symlinks in the existing ancestor prefix (of both the
-/// target and the worktree) are resolved BEFORE a component-wise prefix check, so a
-/// symlinked directory component cannot smuggle a write outside the worktree (GATE-F1)
-/// and a legit write under a symlinked worktree prefix is not falsely denied (GATE-F5).
+/// absolute paths are taken as-is. Symlinks (in the target and in the worktree's own path)
+/// are resolved BEFORE a component-wise prefix check, so a symlinked directory component
+/// cannot smuggle a write outside the worktree (GATE-F1) and a legit write under a symlinked
+/// worktree prefix is not falsely denied (GATE-F5). A link that leads to nothing yet is refused.
 /// The returned path is the resolved write target, so the caller writes to exactly what
 /// was checked (no path-doubling — GATE-F3).
 pub(super) fn assert_in_worktree(worktree: &Path, path: &str) -> anyhow::Result<PathBuf> {
@@ -59,22 +44,13 @@ pub(super) fn assert_in_worktree(worktree: &Path, path: &str) -> anyhow::Result<
     if path.contains("..") {
         anyhow::bail!("path `{path}` contains `..` which may escape the worktree");
     }
-    let t = Path::new(path);
-    let abs = if t.is_absolute() {
-        t.to_path_buf()
-    } else {
-        worktree.join(t)
-    };
-    let target = canonicalize_existing_prefix(&normalize_lexical(&abs));
-    let root = canonicalize_existing_prefix(&normalize_lexical(worktree));
-    if !target.starts_with(&root) {
-        anyhow::bail!(
-            "path `{path}` resolves to `{}` which is not under worktree `{}`",
-            target.display(),
-            root.display()
-        );
-    }
-    Ok(target)
+    // One jail for both write tools: the MCP gateway resolves a target the same way.
+    camerata_gateway::write_jail::resolve_write_target(worktree, path).ok_or_else(|| {
+        anyhow::anyhow!(
+            "path `{path}` does not resolve to a place under worktree `{}`",
+            worktree.display()
+        )
+    })
 }
 
 // ─── read jail ────────────────────────────────────────────────────────────────

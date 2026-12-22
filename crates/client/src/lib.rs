@@ -206,6 +206,25 @@ impl Client {
         self.post_json("/api/workitems/assign", &req).await
     }
 
+    /// `POST /api/projects/:id/repos/:repo/rescan-changes` with an empty body (the changed files
+    /// only): rescan what changed since the inspection, or answer that nothing did or that only
+    /// the rules did (#1635). A refusal is a [`ClientError::Api`] whose body carries `message`.
+    pub async fn rescan_changes(
+        &self,
+        project_id: &str,
+        repo: &str,
+    ) -> Result<camerata_api_types::rescan::RescanResponse, ClientError> {
+        self.post_json(
+            &format!(
+                "/api/projects/{}/repos/{}/rescan-changes",
+                Self::enc_seg(project_id),
+                Self::enc_seg(repo)
+            ),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
     /// `POST /api/stories/:id/run` — start a governed run for a story. Returns the run
     /// id immediately; poll [`Client::get_run`] for status. See
     /// `crates/server/src/lib.rs::start_run`.

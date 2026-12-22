@@ -88,7 +88,12 @@ pub async fn enclosing_root(folder: &Path) -> Result<Option<PathBuf>, String> {
     let dir = folder.to_path_buf();
     tokio::task::spawn_blocking(move || enclosing_root_blocking(&dir))
         .await
-        .map_err(|e| format!("the repository check stopped ({e})"))?
+        .map_err(|e| {
+            format!(
+                "the repository check stopped ({})",
+                crate::crash_text::of_join(&e)
+            )
+        })?
 }
 
 /// The folder `path` resolves to for comparison: its canonical form when it exists (symlinks and
@@ -144,7 +149,12 @@ pub async fn inside_repository(picked: &Path) -> Result<Option<InsideRepository>
     let dir = picked.to_path_buf();
     let root = tokio::task::spawn_blocking(move || enclosing_root_blocking(&dir))
         .await
-        .map_err(|e| format!("the repository check stopped ({e})"))??;
+        .map_err(|e| {
+            format!(
+                "the repository check stopped ({})",
+                crate::crash_text::of_join(&e)
+            )
+        })??;
     let Some(root) = root else {
         return Ok(None);
     };

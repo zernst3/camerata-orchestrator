@@ -496,6 +496,9 @@ pub struct ScriptedAgent {
     received: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// The conversations this stand-in still keeps (a real transport holds file text for each).
     kept: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Read like the command line transport: a line over [`room::MAX_READ_LINE_CHARS`] is cut,
+    /// so the read is recorded split around it, as `parse_session` records it.
+    cut_long_lines: bool,
 }
 
 static SCRIPTED_HANDLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
@@ -511,7 +514,16 @@ impl ScriptedAgent {
             queued: std::sync::Arc::default(),
             received: std::sync::Arc::default(),
             kept: std::sync::Arc::default(),
+            cut_long_lines: false,
         }
+    }
+
+    /// Read the way the command line transport does: a line longer than
+    /// [`room::MAX_READ_LINE_CHARS`] is cut, so a Read that returned it did not show it whole.
+    #[must_use]
+    pub fn cutting_long_lines(mut self) -> Self {
+        self.cut_long_lines = true;
+        self
     }
 
     /// How many conversations are still kept: one for each run or follow-up whose handle was not
@@ -578,6 +590,11 @@ impl ScriptedAgent {
         shown_in_full: Vec<String>,
     ) -> AgentRun {
         let mut trace = Vec::new();
+        let long_lines = if self.cut_long_lines {
+            room.long_lines()
+        } else {
+            std::collections::BTreeMap::new()
+        };
         for step in steps {
             match step {
                 ScriptStep::Read {
@@ -588,12 +605,13 @@ impl ScriptedAgent {
                     let returned = room
                         .read(path, *first_line, *count)
                         .map_or(0, |r| r.lines_returned);
-                    trace.push(ToolEvent::Read {
-                        path: path.clone(),
-                        first_line: *first_line,
-                        line_count: *count,
-                        lines_returned: returned,
-                    });
+                    trace.extend(cli_agent::split_read(
+                        path.clone(),
+                        *first_line,
+                        *count,
+                        returned,
+                        &long_lines,
+                    ));
                 }
                 ScriptStep::Glob(pattern) => {
                     let _ = room.glob(pattern);

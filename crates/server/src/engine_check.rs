@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use camerata_api_types::decisions::{effective_by_key, Decision};
 use camerata_api_types::edits::Edit;
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::onboard::{Finding, ScanReport};
+use crate::stamped::{Stamp, Stamped, StampedGuard};
 
 /// On-disk schema version of one project's verdict file.
 const FILE_VERSION: u32 = 1;
@@ -145,12 +146,20 @@ struct StoredFileRef<'a> {
     data: &'a ProjectVerdicts,
 }
 
+/// A project's verdict file as it was read ([`EngineCheckStore::file_now`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FileNow {
+    Absent,
+    Bytes(Vec<u8>),
+    Unreadable(std::io::ErrorKind),
+}
+
 /// File-backed store of Engine Check verdicts, one file per project. `Clone` is a shallow handle.
 #[derive(Clone, Default)]
 pub struct EngineCheckStore {
     /// `None` = in-memory only (tests, no resolvable data dir).
     dir: Option<Arc<PathBuf>>,
-    mem: Arc<Mutex<BTreeMap<String, ProjectVerdicts>>>,
+    mem: Arc<Stamped<BTreeMap<String, ProjectVerdicts>>>,
     corrupt: Arc<BTreeSet<String>>,
     /// The project's inspections, to find where a site went between runs. Without them a verdict
     /// holds only the run it was given on.
@@ -203,7 +212,7 @@ impl EngineCheckStore {
         }
         Self {
             dir: Some(Arc::new(dir)),
-            mem: Arc::new(Mutex::new(mem)),
+            mem: Arc::new(Stamped::new(mem)),
             corrupt: Arc::new(corrupt),
             inspections: None,
         }
@@ -217,10 +226,13 @@ impl EngineCheckStore {
         self
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ProjectVerdicts>> {
-        self.mem
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock(&self) -> StampedGuard<'_, BTreeMap<String, ProjectVerdicts>> {
+        self.mem.lock()
+    }
+
+    /// The stamp of the store's last change, for the kept review ([`crate::kept_review`]).
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.mem.stamp()
     }
 
     /// The file one project's verdicts are persisted in, if the store is file-backed.
@@ -348,6 +360,20 @@ impl EngineCheckStore {
             .map_err(|e| EngineCheckStoreError::Persist(e.to_string()))?;
         guard.insert(project_id.to_string(), working);
         Ok(verdict)
+    }
+
+    /// The project's verdict file as it is on disk now, which [`Self::evidence_for`] reads: the
+    /// kept review asks on every read whether it is still the file its evidence came from
+    /// ([`crate::kept_review`]).
+    pub(crate) fn file_now(&self, project_id: &str) -> FileNow {
+        let Some(path) = self.file_for(project_id) else {
+            return FileNow::Absent;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => FileNow::Bytes(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileNow::Absent,
+            Err(e) => FileNow::Unreadable(e.kind()),
+        }
     }
 
     /// What the gate and the read model need to know of this project's Engine Check on `run_id`.

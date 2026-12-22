@@ -82,7 +82,7 @@ impl<'a> ReviewComposer<'a> {
     /// - It does not depend on the sample size: it guards the reviewer's own rulings, not engine
     ///   sampling, so a sample size of 0 leaves it on.
     pub(super) fn second_look(&self) -> &SecondLook {
-        self.second_look.get_or_init(|| {
+        self.index.second_look.get_or_init(|| {
             let first = self.sample();
             let in_first: HashSet<String> = first.cards().into_iter().map(|(_, k, _)| k).collect();
             let records = self.inputs.reviewed.records();
@@ -116,10 +116,14 @@ impl<'a> ReviewComposer<'a> {
             // from an earlier run or not), which always has its card even when the store holds no
             // draw for it. A card is never taken away.
             let mut standing: Vec<String> = self
+                .index
                 .verdicts
                 .iter()
-                .filter(|(_, v)| !v.right && v.wrong == Some(EngineCheckError::RuledOutRealProblem))
-                .map(|(k, _)| (*k).to_string())
+                .filter(|(_, at)| {
+                    let v = &self.inputs.verdicts[**at];
+                    !v.right && v.wrong == Some(EngineCheckError::RuledOutRealProblem)
+                })
+                .map(|(k, _)| k.clone())
                 .collect();
             standing.sort();
             let mut seen = HashSet::new();
@@ -170,11 +174,7 @@ impl<'a> ReviewComposer<'a> {
         for key in keys {
             // A No carried from an earlier run stands for the hold, but it is not an answer given
             // on this run, so it is not in this run's rate.
-            if let Some(v) = self
-                .verdicts
-                .get(key.as_str())
-                .filter(|v| v.carried_from.is_none())
-            {
+            if let Some(v) = self.verdict(key).filter(|v| v.carried_from.is_none()) {
                 verdicts += 1;
                 wrong += usize::from(!v.right && !self.confirms_throw_out(v));
             }
@@ -199,8 +199,7 @@ impl<'a> ReviewComposer<'a> {
         }
         match &v.correction {
             Some(CorrectionRef::Decision(id)) => self
-                .records
-                .get(id.as_str())
+                .record(id)
                 .is_some_and(|d| d.state == DecisionState::FalsePositive && d.key == v.key),
             Some(CorrectionRef::Edit(_)) => false,
             None => self.decision_of(&v.key).is_some_and(|d| {
@@ -234,7 +233,7 @@ impl<'a> ReviewComposer<'a> {
             let node = f
                 .group_path
                 .get(2)
-                .and_then(|id| self.node_at.get(id.as_str()))
+                .and_then(|id| self.index.node_at.get(id.as_str()))
                 .map(|i| self.node_ref(*i));
             let mut outliers: Vec<OutlierView> = Vec::new();
             if let Some(tree) = self.tree {
@@ -278,7 +277,7 @@ impl<'a> ReviewComposer<'a> {
                 duplicate_link: self.duplicate_view(f),
                 outliers,
                 review_flags: crate::review_flags::flags_of(f),
-                verdict: self.verdicts.get(key.as_str()).map(|v| (*v).clone()),
+                verdict: self.verdict(&key).cloned(),
             });
         }
 

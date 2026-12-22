@@ -304,6 +304,8 @@ pub(crate) fn new_run_inputs<'a>(
             &audit_model,
         ),
         group_review_model: controls.group_review_model_for(),
+        rule_fit_model: controls.rule_fit_model_for(),
+        duplicate_check_model: controls.dup_check_model_for(),
         model: audit_model,
         repos: facts,
         incremental: calls.incremental,

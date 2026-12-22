@@ -35,6 +35,7 @@ fn run(f: &[(String, String)]) -> Vec<ArchViolation> {
     ReactHooksLintChecker.check(&RepoView {
         spec: "test/repo",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 
@@ -42,6 +43,7 @@ fn unsatisfied(f: &[(String, String)]) -> bool {
     ReactHooksLintChecker.config_unsatisfied_for(&RepoView {
         spec: "test/repo",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

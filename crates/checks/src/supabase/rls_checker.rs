@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::{read_settings_in, Settings, Unreadable, CONFIG_TOML};
+use super::config::{read_settings_in, Settings, Unreadable, CONFIG_TOML, SETTINGS_GLOBS};
 use super::timeline::{
     build_timeline_from_globs, find_wrong_table_reenable, is_platform_managed_schema,
     ProtectionEvent, ProtectionKind, TableState,
@@ -44,9 +44,9 @@ const RULE_IDS: &[&str] = &[
 /// RLS mid-migration and never turn it back on.
 const INTEREST_GLOBS: &[&str] = &[
     "**/*.sql",
-    "**/supabase/config.toml",
-    "**/supabase/config.jsonc",
-    "**/supabase/config.json",
+    SETTINGS_GLOBS[0],
+    SETTINGS_GLOBS[1],
+    SETTINGS_GLOBS[2],
 ];
 
 /// The honesty caveat every RLS finding carries (design memo §3 step 7 / spec §4): a repo
@@ -570,6 +570,7 @@ mod tests {
         RepoView {
             spec: "test/repo",
             files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         }
     }
 
