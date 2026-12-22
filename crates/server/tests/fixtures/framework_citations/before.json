@@ -722,8 +722,8 @@
       "entries": 8
     },
     "ARCH-PARALLEL-INDEPENDENT-1": {
-      "sources": "8327331551d0e196ef0732c5328afed30bd2dc91d60371f72604dbe264f63f10",
-      "citations": "cd0bc22ffc36fde1e5acfc2b4cb8e285de38019323d59a5a792967bb4a642f68",
+      "sources": "678bec38a272f426f678d27c9f411bb6049fa04cca6dbf2022371c92d278e84a",
+      "citations": "1bd4afe34ea2c3fa80f0f7b2ae39f1c47456dd8c246d88a7ec426ab6283e1dd1",
       "entries": 10
     },
     "ARCH-PAYMENT-RECONCILIATION-1": {

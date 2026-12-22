@@ -176,7 +176,7 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
         PARALLEL,
         default_directive(r),
         &[
-            "A page, a request handler or a loop",
+            "a page, a request handler or a loop",
             "two or more calls over the network or to the database",
             "needs the result of an earlier one",
             "same transaction",
@@ -200,7 +200,7 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
                 "set a limit on how many calls run at once",
                 "one query for all rows",
                 "Whatever has to be true before the next step runs comes first",
-                "run together only what comes after it",
+                "Run together only what comes after it",
                 "Never run two queries at once on one shared database session",
             ],
         );

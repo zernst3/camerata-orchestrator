@@ -115,14 +115,14 @@ async def join(body: JoinIn):
     member = await members.create(body)
     await on_join(member)
     return {"id": member.id}
-//// app/dashboard_page.py | parallel | planted | A page | user = await http.get(f"{ACCOUNTS}/users/{user_id}")
+//// app/dashboard_page.py | parallel | planted | a page | user = await http.get(f"{ACCOUNTS}/users/{user_id}")
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
     user = await http.get(f"{ACCOUNTS}/users/{user_id}")
     news = await http.get(f"{NEWS}/latest")
     weather = await http.get(f"{WEATHER}/today")
     return render("dashboard.html", user=user, news=news, weather=weather)
-//// app/dashboard_page_together.py | parallel | clean | A page | user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
+//// app/dashboard_page_together.py | parallel | clean | a page | user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
     user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())

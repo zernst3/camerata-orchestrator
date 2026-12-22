@@ -330,6 +330,7 @@ fn no_correct_case_is_reported_by_any_deterministic_check() {
     let armed: std::collections::HashSet<&str> = ids.iter().copied().collect();
     assert!(armed.len() > 20);
     let mut seen = 0;
+    let mut reported: Vec<String> = Vec::new();
     for c in [JS, PY, OTHER].into_iter().flat_map(cases) {
         if c.planted {
             continue;
@@ -340,8 +341,12 @@ fn no_correct_case_is_reported_by_any_deterministic_check() {
         rows.extend(crate::onboard::audit_architectural(REPO, &file, &armed));
         // One file alone is imported by nothing: that says nothing about a whole app.
         rows.retain(|f| f.rule_id != "ARCH-DEAD-CODE-1");
-        assert!(rows.is_empty(), "{}: {rows:#?}", c.path);
+        reported.extend(
+            rows.iter()
+                .map(|f| format!("{}: {} {}", c.path, f.rule_id, f.detail)),
+        );
     }
+    assert!(reported.is_empty(), "{reported:#?}");
     assert!(seen > 70, "{seen}");
 }
 
@@ -644,7 +649,7 @@ async fn the_fix_keeps_the_check_of_the_caller_in_front() {
         let fix = option.remediation.as_deref().unwrap();
         assert!(
             fix.contains("Whatever has to be true before the next step runs comes first")
-                && fix.contains("run together only what comes after it"),
+                && fix.contains("Run together only what comes after it"),
             "{fix}"
         );
     }
@@ -668,7 +673,7 @@ async fn an_app_that_mixes_two_correct_ways_has_no_problem() {
                     "the platform's own background task",
                 ],
             ),
-            (PARALLEL, ["A page", "started first and awaited afterwards"]),
+            (PARALLEL, ["a page", "started first and awaited afterwards"]),
         ] {
             for way in ways {
                 assert!(

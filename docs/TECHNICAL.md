@@ -6418,15 +6418,21 @@ under when the finder cites several. A rule that is only this library's own poli
 opinion never takes a place from a rule with a source. Then a rule with no maximum comes before one
 with a maximum, then the higher minimum, then the id.
 
-**The two waiting rules (#1642).** `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` (`api-layer`) and
-`ARCH-PARALLEL-INDEPENDENT-1` (`fullstack`, with `extra_domains = ["api-layer"]`) are offered to every
-server stack. Both are judged by the finder; there is no checker. The first is routed away from Ruby
+**The two waiting rules (#1642).** `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` (`api-layer`) is offered to every
+server stack. `ARCH-PARALLEL-INDEPENDENT-1` (`fullstack`, with `python`, `go`, `csharp` and `rust` as
+extra domains) is offered only where the publisher documents a plain way to run calls together, and
+its fix names that way for each of them. Ruby, PHP and Java are left out: Rails runs `load_async` in
+the foreground until a thread pool is configured, Laravel starts one PHP process for each call and a
+Spring transaction does not reach a new thread. Calls that share one database session and synchronous
+calls are correct in line. Both rules are judged by the finder; there is no checker. The first is routed away from Ruby
 files unless they name a web framework other than Rails or a Lambda handler, so on a Rails code base
 only `RUBY-RAILS-BACKGROUND-JOBS-1` is asked. In a Rails repository that holds other server code too
 both are asked, and the general rule's directive hands the Rails work over. A loop with one database
 query for each row belongs to `SQL-DB-NPLUSONE-1` and is silent under the parallel rule (#1707, B1),
-so that rule is offered wherever the parallel rule is. A check of the caller or of the input stays in
-front of the calls it protects, and the fix says so.
+so that rule is offered to every server stack. Whatever has to be true before the next step runs (a
+check of the caller, the input, a limit) stays in front of it, and the fix says so. The address a
+queue or a scheduler calls is a job and not a request, because the fix of the slow work rule leads
+there. Work that is started and forgotten on a serverless platform is the same fault.
 What the code does not show is "not determined" and no finding. A problem the finder cites to one of
 these rules and to `SQL-DB-NPLUSONE-1`, `RUBY-RAILS-BACKGROUND-JOBS-1` or
 `GO-WEB-HANDLER-TIMEOUTS-1` is one row, filed under that neighbor. The planted cases and
