@@ -186,13 +186,14 @@ pub struct CargoOutcome {
     pub stderr: String,
 }
 
-/// Run `cargo <subcommand>` in `dir` and capture its outcome.
+/// Run `cargo <subcommand>` in `dir` and capture its outcome. Through the process tree (#867): a
+/// dropped run stops cargo's rustc and build scripts with it.
 pub async fn run_cargo(dir: &Path, subcommand: &str) -> anyhow::Result<CargoOutcome> {
+    use camerata_process_tree::TreeCommand;
     let out = tokio::process::Command::new("cargo")
         .arg(subcommand)
         .current_dir(dir)
-        .kill_on_drop(true)
-        .output()
+        .output_tree()
         .await?;
     Ok(CargoOutcome {
         success: out.status.success(),
