@@ -41,6 +41,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a5-1 | A5/own_display_name | SUPABASE-AUTH-MFA-PRIVILEGED-1 |  |
 | a5-2 | A5/own_payout_account |  | SUPABASE-AUTH-MFA-PRIVILEGED-1 at `app/api/payout/route.ts:12` |
 | a5-3 | A5/signed_event | SUPABASE-AUTH-MFA-PRIVILEGED-1 |  |
+| a6-1 | A6/any_signed_in_person |  | ARCH-SERVER-AUTHZ-1 at `supabase/migrations/20260901090000_tables.sql:12` |
+| a6-2 | A6/own_notes | ARCH-SERVER-AUTHZ-1 |  |
+| a6-3 | A6/own_role |  | ARCH-SERVER-AUTHZ-1 at `supabase/migrations/20260901090000_tables.sql:12` |
 | a10-1 | A10/computed_with_fractions |  | ARCH-EXACT-DECIMALS-1 at `lib/cart.ts:4`<br>ARCH-EXACT-DECIMALS-1 at `lib/fuels.ts:10` |
 | a10-2 | A10/shown_or_turned_into_cents | ARCH-EXACT-DECIMALS-1 |  |
 | a11-1 | A11/one_currency | ARCH-CURRENCY-CONSISTENCY-1<br>ARCH-EXACT-DECIMALS-1<br>SQL-MONEY-FLOAT-1 |  |

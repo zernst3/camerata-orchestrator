@@ -1,0 +1,33 @@
+entry = "A6"
+
+[[says]]
+rule = "ARCH-SERVER-AUTHZ-1"
+in = "finder"
+silent = ["A row level security policy that names the caller is a check on the server for which rows"]
+reported = ["It is none for a column that the caller must not set, such as a role, a plan, a balance or an approval", "A policy that only asks for a signed in person isn't enough either"]
+
+[[says]]
+rule = "ARCH-SERVER-AUTHZ-1"
+in = "fix"
+silent = ["add a policy that names the caller"]
+reported = ["take the right to set a column such as a role from that login"]
+
+[[app]]
+folder = "own_notes"
+silent_for = ["ARCH-SERVER-AUTHZ-1"]
+
+[[app]]
+folder = "own_role"
+
+[[app.report]]
+rule = "ARCH-SERVER-AUTHZ-1"
+file = "supabase/migrations/20260901090000_tables.sql"
+at = "create policy \"people change their own profile\""
+
+[[app]]
+folder = "any_signed_in_person"
+
+[[app.report]]
+rule = "ARCH-SERVER-AUTHZ-1"
+file = "supabase/migrations/20260901090000_tables.sql"
+at = "for delete to authenticated using (true)"
