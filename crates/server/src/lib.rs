@@ -36,6 +36,7 @@
 // rule in the crate's own source (#281).
 #![forbid(unsafe_code)]
 
+pub mod add_by_url;
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
@@ -333,6 +334,8 @@ pub struct AppState {
     /// Where network git steps (re-fetch clone, probe, commit fetch) go. GitHub in production;
     /// tests map a repo to a local bare repository so nothing touches the network.
     git_remotes: crate::client_source::remote::GitRemotes,
+    /// Repositories being cloned by address (#1186), in memory only: dropped once their end is read.
+    clone_jobs: crate::add_by_url::jobs::CloneJobs,
     /// The locations source deletion may touch besides the checkout. EMPTY by default so a
     /// state built by `new()` can touch nothing outside a checkout; only `from_env()` installs
     /// the real ones. See [`crate::client_source::storage`].
@@ -468,6 +471,7 @@ impl AppState {
             source_records: crate::client_source::records::SourceRecordStore::new(),
             source_ops: crate::client_source::ops::SourceOps::new(),
             git_remotes: crate::client_source::remote::GitRemotes::default(),
+            clone_jobs: crate::add_by_url::jobs::CloneJobs::default(),
             storage_roots: Arc::new(crate::client_source::storage::StorageRoots::default()),
             scheduler: Arc::new(crate::scheduler_entry::SchedulerHost::none()),
             tool_env: None,
@@ -1904,6 +1908,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/symbol-refs", get(onboard_symbol_refs))
         .route("/api/onboard/finding-fix", get(onboard_finding_fix))
         .route("/api/git/detect-repo", post(detect_repo))
+        .route(
+            "/api/git/clone",
+            post(crate::add_by_url::routes::start_clone),
+        )
+        .route(
+            "/api/git/clone/:id",
+            get(crate::add_by_url::routes::read_clone),
+        )
         .route("/api/gate-probe", post(gate_probe))
         .route(
             "/api/onboard/ticket",

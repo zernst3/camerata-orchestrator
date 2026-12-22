@@ -110,6 +110,7 @@ mod onboard;
 mod preflight_panel;
 mod propose;
 mod queue_table;
+pub(crate) mod repo_address;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
@@ -186,6 +187,8 @@ mod convention_click_tests;
 mod deep_report_refusal_tests;
 #[cfg(test)]
 mod delivery_triage_click_tests;
+#[cfg(test)]
+mod repo_address_tests;
 #[cfg(test)]
 mod repo_picker_tests;
 #[cfg(test)]

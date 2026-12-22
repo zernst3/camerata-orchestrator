@@ -7,6 +7,7 @@
 //! Extraction from `camerata-ui` is incremental (see the UI-core extraction notes);
 //! modules are added here as each surface's logic moves over.
 
+pub mod add_by_address;
 pub mod adopt;
 pub mod backend;
 pub mod chat_router;

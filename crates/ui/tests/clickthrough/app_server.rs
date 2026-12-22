@@ -67,6 +67,25 @@ const NO_FAULTS: Scale = Scale {
 /// The environment variable a lane sets to give the server a Claude Code session folder (#889).
 pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 
+/// What the next [`AppServer::start`] is given besides the zero-token defaults (#1186): where a
+/// repository's network git steps go (a remote the test serves) and the home folder the server
+/// resolves `~` against. A story sets it from `Stack::open_app_with`'s `prepare`, which runs under
+/// the stack's serial lock right before the server starts, so no other test can take it.
+#[derive(Default)]
+pub struct NextServer {
+    pub git_remotes: Option<camerata_server::client_source::remote::GitRemotes>,
+    pub home: Option<std::path::PathBuf>,
+}
+
+static NEXT_SERVER: Mutex<Option<NextServer>> = Mutex::new(None);
+
+/// Give the next server `next`. It is used once.
+pub fn give_next_server(next: NextServer) {
+    *NEXT_SERVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(next);
+}
+
 /// What stands in for the model: the two seams the job reads when it starts.
 #[derive(Clone)]
 struct Judgments {
@@ -474,6 +493,14 @@ impl AppServer {
         for key in ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"] {
             env.push(EnvGuard::remove(key));
         }
+        let next = NEXT_SERVER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_default();
+        if let Some(home) = &next.home {
+            env.push(EnvGuard::set("HOME", home));
+        }
         let refused_at_start = refusals.count();
         let dead_at_start = camerata_server::api_base::refused_calls().len();
 
@@ -522,6 +549,10 @@ impl AppServer {
         let state = AppState::from_data_dir(&data_dir.join("camerata"))
             .with_tool_env(tools.env.clone())
             .with_scheduler_host(scheduler.host());
+        let state = match next.git_remotes {
+            Some(remotes) => state.with_git_remotes(remotes),
+            None => state,
+        };
         // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
         // own (#889), beside the state folder the run lives in. No other lane sets it, so their
         // server keeps no storage roots, as before.
