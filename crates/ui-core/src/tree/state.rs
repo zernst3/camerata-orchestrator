@@ -293,8 +293,8 @@ enum Stop<'a> {
 }
 
 impl Stop<'_> {
-    fn to_ref(&self) -> TreeRef {
-        match *self {
+    fn to_ref(self) -> TreeRef {
+        match self {
             Self::Node(id) => TreeRef::Node(id.to_string()),
             Self::Site { node, key } => TreeRef::Site {
                 node: node.to_string(),
@@ -365,7 +365,7 @@ impl TreeState {
     fn stops(&self, index: &TreeIndex, filtered: bool) -> Vec<TreeRef> {
         self.stops_ref(index, filtered)
             .iter()
-            .map(Stop::to_ref)
+            .map(|s| s.to_ref())
             .collect()
     }
 
@@ -863,7 +863,7 @@ impl TreeState {
             FocusMove::Down => all[was + 1..].iter().find(shown),
             FocusMove::Up => all[..was].iter().rev().find(shown),
         };
-        Some(near.map_or_else(|| TreeRef::Node(node.clone()), Stop::to_ref))
+        Some(near.map_or_else(|| TreeRef::Node(node.clone()), |s| s.to_ref()))
     }
 
     /// Put the cursor on `node`.

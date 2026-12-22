@@ -16,6 +16,7 @@
 //! callbacks.
 
 use std::cell::{Cell, RefCell};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -573,9 +574,9 @@ fn nodes_with_rows(index: &TreeIndex, rows: &[ReviewRow]) -> BTreeMap<String, Gr
     let mut out = BTreeMap::new();
     for chunk in rows.chunk_by(|a, b| Arc::ptr_eq(&a.at, &b.at)) {
         for id in index.path_to(&chunk[0].at.node) {
-            if !out.contains_key(&id) {
-                let key = group_key_of(index, &id);
-                out.insert(id, key);
+            if let Entry::Vacant(new) = out.entry(id) {
+                let key = group_key_of(index, new.key());
+                new.insert(key);
             }
         }
     }
