@@ -493,6 +493,8 @@ impl ScreenModels {
             scan: priced(&self.scan_id, self.scan),
             calibration: priced(&self.calibration_id, self.calibration),
             group_review: self.group_review.map(|p| priced(&self.group_review_id, p)),
+            rule_fit: None,
+            duplicate_check: None,
             fix: self.fix.map(|p| priced(self.fix_id, p)),
             clone_judge: None,
         }

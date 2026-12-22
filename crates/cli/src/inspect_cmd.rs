@@ -1550,6 +1550,8 @@ async fn run_inspect_pipeline_as(
                 &audit_model,
             ),
             group_review_model: controls.group_review_model_for(),
+            rule_fit_model: controls.rule_fit_model_for(),
+            duplicate_check_model: controls.dup_check_model_for(),
             model: audit_model,
             repos: &facts,
             incremental: incremental_prior.is_some(),

@@ -37,10 +37,12 @@ pub struct CheckpointPlan {
     /// The number of problems the estimate assumed, when it assumed one. The later stages are
     /// scaled by the problems found so far against it; without it they are not scaled.
     pub assumed_problems: Option<usize>,
-    /// What `later_stages_usd` adds up, stage by stage (#891): the group review for the whole run
-    /// and the fix stage of each repository, each with the model it was priced for. A stage whose
-    /// model has no list price is here with no figure, so a resume names it as not priced. Empty
-    /// in a plan kept before the later stages were priced: a resume then prices none of them.
+    /// The group review for the whole run and the fix stage of each repository, stage by stage
+    /// (#891), each with the model it was priced for. A stage whose model has no list price is
+    /// here with no figure, so a resume names it as not priced. Empty in a plan kept before the
+    /// later stages were priced: a resume then prices none of them. `later_stages_usd` also
+    /// includes the rule fit judge and the duplicate check priced from the assumed problems;
+    /// their per-part figures are not carried here yet.
     pub later_stages: Vec<LaterStageFigure>,
 }
 
