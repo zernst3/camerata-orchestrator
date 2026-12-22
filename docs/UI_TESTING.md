@@ -193,6 +193,14 @@ read the screen names has landed, nothing is in flight at the proxy, no loading 
 page and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
 meter, the health and notification watchers) are logged but never waited on.
 
+Two reads that follow one decision land in any order too: the export button can show before the
+strip's Held count has moved, since the gate and the strip are separate reads. Wait on each thing the
+test asserts, not on its neighbour. A group decision in the Queue needs the release gate's answer, so
+press it as `[data-control="queue-hdr-confirm-all"]:not([disabled])`. To make a read land late on
+purpose, open the stack with `Stack::open_holding` (the review lanes) or `Stack::open_app_holding`
+(the whole app); `Stack::wait_for_store` waits until the server's own file holds what the screen
+already shows.
+
 **Pressing (#917).** A press is never blind. Before the pointer moves, and again once it is on the
 target (its arrival can re-draw the page), the page must hold still: the target's box, the point to
 press and what is on top there the same for three animation frames running, with the target on top.
