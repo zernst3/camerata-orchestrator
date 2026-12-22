@@ -5,11 +5,17 @@
 > a 2026-06-15 architecture review) with honest status, so the claim is defended, not
 > assumed.
 
-## 1. Denylist completeness (the escape-hatch surface) — PARTIALLY HARDENED, LIVE-PROBED
+## 1. The built-in tools of an agent session: CLOSED LIST
 
-"No escape hatch" rests on a denylist (`--disallowedTools`), not a pure allowlist, so it
-is fragile by construction: the guarantee is "these tools are denied," not "only these
-are permitted."
+Every `claude` call that reads a repository passes `--tools Read,Glob,Grep,LS`
+(`READONLY_BUILTINS`), which names the only built-ins the session has. The guarantee is "only
+these are permitted", so it does not depend on knowing every tool a CLI version ships. The
+denylist (`--disallowedTools`) stays as a second fence. Checked against CLI 2.1.354 with no
+network: the session's own tool list held `Read`, `Glob`, `Grep` and the gateway's MCP tools,
+nothing else. The tests `the_built_in_tools_are_a_closed_list_in_every_mode` (governed agents) and
+`the_tools_of_the_call_are_a_closed_read_only_list` (the two planning calls) hold the argument.
+
+What follows is the record of the denylist it replaced as the first fence.
 
 **Live probe (2026-06-15, CLI 2.1.123), the structural-vs-maintenance question, answered.**
 Two `claude -p ... --dangerously-skip-permissions` runs in `/tmp` (the flag our driver
@@ -35,11 +41,8 @@ hygiene.
   blocked even though `--allowedTools` is not exclusive (now empirically confirmed).
 - **Done:** the live probe above confirms `--allowedTools` is non-exclusive under
   `--dangerously-skip-permissions` and `--disallowedTools` is structural.
-- **Open (now load-bearing, not optional):**
-  - **Pin the Claude Code CLI version**; re-audit the denylist on every upgrade. Because
-    the allowlist is non-exclusive, any new write/exec/spawn tool the CLI ships that we do
-    NOT add to `--disallowedTools` is live and auto-approved on the next version bump.
-    This is the single largest standing risk to the cage.
+- **Closed by the closed list above:** a tool a newer CLI ships is not in the session.
+- **Open:**
   - Add a live end-to-end test in the app's own harness: a "write via `Bash`" and a
     "spawn a subagent that writes" attempt, both asserted blocked, run against the pinned
     CLI in CI so a denylist regression or a CLI tool-surface change trips the build.

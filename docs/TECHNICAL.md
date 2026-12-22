@@ -248,7 +248,7 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 | Rule ID | Keys off | What it denies |
 |---|---|---|
 | `GOV-1` | path | Writes whose path contains the substring `"forbidden"`. |
-| `SEC-NO-PATH-ESCAPE-1` | path | Writes with a `..` traversal segment or a `.git`/`.ssh` directory component (segment-split, not substring). |
+| `SEC-NO-PATH-ESCAPE-1` | path | Writes with a `..` traversal segment or a `.git`/`.ssh` directory component (segment-split, not substring, in any letter case). |
 | `SEC-NO-SECRET-FILES-1` | path (filename) | Writing a real `.env`, private-key files (`.pem`/`.key`/`.p12`/`.pfx`/`id_rsa`/etc.), or keystores. |
 | `SEC-NO-HARDCODED-SECRETS-1` | content | Hardcoded credential literal: GitHub tokens (`ghp_`/`gho_`/`ghu_`/`ghs_`/`github_pat_`), Slack tokens (`xox[baprs]-`), AWS keys (`AKIA`), OpenAI/Stripe `sk-` keys, Google API keys (`AIza`), PEM private-key headers, a long opaque literal assigned to a secret-named identifier or wallet key material (a 64-hex key next to wallet vocabulary, a BIP-39 phrase, a Solana keypair byte array, an encrypted keystore; see "Wallet key material" below). Uses a `OnceLock<Regex>` compiled once. |
 | `SEC-NO-RAW-SQL-CONCAT-1` | content | SQL built via string concatenation or format interpolation; requires DML keyword + confirming SQL clause + interpolation marker to fire. |
@@ -258,7 +258,7 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 | `SEC-NO-SECRET-FILE-1` | path | Writing a path whose name marks it as secret-bearing (`.pem`, `.p12`, `.pfx`, `.key`, `.jks`, `.keystore`, `id_rsa`/`dsa`/`ecdsa`/`ed25519`, real `.env` files). Companion to `SEC-NO-SECRET-FILES-1` for the brownfield audit. |
 | `SEC-NO-DISABLED-TLS-1` | content | Content that disables TLS verification (`verify=False`, `rejectUnauthorized:false`, `InsecureSkipVerify:true`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `CURLOPT_SSL_VERIFYPEER false/0`). |
 | `SEC-NO-UNSAFE-DESERIALIZATION-1` | content | An unsafe deserialization call on untrusted input: Python `yaml.load` without `SafeLoader`/`FullLoader`, `yaml.unsafe_load`, `pickle.load`/`loads`; PHP `unserialize()`; Ruby `Marshal.load`/`restore`; .NET `BinaryFormatter`/`NetDataContractSerializer`/`LosFormatter`/`ObjectStateFormatter`. Java deserialization is a known gap (too many false positives without AST context). |
-| `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
+| `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`, in any letter case). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
 | `SEC-NO-GIT-STATE-MUTATION-1` | content | File content containing a git command that mutates working-tree state (`git stash`, `git reset --hard`, `git clean -f/-d`, `git checkout -- ` / `git checkout .`, `git rebase`, `git restore`, `git worktree remove`). Agents have no shell access but could encode these in a script. |
 
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
