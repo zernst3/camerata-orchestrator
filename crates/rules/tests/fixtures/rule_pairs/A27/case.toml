@@ -15,11 +15,11 @@ reported = ["More than a day is never right"]
 
 [[app]]
 folder = "one_hour"
-silent_for = ["SUPABASE-AUTH-SESSION-LIFETIME-1"]
+silent_for = ["SUPABASE-AUTH-SESSION-LIFETIME-1", "ARCH-TOKEN-REFRESH-ROTATION-1"]
 
 [[app]]
 folder = "two_hours_with_a_reason"
-silent_for = ["SUPABASE-AUTH-SESSION-LIFETIME-1"]
+silent_for = ["SUPABASE-AUTH-SESSION-LIFETIME-1", "ARCH-TOKEN-REFRESH-ROTATION-1"]
 
 [[app]]
 folder = "a_week_with_a_comment"
@@ -36,3 +36,9 @@ folder = "eight_hours_without_a_reason_that_holds"
 rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
 file = "supabase/config.toml"
 at = "jwt_expiry = 28800"
+
+[[says]]
+rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
+in = "finder"
+silent = ["An access token of Supabase that lives for an hour, its default, is fine", "why renewing the token can't do the job"]
+reported = ["More than a day is not"]
