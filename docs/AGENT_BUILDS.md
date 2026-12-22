@@ -30,7 +30,7 @@ repeats and the push is rejected.
 |---|---|---|
 | `issue` | required | The issue whose body is the brief. |
 | `provider` | `anthropic` | `anthropic` or `openrouter`. See "OpenRouter (DeepSeek)" below. |
-| `model` | `claude-sonnet-5-6` | `claude-sonnet-5-6`, `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. The 5.5 id stays on the list so going back to 5.5 is an input ("Going back to 5.5" below). With `provider=openrouter` leave the default; the model is `openrouter_model`. |
+| `model` | `claude-sonnet-5-6` | `claude-sonnet-5-6`, `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. The 5.5 id stays on the list so going back to 5.5 is an input ("Models: 5.6 and going back to 5.5" below). With `provider=openrouter` leave the default; the model is `openrouter_model`. |
 | `openrouter_model` | none | Only with `provider=openrouter`: a slug matching `^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$`. Must be empty with `provider=anthropic`. |
 | `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. A plain branch name that exists; never `main`, never a `refs/` or `heads/` spelling. |
 | `max_turns` | 200 | Cap on agent turns, 1 to 1000. |
@@ -1251,7 +1251,8 @@ account; a run on it fails at the first model call without it.
 To go back to 5.5 no code changes: dispatch the build with `model=claude-sonnet-5-5` and
 `critic_model=claude-sonnet-5-5` or `claude-opus-5-5`; the gate and the workflow still accept those ids.
 The review's `opus` and `sonnet` choices map to 5.6 in `model_id` (`scripts/agent-review-gate.sh`); to
-review on 5.5, change those two lines back and the ids that `scripts/test-agent-review.sh` expects. The inspection app (`crates/`) stays on 5.5.
+review on 5.5, change those two lines back and the ids that `scripts/test-agent-review.sh` expects.
+The inspection app (`crates/`) stays on 5.5.
 
 ## Tests
 

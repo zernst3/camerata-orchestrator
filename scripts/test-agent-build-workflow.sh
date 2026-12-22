@@ -254,6 +254,22 @@ grep -qF 'MODEL_NAME="Claude Sonnet 5.6"' "$BWF" || fail "the inline name map la
 grep -qF 'MODEL_NAME="Claude Sonnet 5.5"' "$BWF" || fail "the inline name map lost Claude Sonnet 5.5"
 for f in "$BWF" "$RWF"; do grep -q '^  CLAUDE_CODE_VERSION: "2.1.354"$' "$f" || fail "$f does not pin Claude Code 2.1.354"; done
 grep -q 'claude-opus-5-6' "$RWF" && grep -q 'claude-sonnet-5-6' "$RWF" || fail "the review workflow's model description does not name the 5.6 ids"
-grep -q 'npm "stable" dist-tag' "$BWF" && fail "the pin comment names a dist-tag; the pin is an exact version"
+# The pin comment: an exact version, and no dist-tag named as the source of the pin.
+pinc="$(grep -B1 '^  CLAUDE_CODE_VERSION: ' "$BWF" | head -1)"
+printf '%s\n' "$pinc" | grep -qF 'an exact npm version, never a dist-tag' || fail "the pin comment does not say the pin is an exact version"
+printf '%s\n' "$pinc" | grep -qiE 'stable|latest|next' && fail "the pin comment names a dist-tag"
+# The inline name map, run as it is in the workflow: a known id gets its name; an unknown id does not
+# start the agent (status 1 in STATUS_FILE, exit 0: the step never fails by itself).
+nm="$(mktemp -d)"
+awk '/^ *case "\$MODEL" in$/ { on = 1 } on { print } on && /^ *esac$/ { exit }' "$BWF" > "$nm/case.sh"
+grep -q 'MODEL_NAME=' "$nm/case.sh" || fail "the inline name map was not found"
+printf '%s\n' 'echo "started:$MODEL_NAME"' >> "$nm/case.sh"
+name_of() { rm -f "$nm/status"; MODEL="$1" MODEL_NAME="" STATUS_FILE="$nm/status" bash "$nm/case.sh" 2> /dev/null; }
+[ "$(name_of claude-sonnet-5-6)" = "started:Claude Sonnet 5.6" ] && [ ! -e "$nm/status" ] || fail "claude-sonnet-5-6 is not named Claude Sonnet 5.6"
+[ "$(name_of claude-sonnet-5-5)" = "started:Claude Sonnet 5.5" ] || fail "claude-sonnet-5-5 is not named Claude Sonnet 5.5"
+[ "$(name_of claude-haiku-5-5)" = "started:Claude Haiku 5.5" ] || fail "claude-haiku-5-5 is not named Claude Haiku 5.5"
+out="$(name_of claude-opus-5-7)" || fail "an unknown model id fails the step itself"
+[ -z "$out" ] && [ "$(cat "$nm/status" 2> /dev/null)" = 1 ] || fail "an unknown model id starts the agent"
+rm -rf "$nm"
 echo "ok models and pin"
 echo "OK: agent-build workflow text tests passed"

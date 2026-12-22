@@ -344,7 +344,10 @@ jobs:
               claude-haiku-5-5) MODEL_NAME="Claude Haiku 5.5" ;;
               claude-sonnet-5-5) MODEL_NAME="Claude Sonnet 5.5" ;;
               claude-sonnet-5-6) MODEL_NAME="Claude Sonnet 5.6" ;;
-              *) echo "::error::no name for the model"; exit 1 ;;
+              *)
+                echo "no name for the model; not starting the agent" >&2
+                echo 1 > "$STATUS_FILE"
+                exit 0 ;;
             esac
             MODEL_TEXT="${MODEL_NAME} (${MODEL})"
             CLAUDE_MODEL="$MODEL"
