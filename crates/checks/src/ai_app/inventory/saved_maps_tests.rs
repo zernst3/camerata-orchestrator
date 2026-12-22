@@ -29,6 +29,12 @@ fn a_saved_schema_version_3_map_still_loads() {
         map.unread().is_empty(),
         "a map written before the unread list existed reads as having no unread file"
     );
+    assert_eq!(
+        map.coverage(),
+        &Coverage::NotStated,
+        "a map written before the coverage statement existed says nothing about what it did not \
+         read, never that everything was read (#1132)"
+    );
     let reread = AiInventory::from_json(&map.to_json().unwrap()).unwrap();
     assert_eq!(reread, map, "it writes back and reads again unchanged");
 }
@@ -99,4 +105,62 @@ fn a_version_4_reader_refuses_a_map_this_build_writes() {
 
     let read = AiInventory::from_json(&json).expect("this build reads its own map");
     assert_eq!(read.unread(), map.unread());
+}
+
+/// Owner ruling on #1132: the coverage statement is inside the map, and adding it bumped the
+/// schema to 7. An older reader drops a key it does not know, so a version 6 reader would read a
+/// map that states what it did not read as one that says nothing. It refuses the map instead.
+#[test]
+fn a_version_6_reader_refuses_a_map_this_build_writes() {
+    assert_eq!(
+        SCHEMA_VERSION, 7,
+        "the coverage statement is version 7 (#1132)"
+    );
+    let map = AiInventory::build(Found::default()).with_coverage(MapCoverage {
+        not_read: vec![NotReadKind {
+            kind: ".vue".to_string(),
+            files: 1,
+        }],
+        walk_skipped_files: 0,
+    });
+    let json = map.to_json().unwrap();
+
+    let wire: AiInventoryWire = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        read_wire(wire, 6).unwrap_err(),
+        MapReadError::NewerSchema { found: 7, known: 6 },
+        "a version 6 reader must refuse a map that carries a coverage statement"
+    );
+
+    let read = AiInventory::from_json(&json).expect("this build reads its own map");
+    assert_eq!(read.coverage(), map.coverage());
+}
+
+/// A version 6 map has no `coverage` key. It still loads, and says nothing about what it did not
+/// read: never that everything was read.
+#[test]
+fn a_version_6_map_loads_with_coverage_not_stated() {
+    let map = AiInventory::build(Found::default());
+    let mut value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.insert("schema_version".to_string(), serde_json::json!(6));
+    assert!(
+        object.remove("coverage").is_some(),
+        "this build writes the key"
+    );
+
+    let read = AiInventory::from_json(&value.to_string()).expect("a version 6 map still loads");
+    assert_eq!(
+        read.schema_version(),
+        6,
+        "it keeps the version it was written with"
+    );
+    assert_eq!(read.coverage(), &Coverage::NotStated);
+    assert!(
+        read.coverage()
+            .statement()
+            .contains("does not mean no call was made"),
+        "{}",
+        read.coverage().statement()
+    );
 }

@@ -452,6 +452,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 

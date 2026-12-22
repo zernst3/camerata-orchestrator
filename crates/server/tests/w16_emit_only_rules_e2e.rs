@@ -142,6 +142,7 @@ fn minimal_report(ledger: ScanLedger, audited_rule_ids: Vec<String>) -> ScanRepo
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 

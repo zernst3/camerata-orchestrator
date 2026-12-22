@@ -128,6 +128,10 @@ mod two_windows;
 #[path = "clickthrough/counts_agree.rs"]
 mod counts_agree;
 
+/// Markdown a person or a model wrote shows as text and links, and builds nothing else.
+#[path = "clickthrough/markdown_text.rs"]
+mod markdown_text;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

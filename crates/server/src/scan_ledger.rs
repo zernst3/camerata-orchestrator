@@ -787,6 +787,10 @@ pub struct FinderRuleIndexRecord {
     pub not_applicable: usize,
     /// Of those, the ones given without a whole read of the rule's file.
     pub not_applicable_from_index: usize,
+    /// Of those, the rules whose text was not given to the agent (no whole read of the rule's
+    /// file), whatever their answer. A ledger saved before the field existed reads as zero.
+    #[serde(default)]
+    pub rules_text_not_given: usize,
 }
 
 /// One piece's coverage, taken from the tool trace only.
