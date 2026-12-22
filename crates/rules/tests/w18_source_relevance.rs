@@ -381,7 +381,8 @@ async fn req_w18_the_nineteen_migrated_annotations_are_loaded_from_the_corpus() 
         (
             "GO-TESTING-BLACK-BOX-PKG-TEST-1",
             1,
-            "cmd/go documents: 'Files declaring package name_test are compiled",
+            // Corrected by the quarterly review 2027-Q1 (#1221), not by the migration.
+            "cmd/go documents: 'Test files that declare a package",
         ),
         (
             "GO-TESTING-COLOCATED-TEST-FILES-1",
