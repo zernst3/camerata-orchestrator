@@ -13,7 +13,7 @@ const COMMANDS: [&[&str]; 9] = [
     &["deploy-demo"],
     &["worktracker-live"],
     &["projects-live"],
-    &["schedule", "show"],
+    &["schedule", "show", "acme"],
 ];
 
 fn run(args: &[&str], on: Option<Feature>) -> std::process::Output {
