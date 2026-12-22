@@ -223,6 +223,7 @@ impl Respond for Answerer {
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_pane_cites_the_standard_and_shows_the_code_around_the_row() {
+    crate::cockpit::pane_context::send_requests_here();
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/finding-context/batch"))

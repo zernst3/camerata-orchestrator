@@ -1326,10 +1326,12 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "the stale edit to clear",
         "T.count('.site-detail-stale') === 0",
     );
+    // One write. The code around the row is read with a POST too (its body names the row), if the
+    // cursor rests there long enough before the press: it writes nothing.
     let posts: Vec<_> = stack
         .requests_since(before)
         .into_iter()
-        .filter(|r| r.method == "POST")
+        .filter(|r| r.method == "POST" && r.path() != "/api/onboard/finding-context/batch")
         .collect();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert!(
@@ -2053,11 +2055,11 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
         if !then_on.is_empty() {
             stack.wait_for(&format!("the cursor on {then_on}"), &node_is(then_on));
         } else {
-            // Right on a closed node opens it: the cursor stays, its chevron reads open.
+            // Right on a closed node opens it: the cursor stays, its chevron (the table's own, on
+            // the node's header row) reads open.
             stack.wait_for(
                 "the node under the cursor to open",
-                "T.find('.tree-node.focused .tree-chevron', '') && \
-                 T.find('.tree-node.focused .tree-chevron', '').getAttribute('aria-expanded') === 'true'",
+                "T.count('tr:has(.tree-node.focused) .chorale-group-toggle[aria-expanded=\"true\"]') === 1",
             );
         }
     }
@@ -2754,6 +2756,24 @@ fn a_click_survives_the_target_being_redrawn_under_it() {
              e.replaceWith(e.cloneNode(true)); return true; })()"
         ));
     });
+    stack.wait_text(".review-queue-budget", "Budget");
+}
+
+#[test]
+fn a_click_survives_the_target_being_redrawn_before_it_is_found() {
+    let stack = Stack::open(Seed::Base);
+    // The app re-draws the node as soon as it is marked, before Chrome looks the mark up: the
+    // copy has no mark, so Chrome finds nothing. Nothing was pressed yet: it is marked again.
+    assert!(stack.js_bool(
+        "(() => { window.tSwapped = 0; const seen = new MutationObserver(() => { \
+           const e = document.querySelector('[data-t-click]'); if (!e) return; \
+           seen.disconnect(); const copy = e.cloneNode(true); \
+           copy.removeAttribute('data-t-click'); e.replaceWith(copy); window.tSwapped += 1; }); \
+         seen.observe(document.body, { subtree: true, attributeFilter: ['data-t-click'] }); \
+         return true; })()"
+    ));
+    stack.click(".triage-tab", "Escalations");
+    assert_eq!(stack.js("window.tSwapped").as_u64(), Some(1));
     stack.wait_text(".review-queue-budget", "Budget");
 }
 

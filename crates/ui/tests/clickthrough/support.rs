@@ -2222,7 +2222,11 @@ impl Stack {
             let (failure, retry) = match self.tab.find_element("[data-t-click]") {
                 Err(e) => {
                     let text = e.to_string();
-                    let retry = text.contains("detached") || text.contains("No node");
+                    // "No element found": the node re-drawn after the mark lost it. Nothing was
+                    // pressed yet, so it is marked again like any other re-drawn target.
+                    let retry = text.contains("detached")
+                        || text.contains("No node")
+                        || text.contains("No element found");
                     (format!("the marked element is gone: {text}"), retry)
                 }
                 Ok(_) => {
