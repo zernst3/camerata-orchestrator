@@ -177,3 +177,34 @@ async fn users_exposed_accepts_the_security_invoker_view_and_still_names_the_lea
     );
     assert_says(&fault(&rule), &["with its owner's privileges"]);
 }
+
+/// Supabase's lint 0016 is fixed by revoking select. A `security_invoker` view over a
+/// materialized view filters nothing, because there is no row level security below it.
+#[tokio::test]
+async fn matview_accepts_a_revoked_select_and_not_an_invoker_view() {
+    let rule = rule("SUPABASE-EXPOSURE-MATVIEW-1").await;
+    let text = required(&rule);
+    assert_says(
+        &text,
+        &[
+            "closed to the API roles with `revoke select on <matview> from public, anon, \
+           authenticated;`",
+        ],
+    );
+    // Unsafe: readable by the API roles, or only wrapped in a view that filters nothing.
+    assert_says(
+        &text,
+        &[
+            "one reachable through PostgREST is either entirely readable by whatever role can \
+             query it or not exposed at all",
+            "A `security_invoker` view over it filters no rows",
+        ],
+    );
+    assert_never_says(&fix(&rule), &["so RLS applies at that layer"]);
+    // The advised function is unsafe without its own filter.
+    assert_says(
+        &text,
+        &["Such a function without a filter returns every row to every caller"],
+    );
+    assert_says(&fix(&rule), &["pins its `search_path`"]);
+}
