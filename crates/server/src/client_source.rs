@@ -49,6 +49,8 @@ pub mod status;
 pub mod storage;
 
 #[cfg(test)]
+mod calls_in_flight_tests;
+#[cfg(test)]
 mod current_folder_tests;
 #[cfg(test)]
 mod delete_tests;
@@ -68,6 +70,10 @@ mod list_lock_race_tests;
 mod list_reread_tests;
 #[cfg(test)]
 mod outside_runs_tests;
+#[cfg(test)]
+mod outside_runs_unplaced_tests;
+#[cfg(test)]
+mod outside_runs_unreadable_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]

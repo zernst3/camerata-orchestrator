@@ -175,11 +175,12 @@ pub(super) async fn delete_run_source(run_id: &str) -> Result<String, String> {
 /// The "Delete source" action on one saved run's row: the button, a confirmation naming what goes
 /// and what stays, and the result line. The words are the project action's
 /// ("Delete source code", "The source code was removed from this machine."). `on_removed` is
-/// called once the server removed the sessions, so a list around the row can read it again (#906).
+/// called with the server's sentence once the server removed the sessions, so a list around the
+/// row can read it again and keep the sentence if the row leaves it (#906, #997).
 #[component]
 pub(super) fn RunDeleteSource(
     run_id: String,
-    #[props(default)] on_removed: Option<EventHandler<()>>,
+    #[props(default)] on_removed: Option<EventHandler<String>>,
 ) -> Element {
     let mut confirming = use_signal(|| false);
     let mut busy = use_signal(|| false);
@@ -191,16 +192,14 @@ pub(super) fn RunDeleteSource(
         spawn(async move {
             let outcome = delete_run_source(&id).await;
             // A removed run's confirmation is done; a refused one can be tried again.
-            let removed = outcome.is_ok();
-            if removed {
+            let removed = outcome.as_ref().ok().cloned();
+            if removed.is_some() {
                 confirming.set(false);
             }
             result.set(Some(outcome));
             busy.set(false);
-            if removed {
-                if let Some(done) = on_removed {
-                    done.call(());
-                }
+            if let (Some(line), Some(done)) = (removed, on_removed) {
+                done.call(line);
             }
         });
     };
