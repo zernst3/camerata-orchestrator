@@ -180,3 +180,22 @@ async fn an_rfc_9457_problem_body_is_a_structured_error() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_composite_key_that_starts_with_the_foreign_key_is_its_index() {
+    check(&[
+        Case {
+            rule: "SQL-DB-INDEX-1",
+            correct_code: &["primary key or index whose first column is the foreign key"],
+            still_a_fault: &["the same migration adds an index on it"],
+            gone: &[],
+        },
+        Case {
+            rule: "SQL-DB-INDEX-2",
+            correct_code: &["most efficient when the query constrains its leading columns"],
+            still_a_fault: &["frequently queried AND selective"],
+            gone: &["for the index to be used at all"],
+        },
+    ])
+    .await;
+}
