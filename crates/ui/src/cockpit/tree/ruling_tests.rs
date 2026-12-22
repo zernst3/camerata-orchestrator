@@ -13,18 +13,20 @@ use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
 use camerata_ui_core::test_support::review_fixtures::dataset_base;
 use camerata_ui_core::tree::export::Door;
-use dioxus::dioxus_core::{ElementId, Mutation, Mutations};
+use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations};
 use dioxus::html::{
     Code, Key, Location, Modifiers, SerializedFocusData, SerializedFormData, SerializedKeyboardData,
 };
 use dioxus::prelude::*;
 
-use super::{DoorRequest, ShellRefresh, TreeHost};
+use super::{DoorRequest, ShellRefresh, TreeHost, TREE_REGION_ID, UNDO_CONTROL};
+use crate::cockpit::viewer::FOCUS_LOG;
 
 thread_local! {
     static WRITES: RefCell<Option<Rc<RecordingWrites>>> = const { RefCell::new(None) };
     static DOOR: RefCell<Option<Door>> = const { RefCell::new(None) };
     static LISTENERS: RefCell<Vec<(String, ElementId)>> = const { RefCell::new(Vec::new()) };
+    static UNDO: RefCell<Option<ElementId>> = const { RefCell::new(None) };
 }
 
 fn app() -> Element {
@@ -46,8 +48,15 @@ fn note(m: &Mutations) {
     LISTENERS.with(|l| {
         let mut l = l.borrow_mut();
         for e in &m.edits {
-            if let Mutation::NewEventListener { name, id } = e {
-                l.push((name.clone(), *id));
+            match e {
+                Mutation::NewEventListener { name, id } => l.push((name.clone(), *id)),
+                Mutation::SetAttribute {
+                    name: "data-control",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } if text == UNDO_CONTROL => UNDO.with(|u| *u.borrow_mut() = Some(*id)),
+                _ => {}
             }
         }
     });
@@ -185,6 +194,7 @@ async fn a_false_positive_on_a_carrier_in_the_tree_asks_the_question_and_writes_
         )),
     );
     pump(&mut vdom, 30).await;
+    FOCUS_LOG.with(|l| l.borrow_mut().clear());
     send(&vdom, "keydown", reason, key(Key::Enter));
     pump(&mut vdom, 80).await;
 
@@ -207,4 +217,26 @@ async fn a_false_positive_on_a_carrier_in_the_tree_asks_the_question_and_writes_
     let mut carried: Vec<String> = carrier.carries.iter().map(|c| c.site_key.clone()).collect();
     carried.sort();
     assert_eq!(left_out, carried, "the carried rules stay open");
+    assert_eq!(
+        FOCUS_LOG.with(|l| l.borrow().clone()),
+        [TREE_REGION_ID],
+        "the reason box is gone: the tree has the keyboard back, so the next key decides"
+    );
+
+    FOCUS_LOG.with(|l| l.borrow_mut().clear());
+    let undo = UNDO
+        .with(|u| *u.borrow())
+        .expect("the undo bar has its button");
+    send(
+        &vdom,
+        "click",
+        undo,
+        Box::new(dioxus::html::SerializedMouseData::default()),
+    );
+    pump(&mut vdom, 80).await;
+    assert_eq!(
+        FOCUS_LOG.with(|l| l.borrow().clone()),
+        [TREE_REGION_ID],
+        "Undo turns its own button off: the keyboard goes back to the tree"
+    );
 }
