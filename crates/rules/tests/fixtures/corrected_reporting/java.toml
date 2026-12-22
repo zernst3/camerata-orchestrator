@@ -72,3 +72,11 @@ unsafe = "@PostMapping(\"/orders\") OrderDto create(@RequestBody NewOrder o) { i
 unsafe_text = "call repositories directly and construct the response"
 unsafe_in = "fat-controllers-inline-logic"
 gone = ["map the service result to a ResponseEntity with", "cannot be unit-tested without spinning up", "proxy chain to play together", "ambiguous AOP proxy"]
+
+[[case]]
+rule = "JAVA-TESTING-MOCK-BOUNDARIES-1"
+correct = "@Mock private PaymentGatewayClient client; where the class comes from the SDK of the payment provider"
+correct_text = "only on types that represent external system boundaries, normally interfaces"
+unsafe = "Money price = mock(Money.class); when(price.amount()).thenReturn(TEN);"
+unsafe_text = "Never mock a concrete class that the class under test owns or controls."
+gone = ["concrete classes and value objects are never mocked", "explicitly warns against mocking", "only on interfaces or abstract types", "clients, Clock, SecureRandom"]

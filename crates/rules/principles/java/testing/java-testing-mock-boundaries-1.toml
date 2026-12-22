@@ -1,19 +1,19 @@
 id = "JAVA-TESTING-MOCK-BOUNDARIES-1"
-version = 4
-title = "Mocks are used only at architectural boundaries (external services, repositories, HTTP clients); concrete classes and value objects are never mocked"
+version = 5
+title = "Mocks are used only at architectural boundaries (external services, repositories, HTTP clients); value objects and the code's own concrete classes are never mocked"
 domain = "java:testing"
 layer = "language"
 enforcement = "prose"
 kind = "decision"
 inspectable = true
 default = true
-qualifies = "Enforced by code review. Mockito's own documentation explicitly warns against mocking concrete List implementations ('please don't mock the List class; use a real instance instead') and cautions that mocking a value object is a 'well known anti-pattern' (RETURNS_DEEP_STUBS section). Conformance holds when mocks appear only on interfaces or abstract types that represent external system boundaries: repositories, HTTP clients, message brokers, clocks, random sources."
+qualifies = "Enforced by code review. Mockito's own documentation asks readers not to mock a List ('please don't mock the List class') and cautions that mocking a value object is a 'well known anti-pattern' (RETURNS_DEEP_STUBS section). Conformance holds when mocks appear only on types that represent external system boundaries, normally interfaces: repositories, HTTP clients, message brokers, random sources."
 verification = "grounded"
 
 [decision]
 question = "Which collaborators in a unit test should be replaced with Mockito mocks, and which should remain real instances?"
 default = "mock-only-external-boundaries"
-why = "Mocking a collaborator couples the test to the internal implementation (how many times method X was called, in what order) rather than the observable behavior. Mockito warns that mocking a value object is a 'well known anti-pattern' (RETURNS_DEEP_STUBS section), and that 'please don't mock the List class; use a real instance instead.' When concrete classes are mocked, every internal refactor breaks the test even if the public behavior is unchanged. The correct boundary is the interface or abstract type that represents a dependency the class under test does not own: a repository that talks to a database, an HTTP client that calls an external service, a Clock that reads wall time. These are the points where real behavior is expensive, slow or non-deterministic in a unit context. Everything the class does own (collections, value objects, domain objects) uses real instances."
+why = "Mocking a collaborator couples the test to the internal implementation (how many times method X was called, in what order) rather than the observable behavior. Mockito warns that mocking a value object is a 'well known anti-pattern' (RETURNS_DEEP_STUBS section), and asks readers to use a real List. When the code's own concrete classes are mocked, every internal refactor breaks the test even if the public behavior is unchanged. The correct boundary is the type, normally an interface, that represents a dependency the class under test does not own: a repository that talks to a database or an HTTP client that calls an external service. These are the points where real behavior is expensive, slow or non-deterministic in a unit context. Everything the class does own (collections, value objects, domain objects) uses real instances."
 
 [[sources]]
 url = "https://site.mockito.org/javadoc/current/org/mockito/Mockito.html"
@@ -25,10 +25,10 @@ title = "Mockito Core Javadoc (latest): mocking guidelines and anti-patterns"
 
 [[option]]
 id = "mock-only-external-boundaries"
-label = "mock only interfaces/abstract types at system boundaries; use real instances for everything else"
-directive = "Use Mockito (mock(), @Mock, @ExtendWith(MockitoExtension.class)) only on interfaces or abstract types that represent external system boundaries: repository interfaces, HTTP client interfaces, message broker clients, Clock, SecureRandom or any collaborator whose real implementation requires network/disk/external-process access. Use real instances for: collections, Strings, primitive wrappers, domain value objects, internal utility classes. Never mock a concrete class that the class under test owns or controls. Prefer constructor injection so mocks are easy to pass without reflection."
+label = "mock only types at system boundaries, normally interfaces; use real instances for everything else"
+directive = "Use Mockito (mock(), @Mock, @ExtendWith(MockitoExtension.class)) only on types that represent external system boundaries, normally interfaces: repository interfaces, HTTP client interfaces, message broker clients, SecureRandom or any collaborator whose real implementation requires network/disk/external-process access. Use Clock.fixed(...) for time. Use real instances for: collections, Strings, primitive wrappers, domain value objects, internal utility classes. Never mock a concrete class that the class under test owns or controls. Prefer constructor injection so mocks are easy to pass without reflection."
 remediation = """
-Change the mocked dependency from a concrete class or value object to an interface representing the actual system boundary (a repository interface, an HTTP client, a Clock) and use the real production class for everything else in the test. Remove any test that spins up a full application context or embedded database just to isolate a unit. Verify by confirming the test still exercises the real business logic under test, with only the true I/O boundary replaced by a mock.
+Change the mocked dependency from a concrete class or value object to an interface representing the actual system boundary (a repository interface or an HTTP client) and use the real production class for everything else in the test. Remove any test that spins up a full application context or embedded database just to isolate a unit. Verify by confirming the test still exercises the real business logic under test, with only the true I/O boundary replaced by a mock.
 """
 why = "Mocks at boundaries make unit tests fast and deterministic; real instances for owned collaborators keep tests refactoring-safe."
 
@@ -36,7 +36,7 @@ why = "Mocks at boundaries make unit tests fast and deterministic; real instance
 id = "mock-all-collaborators"
 label = "mock every collaborator regardless of type"
 directive = "Every dependency of the class under test (including concrete utility classes, collections, domain objects) is replaced with a Mockito mock."
-why = "Couples tests to internal implementation rather than observable behavior. Any internal refactor breaks tests. Mockito explicitly warns against mocking concrete classes and value objects."
+why = "Couples tests to internal implementation rather than observable behavior. Any internal refactor breaks tests. Mockito calls mocking a value object an anti-pattern. It does support mocking concrete classes."
 
 [[option]]
 id = "no-mocks-integration-style"
