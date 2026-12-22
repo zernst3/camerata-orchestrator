@@ -6,8 +6,6 @@
 
 use std::process::Command;
 
-use serde_json::json;
-
 use super::full_app::INSPECTION;
 use super::support::{ready_to_inspect, Seed, SeededProject, Stack};
 
@@ -67,10 +65,11 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
     stack.open_project("Acme Portal", &INSPECTION);
 
     // Add the seeded repository as a person does and propose rules: the pre-start check runs.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
+    stack.propose_rules();
+
+    // The rows sit in a container that starts closed (#1583 layout): open it first.
+    stack.wait_text(".not-read-summary", "Files not read");
+    stack.click(".not-read-summary", "Files not read");
 
     // Every group shows as rows, collapsed: no path is listed yet. The image and the font are
     // under their own group (#861), never under File type not recognized.
@@ -111,7 +110,7 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
 
     // Information only: Start stays on.
     assert!(
-        stack.js_bool("!!document.querySelector(\"[data-tour='run-inspection']:not([disabled])\")"),
+        stack.inspect_is_on(),
         "the pre-start check held Start:\n{}",
         stack.page_text()
     );

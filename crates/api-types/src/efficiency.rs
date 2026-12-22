@@ -1,5 +1,14 @@
 //! The per-measure switches for the token-efficiency work (`SPIKE_TOKEN_EFFICIENCY_RESULTS.md`).
 //!
+//! This lives at the wire-contract leaf so the server's run controls and the server's answer for
+//! the cockpit estimate read the same setting through one parser and one default: the
+//! `fix_on_haiku` measure picks the fix stage's model when no explicit fix model is set. The
+//! server resolves the fix model with the same resolver and setting the run reads and reports it
+//! on the models response; the cockpit estimate names and prices only that reported model and
+//! never reads this variable, so the two cannot disagree while the server reports it. A missing
+//! field fails closed: no fix-stage price and the model is shown as unknown.
+//! `camerata_server::efficiency` re-exports this module for existing server paths.
+//!
 //! # Why one struct
 //!
 //! Every efficiency measure changes how a scan is run, not what it finds, and each is meant to
@@ -97,7 +106,7 @@ efficiency_measures! {
     /// remediation with no model call. Off: it is sent to the fix model like any other.
     fix_prefilter => "findings with no code context skip the fix model when the rule has an authored fix",
     /// Rank 10: with no fix model set, the fix stage runs on
-    /// [`crate::ai_audit::FIX_STAGE_HAIKU_MODEL`] at effort [`crate::ai_audit::FIX_STAGE_EFFORT`].
+    /// [`crate::project::FIX_STAGE_HAIKU_MODEL`] at the fix stage's low effort.
     /// Off: it runs on the calibration model, else the scan model (the pre-rank-10 choice).
     fix_on_haiku => "the fix stage runs on Haiku unless a fix model is set",
     /// Rank 4: scan passes ask for a one-sentence `detail` and no `proposed_rules` (the advisory
@@ -288,6 +297,66 @@ mod tests {
         );
         let err = EfficiencyConfig::from_env_value(Some("nonsense=off")).unwrap_err();
         assert!(err.starts_with(EFFICIENCY_ENV), "{err}");
+    }
+
+    /// The server's answer for the cockpit estimate resolves the fix model exactly as the run
+    /// does from the project's raw step models and the server's `fix_on_haiku` setting.
+    #[test]
+    fn the_estimate_fix_model_follows_the_efficiency_setting_and_blank_calibration() {
+        use crate::project::{
+            resolved_fix_model_for_project, StepModels, DEFAULT_MODEL, FIX_STAGE_HAIKU_MODEL,
+            STAGE1_DEFAULT_MODEL,
+        };
+
+        let default = StepModels::default();
+        assert_eq!(
+            resolved_fix_model_for_project(Some(&default), true),
+            FIX_STAGE_HAIKU_MODEL
+        );
+        assert_eq!(
+            resolved_fix_model_for_project(Some(&default), false),
+            STAGE1_DEFAULT_MODEL
+        );
+        assert_eq!(
+            resolved_fix_model_for_project(None, true),
+            FIX_STAGE_HAIKU_MODEL
+        );
+        assert_eq!(resolved_fix_model_for_project(None, false), DEFAULT_MODEL);
+
+        let explicit = StepModels {
+            fix: "claude-opus-5-5".to_string(),
+            ..StepModels::default()
+        };
+        assert_eq!(
+            resolved_fix_model_for_project(Some(&explicit), true),
+            "claude-opus-5-5"
+        );
+        assert_eq!(
+            resolved_fix_model_for_project(Some(&explicit), false),
+            "claude-opus-5-5"
+        );
+        let blank_explicit = StepModels {
+            fix: "   ".to_string(),
+            ..StepModels::default()
+        };
+        assert_eq!(
+            resolved_fix_model_for_project(Some(&blank_explicit), true),
+            FIX_STAGE_HAIKU_MODEL
+        );
+
+        // A blank Calibration setting with the measure off: the run passes Some("") as the
+        // calibration model, so the resolver returns blank and the run falls back to
+        // DEFAULT_MODEL (Claude Sonnet 5.5), not the scan model.
+        let blank_calibration = StepModels {
+            audit: "claude-opus-5-5".to_string(),
+            calibration: String::new(),
+            fix: String::new(),
+            ..StepModels::default()
+        };
+        assert_eq!(
+            resolved_fix_model_for_project(Some(&blank_calibration), false),
+            DEFAULT_MODEL
+        );
     }
 
     #[test]

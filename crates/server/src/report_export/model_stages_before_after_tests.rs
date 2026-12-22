@@ -2,7 +2,8 @@
 //! before the model stages list made of the same run ONLY by the new section, and by the one Key
 //! terms row the PO allowed with it (2026-12-01): "Model stages", which points to the list. The Key
 //! terms diagram (#743) came after it and is set aside the same way: its PDF data and its Glossary
-//! rows.
+//! rows. The Reviewer decisions sheet's Ruling scope and Carrier columns (#333) are set aside the
+//! same way: the two columns, the two Glossary rows and the Glossary's row count on Start here.
 //!
 //! `saved_runs.json` holds two synthetic saved runs (`report.json` as a run folder stores it): an
 //! older run with no stage record, and a run whose stages were recorded. `before_export.json` is
@@ -16,7 +17,8 @@ use super::export_surfaces::export_surfaces;
 use super::{model_stages, ModelStagesJson};
 use crate::onboard::ScanReport;
 use crate::xlsx_export::vocabulary::{
-    GLOSSARY, KEY_TERMS_DIAGRAM, MODEL_STAGES, P_MODELS_BY_STAGE, START_HERE,
+    DEPENDENCIES, GLOSSARY, H_CARRIER, H_RULING_SCOPE, KEY_TERMS_DIAGRAM, MODEL_STAGES,
+    P_MODELS_BY_STAGE, REVIEWER_DECISIONS, START_HERE,
 };
 
 const SAVED_RUNS: &str =
@@ -135,6 +137,21 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 .and_then(|c| c.remove("rules_with_gap"));
             assert_eq!(gaps, Some(serde_json::json!(0)), "{name}: {file} counts");
         }
+        // #1609: the PDF's Dependencies section lists the upgrades to make. Neither saved run has a
+        // dependency advisory, so the list is there and empty and no line counts the rest.
+        let snapshot = after["pdf"]["dependency_snapshot"]
+            .as_object_mut()
+            .expect("the dependency snapshot");
+        assert_eq!(
+            snapshot.remove("upgrades"),
+            Some(serde_json::json!([])),
+            "{name}: the upgrades to make"
+        );
+        assert_eq!(
+            snapshot.remove("upgrades_more_line"),
+            Some(serde_json::json!("")),
+            "{name}: the line that counts the rest"
+        );
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -171,6 +188,49 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             "{name}: the rest of json/inspection.json"
         );
 
+        // #707: the Dependencies sheet gains "Dependency scope" and "Why the severity changed"
+        // right after Severity, before Repo. The two header cells are the only change on that
+        // sheet.
+        let sheets = after["workbook"].as_array_mut().expect("sheets");
+        let deps = sheets
+            .iter_mut()
+            .find(|s| s["name"] == DEPENDENCIES)
+            .expect("a Dependencies sheet");
+        let header = deps["rows"][0]
+            .as_array_mut()
+            .expect("the Dependencies header row");
+        let before_header = was["workbook"]
+            .as_array()
+            .and_then(|sheets| sheets.iter().find(|s| s["name"] == DEPENDENCIES))
+            .and_then(|s| s["rows"][0].as_array())
+            .expect("the old Dependencies header row");
+        let column_letter = |i: usize| -> String {
+            let mut out = String::new();
+            let mut n = i + 1;
+            while n > 0 {
+                let r = (n - 1) % 26;
+                out.insert(0, (b'A' + r as u8) as char);
+                n = (n - 1) / 26;
+            }
+            out
+        };
+        let mut want_header: Vec<Value> = Vec::new();
+        for (i, cell) in before_header.iter().enumerate() {
+            let text = cell[1].as_str().expect("a header text");
+            if i == 3 {
+                want_header.push(serde_json::json!(["D", "Dependency scope"]));
+                want_header.push(serde_json::json!(["E", "Why the severity changed"]));
+            }
+            let at = if i >= 3 { i + 2 } else { i };
+            want_header.push(serde_json::json!([column_letter(at), text]));
+        }
+        assert_eq!(
+            header.as_slice(),
+            want_header.as_slice(),
+            "{name}: the Dependencies header"
+        );
+        *header = before_header.clone();
+
         // The one Key terms row on the Glossary sheet: in its Key terms block and in the full
         // list, so the Glossary's row count on Start here grows by two.
         let sheets = after["workbook"].as_array_mut().expect("sheets");
@@ -199,9 +259,43 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 + 2,
             "{name}: the diagram's Glossary rows"
         );
+        // #707: one new Glossary row for "Dependency scope", and the "Why the severity changed"
+        // row now names the Dependencies sheet too.
+        let expected_new = serde_json::json!([
+            ["A", "Dependency scope"],
+            ["B", "Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown)."],
+            ["C", "Dependencies"]
+        ]);
+        let added = rows
+            .iter()
+            .find(|r| r[0] == serde_json::json!(["A", "Dependency scope"]))
+            .cloned();
+        assert_eq!(added, Some(expected_new), "{name}: the new Glossary row");
+        rows.retain(|r| r[0] != serde_json::json!(["A", "Dependency scope"]));
+        let changed = rows
+            .iter_mut()
+            .find(|r| r[0] == serde_json::json!(["A", "Why the severity changed"]))
+            .expect("the Why the severity changed Glossary row");
+        assert_eq!(
+            changed[2],
+            serde_json::json!(["C", "All problems; Dependencies"]),
+            "{name}: the changed Glossary row"
+        );
+        changed[2] = serde_json::json!(["C", "All problems"]);
         let before_len = rows.len();
         rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
         assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
+        // #333: one Glossary row for each of the two new Reviewer decisions columns.
+        let before_reviewer = rows.len();
+        rows.retain(|r| {
+            r[0] != serde_json::json!(["A", H_RULING_SCOPE])
+                && r[0] != serde_json::json!(["A", H_CARRIER])
+        });
+        assert_eq!(
+            before_reviewer - rows.len(),
+            2,
+            "{name}: two Reviewer decisions Glossary rows"
+        );
         let start = sheets
             .iter_mut()
             .find(|s| s["name"] == START_HERE)
@@ -217,7 +311,24 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .expect("a count")
             .parse()
             .expect("a number");
-        count[2][1] = Value::String((n - 2 - diagram_rows).to_string());
+        let before_count: usize = was["workbook"]
+            .as_array()
+            .and_then(|sheets| sheets.iter().find(|s| s["name"] == START_HERE))
+            .and_then(|s| s["rows"].as_array())
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|r| r[0] == serde_json::json!(["A", GLOSSARY]))
+            })
+            .and_then(|r| r[2][1].as_str())
+            .expect("the old Glossary count")
+            .parse()
+            .expect("a number");
+        assert_eq!(
+            n,
+            before_count + 1 + 2 + 2 + diagram_rows,
+            "{name}: the Glossary row count on Start here"
+        );
+        count[2][1] = Value::String((n - 1 - 2 - 2 - diagram_rows).to_string());
 
         // The workbook's Start here sheet gains the section's rows; every other row and sheet
         // is as it was.
@@ -292,6 +403,41 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         for row in renamed {
             row[0] = serde_json::json!(["A", "Generated"]);
         }
+        // #333: the Reviewer decisions sheet gains Ruling scope and Carrier after Revoked, which
+        // moves the way back and the technical band two columns right. Set aside the two new
+        // columns and shift the rest back; every other cell is as it was.
+        let sheet = sheets
+            .iter_mut()
+            .find(|s| s["name"] == REVIEWER_DECISIONS)
+            .expect("a Reviewer decisions sheet");
+        let rows = sheet["rows"].as_array_mut().expect("rows");
+        let mut removed = Vec::new();
+        for row in rows.iter_mut() {
+            let cells = row.as_array_mut().expect("cells");
+            let mut kept = Vec::with_capacity(cells.len());
+            for cell in cells.drain(..) {
+                let col = cell[0].as_str().expect("a column").to_string();
+                assert_eq!(col.len(), 1, "{name}: a single-letter column");
+                if col == "H" || col == "I" {
+                    removed.push(cell);
+                    continue;
+                }
+                let mut out = cell;
+                if col.as_bytes()[0] >= b'J' {
+                    out[0] = Value::String(((col.as_bytes()[0] - 2) as char).to_string());
+                }
+                kept.push(out);
+            }
+            *cells = kept;
+        }
+        assert_eq!(
+            removed,
+            vec![
+                serde_json::json!(["H", H_RULING_SCOPE]),
+                serde_json::json!(["I", H_CARRIER]),
+            ],
+            "{name}: the two new Reviewer decisions headers"
+        );
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

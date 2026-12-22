@@ -291,6 +291,8 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/portal".to_string()],
         stacks: Vec::new(),
@@ -340,10 +342,12 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
             model_sessions: Vec::new(),
             scanned_with: None,
             inspection_started_at: None,
+            batch_highlight_budget_seconds: None,
         },
         recommendations,
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     };
     (report.seal(), dispositions)
 }
@@ -1087,6 +1091,8 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             "package",
             "advisory",
             "severity",
+            "scope",
+            "severity_adjustments",
             "repo",
             "fixed_version",
             "action",
@@ -1114,6 +1120,10 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
         c("Package", |r| text(r, "package")),
         c("Advisory", |r| text(r, "advisory")),
         c("Severity", |r| title_case(&text(r, "severity"))),
+        c("Dependency scope", |r| title_case(&text(r, "scope"))),
+        c("Why the severity changed", |r| {
+            text(r, "severity_adjustments")
+        }),
         c("Repo", |r| text(r, "repo")),
         c("Fixed in", |r| {
             r["fixed_version"]

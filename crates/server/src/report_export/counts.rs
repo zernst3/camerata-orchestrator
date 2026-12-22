@@ -164,6 +164,13 @@ pub struct TaskCounts {
     pub fixes_in_those: usize,
 }
 
+/// How many places of client exceptions `json/inspection.json` lists; the rest is a number.
+pub const PLACES_LISTED: usize = 100;
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OtherCounts {
     pub files_scanned: usize,
@@ -180,6 +187,12 @@ pub struct OtherCounts {
     /// by a first inspection. The problems they cover are open.
     #[serde(default)]
     pub client_suppressions_found: usize,
+    /// The first [`PLACES_LISTED`] places of those, named by path, line and kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_suppression_places: Vec<String>,
+    /// How many places there are beyond the ones listed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub client_suppression_places_not_listed: usize,
 }
 
 /// The one rule for where a problem's severity lands in the counts and in the severity-by-effort
@@ -308,6 +321,22 @@ pub fn report_counts(
             rules_with_gap,
             rules_with_problems: 0,
             client_suppressions_found: report.ledger.client_suppressions_found(),
+            client_suppression_places: report
+                .ledger
+                .client_suppression_places()
+                .take(PLACES_LISTED)
+                .map(|p| p.named(report.repos.len() > 1))
+                .collect(),
+            client_suppression_places_not_listed: report
+                .ledger
+                .client_suppression_places_found()
+                .saturating_sub(
+                    report
+                        .ledger
+                        .client_suppression_places()
+                        .take(PLACES_LISTED)
+                        .count(),
+                ),
         },
     );
     counts.review.review_budget = report.tree.as_ref().map(|t| t.budget.budget);

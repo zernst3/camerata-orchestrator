@@ -37,11 +37,52 @@ pub struct CheckpointPlan {
     /// The number of problems the estimate assumed, when it assumed one. The later stages are
     /// scaled by the problems found so far against it; without it they are not scaled.
     pub assumed_problems: Option<usize>,
-    /// What `later_stages_usd` adds up, stage by stage (#891): the group review for the whole run
-    /// and the fix stage of each repository, each with the model it was priced for. A stage whose
-    /// model has no list price is here with no figure, so a resume names it as not priced. Empty
-    /// in a plan kept before the later stages were priced: a resume then prices none of them.
+    /// The group review for the whole run and the fix stage of each repository, stage by stage
+    /// (#891), each with the model it was priced for. A stage whose model has no list price is
+    /// here with no figure, so a resume names it as not priced. Empty in a plan kept before the
+    /// later stages were priced: a resume then prices none of them. `later_stages_usd` also
+    /// includes the rule fit judge and the duplicate check priced from the assumed problems.
     pub later_stages: Vec<LaterStageFigure>,
+    /// The report-wide checks that are no part of the run plan: the rule fit judge, the duplicate
+    /// check and the clone judge, each with the model it was priced for, so a resume and the
+    /// saved inspection offer count what the pre-flight counted. Empty in a plan kept before they
+    /// were carried: a resume then names them as not in its figure.
+    pub report_checks: Vec<ReportCheckFigure>,
+}
+
+/// A check the agent finder run makes over the whole report that is no part of the run plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportCheck {
+    /// The rule fit judge, over the findings that name an invented rule.
+    RuleFit,
+    /// The duplicate check, over the Fix findings.
+    DuplicateCheck,
+    /// The clone judge, which runs before the finder when a clone rule is selected.
+    CloneJudge,
+}
+
+impl ReportCheck {
+    /// The check in the words a resume names it with.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RuleFit => "the rule fit judge",
+            Self::DuplicateCheck => "the duplicate check",
+            Self::CloneJudge => "the clone judge",
+        }
+    }
+}
+
+/// One report-wide check, as the pre-flight priced it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReportCheckFigure {
+    /// Which check.
+    pub check: ReportCheck,
+    /// The model the check was priced for.
+    pub model: String,
+    /// The projected cost at API prices; `None` when the model has no list price.
+    pub usd: Option<f64>,
 }
 
 /// One stage after the agent finder's pieces, as the pre-flight priced it (#891).
@@ -182,10 +223,11 @@ pub struct ProjectionInput {
     pub later_spent_usd: f64,
     pub assumed_problems: Option<usize>,
     pub problems_found: usize,
-    /// Pieces done (held ones included) and planned: the problems found so far are scaled to the
-    /// planned pieces (found x planned / done) before they are set against the assumption.
-    pub pieces_done: usize,
-    pub pieces_planned: usize,
+    /// Pieces done (held ones included) and planned, as fractions of a piece: the problems found
+    /// so far are scaled to the planned pieces (found x planned / done) before they are set
+    /// against the assumption.
+    pub pieces_done: f64,
+    pub pieces_planned: f64,
 }
 
 /// Finished pieces from which the measured average prices the pieces left on its own.
@@ -214,17 +256,55 @@ pub fn projected_total(i: &ProjectionInput) -> f64 {
     } else {
         i.preflight_per_piece_usd
     };
-    let problems = if i.pieces_done > 0 && i.pieces_planned > i.pieces_done {
-        i.problems_found as f64 * i.pieces_planned as f64 / i.pieces_done as f64
-    } else {
-        i.problems_found as f64
-    };
-    let later = match i.assumed_problems {
-        Some(assumed) if assumed > 0 => i.later_stages_usd * problems / assumed as f64,
-        _ => i.later_stages_usd,
-    };
+    let finder_finished = i.pieces_planned > 0.0 && i.pieces_done >= i.pieces_planned;
+    let later = scaled_later_stages_usd(
+        i.later_stages_usd,
+        i.assumed_problems,
+        Some(i.problems_found),
+        i.pieces_done,
+        i.pieces_planned,
+        finder_finished,
+    );
     let later = (later - i.later_spent_usd).max(0.0);
     i.spent_usd + i.pieces_left * per_piece + i.joints_usd + later
+}
+
+/// The figure for the stages after the finder, scaled by the problems the finder found against
+/// the problems the estimate assumed. While the finder is open (fewer pieces done than planned),
+/// the problems found so far are scaled to the planned pieces first, as the live cost checkpoint
+/// always did; a piece cut in two counts as the fraction it is (4.5 of 5), never rounded up.
+/// While the finder is open and has found no problem yet, there is no data to scale from, so the
+/// pre-flight figure stands: scaling to zero would under-count. `finder_finished` is whether the
+/// finder itself is done: the resume requires the Scan part done, not only the stored pieces
+/// reaching the plan, since stored pieces at or above the plan while the Scan part is still open
+/// do not mean the finder has finished. A missing count (`None`) leaves the pre-flight figure
+/// unscaled too, so an old stored piece that recorded no count never turns the later stages into
+/// nothing. Shared by the live cost checkpoint ([`projected_total`]) and the resume estimate so
+/// both give one figure.
+#[must_use]
+pub(crate) fn scaled_later_stages_usd(
+    later_stages_usd: f64,
+    assumed_problems: Option<usize>,
+    problems_found: Option<usize>,
+    pieces_done: f64,
+    pieces_planned: f64,
+    finder_finished: bool,
+) -> f64 {
+    let Some(found) = problems_found else {
+        return later_stages_usd;
+    };
+    if found == 0 && !finder_finished {
+        return later_stages_usd;
+    }
+    let problems = if pieces_done > 0.0 && pieces_planned > pieces_done {
+        found as f64 * pieces_planned / pieces_done
+    } else {
+        found as f64
+    };
+    match assumed_problems {
+        Some(assumed) if assumed > 0 => later_stages_usd * problems / assumed as f64,
+        _ => later_stages_usd,
+    }
 }
 
 pub use camerata_api_types::cost_checkpoint::CostCheckpoint;
@@ -268,8 +348,8 @@ mod tests {
             later_spent_usd: 0.0,
             assumed_problems: None,
             problems_found: 0,
-            pieces_done: 0,
-            pieces_planned: 0,
+            pieces_done: 0.0,
+            pieces_planned: 0.0,
         }
     }
 
@@ -359,7 +439,9 @@ mod tests {
             problems_found: 0,
             ..i
         };
-        assert!((projected_total(&none_yet) - 22.0).abs() < 1e-9);
+        // No problem found yet and no planned pieces to scale from: the pre-flight figure stands,
+        // never scaled to zero.
+        assert!((projected_total(&none_yet) - 30.0).abs() < 1e-9);
     }
 
     #[test]
@@ -377,8 +459,8 @@ mod tests {
             later_stages_usd: 8.0,
             assumed_problems: Some(10),
             problems_found: 5,
-            pieces_done: 2,
-            pieces_planned: 4,
+            pieces_done: 2.0,
+            pieces_planned: 4.0,
             pieces_left: 0.0,
             spent_usd: 0.0,
             ..base()

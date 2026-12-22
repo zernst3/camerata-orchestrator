@@ -27,7 +27,7 @@ impl<'a> ReviewComposer<'a> {
         let mut order: Vec<String> = Vec::new();
         let mut at: std::collections::HashMap<String, Vec<usize>> =
             std::collections::HashMap::new();
-        for (i, c) in self.candidates.iter().enumerate() {
+        for (i, c) in self.index.candidates.iter().enumerate() {
             let id = self
                 .place_of(&c.key)
                 .map_or_else(|| c.key.clone(), |p| p.id.clone());
@@ -42,11 +42,11 @@ impl<'a> ReviewComposer<'a> {
             .into_iter()
             .filter_map(|id| at.remove(&id))
             .map(|members| {
-                let escalated = members.iter().any(|&i| self.candidates[i].escalated);
+                let escalated = members.iter().any(|&i| self.index.candidates[i].escalated);
                 let candidate = members
                     .iter()
                     .copied()
-                    .find(|&i| self.candidates[i].escalated == escalated)
+                    .find(|&i| self.index.candidates[i].escalated == escalated)
                     .unwrap_or(members[0]);
                 QueueGroup {
                     candidate,
@@ -57,7 +57,7 @@ impl<'a> ReviewComposer<'a> {
     }
 
     fn queue_row(&self, g: &QueueGroup) -> Option<QueueRow> {
-        let c = &self.candidates[g.candidate];
+        let c = &self.index.candidates[g.candidate];
         // The row that heads the place now shows it (the promoted row once the carrier is ruled
         // out by name); the candidate stays the best-ranked one.
         let shown = self
@@ -76,7 +76,7 @@ impl<'a> ReviewComposer<'a> {
     fn needed_me(&self) -> NeededMeSummary {
         let (mut decided, mut needed) = (0usize, 0usize);
         for g in self.queue_groups().iter().filter(|g| g.escalated) {
-            let c = &self.candidates[g.candidate];
+            let c = &self.index.candidates[g.candidate];
             if let Some(d) = self.decision_of(&c.key) {
                 decided += 1;
                 needed += usize::from(d.needed_me == Some(true));
@@ -114,7 +114,7 @@ impl<'a> ReviewComposer<'a> {
         };
         QueueView {
             run_id: self.inputs.run_id.to_string(),
-            budget: self.budget,
+            budget: self.index.budget,
             over_budget_reasons: self.over_budget_reasons(),
             escalated,
             show_below,

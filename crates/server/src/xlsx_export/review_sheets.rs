@@ -45,6 +45,24 @@ fn yes(b: bool) -> Cell {
     }
 }
 
+/// A cell that prints its text, or stays blank when there is none.
+fn text_or_empty(s: &str) -> Cell {
+    if s.is_empty() {
+        Cell::Empty
+    } else {
+        Cell::text(s)
+    }
+}
+
+/// The ruling scope in the client's words, or blank on a record that carries none.
+fn ruling_scope_cell(scope: &str) -> Cell {
+    match scope {
+        "this_rule" => Cell::text(v::RULING_SCOPE_THIS_RULE),
+        "whole_place" => Cell::text(v::RULING_SCOPE_WHOLE_PLACE),
+        _ => Cell::Empty,
+    }
+}
+
 /// The How problems were grouped sheet. The plain columns name each group by its label and its
 /// parent by label; the ids sit in the technical band.
 pub(super) fn grouped_table(nodes: &[TreeNodeView], internal: bool) -> Table {
@@ -134,6 +152,8 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
             Col::plain(v::H_REASON_RECORDED, 10.0),
             Col::plain(v::H_REASON, 50.0),
             Col::plain(v::H_REVOKED, 9.0),
+            Col::plain(v::H_RULING_SCOPE, 12.0),
+            Col::plain(v::H_CARRIER, 18.0),
             Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_GROUP_ID, 34.0),
             Col::technical(v::H_MERGED_INTO, 18.0),
@@ -160,6 +180,8 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
             .put(v::H_REASON_RECORDED, yes(d.has_reason))
             .put(v::H_REASON, Cell::wrap(&d.reason))
             .put(v::H_REVOKED, yes(d.revoked))
+            .put(v::H_RULING_SCOPE, ruling_scope_cell(&d.ruling_scope))
+            .put(v::H_CARRIER, text_or_empty(&d.carrier))
             .put(v::H_ROW_ID, Cell::text(&d.site_id))
             .put(v::H_GROUP_ID, Cell::text(&d.node_id))
             .put(v::H_MERGED_INTO, Cell::text(&d.merged_into))

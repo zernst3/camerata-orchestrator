@@ -1440,6 +1440,7 @@ pub fn build_report_json_with_counts(
         escalated: escalated_items,
         patterns: sub_group_patterns,
         tasks: task_lines,
+        dependency_upgrades,
         fixes: fix_facts,
         conventions,
         problem_counts,
@@ -1745,6 +1746,20 @@ pub fn build_report_json_with_counts(
         summary_line: dep_summary_line,
         worst: dep_worst,
         more_line: dep_more_line,
+        upgrades_more_line: match dependency_upgrades
+            .len()
+            .saturating_sub(PDF_MAX_DEPENDENCY_UPGRADES)
+        {
+            0 => String::new(),
+            n => crate::xlsx_export::vocabulary::more_in_sheet(
+                n,
+                crate::xlsx_export::vocabulary::FIX_PLAN,
+            ),
+        },
+        upgrades: dependency_upgrades
+            .into_iter()
+            .take(PDF_MAX_DEPENDENCY_UPGRADES)
+            .collect(),
         audited_files: audited_files
             .iter()
             .map(|f| AuditedDependencyFileJson {
@@ -3139,6 +3154,7 @@ async fn run_typst_within(
 
 pub mod coverage_gaps;
 pub(crate) mod fix_text;
+mod foreign_key_tables;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};
 
 pub mod decisions_file;

@@ -53,7 +53,8 @@ impl LimitKey {
             | LimitKey::WorkInProgress
             | LimitKey::UsageLinePercent
             | LimitKey::RenameLimit
-            | LimitKey::ImporterFiles => Travel::WithProject,
+            | LimitKey::ImporterFiles
+            | LimitKey::BatchHighlightBudgetSeconds => Travel::WithProject,
         }
     }
 }

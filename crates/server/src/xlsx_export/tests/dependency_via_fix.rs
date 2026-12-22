@@ -158,10 +158,18 @@ fn fix_of<'a>(fixes: &'a [subgroups::FixFacts], package: &str) -> &'a subgroups:
         .expect("the package's Fix")
 }
 
+/// What a Fix of one advisory says after its action (#1609): a refresh within one major version, and
+/// a parent upgrade, whose target is not looked up.
+const REFRESH_NOTE: &str = "This upgrade closes 1 advisory.";
+const PARENT_NOTE: &str = "This upgrade closes 1 advisory. Version change unknown: check the \
+                           release notes before upgrading.";
+
 /// What one via Fix states on every surface, read from `report`'s rows of `package`.
 struct Expected<'a> {
-    /// The row's own Fix, the Fix's fix, summary and worked example and the sheet's What to do.
+    /// The row's own Fix, the Fix's worked example and the sheet's What to do. The Fix's fix and
+    /// summary are this sentence and then `note`.
     fix: &'a str,
+    note: &'a str,
     label: &'a str,
     cause: &'a str,
 }
@@ -209,9 +217,10 @@ fn assert_every_surface(report: ScanReport, package: &str, want: &Expected<'_>) 
     let fixes = subgroups::fix_facts(&reviewed, &rows, &deps, None, true);
     let fix = fix_of(&fixes, package);
     assert_eq!(fix.worked_example, want.fix, "the worked example");
-    assert_eq!(fix.fix, want.fix, "the Fix's fix");
+    let with_note = format!("{} {}", want.fix, want.note);
+    assert_eq!(fix.fix, with_note, "the Fix's fix");
     assert_eq!(fix.label, want.label, "the Fix's name");
-    assert_eq!(fix.summary, want.fix, "the Fix's summary");
+    assert_eq!(fix.summary, with_note, "the Fix's summary");
     assert_eq!(fix.cause, want.cause, "the Fix's cause");
     let install = format!("Upgrade {package}");
     for text in [
@@ -249,7 +258,8 @@ fn a_chain_whose_ranges_allow_the_fix_says_a_lockfile_refresh_on_every_surface()
         "qs",
         &Expected {
             fix: REFRESH_FIX,
-            label: "Update the lockfile to pull in qs 6.2.0 or later",
+            note: REFRESH_NOTE,
+            label: "Update the lockfile to move qs from 6.0.1 to >= 6.2.0",
             cause: &cause,
         },
     );
@@ -267,7 +277,8 @@ fn a_chain_whose_ranges_do_not_allow_the_fix_names_the_parent_upgrade_on_every_s
         "qs",
         &Expected {
             fix: VIA_FIX,
-            label: "Upgrade web to pull in qs 6.2.0 or later",
+            note: PARENT_NOTE,
+            label: "Upgrade web from 1.0.0 to pull in qs 6.2.0 or later",
             cause: &cause,
         },
     );
@@ -319,7 +330,8 @@ fn two_parents_that_hold_the_package_back_are_both_named_on_every_surface() {
         "qs",
         &Expected {
             fix,
-            label: "Upgrade api and web to pull in qs 6.2.0 or later",
+            note: PARENT_NOTE,
+            label: "Upgrade api from 2.0.0 and web from 1.0.0 to pull in qs 6.2.0 or later",
             cause: &cause,
         },
     );
@@ -366,7 +378,7 @@ fn a_range_the_check_cannot_read_claims_neither_a_refresh_nor_a_required_upgrade
     let node = tree
         .nodes
         .iter()
-        .find(|n| n.label == "Upgrade web to pull in qs 6.2.0 or later")
+        .find(|n| n.label == "Upgrade web from 1.0.0 to pull in qs 6.2.0 or later")
         .expect("the Fix");
     assert!(
         node.cause
@@ -418,7 +430,7 @@ fn a_root_override_of_the_package_claims_no_lockfile_refresh() {
 }
 
 #[test]
-fn a_direct_dependency_fix_is_unchanged() {
+fn a_direct_dependency_fix_names_its_versions_and_its_rows_are_unchanged() {
     let dir = project();
     let report = settled(rows(), &sources(&dir));
     let lodash = row(&report, "lodash");
@@ -432,11 +444,16 @@ fn a_direct_dependency_fix_is_unchanged() {
     assert_eq!(sheet_action(&deps, "lodash"), "Upgrade to >= 4.17.21.");
     let fixes = subgroups::fix_facts(&reviewed, &rows, &deps, None, true);
     let fix = fix_of(&fixes, "lodash");
-    assert_eq!(fix.label, "Upgrade lodash to >= 4.17.21");
+    assert_eq!(fix.label, "Upgrade lodash from 4.17.0 to >= 4.17.21");
     assert_eq!(fix.worked_example, "Upgrade lodash@4.17.0 to 4.17.21.");
     assert!(
         fix.fix
             .starts_with("Upgrade each package to the patched version"),
+        "{:?}",
+        fix.fix
+    );
+    assert!(
+        fix.fix.ends_with(" This upgrade closes 1 advisory."),
         "{:?}",
         fix.fix
     );
@@ -582,7 +599,7 @@ fn a_via_row_with_a_blank_fixed_version_has_no_fixed_version() {
     assert!(tree
         .nodes
         .iter()
-        .any(|n| n.label == "No fixed version of qs yet"));
+        .any(|n| n.label == "No fixed version of qs yet, installed at 6.0.1"));
 }
 
 #[test]
@@ -657,7 +674,8 @@ fn a_fix_with_several_transitive_packages_names_each_minimum_once() {
         fix.fix,
         "Update the lockfile so it pulls in minimist 1.2.6 or later and qs 6.2.0 or later. These \
          packages are not direct dependencies. They come in through web, and the version ranges \
-         on the way already allow these versions, so web does not need an upgrade."
+         on the way already allow these versions, so web does not need an upgrade. This upgrade closes 3 \
+         advisories."
     );
 }
 
@@ -724,7 +742,8 @@ fn a_two_level_chain_whose_ranges_allow_the_fix_says_a_lockfile_refresh_on_every
         "qs",
         &Expected {
             fix: REFRESH_FIX,
-            label: "Update the lockfile to pull in qs 6.2.0 or later",
+            note: REFRESH_NOTE,
+            label: "Update the lockfile to move qs from 6.0.1 to >= 6.2.0",
             cause: &cause,
         },
     );
@@ -748,7 +767,8 @@ fn a_package_two_levels_down_names_the_direct_parent_and_the_cause_reads_for_any
         "qs",
         &Expected {
             fix: VIA_FIX,
-            label: "Upgrade web to pull in qs 6.2.0 or later",
+            note: PARENT_NOTE,
+            label: "Upgrade web from 1.0.0 to pull in qs 6.2.0 or later",
             cause: &cause,
         },
     );

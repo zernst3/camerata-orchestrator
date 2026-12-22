@@ -36,5 +36,6 @@ $$ language plpgsql;
 
 grant execute on function public.get_org_invoices(uuid) to authenticated;
 grant execute on function public.safe_with_predicate(uuid) to authenticated;
+revoke execute on function public.safe_service_role_only(uuid) from public, anon, authenticated;
 grant execute on function public.safe_service_role_only(uuid) to service_role_internal;
 grant execute on function public.safe_invoker(uuid) to authenticated;
