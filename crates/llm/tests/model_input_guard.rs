@@ -355,6 +355,13 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/plain_http_bounded.rs",
+        "the model call-site extractor's plain HTTP tests for bounded work (#872): made-up \
+         client-source text that calls a model API host with fetch, axios and requests, counted \
+         in steps and never sent (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/plain_http_shapes.rs",
         "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
          call model API hosts with fetch, axios, ky, got, requests and httpx, read as text \

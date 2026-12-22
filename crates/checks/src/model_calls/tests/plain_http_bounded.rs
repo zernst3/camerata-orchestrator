@@ -166,10 +166,13 @@ fn constants_that_read_each_other_many_times_are_one_entry() {
     }
 }
 
+/// A shape's name, its code for the number of times it repeats and the steps of the reader.
+type Shape = (&'static str, fn(usize) -> String, fn(&str) -> usize);
+
 /// Eight times the code takes about eight times the steps, not eight times to a power.
 #[test]
 fn the_steps_grow_with_the_file_and_not_with_its_paths() {
-    let shapes: [(&str, fn(usize) -> String, fn(&str) -> usize); 7] = [
+    let shapes: [Shape; 7] = [
         ("python builder", python_builder, python_steps),
         ("python default", python_default, python_steps),
         ("python fan", python_fan, python_steps),
