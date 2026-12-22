@@ -1531,6 +1531,40 @@ fn next_route_placement_shares_the_category_of_server_authorization() {
     );
 }
 
+/// One private page that no guard covers, reported by both rules a few lines apart, is one cluster:
+/// the reader sees one fault with two sources and not two faults.
+#[test]
+fn one_unguarded_page_under_two_rules_is_one_cluster() {
+    let code = "export default async function Page() {\n  const user = await loadUser();\n  \
+                return <Account user={user} />;\n}\n";
+    let files = vec![("app/account/page.tsx".to_string(), code.to_string())];
+    let placement = site_finding(
+        "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
+        "app/account/page.tsx",
+        1,
+        "medium",
+        "export default async function Page() {",
+    );
+    let authz = site_finding(
+        "ARCH-SERVER-AUTHZ-1",
+        "app/account/page.tsx",
+        2,
+        "high",
+        "const user = await loadUser();",
+    );
+    let heads = crate::review_tree::test_support::cluster_heads(vec![placement, authz], &files);
+    let ids: Vec<&str> = heads.iter().map(|f| f.rule_id.as_str()).collect();
+    assert_eq!(ids, ["ARCH-SERVER-AUTHZ-1"]);
+}
+
+/// The model names a sign-in fault with an id of its own when no rule fits. It is a security
+/// finding like the rule on the addresses a sign-in may lead back to.
+#[test]
+fn a_sign_in_fault_under_an_id_the_model_made_up_is_security() {
+    let f = site_finding("AI-SIGNIN-RETURN-ADDRESS-WILDCARD", "a.ts", 1, "medium", "");
+    assert_eq!(finding_class(&f), FindingClass::Security);
+}
+
 /// The floor's private-key and vendor-token rules get NO category from the rule-id map, and
 /// the Supabase service-role rule keeps `authorization`. A `secret-exposure` category on
 /// them would be a merge key, and two credentials a few lines apart (a private key under a
