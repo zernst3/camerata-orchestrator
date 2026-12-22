@@ -80,3 +80,11 @@ correct_text = "if err == io.EOF { return nil }; if err != nil { return err }"
 unsafe = "go func() { for { stream.Send(next()) } }(); return nil"
 unsafe_text = "Handlers do not spawn goroutines that outlive the stream"
 gone = ["if err != nil { return } ... }", "context.DeadlineExceeded / Canceled", "without checking context.Done()"]
+
+[[case]]
+rule = "GO-PACKAGE-BOUNDARIES-CLEAR-1"
+correct = "go.mod, main.go, auth.go and auth_test.go in one directory"
+correct_text = "A single package or a small command needs no internal/ directory."
+unsafe = "a library whose helper package sits at the top level, so that other modules can import it"
+unsafe_text = "Supporting packages that other modules should not use are placed in .../internal/... packages."
+gone = ["exported at the package root", "avoided only by developer discipline", "circular dependencies creep in", "circular imports and tangled"]
