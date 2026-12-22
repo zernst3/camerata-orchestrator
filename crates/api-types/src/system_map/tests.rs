@@ -1,5 +1,11 @@
-use super::*;
+use std::fmt;
+
 use serde_json::{json, Value};
+
+use super::*;
+
+mod ids;
+mod opening;
 
 const REPO: &str = "acme/shop";
 
@@ -16,13 +22,20 @@ fn web() -> Service {
 fn part(kind: PartKind, name: &str, path: &str, line: u32) -> Part {
     let service = Some(web().id);
     Part {
-        id: PartId::derive(&kind, REPO, service.as_ref(), name),
+        id: PartId::derive(&PartKey {
+            kind: &kind,
+            repository: REPO,
+            home: "apps/web",
+            system: None,
+            name,
+        }),
         kind,
         name: name.into(),
         repository: REPO.into(),
         service,
         system: None,
         at: CodeSpot::new(path, line),
+        also_at: Vec::new(),
     }
 }
 
@@ -82,11 +95,17 @@ fn the_saved_form_is_pinned() {
     // Saved inspections hold this. A change here needs a default for what is already saved, and
     // the rules in the module say when it needs a new version.
     let service = "service-05f740f9cd511b91";
-    let endpoint = "endpoint-c73b8317da54a26d";
-    let outside = "outside_service-71b3c4a9b33e302f";
+    let endpoint = "endpoint-35e99336c0dff4e5";
+    let outside = "outside_service-a928761dc27c8166";
     let want = json!({
         "schema_version": 1,
         "id_version": 1,
+        "looked_for": {
+            "parts": [
+                "screen", "endpoint", "job", "message", "store", "bucket", "outside_service"
+            ],
+            "links": ["calls", "reads", "writes", "sends", "handles"]
+        },
         "services": [{
             "id": service, "repository": "acme/shop", "name": "web", "root": "apps/web",
             "at": { "path": "apps/web/package.json", "line": 1 }
@@ -256,35 +275,14 @@ fn one_link_for_two_parts_and_a_kind_names_every_place_and_an_exact_one_first() 
 }
 
 #[test]
-fn an_id_does_not_change_with_the_line_and_differs_by_kind_service_and_name() {
-    let id = |kind: PartKind, service: &str, key: &str| {
-        PartId::derive(&kind, REPO, Some(&ServiceId::derive(REPO, service)), key)
-    };
-    let one = id(PartKind::Store, "apps/web", "orders");
-    assert_eq!(one, id(PartKind::Store, "apps/web", "orders"));
-    let others = [
-        id(PartKind::Bucket, "apps/web", "orders"),
-        id(PartKind::Store, "apps/api", "orders"),
-        id(PartKind::Store, "apps/web", "order"),
-        PartId::derive(&PartKind::Store, REPO, None, "orders"),
-        PartId::derive(&PartKind::Store, "acme/api", None, "orders"),
-    ];
-    let all: BTreeSet<&PartId> = others.iter().chain([&one]).collect();
-    assert_eq!(all.len(), 6);
-    // The fields do not run into each other.
-    assert_ne!(
-        ServiceId::derive("acme/a", "b"),
-        ServiceId::derive("acme/", "ab")
-    );
-}
-
-#[test]
 fn a_map_that_does_not_hold_together_is_refused() {
     let (a, b) = (checkout(), stripe());
     let try_parts = |parts: Vec<Part>, links: Vec<Link>| {
         SystemMap::new(vec![web()], parts, links, vec![]).unwrap_err()
     };
-    let twice = try_parts(vec![a.clone(), a.clone()], vec![]);
+    let mut other = a.clone();
+    other.name = "GET /api/checkout".into();
+    let twice = try_parts(vec![a.clone(), other], vec![]);
     assert_eq!(twice, MapFault::PartTwice(a.id.clone()));
     let gone = try_parts(vec![a.clone()], vec![link(&a, &b, Certainty::Exact, 1)]);
     assert_eq!(gone, MapFault::NoSuchPart(b.id.clone()));
@@ -296,6 +294,10 @@ fn a_map_that_does_not_hold_together_is_refused() {
     assert_eq!(outside, MapFault::NoSuchService(web().id));
     let services = SystemMap::new(vec![web(), web()], vec![], vec![], vec![]).unwrap_err();
     assert_eq!(services, MapFault::ServiceTwice(web().id));
+    let mut elsewhere = a.clone();
+    elsewhere.repository = "acme/api".into();
+    let apart = try_parts(vec![elsewhere], vec![]);
+    assert_eq!(apart, MapFault::OtherRepository(a.id.clone()));
     let mut gap = at_run_time();
     let refused = |gap: &NotDetermined| {
         SystemMap::new(vec![web()], vec![a.clone()], vec![], vec![gap.clone()]).unwrap_err()
@@ -309,21 +311,59 @@ fn a_map_that_does_not_hold_together_is_refused() {
 
 #[test]
 fn a_folder_of_a_machine_never_enters_the_map() {
-    for path in [
+    let folders = [
         "/srv/shop/a.ts",
+        " /srv/shop/a.ts",
+        "//files/shop/a.ts",
         "C:/shop/a.ts",
+        "file:///srv/shop/a.ts",
+        "file:/srv/shop/a.ts",
+        "vscode-remote://ssh/srv/a.ts",
         "~/a.ts",
         "../a.ts",
         "a/../../b.ts",
         "a\\b.ts",
-        "",
-    ] {
+    ];
+    let fault = |map: Result<SystemMap, MapFault>| map.expect_err("it is refused");
+    for path in folders.into_iter().chain([""]) {
         let parts = vec![part(PartKind::Screen, "/", path, 1)];
-        let refused = SystemMap::new(vec![web()], parts, vec![], vec![]).unwrap_err();
+        let refused = fault(SystemMap::new(vec![web()], parts, vec![], vec![]));
         assert_eq!(refused, MapFault::PathOutside, "{path}");
+        let mut second = checkout();
+        second.also_at = vec![CodeSpot::new(path, 1)];
+        // The places of one part are put in order first, and all of them are looked at.
+        let refused = fault(SystemMap::new(vec![web()], vec![second], vec![], vec![]));
+        assert_eq!(refused, MapFault::PathOutside, "{path}");
+        let step = FlowStep {
+            part: checkout().id,
+            at: Some(CodeSpot::new(path, 1)),
+            problem_ids: vec![],
+        };
+        let review = ArchitectureReview::new(&shop(), vec![flow(vec![step])], vec![], vec![]);
+        assert_eq!(review, Err(MapFault::PathOutside), "{path}");
     }
-    let fine = vec![part(PartKind::Screen, "/", "app/[...slug]/page.tsx", 1)];
-    assert!(SystemMap::new(vec![web()], fine, vec![], vec![]).is_ok());
+    for root in folders {
+        let service = Service {
+            root: root.into(),
+            ..web()
+        };
+        let refused = fault(SystemMap::new(vec![service], vec![], vec![], vec![]));
+        assert_eq!(refused, MapFault::PathOutside, "{root}");
+    }
+    let whole_repository = Service {
+        root: String::new(),
+        ..web()
+    };
+    let fine = ["app/[...slug]/page.tsx", "app/(shop)/a:b.ts", "a/~old/b.ts"]
+        .map(|path| part(PartKind::Screen, path, path, 1));
+    assert!(SystemMap::new(vec![whole_repository], fine.to_vec(), vec![], vec![]).is_ok());
+}
+
+#[test]
+fn one_file_has_one_path() {
+    for path in ["src/a.ts", "./src/a.ts", "src//a.ts", "src/./a.ts"] {
+        assert_eq!(CodeSpot::new(path, 1).path, "src/a.ts");
+    }
 }
 
 #[test]
@@ -341,6 +381,7 @@ fn the_total_counts_places_and_not_entries() {
 fn an_entry_saved_with_only_what_it_needs_is_read() {
     let map: SystemMap = serde_json::from_value(json!({
         "schema_version": 1,
+        "looked_for": LookedFor::everything(),
         "not_determined": [{ "repository": "acme/shop", "reason": "limit_reached" }]
     }))
     .unwrap();
@@ -348,40 +389,78 @@ fn an_entry_saved_with_only_what_it_needs_is_read() {
     assert_eq!(map.not_determined, [limit]);
 }
 
+fn flow(steps: Vec<FlowStep>) -> Flow {
+    Flow {
+        id: FlowId::derive(REPO, Some(&web().id), "Checkout"),
+        name: "Checkout".into(),
+        repository: REPO.into(),
+        service: Some(web().id),
+        why: "This is how the shop is paid.".into(),
+        steps,
+        problem_ids: vec![lost()],
+    }
+}
+
+fn lost() -> ProblemId {
+    ProblemId::from_site_key("acme/shop\u{0}a.ts\u{0}00ff\u{0}0")
+}
+
+fn review() -> ArchitectureReview {
+    let steps = vec![
+        FlowStep {
+            part: checkout().id,
+            at: None,
+            problem_ids: vec![lost()],
+        },
+        FlowStep {
+            part: stripe().id,
+            at: Some(CodeSpot::new("apps/web/lib/pay.ts", 12)),
+            problem_ids: vec![],
+        },
+    ];
+    let refund = NotFollowed {
+        name: Some("Refund".into()),
+        repository: REPO.into(),
+        service: None,
+        reason: NotFollowedReason::SpendLimit,
+    };
+    ArchitectureReview::new(&shop(), vec![flow(steps)], vec![lost()], vec![refund])
+        .expect("the sample holds together")
+}
+
 #[test]
 fn a_review_reads_back_and_points_to_parts_and_problems() {
-    let lost = ProblemId::from_site_key("acme/shop\u{0}a.ts\u{0}00ff\u{0}0");
-    let review = ArchitectureReview {
-        flows: vec![Flow {
-            id: FlowId::derive(REPO, Some(&web().id), "Checkout"),
-            name: "Checkout".into(),
-            repository: REPO.into(),
-            service: Some(web().id),
-            why: "This is how the shop is paid.".into(),
-            steps: vec![
-                FlowStep {
-                    part: checkout().id,
-                    at: None,
-                    problem_ids: vec![lost.clone()],
-                },
-                FlowStep {
-                    part: stripe().id,
-                    at: Some(CodeSpot::new("apps/web/lib/pay.ts", 12)),
-                    problem_ids: vec![],
-                },
-            ],
-            problem_ids: vec![lost.clone()],
-        }],
-        problem_ids: vec![lost],
-        not_followed: vec![NotFollowed {
-            name: Some("Refund".into()),
-            repository: REPO.into(),
-            service: None,
-            reason: NotFollowedReason::SpendLimit,
-        }],
-    };
-    let saved: Value = serde_json::to_value(&review).unwrap();
+    let saved: Value = serde_json::to_value(review()).unwrap();
+    assert_eq!(saved["schema_version"], REVIEW_SCHEMA_VERSION);
+    assert_eq!(saved["id_version"], shop().id_version);
     assert_eq!(saved["not_followed"][0]["reason"], "spend_limit");
     let read: ArchitectureReview = serde_json::from_value(saved).unwrap();
-    assert_eq!(read, review);
+    assert_eq!(read, review());
+}
+
+#[test]
+fn a_review_that_does_not_fit_its_map_is_refused() {
+    let step = |part: PartId| FlowStep {
+        part,
+        at: None,
+        problem_ids: vec![],
+    };
+    let refused = |flows: Vec<Flow>, not_followed: Vec<NotFollowed>| {
+        ArchitectureReview::new(&shop(), flows, vec![], not_followed).unwrap_err()
+    };
+    let gone = part(PartKind::Screen, "/gone", "a.tsx", 1).id;
+    assert_eq!(
+        refused(vec![flow(vec![step(gone.clone())])], vec![]),
+        MapFault::NoSuchPart(gone)
+    );
+    let elsewhere = ServiceId::derive(REPO, "apps/api");
+    let mut other = flow(vec![step(checkout().id)]);
+    other.service = Some(elsewhere.clone());
+    assert_eq!(
+        refused(vec![other], vec![]),
+        MapFault::NoSuchService(elsewhere)
+    );
+    let mut blank = flow(vec![]);
+    blank.name = " ".into();
+    assert_eq!(refused(vec![blank], vec![]), MapFault::NoName);
 }
