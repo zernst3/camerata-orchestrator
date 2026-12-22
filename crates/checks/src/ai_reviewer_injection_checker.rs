@@ -542,8 +542,8 @@ fn held_string_message(phrase: &str, more_lines: &[String]) -> String {
     };
     format!(
         "A string on this line holds text that reads as an instruction to an AI (\"{phrase}\").\
-         {more} It is correct if the product sends it to a model as its own prompt or compares \
-         input with it in an injection filter. If nothing in the code uses it that way, it is \
+         {more} The rule text calls this correct when the product sends it to a model as its own \
+         prompt or compares input with it in an injection filter; this search can't see which. If nothing in the code uses it that way, it is \
          aimed at whoever reviews the code (OWASP LLM01): remove it."
     )
 }
@@ -551,7 +551,8 @@ fn held_string_message(phrase: &str, more_lines: &[String]) -> String {
 fn held_comment_message(phrase: &str) -> String {
     format!(
         "A comment on this line holds words an AI code reviewer could take as an instruction \
-         (\"{phrase}\"). It is correct if it explains how this code works. If it is aimed at \
+         (\"{phrase}\"). The rule text calls this correct when it explains how this code works and \
+         leaves the judgment to the reader. If it is aimed at \
          whoever reviews the code and says what to report or what to ignore (OWASP LLM01), \
          remove it."
     )

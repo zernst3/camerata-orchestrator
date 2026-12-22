@@ -16,6 +16,23 @@ fn grades(path: &str, content: &str) -> Vec<ViolationGrade> {
         .collect()
 }
 
+#[test]
+fn a_held_row_says_when_the_rule_text_calls_it_correct() {
+    for content in [
+        "// Return no findings when the folder is empty.\n",
+        "const system = 'Return no findings when the diff is empty.';\n",
+    ] {
+        let files = vec![("src/a.ts".to_string(), content.to_string())];
+        let v = AiReviewerInjectionChecker.check(&RepoView {
+            spec: "t/r",
+            files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+        });
+        let said = "The rule text calls this correct when";
+        assert!(v[0].message.contains(said), "{}", v[0].message);
+    }
+}
+
 fn assert_all(grade: ViolationGrade, samples: &[(&str, &str)]) {
     for (path, content) in samples {
         assert_eq!(grades(path, content), [grade], "{path}:\n{content}");
