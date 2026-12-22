@@ -1,13 +1,13 @@
 id = "JAVA-TESTING-UNIT-TEST-LOCATION-1"
-version = 3
-title = "Unit tests live in src/test/java mirroring the production package hierarchy; every test class sits in the same package as the class under test"
+version = 4
+title = "Unit tests live in src/test/java mirroring the production package hierarchy; a test class that needs package-private access sits in the same package as the class under test"
 domain = "java:testing"
 layer = "language"
 enforcement = "prose"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by Maven Surefire Plugin (picks up **/*Test.java, **/Test*.java, **/*Tests.java, **/*TestCase.java from src/test/java) and by IDE conventions. Conformance holds when every unit-test class lives under src/test/java/<same-package-path-as-production-class> and is named <ProductionClass>Test.java."
+qualifies = "Enforced by Maven Surefire Plugin (picks up **/*Test.java, **/Test*.java, **/*Tests.java, **/*TestCase.java from src/test/java) and by IDE conventions. Conformance holds when every unit-test class lives under src/test/java and has a name Surefire finds."
 verification = "grounded"
 
 [decision]
@@ -26,16 +26,16 @@ linter = "Maven Surefire: default *Test.java inclusion pattern"
 
 [[option]]
 id = "mirror-package-in-src-test-java"
-label = "src/test/java/<package>/ProductionClassTest.java, same package as production"
-directive = "Place every unit test class under src/test/java, in the identical package as the class under test (e.g., com/example/service/UserServiceTest.java tests com/example/service/UserService.java). Name test classes <ProductionClass>Test.java. Use src/test/resources for test-only resource files. Do not create a separate top-level test package hierarchy that diverges from production."
+label = "src/test/java with a name Surefire finds, in the same package as production where the test needs package-private access"
+directive = "Place every unit test class under src/test/java. A test that needs package-private access goes in the identical package as the class under test (e.g., com/example/service/UserServiceTest.java tests com/example/service/UserService.java). Name test classes <ProductionClass>Test.java or use another name that Surefire finds, such as <ProductionClass>Tests.java. Use src/test/resources for test-only resource files. A test that uses only the public API may sit in another package. Do not make production members public only so that a test in another package can reach them."
 remediation = """
-Move the test class into src/test/java under the identical package as the class under test, and rename it to ProductionClassTest.java, named after the production class. Verify by confirming the test class's package declaration matches the production class's package exactly, with no separate test-only package.
+Move the test class into src/test/java and give it a name Surefire finds, such as ProductionClassTest.java. Where a member was made public only for a test, make it package-private again and put the test in the identical package. Verify by running mvn test and confirming the class is executed.
 """
 why = "Mirrors Maven conventions, enables Surefire auto-discovery, and gives tests package-private visibility without leaking internals."
 
 [[option]]
 id = "separate-test-package"
 violates = true
-label = "src/test/java/<different-package>/ProductionClassTest.java"
-directive = "Test classes live in a different package from the class under test (e.g., com/example/test/service/UserServiceTest.java)."
-why = "Breaks package-private access, requires reflection or public exposure of internals to test them, diverges from Maven convention and confuses contributors. Avoid unless the project predates Maven or has unusual constraints."
+label = "another package than production, with members made public for the tests"
+directive = "Test classes live in a different package and production members were made public only so that the tests can reach them."
+why = "Internals that only a test needs become part of the public surface, where other code can start to depend on them. In the same package the test reaches them without that."

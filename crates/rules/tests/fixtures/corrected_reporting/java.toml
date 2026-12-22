@@ -55,3 +55,11 @@ correct_text = "An ordinary instance field shares nothing, because JUnit creates
 unsafe = "static List<Order> orders; @Test void creates() { orders.add(order); } @Test void lists() { assertThat(orders).hasSize(1); }"
 unsafe_text = "it must not read state written by another @Test method."
 gone = ["static fields or instance fields that are not reset", "does not guarantee @Test execution order", "injected Clock mock"]
+
+[[case]]
+rule = "JAVA-TESTING-UNIT-TEST-LOCATION-1"
+correct = "src/test/java/com/example/api/OrderApiTests.java, which tests com.example.order.OrderService through its public methods"
+correct_text = "A test that uses only the public API may sit in another package."
+unsafe = "src/test/java/com/example/test/OrderServiceTest.java with OrderService.recalculate() made public for it"
+unsafe_text = "Do not make production members public only so that a test in another package can reach them."
+gone = ["every test class sits in the same package", "diverges from Maven convention", "Do not create a separate top-level test package"]
