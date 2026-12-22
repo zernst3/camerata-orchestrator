@@ -790,7 +790,7 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, String) {
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
 /// Strictest is: a rule with no maximum before one with a maximum, then the higher minimum, then
-/// the id.
+/// the id. Between rules that report the same place the order of [`crate::one_speaker`] decides.
 pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u32, Vec<String>> {
     let mut map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for c in citations {
@@ -802,6 +802,7 @@ pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u
     }
     for list in map.values_mut() {
         list.sort_by_cached_key(|r| strictness_key(r, checklist));
+        crate::one_speaker::order_cited(list);
     }
     map
 }

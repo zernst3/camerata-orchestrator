@@ -1,5 +1,5 @@
 id = "UI-UTC-DATES-1"
-version = 5
+version = 6
 title = "Store timestamps in UTC, centralize rendering in one helper and display in the user's local timezone"
 domain = "ui"
 layer = "universal"
@@ -14,7 +14,7 @@ qualifies = "Deterministically checkable, but no off-the-shelf linter rule enfor
 [[sources]]
 url = "https://www.rfc-editor.org/rfc/rfc3339#section-4.1"
 title = "RFC 3339: Date and Time on the Internet: Timestamps, section 4.1 (Coordinated Universal Time)"
-relevance = "Supports storing and transmitting timestamps in UTC: section 4.1 states that true interoperability is best achieved by using UTC, because local daylight-saving rules change unpredictably. RFC 9557 later refined how the Z offset is read; the section 4.1 recommendation is unchanged. Says nothing about where rendering logic lives; the single-helper requirement is this project's policy."
+relevance = "Supports storing and transmitting timestamps in UTC: section 4.1 states that true interoperability is best achieved by using UTC, because local daylight-saving rules change unpredictably. RFC 9557 later refined how the Z offset is read; the section 4.1 recommendation is unchanged. Section 1 leaves scheduling applications out of its scope, which is why a future event agreed in local time is an exception here. Says nothing about where rendering logic lives; the single-helper requirement is this project's policy."
 
 [[sources]]
 url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat"
@@ -28,9 +28,9 @@ why = "Two separate decisions are easy to conflate here: (1) where formatting lo
 [[option]]
 id = "store-utc-render-local-centralized-formatting"
 label = "Store timestamps in UTC; centralize rendering in one helper; display in the user's local timezone"
-directive = "Timestamps are stored and transmitted in UTC everywhere (database columns, API payloads) as the single unambiguous source of truth. All date and time rendering in the UI goes through one project-level helper/module; that helper is the only place timezone conversion happens. The helper converts the stored UTC value to the viewing user's local timezone (the browser's resolved timezone, or an explicit user preference) before display, so users see times in their own clock (e.g. '3:00 PM'), not the raw stored UTC value. Direct calls to the platform's locale-aware formatting (toLocaleString, strftime with no tz, Intl.DateTimeFormat with no timeZone resolution) in feature code are forbidden and lint-enforced; every call site goes through the helper."
+directive = "Timestamps are stored and transmitted in UTC (database columns, API payloads) as the single unambiguous source of truth. A future event agreed in local time, such as an appointment, is the exception: it is stored as its local time together with its time zone name (for example Europe/Berlin), because a UTC value alone goes wrong when the zone's rules change. All date and time rendering in the UI goes through one project-level helper/module; that helper is the only place timezone conversion happens. The helper converts the stored UTC value to the viewing user's local timezone (the browser's resolved timezone, or an explicit user preference) before display, so users see times in their own clock (e.g. '3:00 PM'), not the raw stored UTC value. Direct calls to the platform's locale-aware formatting (toLocaleString, strftime with no tz, Intl.DateTimeFormat with no timeZone resolution) in feature code are forbidden and lint-enforced; every call site goes through the helper."
 remediation = """
-Change the timestamp's storage and API representation to UTC, and route its display through the single project-level date-formatting helper instead of formatting it inline at the call site with locale-aware APIs or a post-mount client effect. Verify by confirming the stored/transmitted value is UTC and every rendering of it goes through the one helper, which converts to the viewer's local timezone.
+Change the timestamp's storage and API representation to UTC (for a future event agreed in local time, store the local time and the time zone name), and route its display through the single project-level date-formatting helper instead of formatting it inline at the call site with locale-aware APIs or a post-mount client effect. Verify by confirming the stored/transmitted value follows that and every rendering of it goes through the one helper, which converts to the viewer's local timezone.
 """
 effort = "medium"
 why = "Storing in UTC keeps the source of truth unambiguous across services and regions, while rendering in the user's local timezone matches what a consumer-facing user actually expects to see. Centralizing the conversion in one helper means the storage format and the display policy can each evolve independently without touching call sites, and gives SSR/CSR a single place to agree on timezone resolution instead of drifting per call site."

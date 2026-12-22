@@ -74,7 +74,9 @@ The unsafe-deserialization port is complete. Gate-blocking match-set:
 | `ObjectStateFormatter` | .NET | Always blocked |
 
 **SafeLoader / FullLoader carve-out:** `yaml.load(data, Loader=yaml.SafeLoader)` and
-`yaml.load(data, Loader=yaml.FullLoader)` are safe. The Rust regex crate has no lookahead,
+`yaml.load(data, Loader=yaml.FullLoader)` are not flagged. (Corrected 2026-12-22: only
+`SafeLoader` is safe on untrusted input. `FullLoader` could run arbitrary code before PyYAML 5.4;
+the gate cannot see the version from one line, so it does not decide that call.) The Rust regex crate has no lookahead,
 so the carve-out is applied post-match in both the write-time arm and the `content_match_lines`
 (brownfield audit) path: each match on `yaml.load(` is checked against the text of its line.
 
