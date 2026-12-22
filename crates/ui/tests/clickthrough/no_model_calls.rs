@@ -147,8 +147,13 @@ fn focus(stack: &Stack, selector: &str) {
 fn by_keyboard_the_ai_review_is_switched_off_and_the_inspection_runs() {
     let stack = proposed(Seed::Inspect);
     focus(&stack, "#inspection-checks");
-    // "Deterministic checks only" is the third of the three choices.
+    // "Deterministic checks only" is the third of the three choices. The second press waits for
+    // the screen to have taken the first.
     stack.key("ArrowDown");
+    stack.wait_text(
+        "#inspection-run",
+        "The security floor and the linters are skipped.",
+    );
     stack.key("ArrowDown");
     stack.wait_text("#inspection-estimate", LINE);
     focus(&stack, "[data-tour='run-inspection']");
