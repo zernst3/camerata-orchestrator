@@ -338,8 +338,9 @@ pub fn budget_line(view: &QueueView) -> String {
 /// What the rows over budget have in common, in the design's words (4.4 step 5): `all
 /// unauthenticated reach or secret exposure at critical`, and `unverified evidence at any
 /// severity` where that is why a row is over. The severities are read from the rows, never
-/// assumed from the reason: the server lets a reason go over budget only at critical, so on real
-/// data the sentence says critical, but a row of another severity is named as it is.
+/// assumed from the reason: the server lets a reason go over budget only at critical or high (a
+/// major problem), so on real data the sentence says those, but a row of another severity is named
+/// as it is.
 pub fn over_budget_reasons_text(rows: &[&QueueRow]) -> String {
     // Each reason with the severities its rows have, worst first.
     let mut by_reason: Vec<(EscalationReason, Vec<String>)> = Vec::new();

@@ -112,7 +112,7 @@ fn an_internal_readme_carries_the_provenance_lines_and_the_disclaimer() {
     let readme = package_for(true).readme;
     for expected in [
         "Model backend: api\n",
-        "Model (the scan): claude-sonnet-5\n",
+        "Model (the inspection): claude-sonnet-5\n",
         "Package built with: Camerata ",
         "Scanned with: not recorded\n",
         "Release checks: ",
@@ -136,7 +136,7 @@ fn the_gate_refuses_a_client_readme_that_carries_a_provenance_line() {
     let entries = read_zip_entries(&released.bytes).expect("zip");
     for line in [
         "Release checks: secrets, manifest (all passed)",
-        "Model (the scan): claude-sonnet-5",
+        "Model (the inspection): claude-sonnet-5",
         "Engine version: camerata 0.0.0",
         "Scanned with: Camerata 0.0.0, build 1a2b3c4d5e6f",
         "Scanned with and package built with: Camerata 0.0.0",

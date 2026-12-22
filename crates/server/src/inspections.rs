@@ -193,6 +193,8 @@ pub struct InspectionStore {
 pub fn backfill_site_keys(findings: &mut [Finding]) {
     let keys = site_keys_of(findings);
     for (f, key) in findings.iter_mut().zip(keys) {
+        #[cfg(test)]
+        crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
         f.site_key = key;
     }
 }
@@ -203,13 +205,17 @@ pub fn backfill_site_keys(findings: &mut [Finding]) {
 pub(crate) fn site_keys_of(findings: &[Finding]) -> Vec<String> {
     let rows: Vec<camerata_api_types::site_key::SiteKeyRow<'_>> = findings
         .iter()
-        .map(|f| camerata_api_types::site_key::SiteKeyRow {
-            repo: &f.repo,
-            path: &f.path,
-            rule_id: &f.rule_id,
-            snippet: &f.snippet,
-            line: f.line,
-            advisory: advisory_of(f),
+        .map(|f| {
+            #[cfg(test)]
+            crate::review_tree::work_count::tick(crate::review_tree::work_count::Site::Keying);
+            camerata_api_types::site_key::SiteKeyRow {
+                repo: &f.repo,
+                path: &f.path,
+                rule_id: &f.rule_id,
+                snippet: &f.snippet,
+                line: f.line,
+                advisory: advisory_of(f),
+            }
         })
         .collect();
     camerata_api_types::site_key::site_keys(&rows)

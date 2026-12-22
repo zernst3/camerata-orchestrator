@@ -33,7 +33,7 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
         path: path.to_string(),
         line,
         rule_id: rule_id.to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: snippet.to_string(),
         detail: format!("Title for {rule_id} \u{2014} The handler trusts the caller here."),
         ..Finding::default()
@@ -1142,7 +1142,8 @@ async fn post_decision_raw(
 #[tokio::test]
 async fn a_closing_place_ruling_over_several_rules_needs_the_whole_place_ruling() {
     for state_ in [DecisionState::FalsePositive, DecisionState::Ignored] {
-        let (state, app, pid, _entry, place) = place_project(place_rows("medium"));
+        // Neither rule is major: a place ruling leaves a high or critical row out (#1133).
+        let (state, app, pid, _entry, place) = place_project(place_rows_rated("medium", "low"));
         let (status, value) = post_decision(
             &state,
             &app,
@@ -1165,7 +1166,8 @@ async fn a_closing_place_ruling_over_several_rules_needs_the_whole_place_ruling(
 #[tokio::test]
 async fn a_closing_ruling_that_names_one_rule_closes_only_that_rule() {
     use camerata_api_types::decisions::RulingScope;
-    let (state, app, pid, entry, place) = place_project(place_rows("medium"));
+    // Neither rule is major: a place ruling leaves a high or critical row out (#1133).
+    let (state, app, pid, entry, place) = place_project(place_rows_rated("medium", "low"));
     let carrier = key_of_rule(&entry, "SEC-1");
     let carried = key_of_rule(&entry, "SEC-2");
     let mut body = node_req(
