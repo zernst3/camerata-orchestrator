@@ -330,3 +330,59 @@ async fn a_saved_project_is_told_which_rules_are_newly_offered() {
         None
     );
 }
+
+/// The same line through a whole inspection (deterministic checks only, so no model is called): a
+/// project whose saved selection predates the detection, over an app with a Prisma schema.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_inspection_of_a_saved_project_names_the_newly_offered_rules() {
+    // No download of the dependency audit tool.
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let dir = tempfile::tempdir().expect("a temp dir");
+    for (path, text) in [
+        (
+            "package.json",
+            package_json("dependencies", "@prisma/client"),
+        ),
+        ("prisma/schema.prisma", SCHEMA.to_string()),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+        std::fs::write(path, text).expect("the file");
+    }
+    let (library, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let saved = crate::onboard::SelectedRule {
+        id: "SQL-DB-INDEX-1".to_string(),
+        directive: "Index every foreign key.".to_string(),
+        repos: vec!["acme/shop".to_string()],
+    };
+    let (report, _) = crate::onboard::audit_repos(
+        &crate::credentials::MemoryCredentialStore::new(),
+        &[("acme/shop".to_string(), dir.path().to_path_buf())],
+        std::slice::from_ref(&saved),
+        Vec::new(),
+        None,
+        None,
+        crate::ai_audit::ScanMode::Parallel,
+        false,
+        None,
+        None,
+        None,
+        false,
+        true,
+        false, // no AI review
+        true,
+        None,
+        crate::llm::BackendResolution::Api,
+        Some(&library),
+        &std::collections::HashMap::new(),
+    )
+    .await;
+    let message = report.message.unwrap_or_default();
+    assert!(
+        message.contains("acme/shop: this app uses Prisma")
+            && message.contains("SQL-MONEY-FLOAT-1")
+            && message.contains("Its saved choices are unchanged"),
+        "{message}"
+    );
+}

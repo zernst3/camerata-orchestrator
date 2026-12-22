@@ -179,6 +179,11 @@ async fn a_schema_in_code_reaches_the_finder_whole_and_its_faults_stay_with_thei
         .await;
         assert!(failed.is_empty(), "{path}: {failed:?}");
         let (checklist, shown) = spy.seen.lock().unwrap()[0].clone();
+        // The finder reads files with line numbers in front.
+        let shown: String = shown
+            .lines()
+            .map(|l| l.split_once('\t').map_or(l, |(_, code)| code).to_string() + "\n")
+            .collect();
         assert_eq!(
             shown, schema,
             "{path}: the schema is in the finder's part, whole"
