@@ -235,6 +235,16 @@ const FIXES: &[Fix] = &[
             "title = \"Ruff S608: hardcoded-sql-expression\"",
         ],
     },
+    Fix {
+        rule: "PYTHON-DJANGO-FAT-MODEL-SERVICE-1",
+        silent: &[],
+        reported: &[
+            "Business rules that coordinate multiple models",
+        ],
+        gone: &[
+            "Models include domain logic; views are simple",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.

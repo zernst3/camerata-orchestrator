@@ -1,5 +1,5 @@
 id = "PYTHON-DJANGO-FAT-MODEL-SERVICE-1"
-version = 4
+version = 5
 title = "Business logic lives in model methods or a service layer, not in views"
 domain = "python:django"
 layer = "framework"
@@ -24,7 +24,7 @@ verification = "grounded"
 [decision]
 question = "Where does business logic live in a Django application: in views, in model methods or in a separate service layer?"
 default = "model-methods-or-service-layer"
-why = "A Django view (function-based or class-based) is a request-response adapter: it reads the request, calls into the application and produces a response. When business rules accumulate in the view they become testable only through a full request cycle via the Django test client, unreachable from management commands or Celery tasks without faking a request, and duplicated across views that share a workflow. The Django community convention is the 'fat model / thin view' pattern: domain logic for a single model lives as model methods; cross-model orchestration that does not belong to one model lives in a service layer (`services/`, plain Python modules or classes with no HTTP dependencies). Views are thin: validate input via forms or serializers, call the model method or service function, map the result to a response. This Django-specific split is the refinement of the framework-agnostic `python-service-layer-1` rule for Django's own model-centric conventions: `python-service-layer-1` states the general 'thin handler, logic elsewhere' position for frameworks like Flask/FastAPI that have no single-model home for domain logic, while this rule adds the model-method vs. service-layer split that Django's ORM-backed models make natural."
+why = "A Django view (function-based or class-based) is a request-response adapter: it reads the request, calls into the application and produces a response. When business rules accumulate in the view they become testable only through a full request cycle via the Django test client, unreachable from management commands or Celery tasks without faking a request, and duplicated across views that share a workflow. Django's own design philosophy asks for models that encapsulate every aspect of an object, domain logic included, so the logic of a single model lives as model methods. Django says nothing about work that spans several models; this rule adds a service layer for it (`services/`, plain Python modules or classes with no HTTP dependencies). Views are thin: validate input via forms or serializers, call the model method or service function, map the result to a response. This Django-specific split is the refinement of the framework-agnostic `python-service-layer-1` rule for Django's own model-centric conventions: `python-service-layer-1` states the general 'thin handler, logic elsewhere' position for frameworks like Flask/FastAPI that have no single-model home for domain logic, while this rule adds the model-method vs. service-layer split that Django's ORM-backed models make natural."
 
 [[option]]
 id = "model-methods-or-service-layer"
@@ -51,4 +51,4 @@ why = "Rejected: DRF serializers are validation and serialization adapters, so o
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/6.0/misc/design-philosophies/"
-title = "Django Design Philosophies: Models include domain logic; views are simple"
+title = "Django Design Philosophies: Include all relevant domain logic (models)"
