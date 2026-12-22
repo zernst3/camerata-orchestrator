@@ -1,5 +1,5 @@
 id = "JAVA-TESTING-ASSERTIONS-ASSERTJ-1"
-version = 4
+version = 5
 title = "Assertions use AssertJ's assertThat() fluent API; JUnit's assertEquals/assertTrue/assertNull are not used in new test code"
 domain = "java:testing"
 layer = "language"
@@ -37,7 +37,7 @@ why = "AssertJ failure messages are self-describing; the fluent API composes com
 id = "junit-assertions"
 label = "JUnit 5 Assertions.assertEquals / assertTrue / assertThrows"
 directive = "Assertions use org.junit.jupiter.api.Assertions static methods directly."
-why = "Available without an extra dependency but produces opaque failure messages (e.g., 'expected true but was false'). assertThat(value).isTrue() fails with 'expected: true but was: false for <value>'. The additional context is significant for debugging CI failures."
+why = "Available without an extra dependency but produces opaque failure messages (e.g., 'expected true but was false'). AssertJ's isTrue() is just as bare ('Expecting value to be true but was false'). The useful context comes from a specific assertion such as assertThat(name).isEqualTo(expected)."
 
 [[option]]
 id = "hamcrest"
