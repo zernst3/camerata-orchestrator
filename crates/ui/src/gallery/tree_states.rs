@@ -182,6 +182,22 @@ pub(super) fn TreePage(props: PageProps) -> Element {
             &mut state,
         );
     }
+    if props.id == "tree/read-failed" {
+        // Every group is read but one, whose read failed after the retries.
+        camerata_ui_core::test_support::review_fixtures::read_every_page(
+            &dataset_base(),
+            &index,
+            &mut state,
+        );
+        if let Some(sub) = index
+            .roots()
+            .next()
+            .and_then(|r| index.subgroups_under(&r.id).into_iter().next())
+        {
+            state.loaded.remove(&sub);
+            state.apply_failure(&sub, "The request failed with status 500.");
+        }
+    }
     place_cursor(&props.id, &body, &mut state, &index);
     let prompt = prompt_of(&props.id, &body);
     let undo = undo_of(&props.id, &state);
@@ -209,6 +225,8 @@ pub(super) fn TreePage(props: PageProps) -> Element {
                 prompt,
                 undo,
                 narrow: body.narrow,
+                // Export CSV was pressed before the rest was in.
+                export_waiting: props.id == "tree/loading-rest",
             }
         }
     }
@@ -233,6 +251,8 @@ states! {
     loading => "tree/loading",
     error => "tree/error",
     thirty_k => "tree/30k",
+    loading_rest => "tree/loading-rest",
+    read_failed => "tree/read-failed",
     markers => "tree/markers",
     node_prompt => "tree/node-prompt",
     node_decided => "tree/node-decided",

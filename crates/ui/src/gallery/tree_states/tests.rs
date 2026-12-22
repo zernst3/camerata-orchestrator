@@ -25,7 +25,7 @@ fn attr_values<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
 
 #[test]
 fn every_tree_state_renders_with_no_em_dash_and_no_raw_nul() {
-    assert_eq!(states().len(), 10, "every tree state is built");
+    assert_eq!(states().len(), 12, "every tree state is built");
     for (id, render) in states() {
         let html = render().replace(GLOBAL_CSS, "");
         assert!(!html.contains('\u{2014}'), "{id} has an em dash");
@@ -150,6 +150,28 @@ fn tree_30k_holds_every_finding_and_draws_only_the_lines_around_the_viewport() {
     // The table never renders a closed node's children.
     let node_rows = html.matches("class=\"tree-node").count();
     assert!(node_rows < 100, "{node_rows} node rows on the page");
+}
+
+/// #1587: while pages come in the lane says how far it is, Export CSV says what it waits for, and
+/// a group that could not be read is named with Retry, never passed over.
+#[test]
+fn the_loading_page_and_the_failed_page_say_so() {
+    let loading = page("tree/loading-rest");
+    assert!(loading.contains("review-feed-progress"), "still loading");
+    assert!(loading.contains("Loaded 500 of "), "how far");
+    assert!(
+        loading.contains("Loading the rest first"),
+        "the export waits"
+    );
+    assert!(!loading.contains("review-feed-failed"));
+
+    let failed = page("tree/read-failed");
+    assert!(failed.contains("could not be read"), "the failure is named");
+    assert!(failed.contains("review-feed-retry"), "with Retry");
+    assert!(
+        !failed.contains("review-feed-progress"),
+        "nothing is on its way"
+    );
 }
 
 #[test]

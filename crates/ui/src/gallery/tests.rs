@@ -12,6 +12,8 @@ const SPEC_STATES: &[&str] = &[
     "tree/loading",
     "tree/error",
     "tree/30k",
+    "tree/loading-rest",
+    "tree/read-failed",
     "tree/markers",
     "tree/node-prompt",
     "tree/node-decided",

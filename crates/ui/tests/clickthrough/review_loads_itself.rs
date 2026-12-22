@@ -19,6 +19,10 @@ const SCALE_30K: Seed = Seed::variant("scale-30k");
 /// builds the inspection's rows again for each page (#1172).
 const LOAD_BUDGET: Duration = Duration::from_secs(900);
 
+/// How long until the first groups are in the table. A debug build of the server takes about 15
+/// seconds for each answer at this size and the lane reads three at once (#1172).
+const FIRST_BUDGET: Duration = Duration::from_secs(300);
+
 /// What 200 presses of Down may take, until the cursor is on the 200th row.
 const KEYS_BUDGET: Duration = Duration::from_secs(60);
 
@@ -105,8 +109,14 @@ fn thirty_thousand_findings_load_by_themselves_and_the_reviewer_works_meanwhile(
     let model = Model::load();
     let started = Instant::now();
     let stack = Stack::open_streaming(SCALE_30K);
-    stack.wait_for(
-        "the table loading",
+    let first = |what: &str, expr: &str| {
+        while !stack.js_bool(expr) {
+            assert!(started.elapsed() < FIRST_BUDGET, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    first(
+        "the table loading with its first group in",
         "T.count('.review-feed-progress') === 1 && T.count('.tree-node') > 0",
     );
 
@@ -123,7 +133,7 @@ fn thirty_thousand_findings_load_by_themselves_and_the_reviewer_works_meanwhile(
         "T.count('tr:has(.tree-node[data-node=\"{}\"])') === 1",
         super::token(&cat)
     );
-    stack.wait_for("the group read", &node_row);
+    first("the group read", &node_row);
     open_subgroup(&stack, &cat, &rule_node, &sub, rows);
     stack.click(".site-row .col-loc", &place);
     stack.wait_for("the key scope armed", "T.has('.pane-keys.armed', '')");

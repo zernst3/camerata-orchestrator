@@ -94,6 +94,8 @@ const SPEC: &[(&str, &str, &[&str])] = &[
             "loading",
             "error",
             "30k",
+            "loading-rest",
+            "read-failed",
             "markers",
             "node-prompt",
             "node-decided",

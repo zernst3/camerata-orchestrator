@@ -17,7 +17,7 @@ use super::{
 };
 
 /// Every id this module can build, in the order of the spec's section 12.
-pub const FIXTURE_IDS: [&str; 78] = [
+pub const FIXTURE_IDS: [&str; 80] = [
     "shell/empty",
     "shell/loading",
     "shell/error",
@@ -26,6 +26,8 @@ pub const FIXTURE_IDS: [&str; 78] = [
     "tree/loading",
     "tree/error",
     "tree/30k",
+    "tree/loading-rest",
+    "tree/read-failed",
     "tree/markers",
     "tree/node-prompt",
     "tree/node-decided",
@@ -466,7 +468,8 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
                 body: Body::Tree(body),
             }
         }
-        "tree/30k" => {
+        // The same set while its pages are still coming in (#1587).
+        "tree/30k" | "tree/loading-rest" => {
             let ds = dataset_30k();
             let biggest = subgroup_ids(&ds)
                 .into_iter()
@@ -483,7 +486,8 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
                 body: Body::Tree(tree_body(&ds, &biggest)),
             }
         }
-        "tree/markers" => {
+        // The markers' groups with one that could not be read.
+        "tree/markers" | "tree/read-failed" => {
             let ds = base();
             StateFixture {
                 shell: shell_of(&ds),
