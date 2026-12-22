@@ -4,22 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::test_git::DETERMINISTIC_GIT;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args(DETERMINISTIC_GIT)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
+use crate::test_git::git;
 
 struct Fixture {
     _dir: tempfile::TempDir,

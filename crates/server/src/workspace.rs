@@ -150,9 +150,17 @@ pub fn git_vars_to_remove(mode: GitEnv, ambient: impl Iterator<Item = String>) -
 /// Arguments that stop git running a command the repository's own configuration names when it
 /// inspects the working tree. A checkout handed to Camerata (a client's folder, linked rather
 /// than cloned) carries its own `.git/config`, and `core.fsmonitor` there is an executable git
-/// runs on `git status` and other index refreshes. Passed before the subcommand on every git
-/// Camerata runs inside a checkout.
-pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
+/// runs on `git status` and other index refreshes. `log.showSignature` and
+/// `merge.verifySignatures` start the signature program it names, on a log or a merge. Passed
+/// before the subcommand on every git Camerata runs inside a checkout.
+pub const GIT_NO_REPO_COMMANDS: [&str; 6] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "merge.verifySignatures=false",
+];
 
 /// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
 /// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
@@ -457,8 +465,8 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
     if is_git_repo(&dir) {
         // Fetch from the authenticated URL and fast-forward only (never clobber local
         // work; a dirty/diverged tree just stays as-is and is reported).
-        let _ = git(Some(&dir), &["fetch", "--prune", &authed]).await;
-        let _ = git(Some(&dir), &["merge", "--ff-only", "FETCH_HEAD"]).await;
+        let _ = git_network_step(&dir, &["fetch", "--prune", &authed]).await;
+        let _ = git_without_own_programs(&dir, &["merge", "--ff-only", "FETCH_HEAD"]).await;
         return checkout_status(root, repo).await;
     }
 
@@ -1049,6 +1057,15 @@ async fn git_without_own_programs(
     dir: &Path,
     args: &[&str],
 ) -> std::io::Result<std::process::Output> {
+    command_without_own_programs(dir)
+        .await?
+        .args(args)
+        .output()
+        .await
+}
+
+/// The command [`git_without_own_programs`] runs, before its subcommand.
+async fn command_without_own_programs(dir: &Path) -> std::io::Result<Command> {
     let own_signing = git(
         Some(dir),
         &["config", "--local", "--includes", "--get-regexp", r"^gpg\."],
@@ -1056,12 +1073,39 @@ async fn git_without_own_programs(
     .await?
     .status
     .success();
-    let mut all = vec!["-c", "core.hooksPath=/dev/null"];
+    let mut cmd = git_command(Some(dir), GitEnv::Network);
+    cmd.args(["-c", "core.hooksPath=/dev/null"]);
     if own_signing {
-        all.extend(["-c", "commit.gpgSign=false"]);
+        cmd.args(["-c", "commit.gpgSign=false"]);
     }
-    all.extend_from_slice(args);
-    git(Some(dir), &all).await
+    Ok(cmd)
+}
+
+/// Settings for a step that talks to the remote: no sign-in program and no push signing the
+/// folder's own configuration names. The address carries all the sign-in these steps need.
+const NO_SIGN_IN_PROGRAMS: [&str; 8] = [
+    "-c",
+    "credential.helper=",
+    "-c",
+    "core.askPass=",
+    "-c",
+    "core.sshCommand=ssh",
+    "-c",
+    "push.gpgSign=false",
+];
+
+/// A fetch, a pull or a push: every step whose arguments hold an authenticated address goes
+/// through here. No program of the repository runs ([`git_without_own_programs`]), and the
+/// folder's log of ref changes records the step by a fixed name: git would otherwise write the
+/// step's arguments there, the address among them.
+async fn git_network_step(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    command_without_own_programs(dir)
+        .await?
+        .args(NO_SIGN_IN_PROGRAMS)
+        .args(args)
+        .env("GIT_REFLOG_ACTION", "camerata")
+        .output()
+        .await
 }
 
 /// Create the Camerata-managed `branch` at HEAD and switch to it, or switch to it when it exists.
@@ -1203,19 +1247,25 @@ pub async fn apply_local(
         // stale remote one left by a prior Apply, so an ordinary push is rejected non-fast-forward.
         // Force-pushing makes origin mirror the freshly regenerated branch, which is exactly the
         // intent. It only ever touches `camerata/onboard-governance`, never the repo's own branches.
-        let push = git(
-            Some(dir),
-            &[
-                "push",
-                "--force",
-                "--set-upstream",
-                &authed_url(repo, token),
-                branch,
-            ],
-        )
-        .await?;
+        let push =
+            git_network_step(dir, &["push", "--force", &authed_url(repo, token), branch]).await?;
         if !push.status.success() {
             anyhow::bail!("git push {branch}: {}", stderr_of(&push));
+        }
+        // The branch follows its namesake on origin. `--set-upstream` would record the address
+        // of the push instead.
+        for (key, value) in [
+            ("remote", "origin".to_string()),
+            ("merge", format!("refs/heads/{branch}")),
+        ] {
+            let set = git(
+                Some(dir),
+                &["config", &format!("branch.{branch}.{key}"), &value],
+            )
+            .await?;
+            if !set.status.success() {
+                anyhow::bail!("git config branch.{branch}.{key}: {}", stderr_of(&set));
+            }
         }
     }
     Ok(dir.to_string_lossy().into_owned())
@@ -2175,7 +2225,7 @@ pub async fn commit_merge_with_message(dir: &Path, message: &str) -> anyhow::Res
 /// `origin/<branch>` ref is current before the merge. No fast-forward of any local branch.
 pub async fn fetch_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
     require_github_repo(repo)?;
-    let out = git(Some(dir), &["fetch", &authed_url(repo, token), branch]).await?;
+    let out = git_network_step(dir, &["fetch", &authed_url(repo, token), branch]).await?;
     if out.status.success() {
         return Ok(());
     }
@@ -2189,8 +2239,8 @@ pub async fn fetch_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> 
 /// touches the working tree or any local branch — a pure network refresh.
 pub async fn fetch_all(dir: &Path, repo: &str, token: &str) -> anyhow::Result<String> {
     require_github_repo(repo)?;
-    let out = git(
-        Some(dir),
+    let out = git_network_step(
+        dir,
         &[
             "fetch",
             &authed_url(repo, token),
@@ -2297,7 +2347,7 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 }
 
 /// Push `branch` to origin using an authenticated transient URL (token never lands
-/// in `.git/config`).
+/// in `.git/config`), without the repository's own programs (`tests/network_steps.rs`).
 ///
 /// Who calls it:
 /// - Operator actions: the Git settings push (`routes/settings_git.rs`), opening a PR for a
@@ -2333,7 +2383,7 @@ pub async fn push_branch(
     }
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
-    let out = git(Some(dir), &["push", &authed_url(repo, token), branch]).await?;
+    let out = git_network_step(dir, &["push", &authed_url(repo, token), branch]).await?;
     if out.status.success() {
         return Ok(());
     }
@@ -2349,8 +2399,8 @@ pub async fn pull_branch(
 ) -> anyhow::Result<String> {
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
-    let out = git(
-        Some(dir),
+    let out = git_network_step(
+        dir,
         &["pull", "--ff-only", &authed_url(repo, token), branch],
     )
     .await?;
@@ -2432,7 +2482,7 @@ pub async fn ship(
         anyhow::bail!("{repo} is not cloned yet");
     }
     // 1. Push the branch using the authenticated URL (token stays out of config).
-    let push = git(Some(&dir), &["push", &authed_url(repo, token), branch]).await?;
+    let push = git_network_step(&dir, &["push", &authed_url(repo, token), branch]).await?;
     if !push.status.success() {
         anyhow::bail!("git push {branch}: {}", stderr_of(&push));
     }

@@ -11535,6 +11535,14 @@ on disk, so it can show as changed. The governance update (`apply_local`) also r
 repository's hooks when it switches branch and commits, and does not sign with a program the
 repository's configuration names.
 
+**A network step starts no program of the repository either.** Every fetch, pull and push goes
+through `workspace::git_network_step`: no hook, no sign-in program (`credential.helper`,
+`core.askPass`), no `core.sshCommand` and no push signing that the folder's own configuration names.
+Every git the app starts also leaves out `log.showSignature` and `merge.verifySignatures`, so
+reading a log or merging starts no signature program. The push of the governance branch records
+`origin` as the branch's remote, never the address it pushed to. The folder's log of ref changes
+names these steps `camerata`, so no address of a step is written there.
+
 **Through gitoxide (no git program):**
 
 | Operation | Where | gitoxide |
