@@ -25,6 +25,8 @@
 //! run on the calling thread, so a test reads exactly the work its own call made, whatever else
 //! the test binary runs in parallel.
 
+//! A loop with no tick is guarded only by the 600 s watchdog on each pass in the scale test,
+//! which stops a hang and is never a speed check.
 use std::cell::Cell;
 
 /// The place in the code that makes a comparison or visits a row. One count per stage, so a

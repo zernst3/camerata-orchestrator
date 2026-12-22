@@ -35,13 +35,44 @@ struct Stub {
 /// of that pipe open, so the prompt writer is stuck on a full pipe after the child has exited.
 /// The `sleep` has its output redirected away, so the call still sees the end of the stream.
 /// It holds the pipe through its own descriptor 3, because under dash (Linux) an async command's
-/// `<&0` is /dev/null and would hold nothing.
+/// `<&0` is /dev/null and would hold nothing. Its pid is in `holder.pid` beside the stub: it
+/// holds the pipe until the test ends it, so a call that returns while it lives did not wait for
+/// the pipe to close (#1021).
 const LINGERING_STUB: &str = r#"#!/bin/sh
 exec 3<&0
-sleep 8 <&3 >/dev/null 2>&1 &
+sleep 600 <&3 >/dev/null 2>&1 &
+echo $! > "$(dirname "$0")/holder.pid"
 printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 exit 0
 "#;
+
+/// The lingering stub's pipe holder, ended when the test ends, pass or fail.
+struct Holder(String);
+
+impl Holder {
+    fn of(stub: &Stub) -> Self {
+        let pid = std::fs::read_to_string(stub.dir.join("holder.pid"))
+            .expect("the stub wrote the pipe holder's pid before it answered");
+        Self(pid.trim().to_string())
+    }
+
+    fn alive(&self) -> bool {
+        camerata_test_env::offline_command("kill")
+            .args(["-0", &self.0])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = camerata_test_env::offline_command("kill")
+            .arg(&self.0)
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
 
 impl Stub {
     fn new(tag: &str) -> Self {
@@ -223,6 +254,12 @@ fn the_shutdown_hook_removes_the_system_prompt_file_of_a_call_in_flight() {
 /// A child that exits without reading its stdin, with something else still holding the pipe open,
 /// leaves the prompt writer stuck on a full pipe. The call must not wait on it for long, and it
 /// fails: the child cannot have read the whole prompt, so its answer is not the answer.
+///
+/// "Not for long" is proved by order, not by a wall time (#1021): the grandchild holds the pipe
+/// for ten minutes, until the test ends it, so a call that returns while it still lives was given
+/// up on at the grace and did not wait for the pipe to close. How long the grace is, exactly, is
+/// `claude_cli::tests::a_writer_stuck_after_the_child_exited_is_given_up_on_at_the_grace`, on a
+/// paused clock. The 120 s watchdog only stops a hang.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_writer_stuck_after_the_child_exited_is_given_a_short_time_then_the_call_fails() {
@@ -232,10 +269,19 @@ async fn a_writer_stuck_after_the_child_exited_is_given_a_short_time_then_the_ca
     // Well over the pipe buffer, so the write cannot complete into it.
     let prompt = "a line of prompt text that nobody reads\n".repeat(100_000);
     let started = std::time::Instant::now();
-    let outcome = cli_llm()
-        .complete(LlmRequest::new(prompt).with_model("claude-sonnet-5-5"))
-        .await;
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        cli_llm().complete(LlmRequest::new(prompt).with_model("claude-sonnet-5-5")),
+    )
+    .await;
     let took = started.elapsed();
+    let holder = Holder::of(&stub);
+    assert!(
+        holder.alive(),
+        "the call returned only once the pipe's holder had gone ({took:?}): it waited on the \
+         stuck writer instead of giving it the grace"
+    );
+    let outcome = outcome.expect("the call returned while the pipe was still held");
     // A broken pipe fails at once; only the grace path waits the full grace first.
     assert!(
         took >= camerata_api_types::claude_cli::PROMPT_WRITE_GRACE,
@@ -245,10 +291,6 @@ async fn a_writer_stuck_after_the_child_exited_is_given_a_short_time_then_the_ca
     assert!(
         err.to_string().contains("not fully written"),
         "the error says why: {err}"
-    );
-    assert!(
-        took < std::time::Duration::from_secs(6),
-        "the call waited on a stuck writer for {took:?}"
     );
 }
 

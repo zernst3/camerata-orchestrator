@@ -9028,8 +9028,8 @@ checks: doubling the rows at most doubles the count plus a fixed allowance of 1,
 overshoot is 123 for the collapse, 1,167 for the grouping pair tests, 441 for `write_links` and 0 for
 the keying; the `group_semantic` and tree assembly counts and the total come in slightly under
 twice), and the second doubling adds at most 2 percent more than twice what the first added, so a
-constant term cannot hide a quadratic. The count does not depend on the load of the machine. The
-120 s watchdog at the end of the test only stops a hang.
+constant term cannot hide a quadratic. The count does not depend on the load of the machine. Each
+pass runs on its own thread under a 600 s watchdog that only stops a hang.
 
 The rows connected by those pairs form components. Inside one rule node, a component of two or more
 rows becomes a rule group (`sub:<rule>/<n>`, ordinals handed out by `SubgroupAllocator`, so ids are
@@ -13996,20 +13996,15 @@ Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source
 address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
 markers in the model input guard, as the Anthropic builder is.
 
-**Timing in the shared suite (#704, #629, #994).** The gate runs on busy machines (a 16 GB Mac at
-load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as
-much as what the code costs. New tests follow the three patterns below. A loose watchdog far above
-the expected time, which only stops a hang, is allowed (the 120 s bounds in
+**Timing in the shared suite (#704, #629, #994, #1021).** The gate runs on busy machines (a 16 GB
+Mac at load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a
+core as much as what the code costs. New tests follow the three patterns below. A loose watchdog
+far above the expected time, which only stops a hang, is allowed (the 120 s bounds in
 `ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
 300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
-checks #704, #629 and #994 named are converted. Tight wall-time checks remain elsewhere and are
-tracked in #1021, among them `key_reader.rs` and `cli_system_prompt_tests.rs` (under 6 s against a
-process the test started), `stream_tests.rs` (under 3 s), `rate_limit.rs` (four under 50 ms),
-`held_tree/tests.rs` (30,000 rows under 1.5 s), the operator stop `listener_tests.rs` and
-`inspect_stop_signal_e2e.rs` (under 10.5 s), `clickthrough/app_server.rs` (under 2 s), and the
-assertions of `Highlighted` at the 250 ms default budget in `highlight.rs`
-(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs`. The #994
-conversions:
+checks #704, #629 and #994 named are converted, and so are most of the tight wall-time checks #1021
+tracked (the #1021 conversions below). The `rate_limit.rs` checks (four under 50 ms) are still
+wall-time checks. The #994 conversions:
 
 - `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
   tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
@@ -14054,7 +14049,7 @@ The three patterns:
 - **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
   of the report; the review tree scale test, #1174, where the count of comparisons at 7,500, 15,000
   and 30,000 rows replaces the 3.5 times timing ratio, see section 6l).
-- **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
+- **A work meter** when the test truly measures speed (`camerata_test_env::work_meter`). While the
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
   the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
@@ -14077,6 +14072,73 @@ fails at the flag count in 0.90 s; with the wallet scan's prefix cap removed, th
 fails at the byte count (8.2 GB read against 449 bytes a run) in under a second; with
 `kill_on_drop` off, the hung `--version` test fails with the child still running; with the drain
 loop waiting for the run alone, the paused-clock drain test fails with 7 s waited.
+
+**The #1021 conversions.** The tight wall-time checks the #994 review left, except the
+`rate_limit.rs` ones, are converted to the same patterns; none of those converted keeps a wall time, and each new check fails on the regression it exists for
+(`docs/MUTATION_TESTING.md`, the #1021 row):
+
+- `PromptWriter::finish` and `cli_system_prompt_tests.rs` (under 6 s against a started process):
+  a paused-clock test in `claude_cli.rs` holds a stuck writer to exactly `PROMPT_WRITE_GRACE`. The
+  process test proves "not for long" by order: the grandchild holding the pipe lives ten minutes
+  until the test ends it; the call must return while it still lives (120 s watchdog).
+- `stream_tests.rs` (under 3 s, a 1 s idle window against a 4 s delay): the server is a local
+  listener that accepts each connection and never answers. A call that ends at all ended on its
+  idle window; the listener saw both attempts and the retry wait was asked once (60 s watchdog).
+- `key_reader.rs` (under 6 s against a `sleep 30` helper): the helper loop takes what gives up
+  on it (`run_reader_until`), as the version probe does since #994: the timer in production, the
+  helper writing its pid in the test. The helper sleeps ten minutes, so a read that returns
+  "timed out" before the 60 s watchdog was given up on, and a give-up without the kill would wait
+  for the helper all the same. The production timer has its own test. These tests are macOS only;
+  the Mac gate runs them.
+- `held_tree/tests.rs` (30,000 rows under 1.5 s): the work meter, which moved from the server's
+  `review_view` to `camerata_test_env::work_meter` so the cockpit core shares it. The budget is
+  380 units (about 140 when quiet, 0.55 s; the old bound's 2.7 times headroom). The meter's own
+  self-test compares the medians of five interleaved pairs of 40 and 80 units (#1102), so one
+  stalled window cannot flip it.
+- The operator stop `listener_tests.rs`: the window's arithmetic is proved by calling the
+  listener's `listen` directly on a paused clock. A forced exit at the window's end is done within
+  the window and gives its cancels exactly the time left (1 s, not the cancel's own 7 s); with no
+  run to reach, one signal ends the listener exactly `STOP_EXIT_WINDOW` after it. The test that one
+  more Ctrl+C cuts the forced cancels short has the provider press it the moment the cancel is
+  asked (an event), and reads the cut from the note ("the process exited before the provider
+  answered the cancel", where a waited-out cancel says it did not answer within 7 seconds). The
+  test that a second Ctrl+C after a settled stop exits at once proves it by order: the window could
+  end the process only 58 s after the first signal, and the test waits 30 s at most.
+- `inspect_stop_signal_e2e.rs` (three "within 10.5 s"): the real process exits with the signal's
+  code no sooner than `STOP_EXIT_WINDOW` after the signal was sent, a lower bound load cannot
+  break, under a 45 s watchdog. That the window's end is never later is the paused-clock listener
+  test above.
+- `clickthrough/app_server.rs` (under 2 s): a count. The dead address refused exactly one request,
+  so the call made one attempt and nothing retried it (60 s watchdog).
+- `brand_template_review.rs` (under 10 s against a stand-in Typst): order. The stand-in writes a
+  partial PDF and lives ten minutes, so an export that fails at all was stopped at its 300 ms
+  budget, and the stand-in must be gone once it failed (the old bound did not check that the
+  compile was killed; `kill_on_drop(false)` passed it). 60 s watchdogs.
+- `onboard/source_file.rs` (the `Highlighted` assertions of the small file and the windowed file
+  tests): no change. Both already read within the tests' 600 s highlight budget
+  (`TEST_HIGHLIGHT_BUDGET`, since #610). The test
+  `a_zero_highlight_budget_always_skips_and_keeps_the_text` holds `decorate` to the budget it is
+  given.
+- `highlight.rs` (`every_language_yields_keyword_string_and_comment_spans` and four more tests that
+  read spans at the 250 ms default budget): they now highlight within the same 600 s
+  `TEST_HIGHLIGHT_BUDGET`, since their subject is what the highlighter marks, not how fast.
+  `a_zero_budget_is_skipped_not_slow` and the watchdog test still hold the budget, and
+  `highlight_asks_for_the_default_budget` holds `highlight` to `DEFAULT_BUDGET` (250 ms): a test
+  build records the budget `highlight_with_budget` was last asked for, so no clock is read.
+- `api_base_tests.rs` (three "under 2 s" against the dead address): a count, as in
+  `clickthrough/app_server.rs`. Each call's requests reached the dead address exactly once, so
+  nothing waited on a retry (60 s watchdogs).
+- `part_c_tests.rs` (`complete_cli_backend_still_kills_a_genuinely_wedged_process`, under 15 s
+  across four 1 s windows): order. Each try of the fake `claude` writes its pid and sleeps 600 s,
+  so a call that returns before the 120 s watchdog was ended by its own window, and every written
+  pid must be gone afterwards (the kill). The four tries are proven by the retry waits; 1 to 4 pids
+  are accepted, since a try's shell may not reach its `echo` inside its 1 s window under load.
+- `review_tree/scale_tests.rs` (30,000 rows within 3.5 times the wall time of 15,000): the
+  counted bound of #1174 (the work counts at 7,500, 15,000 and 30,000 rows, see section
+  6l), which replaced the wall-time ratio. The old 120 s line checked the time after the pass and
+  failed with no bug under load (one 15,000 row pass took 204 s), so each pass now runs on its own
+  thread under a 600 s watchdog that only stops a hang.
+
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
