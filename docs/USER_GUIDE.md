@@ -1518,7 +1518,17 @@ reaches a client package until the operator has done this. Every word below is t
 
 **How to open it.** Run a scan (§3, §3c) or open a project that has a finished inspection. With no
 onboarding draft it opens on the latest inspection's results with no other step; with a draft of
-the operator's own, **Continue where you left off** comes first (§1, **Open**). Under the
+the operator's own, **Continue where you left off** comes first (§1, **Open**). A saved inspection
+opens with its whole rule table under **1. Choose rules**: every rule the library proposes for the
+repos' stacks, and on each repo (pick it under **Repo ruleset**) the rules that inspection ran
+on it ticked, each with the option it ran under. Every inspection keeps that selection. One saved
+before it was kept has it rebuilt from its own record (the rules it audited, the repos each ran
+on and the rules it ran with) the first time it is opened, and saved from then on. The line above
+the table then reads **Rules this inspection ran, rebuilt from its record (verified)** when the
+rebuilt selection matches the inspection's own fingerprint of its rules exactly, or **(not
+verified: ...)** with the reason when it does not; the ticks are then the closest record there is.
+A draft saved from such an inspection before this showed a short list of rules with nothing
+ticked; it is repaired when the project is opened, and the review work in it is kept. Under the
 **Findings** heading
 a row of kind tabs appears (**Queue**, **Conventions**, **No convention**, **Not assessed**, and
 **Patterns across services** for a project of several repos). Beside them a **Review** button

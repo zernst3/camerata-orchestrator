@@ -117,6 +117,14 @@ pub struct InspectionEntry {
     /// drop that merge, so the import refuses to replace an amended entry.
     #[serde(default)]
     pub amended: bool,
+    /// #1602: the rule selection this inspection ran, one row per (rule, repo) with the
+    /// directive it was audited under ([`selected_rules`]). Written from the scan's own selection
+    /// for every new inspection ([`SelectionSource::Recorded`]); rebuilt from the record of an
+    /// older one when it is opened ([`reconstruct_selected_rules`]) and saved once. `None` for an
+    /// entry written before the field existed and not opened since. An addition only: an older
+    /// file loads with `None`, and nothing existing changed shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_rules: Option<Vec<SelectedRule>>,
 }
 
 impl InspectionEntry {
@@ -140,6 +148,7 @@ impl InspectionEntry {
             earlier_packages: Vec::new(),
             rule_digest: None,
             amended: false,
+            selected_rules: None,
             report,
         }
     }
@@ -390,6 +399,20 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// The ids of the proposed rules in the report of the entry `entry_id` of `project_id`, read
+    /// under the lock without cloning the entry. `None` when there is no such entry.
+    pub fn proposed_rule_ids(&self, project_id: &str, entry_id: &str) -> Option<Vec<String>> {
+        self.lock().get(project_id).and_then(|l| {
+            l.iter().find(|e| e.id == entry_id).map(|e| {
+                e.report
+                    .proposed_rules
+                    .iter()
+                    .map(|r| r.id.clone())
+                    .collect()
+            })
+        })
+    }
+
     /// Whether any entry of `project_id` audited `repo` (case-insensitive). Answered under the
     /// lock without cloning any entry or report.
     pub fn any_audits(&self, project_id: &str, repo: &str) -> bool {
@@ -482,6 +505,30 @@ impl InspectionStore {
                 e.earlier_packages.push(earlier);
             }
         })
+    }
+
+    /// #1602: keep `rules` as the selection of the entry `entry_id` of `project_id`, written
+    /// through atomically. `Ok(false)` when there is no such entry, or when it already holds a
+    /// selection (a selection is written once: a rebuilt one is never rebuilt again, and a
+    /// recorded one is never replaced by a rebuild).
+    pub fn set_selected_rules(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        rules: Vec<SelectedRule>,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+            return Ok(false);
+        };
+        if entry.selected_rules.is_some() {
+            return Ok(false);
+        }
+        entry.selected_rules = Some(rules);
+        self.persist_locked(project_id, list).map(|()| true)
     }
 
     fn update_latest(
@@ -596,12 +643,27 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
 }
 
 mod rule_snapshots;
+pub mod selected_rules;
+mod selection_backfill;
+
+pub use selection_backfill::OpeningRules;
+
+pub use selected_rules::{
+    reconstruct_selected_rules, recorded_selection, Reconstruction, RuleSource, SelectedRule,
+    SelectionSource,
+};
 
 #[cfg(test)]
 mod state_tests;
 
 #[cfg(test)]
 mod opening_draft_tests;
+
+#[cfg(test)]
+mod selection_open_tests;
+
+#[cfg(test)]
+mod selection_record_tests;
 
 #[cfg(test)]
 mod tests {

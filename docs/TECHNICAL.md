@@ -10213,6 +10213,53 @@ never be filed), `POST /api/onboard/finding-context/batch` (at most `MAX_BATCH_I
 coordinates), the chat routes (their own model budget), project import (a ruleset, no findings)
 and every other `Json` route (settings and single records). The source gate (`scope_gate`) reads
 the body of the routes it guards with its own 64 MB ceiling.
+### An inspection's rule selection (#1602)
+
+Every `InspectionEntry` keeps the per-repo rule selection it ran in `selected_rules`
+(`Option<Vec<SelectedRule>>`, `crates/server/src/inspections/selected_rules.rs`). A row is
+`{ id, repo, directive, source }`: one per (rule, repo), a project-level rule a row for every audited
+repo. `source` is `{"kind":"recorded"}` or `{"kind":"reconstructed","fingerprint_verified":bool}`
+with a `reason` when not verified. The field is an addition only: `serde(default)`, left out of the
+file while it is `None`, so an older file loads unchanged and nothing existing was renamed or
+removed. It is written once (`InspectionStore::set_selected_rules` refuses an entry that has one).
+
+**Recorded.** `audit_repos` notes the selection it ran on the ledger
+(`ScanLedger::note_ran_selection`, a `serde(skip)` field: the report's shape and every export are
+unchanged). It is the list the rule fingerprint is computed from, after the rules a scan never
+assesses are dropped. `AppState::try_record_inspection` writes it to the entry
+(`recorded_selection`).
+
+**Rebuilt.** An entry with no selection (saved before the field, or an imported command line run)
+is rebuilt by `reconstruct_selected_rules(entry, rules, request)`:
+- the run's own request (`run.json` `args.rules`, when the run folder still exists) is tried first,
+  reduced the way the scan reduced it, and wins when it fingerprints to the stored value;
+- otherwise every (rule, repo) pair the ledger recorded for an id in `audited_rule_ids`, leaving out
+  an entry whose skip reason says the rule was not armed for the repo, grouped by the binding the
+  scan noted for each rule (`ScanLedger::rule_scope`). When `audited_rule_ids` repeats an id (the
+  app's per-repo tables send one entry per rule and repo) the ledger's pairs are used as they are;
+- each rule's content hash comes from the inspection's own copy of its rules (`rule_digest`),
+  else the live library (logged, and named in the reason when it does not verify);
+- the fingerprint is computed again with `scan_cache::rules_fingerprint_with_content`, grouped and
+  one entry per pair, and compared with `rules_fingerprint`. Equal: `fingerprint_verified: true`.
+  Not equal: the rows are kept, not verified, and the log names both recomputed values, the counts
+  and the rule source.
+
+The directive of a rebuilt row is the request's when it names one, else the rule's default option
+text (`selection::library_default_directive`). An imported run is rebuilt when it is recorded
+(from its kept rules); any other entry with none is rebuilt the first time it is opened
+(`AppState::opening_rules`) and saved once through the store, atomically.
+
+**Opening a saved inspection.** `GET /api/onboard/draft` for a project with no draft builds the
+opening draft (`draft::draft_from_inspection`) from `OpeningRules`: `scan.proposed_rules` is the
+proposal for the report's stacks (`propose_rules_from_library` over the inspection's own rules, as a
+fresh scan proposes), `repo_selection` holds every repo's ids (the single repo sentinel key for one
+repo), `chosen` the option whose directive each row ran under and `rule_selection_note` the line the
+screen shows above the rules table for a rebuilt selection. The review (`audit`) is the report as
+saved. A saved draft opened from an inspection (`from_inspection`) whose proposed rules are the
+report's short list built from the findings, or whose `repo_selection` is all empty, is repaired on
+read (`draft::needs_rule_repair`, `repair_rule_selection`) and saved; the rest of the draft is
+kept. Tests: `inspections/selected_rules_tests.rs`, `selection_open_tests.rs`,
+`selection_record_tests.rs`, `draft_tests.rs` and the app's `continue_restore_tests.rs`.
 
 ### Client source lifecycle: delete and re-fetch (`crates/server/src/client_source/`)
 

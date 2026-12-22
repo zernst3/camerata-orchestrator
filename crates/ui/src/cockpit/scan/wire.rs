@@ -800,6 +800,12 @@ pub(in crate::cockpit) struct OnboardingDraft {
     /// scan began. Left out of the saved draft when `None`, so older drafts read the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_inspection: Option<String>,
+    /// The line shown above the rules table when the rule selection of the saved inspection this
+    /// draft was opened from was rebuilt from its record (#1602): `Rules this inspection ran,
+    /// rebuilt from its record (verified)`, or `(not verified: <reason>)`. Set by the server, kept
+    /// by the screen in its saves like [`Self::from_inspection`]. Left out when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_selection_note: Option<String>,
 }
 
 impl OnboardingDraft {

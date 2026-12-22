@@ -564,6 +564,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // The saved inspection this screen was opened from (#1556), kept in every save of the draft so
     // the project goes on opening straight onto it. `None` for a draft the operator's scan began.
     let mut opened_from = use_signal(|| Option::<String>::None);
+    // The line above the rules table when the opened inspection's rule selection was rebuilt
+    // from its record (#1602). Kept in every save like `opened_from`.
+    let mut rule_selection_note = use_signal(|| Option::<String>::None);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
     let mut draft_unreadable = use_signal(|| false);
     // The write-through bridge to the server's decision store. `bridge_ready` is set once the
@@ -647,6 +650,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         }
                         review_restore.restore(d.review_log.clone());
                         opened_from.set(d.from_inspection.clone());
+                        rule_selection_note.set(d.rule_selection_note.clone());
                         if d.audit.is_some() {
                             audit_w.set(d.audit);
                         }
@@ -767,6 +771,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 order_preset: op,
                 review_log,
                 from_inspection: opened_from.peek().clone(),
+                rule_selection_note: rule_selection_note.peek().clone(),
             };
             if save_draft {
                 let queue = save_queue.clone();
@@ -1400,6 +1405,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             }
             p { class: "scan-section-sub", "Camerata mapped the stack and proposes these rules. Pick the ones to enforce and choose alternatives; you own the final set (arming generates the governance PR)." }
             p { class: "scan-section-sub", "Click a rule row to read its full context and choose its alternative." }
+            // #1602: the selection below was rebuilt from the saved inspection's record.
+            if let Some(note) = rule_selection_note() {
+                p { id: "rule-selection-note", class: "scan-section-sub", "{note}" }
+            }
             // Per-repo view switch (multi-repo only): pick which repo's recommended-rule
             // table to view + select. Each repo keeps its own selection; the audit runs every
             // repo against its own picks.
