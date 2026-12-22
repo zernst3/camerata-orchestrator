@@ -198,6 +198,18 @@ const FIXES: &[Fix] = &[
             "directive = \"Tests are organized as unittest.TestCase subclasses with setUp and tearDown methods for setup and cleanup.\"",
         ],
     },
+    Fix {
+        rule: "PYTHON-TESTING-FILE-NAMING-1",
+        silent: &[
+            "A project that runs its tests with Django's own runner (`manage.py test`) may use any file name that matches that runner's pattern, `test*.py`",
+        ],
+        reported: &[
+            "Every test file that pytest is to collect is named test_<subject>.py",
+        ],
+        gone: &[
+            "Every test file is named test_<subject>.py",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.

@@ -11,6 +11,12 @@
 //! exactly that stray-file class: it does not require every file under a test directory to be
 //! a test file (helper/fixture modules are legitimate), only that a file whose name signals
 //! test intent actually uses a name pytest will collect.
+//!
+//! Django's own test runner is wider: `manage.py test` collects every `test*.py` file
+//! (<https://docs.djangoproject.com/en/6.1/topics/testing/overview/>). A file it collects is not
+//! reported when it belongs to a Django project that shows no sign of pytest.
+
+use std::collections::HashMap;
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
 
@@ -27,6 +33,22 @@ const INTEREST_GLOBS: &[&str] = &["**/tests/**/*.py", "**/test/**/*.py"];
 /// stray-prefix heuristic below (`conftest.py` ends in "...ftest.py").
 const EXEMPT_FILENAMES: &[&str] = &["__init__.py", "conftest.py"];
 
+/// The file that marks the folder of a Django project.
+const DJANGO_MANAGE: &str = "manage.py";
+
+/// Files that say "pytest runs these tests", each with the section it must hold to count. An
+/// empty section means that the file alone says it.
+const PYTEST_SIGNS: &[(&str, &str)] = &[
+    ("pytest.ini", ""),
+    (".pytest.ini", ""),
+    ("pytest.toml", ""),
+    (".pytest.toml", ""),
+    ("conftest.py", ""),
+    ("pyproject.toml", "[tool.pytest"),
+    ("tox.ini", "[pytest]"),
+    ("setup.cfg", "[tool:pytest]"),
+];
+
 pub struct PythonTestFileNamingChecker;
 
 impl ArchChecker for PythonTestFileNamingChecker {
@@ -39,15 +61,63 @@ impl ArchChecker for PythonTestFileNamingChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        repo.files
+        let by_path: HashMap<&str, &str> = repo
+            .files
             .iter()
-            .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
-            .filter_map(|(path, _)| {
-                let filename = path.rsplit('/').next().unwrap_or(path);
-                stray_test_file_violation(path, filename)
-            })
+            .map(|(path, content)| (path.as_str(), content.as_str()))
+            .collect();
+        stray_files(repo.files)
+            .filter(|(path, filename)| !djangos_runner_collects(path, filename, &by_path))
+            .filter_map(|(path, filename)| stray_test_file_violation(path, filename))
             .collect()
     }
+
+    /// `manage.py` and the pytest configuration in every folder above a stray file: they decide
+    /// which runner collects it. Nothing when no file is stray.
+    fn extra_interest_paths(&self, files: &[(String, String)]) -> Vec<String> {
+        let mut wanted: Vec<String> = stray_files(files)
+            .flat_map(|(path, _)| folders_above(path))
+            .flat_map(|folder| {
+                std::iter::once(DJANGO_MANAGE)
+                    .chain(PYTEST_SIGNS.iter().map(|(name, _)| *name))
+                    .map(move |name| format!("{folder}{name}"))
+            })
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        wanted
+    }
+}
+
+/// `(path, file name)` of every file under a test directory whose name pytest would skip.
+fn stray_files(files: &[(String, String)]) -> impl Iterator<Item = (&str, &str)> {
+    files
+        .iter()
+        .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
+        .map(|(path, _)| (path.as_str(), path.rsplit('/').next().unwrap_or(path)))
+        .filter(|(path, filename)| stray_test_file_violation(path, filename).is_some())
+}
+
+/// Every folder above `path` with its trailing slash, the repository root (`""`) first.
+fn folders_above(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::once("").chain(path.match_indices('/').map(|(at, _)| &path[..=at]))
+}
+
+/// Whether `manage.py test` collects this file: its name matches Django's `test*.py` (lowercase
+/// only), it sits in a Django project, and nothing on its path configures pytest.
+fn djangos_runner_collects(path: &str, filename: &str, files: &HashMap<&str, &str>) -> bool {
+    let has = |folder: &str, name: &str, section: &str| {
+        files
+            .get(format!("{folder}{name}").as_str())
+            .is_some_and(|content| content.contains(section))
+    };
+    filename.starts_with("test")
+        && folders_above(path).any(|folder| has(folder, DJANGO_MANAGE, ""))
+        && !folders_above(path).any(|folder| {
+            PYTEST_SIGNS
+                .iter()
+                .any(|(name, section)| has(folder, name, section))
+        })
 }
 
 /// Whether `filename` (the last path segment of `path`, already known to sit under a test
@@ -217,6 +287,104 @@ mod tests {
         let vs = PythonTestFileNamingChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
         assert!(!vs[0].message.is_empty());
+    }
+
+    /// Django's own runner collects every `test*.py` file, so in a Django project that does not
+    /// configure pytest a name such as `testmodels.py` is correct and its tests do run.
+    #[test]
+    fn a_file_that_djangos_own_runner_collects_is_not_reported() {
+        let f = files(vec![
+            ("manage.py", "import django\n"),
+            ("polls/tests/testmodels.py", "pass\n"),
+        ]);
+        let vs = PythonTestFileNamingChecker.check(&view(&f));
+        assert!(vs.is_empty(), "{vs:#?}");
+        // The same in a project that sits in a folder of a larger repository.
+        let f = files(vec![
+            ("backend/manage.py", "import django\n"),
+            ("backend/polls/tests/testmodels.py", "pass\n"),
+        ]);
+        let vs = PythonTestFileNamingChecker.check(&view(&f));
+        assert!(vs.is_empty(), "{vs:#?}");
+    }
+
+    /// pytest does not collect that name, so every sign of pytest keeps the finding.
+    #[test]
+    fn a_django_project_that_configures_pytest_is_still_reported() {
+        for (path, content) in [
+            (
+                "pytest.ini",
+                "[pytest]\nDJANGO_SETTINGS_MODULE = site.settings\n",
+            ),
+            (".pytest.ini", ""),
+            ("pytest.toml", ""),
+            (".pytest.toml", ""),
+            ("conftest.py", ""),
+            ("polls/conftest.py", ""),
+            ("polls/tests/conftest.py", ""),
+            ("pyproject.toml", "[tool.pytest.ini_options]\n"),
+            ("pyproject.toml", "[tool.pytest]\n"),
+            ("tox.ini", "[pytest]\n"),
+            ("setup.cfg", "[tool:pytest]\n"),
+        ] {
+            let f = files(vec![
+                ("manage.py", "import django\n"),
+                (path, content),
+                ("polls/tests/testmodels.py", "pass\n"),
+            ]);
+            let vs = PythonTestFileNamingChecker.check(&view(&f));
+            assert_eq!(vs.len(), 1, "{path}: {vs:#?}");
+        }
+        // A pyproject.toml that says nothing about pytest is no sign of it.
+        let f = files(vec![
+            ("manage.py", "import django\n"),
+            ("pyproject.toml", "[tool.ruff]\n"),
+            ("polls/tests/testmodels.py", "pass\n"),
+        ]);
+        assert!(PythonTestFileNamingChecker.check(&view(&f)).is_empty());
+    }
+
+    /// Django's pattern is lowercase, and it covers only the project `manage.py` belongs to.
+    #[test]
+    fn a_name_djangos_runner_skips_too_is_still_reported() {
+        let f = files(vec![
+            ("backend/manage.py", "import django\n"),
+            ("backend/polls/tests/TestWidget.py", "pass\n"),
+            ("worker/tests/testjobs.py", "pass\n"),
+        ]);
+        let vs = PythonTestFileNamingChecker.check(&view(&f));
+        let reported: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
+        assert_eq!(
+            reported,
+            [
+                "backend/polls/tests/TestWidget.py",
+                "worker/tests/testjobs.py"
+            ]
+        );
+    }
+
+    /// The CI binary and the write-time gate hand over only the files a checker asks for, so it
+    /// must ask for the files that decide which runner is used.
+    #[test]
+    fn a_loader_that_reads_only_the_requested_files_reaches_the_same_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: &str| {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, content).unwrap();
+        };
+        write("backend/manage.py", "import django\n");
+        write("backend/polls/tests/testmodels.py", "pass\n");
+        let load = || {
+            let checker = PythonTestFileNamingChecker;
+            let mut files =
+                crate::arch_check_runner::collect_interest_files(dir.path(), INTEREST_GLOBS);
+            crate::arch_check_runner::add_named_files(dir.path(), &[&checker], &mut files);
+            checker.check(&view(&files))
+        };
+        assert!(load().is_empty(), "{:#?}", load());
+        write("backend/pytest.ini", "[pytest]\n");
+        assert_eq!(load().len(), 1);
     }
 
     /// The scan gates each checker on its interest globs: if they stopped matching, the checker
