@@ -1,0 +1,12 @@
+# .github/workflows/fix.yml
+on: workflow_dispatch
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: claude -p "Fix the failing test" --allowedTools "Read" "Edit" "Bash(npm test)"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
