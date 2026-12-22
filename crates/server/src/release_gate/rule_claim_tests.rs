@@ -207,6 +207,10 @@ fn the_gate_refuses_each_surface_that_calls_a_rule_checked_that_never_ran() {
     assert_eq!(check(&wrong, &package.datasets).len(), 1);
 
     let mut wrong = honest.clone();
+    wrong.counts.other.rules_with_gap = 1;
+    assert_eq!(check(&wrong, &package.datasets).len(), 1);
+
+    let mut wrong = honest.clone();
     let mut healthy = honest.whats_healthy.rules[0].clone();
     healthy.rule_id = NEVER.to_string();
     wrong.whats_healthy.rules.push(healthy);
@@ -237,6 +241,24 @@ fn the_gate_refuses_each_surface_that_calls_a_rule_checked_that_never_ran() {
         2,
         "NEVER and EMPTY read Clean: {problems:?}"
     );
+}
+
+/// The gate computes the summary again from the counts, so what the summary says of the rules that
+/// did not run has to come from the counts too.
+#[test]
+fn a_package_with_no_problem_and_a_rule_that_never_ran_says_so_and_is_released() {
+    let mut report = five_rules();
+    report.findings.clear();
+    let package = package_of(report);
+    let narrative = package.report_json.executive_summary.narrative.clone();
+    assert!(
+        narrative.contains("found no problems")
+            && narrative.contains("2 rules were not fully checked"),
+        "{narrative}"
+    );
+    if let Err(e) = release(package) {
+        panic!("an honest package must be released: {e}");
+    }
 }
 
 #[test]

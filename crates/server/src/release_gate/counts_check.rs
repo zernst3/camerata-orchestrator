@@ -389,7 +389,9 @@ pub(super) fn recount(
     c.other.repositories = report.cover.repos.len();
     // Rules checked is a fact of the scan, not of any row: it cannot be recounted from the
     // archive, so the recount takes the object's own figure and the check compares the rest.
+    // [`super::rule_claim`] compares both rule figures with the ledger and the coverage file.
     c.other.rules_checked = report.counts.other.rules_checked;
+    c.other.rules_with_gap = report.counts.other.rules_with_gap;
     // Found in the client's repository at scan time; no row in the package can recount it.
     c.other.client_suppressions_found = report.counts.other.client_suppressions_found;
     // The review budget is a setting of the run and whether every major and unsure row was

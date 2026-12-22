@@ -1970,16 +1970,8 @@ pub fn build_report_json_with_counts(
     ));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
-        // The narrative is built from the counts object. The ledger adds what it leaves open: with
-        // no problem found, the reader must know at once that some rules were not checked in full.
-        _ => {
-            let mut text = counts_prose::narrative(counts, review_state);
-            if counts.problems.total == 0 {
-                let gaps = rule_results.values().filter(|r| r.has_gap()).count();
-                text.push_str(&counts_prose::no_problem_caveat(gaps));
-            }
-            (text, false)
-        }
+        // The narrative is built from the counts object and nothing else.
+        _ => (counts_prose::narrative(counts, review_state), false),
     };
     let failed_passes_more_line = counts_prose::more_line(
         failed_pass_notes

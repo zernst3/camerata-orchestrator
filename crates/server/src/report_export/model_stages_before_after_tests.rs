@@ -129,6 +129,12 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .as_object_mut()
             .and_then(|d| d.remove("empty_line"));
         assert_eq!(empty_line, Some("".into()), "{name}: Dependencies");
+        for file in ["pdf", "inspection"] {
+            let gaps = after[file]["counts"]["other"]
+                .as_object_mut()
+                .and_then(|c| c.remove("rules_with_gap"));
+            assert_eq!(gaps, Some(serde_json::json!(0)), "{name}: {file} counts");
+        }
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.

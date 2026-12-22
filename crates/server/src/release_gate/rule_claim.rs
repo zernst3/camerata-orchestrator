@@ -52,14 +52,38 @@ pub fn problems(
     xlsx: &[u8],
     xlsx_name: &str,
 ) -> Vec<Problem> {
-    let never_ran = never_ran(report);
-    if never_ran.is_empty() {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     let mut say = |file: &str, place: String, message: String| {
         out.push(Problem::new(file, place, message, None));
     };
+    let coverage = json_path(DS_COVERAGE);
+    let rows: Vec<serde_json::Value> = datasets
+        .iter()
+        .find(|(name, _)| *name == coverage)
+        .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
+        .unwrap_or_default();
+    // The summary says "found no problems" beside this number, so it is never lower than the rules
+    // the coverage file itself says have a gap.
+    let gaps = rows
+        .iter()
+        .filter(|r| matches!(r["result"].as_str(), Some("not_checked" | "partly_checked")))
+        .filter_map(|r| r["rule_id"].as_str())
+        .collect::<BTreeSet<_>>()
+        .len();
+    let stated = report_json.counts.other.rules_with_gap;
+    if stated < gaps {
+        say(
+            INSPECTION_JSON,
+            "counts.other.rules_with_gap".to_string(),
+            format!(
+                "the counts say {stated} rules were not fully checked and {coverage} has {gaps}"
+            ),
+        );
+    }
+    let never_ran = never_ran(report);
+    if never_ran.is_empty() {
+        return out;
+    }
     for rule in &report_json.whats_healthy.rules {
         if never_ran.contains(rule.rule_id.as_str()) {
             say(
@@ -98,12 +122,6 @@ pub fn problems(
             format!("the counts say {counted} rules were checked and only {most} ran"),
         );
     }
-    let coverage = json_path(DS_COVERAGE);
-    let rows: Vec<serde_json::Value> = datasets
-        .iter()
-        .find(|(name, _)| *name == coverage)
-        .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
-        .unwrap_or_default();
     for row in &rows {
         let id = row["rule_id"].as_str().unwrap_or_default();
         let result = row["result"].as_str().unwrap_or_default();

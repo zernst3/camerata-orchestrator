@@ -60,7 +60,10 @@ pub(crate) fn join_and(parts: &[String]) -> String {
 /// reviewed report says how many source rows a reviewer ruled out.
 pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     if c.rows.total == 0 {
-        return "The inspection found no problems to review in this run.".to_string();
+        return format!(
+            "The inspection found no problems to review in this run.{}",
+            no_problem_caveat(c)
+        );
     }
     let p = &c.problems;
     let found = if p.total == 0 {
@@ -112,6 +115,7 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
             crate::xlsx_export::vocabulary::RULED_OUT,
         ));
     }
+    s.push_str(&no_problem_caveat(c));
     s
 }
 
@@ -240,9 +244,11 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     format!("{core} {review}{}", suppressions_sentence(c))
 }
 
-/// What follows "found no problems" when `gaps` rules were not checked in full; empty with none.
-pub(crate) fn no_problem_caveat(gaps: usize) -> String {
-    if gaps == 0 {
+/// What follows "found no problems" when rules were not checked in full; empty when a problem was
+/// found or every rule was checked.
+fn no_problem_caveat(c: &ReportCounts) -> String {
+    let gaps = c.other.rules_with_gap;
+    if gaps == 0 || c.problems.total > 0 {
         return String::new();
     }
     format!(

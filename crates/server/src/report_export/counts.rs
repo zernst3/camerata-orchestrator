@@ -170,6 +170,10 @@ pub struct OtherCounts {
     pub repositories: usize,
     /// Rules the inspection declared it checked.
     pub rules_checked: usize,
+    /// Selected rules the ledger shows as not checked in full somewhere they apply. "Found no
+    /// problems" is never said without this number beside it.
+    #[serde(default)]
+    pub rules_with_gap: usize,
     /// Distinct rules with at least one problem row.
     pub rules_with_problems: usize,
     /// Waiver comments and baseline entries found in the client's repository and not honoured
@@ -289,6 +293,7 @@ pub fn report_counts(
         .iter()
         .filter(|f| view.fix_ids_to_do.contains(&f.id))
         .count();
+    let (rules_checked, rules_with_gap) = checked_and_gaps(report, reviewed.dispositions());
     let mut counts = counts_of(
         &view,
         FixCounts {
@@ -299,7 +304,8 @@ pub fn report_counts(
         OtherCounts {
             files_scanned: report.files_scanned,
             repositories: report.repos.len(),
-            rules_checked: rules_checked(report, reviewed.dispositions()),
+            rules_checked,
+            rules_with_gap,
             rules_with_problems: 0,
             client_suppressions_found: report.ledger.client_suppressions_found(),
         },
@@ -312,17 +318,18 @@ pub fn report_counts(
     counts
 }
 
-/// How many selected rules the ledger shows as checked. A report with no ledger counts the
-/// selection, the only record it has.
-fn rules_checked(
+/// How many selected rules the ledger shows as checked and how many with a gap. A report with no
+/// ledger counts the selection, the only record it has.
+fn checked_and_gaps(
     report: &crate::onboard::ScanReport,
     dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
-) -> usize {
+) -> (usize, usize) {
     let results = crate::report_export::rule_results::rule_results(report, dispositions);
     if results.is_empty() {
-        return report.provenance.audited_rule_ids.len();
+        return (report.provenance.audited_rule_ids.len(), 0);
     }
-    crate::report_export::rule_results::ResultTally::of(results.into_values()).checked
+    let tally = crate::report_export::rule_results::ResultTally::of(results.into_values());
+    (tally.checked, tally.with_gap)
 }
 
 /// The counts of a counting view; split from [`report_counts`] so the arithmetic is testable on
