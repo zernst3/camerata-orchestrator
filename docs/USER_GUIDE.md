@@ -381,7 +381,7 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 **Project config vs. project data:** the exported JSON contains only the project's transferable
 config (repos, ruleset, onboarded state, tier map). Units of Work, the story spine, onboarding
 drafts, and local repo paths are **local to each developer** and are never included in an export.
-UoWs represent in-progress dev-lifecycle state (branch, stage, run history, decisions, sign-off) and
+UoWs represent in-progress dev-lifecycle state (branch, stage, run history, decisions, review) and
 are machine-local; transferring them would produce overlapping work across developers. When the operator
 imports a project on a new machine, the operator starts with no UoWs; they accumulate as the operator works.
 
@@ -397,7 +397,7 @@ assistant bubble (§8). Before any project is open, the Projects home has its ow
 - **Inspection**: bring a repo under governance and inspect it (§3).
 - **Governed Development**: the work control surface: pull work items from a tracker (or author a new
   story from a blank UoW with AI), create a Unit of Work (UoW) from one, then run governed development
-  on it with the human↔AI clarify loop, comment back and sign off (§6). There is no settings button
+  on it with the human↔AI clarify loop, comment back and mark the run reviewed (§6). There is no settings button
   on this page; all configuration lives in Settings (below).
 - **Rules**: manage the project's ruleset after onboarding + the repo-path health check (§4, §5).
   Rule tables are grouped by domain, collapsed by default; clicking a row opens a rule-detail modal.
@@ -3083,7 +3083,7 @@ operations simultaneously without git checkout conflicts. The gate and all gover
 unchanged; worktrees change WHERE the agent works, not WHETHER it's gated. Two UoWs editing the
 same lines still produce a normal merge conflict at PR/merge time (expected, resolved at merge).
 
-Worktrees are cleaned up automatically on sign-off. A startup sweep reclaims any that leaked through
+Worktrees are cleaned up automatically when a run is marked reviewed. A startup sweep reclaims any that leaked through
 crashes. A **disk headroom guard** (default: requires 10 GB free; override with
 `CAMERATA_MIN_DISK_HEADROOM_GB`) refuses to create a new worktree if disk space is low; this
 protects against the `target/` multiplier when developing a large Rust project with several concurrent
@@ -3319,9 +3319,10 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
   engagement it does not start, not even for a clean merge (see "Runs a client engagement does not
   start yet" below).
 - **Pull latest work item**: re-pull just this one item from the tracker (a full refresh, no cache).
-- **Sign off this run**: review the run's diff + gate results (rules in force, deny/allow tallies,
-  total bounces) and **✓ Sign off this run**; provenance is written back. Sign-off also triggers
-  worktree cleanup.
+- **Mark reviewed**: review the run's diff + gate results (rules in force, deny/allow tallies,
+  total bounces) and press **✓ Mark reviewed**; the app says "Run marked reviewed." and provenance
+  is written back. When a Critical finding is open the app asks for a reason first and the button
+  reads **✓ Mark reviewed with waiver**. Marking a run reviewed also triggers worktree cleanup.
 
 ### Gate self-check (GO / NO-GO)
 
@@ -3449,8 +3450,8 @@ code to the client's repository from any control.
   locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
   ticked only writes into your working copy and still works.
 - **Pull request comments:** **Post PR comment** in the PR panel and the Ship panel's **Comment
-  link** (it stays enabled even though no pull request can open). Signing off a run still
-  records your sign-off, but the evidence comment it would post on the pull request is skipped, and
+  link** (it stays enabled even though no pull request can open). Marking a run reviewed still
+  records your review, but the evidence comment it would post on the pull request is skipped, and
   the unit's history carries the notice.
 - **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake
   and in Investigation), assigning it, setting its parent and publishing a unit or a design as
@@ -3521,9 +3522,9 @@ bounce-and-revise mechanism as Layer-2. A PASS is recorded as a `layer-3` gate e
 
 Every finding is recorded on the unit of work, so none is dropped silently. A finding a later pass no
 longer reports is marked fixed. The rest stay open and are listed under **Reviewer findings** in the
-Development panel. An open HIGH or MEDIUM finding blocks sign-off until the operator fixes it or chooses
-**Accept with reason** and say why it is acceptable as is. The acceptance is also written as a
-decision on the unit. LOW findings never block sign-off.
+Development panel. An open HIGH or MEDIUM finding keeps the run from being marked reviewed until the operator fixes it or chooses
+**Accept with reason** and says why it is acceptable as is. The acceptance is also written as a
+decision on the unit. LOW findings never block the review.
 
 ### Reviewer settings
 
@@ -3658,7 +3659,7 @@ A **"What this assistant can see"** strip at the top of the panel lists its cont
 
 1. **The operator docs** (the technical reference, the user guide, the client package guide and the other documents under `docs/` that describe the product), baked in at compile time and split by heading.
 2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
-3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and sign-off state.
+3. **Development state**, fetched from `GET /api/uow` and refreshed each turn: every Unit of Work with its lifecycle stage, gate/bounce status and review state.
 
 More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft), **Project ruleset (committed)** and **Project learnings** (the approved entries of the project's memory; proposed and archived ones are not shared, and the row is absent when there are none). Learnings follow the same client-material rule as the other project rows. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
 
@@ -4002,7 +4003,7 @@ line. Exporting on another build changes no finding row and calls no model.
 report reads "Prepared and reviewed by: <name>", with the date the report version was sealed below
 it. A draft, the
 same state that puts the draft banner on every page, reads "Prepared by: <name> (unreviewed
-draft)". The PDF never says "signed off": the report is not an
+draft)". It never says more than "reviewed": the report is not an
 attestation that the code is secure (#1107). The next steps in the PDF offer a retest, in which the
 reviewing engineer re-inspects the repo and writes a short addendum showing which items are closed,
 and a monthly inspection of what changed. The evidence comment Camerata posts on a pull request
@@ -5860,7 +5861,7 @@ author a new story from a blank UoW with AI), create a Unit of Work from one →
 investigation agent → Investigation: run investigation agent, approve decisions, settle prose
 contract for cross-boundary work → Development: run three-tier orchestrator-led build with optional
 Designer band for visual work, use per-repo Ship panel, mark Done/archive) → use PR lifecycle
-buttons to push, open PR, pull CI status and resolve feedback with a gated agent → sign off.**
+buttons to push, open PR, pull CI status and resolve feedback with a gated agent → mark the run reviewed.**
 
 Onboarding is local-first (no GitHub needed); connect GitHub and a model provider for the push/PR
 and the AI audit + governed dev. Export/import a project (config only; UoWs stay local) to move it

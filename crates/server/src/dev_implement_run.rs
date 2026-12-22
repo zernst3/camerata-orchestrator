@@ -612,7 +612,7 @@ async fn run_l3_if_enabled(
                         "pass",
                         format!(
                             "Layer-3 review: no high or medium findings. {l} low finding(s) \
-                             recorded for sign-off.{fixed_note}"
+                             recorded for your review.{fixed_note}"
                         ),
                     );
                     Some(L3Outcome::Pass)
@@ -4388,10 +4388,12 @@ mod tests {
             }
         );
         assert_eq!(u.open_blocking_review_findings(), 0);
-        assert!(l3_events(&runs, &run_id).iter().any(|d| d.starts_with(
-            "Layer-3 review: no high or medium findings. 1 low finding(s) recorded for sign-off."
+        assert!(l3_events(&runs, &run_id).iter().any(|d| {
+            d.starts_with(
+            "Layer-3 review: no high or medium findings. 1 low finding(s) recorded for your review."
         ) && d
-            .contains("1 earlier finding(s) confirmed fixed")));
+            .contains("1 earlier finding(s) confirmed fixed")
+        }));
     }
 
     /// An earlier HIGH is recorded by a first review; the second review replies with `reply`.

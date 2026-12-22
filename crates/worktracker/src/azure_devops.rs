@@ -305,7 +305,7 @@ pub fn status_rollup_text(report: &FeatureStatusReport) -> String {
 
     if let Some(sign) = &report.sign_off {
         lines.push(String::new());
-        lines.push(format!("Signed off by {} at {}", sign.by, sign.at));
+        lines.push(format!("Reviewed by {} at {}", sign.by, sign.at));
     }
 
     lines.push(String::new());

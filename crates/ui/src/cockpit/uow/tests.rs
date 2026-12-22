@@ -10,6 +10,7 @@ mod context_empty_tests;
 mod delivery_click_tests;
 mod delivery_comment_click_tests;
 mod issue_group_label_tests;
+mod mark_reviewed_click_tests;
 mod render_tests;
 mod run_branch_tests;
 mod run_hold_click_tests;

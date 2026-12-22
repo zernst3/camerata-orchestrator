@@ -397,7 +397,7 @@ fn summarize_run(run_id: &str, run: Option<crate::run::Run>) -> anyhow::Result<E
         crate::run::RunStatus::AwaitingQa => Ok(ExecutionSummary {
             run_id: run_id.to_string(),
             summary: format!(
-                "Governed run {run_id} completed and is awaiting QA sign-off ({} gate event(s)).",
+                "Governed run {run_id} completed and is awaiting QA review ({} gate event(s)).",
                 run.events.len()
             ),
         }),

@@ -100,11 +100,11 @@ pub(in crate::cockpit) fn UowPanel(story_id: String, uow_refresh: Signal<u32>) -
 
             // ── Sign-off (issue #21): the architect's explicit approval, if any ─
             div { class: "uow-signoff-row",
-                span { class: "uow-field-label", "Sign-off" }
+                span { class: "uow-field-label", "Review" }
                 if let Some(ref so) = sign_off {
                     span { class: "uow-signoff-val", "✓ {so.by} · run {so.run_id} · {so.ts}" }
                 } else {
-                    span { class: "uow-signoff-none", "not signed off" }
+                    span { class: "uow-signoff-none", "not reviewed" }
                 }
             }
 

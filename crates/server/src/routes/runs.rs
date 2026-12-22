@@ -1719,9 +1719,9 @@ pub(crate) async fn sign_off_run(
         if waive.is_none() {
             // Critical finding present but no waive reason — reject with 409.
             let body = Json(serde_json::json!({
-                "error": "sign-off blocked by critical security finding",
+                "error": "review blocked by critical security finding",
                 "reason": "The evidence record for this run contains a Critical scoped-scan \
-                           finding. Sign-off is blocked until you supply a non-empty \
+                           finding. The run cannot be marked reviewed until you supply a non-empty \
                            `waive_reason` explaining why the finding is acceptable to ship.",
                 "blocked": true,
             }));
@@ -1742,9 +1742,9 @@ pub(crate) async fn sign_off_run(
         return Ok((
             StatusCode::CONFLICT,
             Json(serde_json::json!({
-                "error": "sign-off blocked by open reviewer findings",
+                "error": "review blocked by open reviewer findings",
                 "reason": format!(
-                    "{open_review_findings} reviewer finding(s) are still open. Fix them or record a decision on each before signing off."
+                    "{open_review_findings} reviewer finding(s) are still open. Fix them or record a decision on each before marking the run reviewed."
                 ),
                 "blocked": true,
             })),
@@ -1779,7 +1779,7 @@ pub(crate) async fn sign_off_run(
                 .with_reason(
                     effective_note
                         .clone()
-                        .unwrap_or_else(|| format!("signed off by {by}")),
+                        .unwrap_or_else(|| format!("marked reviewed by {by}")),
                 ),
         )
         .await;
@@ -1867,7 +1867,7 @@ pub(crate) async fn sign_off_run(
             &run.story_id,
             "sign_off",
             &format!(
-                "Sign-off recorded, but worktree teardown deferred: run {} is still live \
+                "Review recorded, but worktree teardown deferred: run {} is still live \
                  (not done). The worktree stays intact until the run reaches a terminal state.",
                 run.id
             ),

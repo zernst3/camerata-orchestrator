@@ -239,7 +239,7 @@ pub fn status_rollup_adf(report: &FeatureStatusReport) -> String {
     if let Some(sign) = &report.sign_off {
         let by_escaped = sign.by.replace('"', "\\\"");
         let at_escaped = sign.at.replace('"', "\\\"");
-        let line = format!("Signed off by {by_escaped} at {at_escaped}");
+        let line = format!("Reviewed by {by_escaped} at {at_escaped}");
         let line_escaped = line.replace('"', "\\\"");
         content_nodes.push(format!(
             r#"{{"type":"paragraph","content":[{{"type":"text","text":"{line_escaped}"}}]}}"#

@@ -186,7 +186,7 @@ pub async fn run_worktracker_demo() -> anyhow::Result<()> {
     // Push the provenance trail (PR links, gate results, sign-off) back to the board.
     provider.push_status(&demo_ref(), &report).await?;
     println!(
-        "  pushed status report: {:?} ({} PR(s), {} gate result(s), sign-off: {})",
+        "  pushed status report: {:?} ({} PR(s), {} gate result(s), reviewed: {})",
         report.status,
         report.pr_links.len(),
         report.gate_results.len(),
@@ -305,7 +305,7 @@ pub async fn run_worktracker_demo() -> anyhow::Result<()> {
         title: None,
         description: None,
         status: None,
-        body: Some("QA sign-off confirmed by the security team.".to_string()),
+        body: Some("QA review confirmed by the security team.".to_string()),
         delivery_id: "delivery-fresh-002".to_string(),
         is_echo: false,
         occurred_at: "2026-06-14T14:30:00Z".to_string(),
@@ -347,8 +347,8 @@ pub async fn run_worktracker_demo() -> anyhow::Result<()> {
     println!("  The PO answered the clarifying questions on the board.");
     println!("  The PO did NOT and could NOT trigger execution.");
     println!("  The architect reviewed the answer and ran governed agents through the gate.");
-    println!("  Provenance (PR links, gate pass, sign-off) was written back to the board.");
-    println!("  Status moved: Intake -> SignedOff.");
+    println!("  Provenance (PR links, gate pass, review) was written back to the board.");
+    println!("  Status moved: Intake -> Reviewed.");
     println!("  Loop avoidance: Guard 1 (per-field SyncPolicy) + Guard 2 (echo table)");
     println!("  prevented any sync war.");
     println!();

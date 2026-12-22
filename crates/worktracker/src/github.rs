@@ -255,7 +255,7 @@ pub fn status_rollup_md(report: &FeatureStatusReport) -> String {
     // Sign-off.
     if let Some(sign) = &report.sign_off {
         lines.push(String::new());
-        lines.push(format!("**Signed off** by {} at {}", sign.by, sign.at));
+        lines.push(format!("**Reviewed** by {} at {}", sign.by, sign.at));
     }
 
     // Provenance link.
@@ -998,7 +998,10 @@ mod tests {
             provenance_url: "https://camerata.internal/provenance/4".to_string(),
         };
         let md = status_rollup_md(&report);
-        assert!(md.contains("alice"), "must contain approver name: {md}");
+        assert!(
+            md.contains("**Reviewed** by alice at 2026-06-14"),
+            "must name the reviewer: {md}"
+        );
         assert!(
             md.contains("2026-06-14"),
             "must contain sign-off timestamp: {md}"

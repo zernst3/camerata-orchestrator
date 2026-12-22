@@ -94,7 +94,7 @@ pub(super) fn ReviewFindingsSection(
             p { class: "uow-dev-section-h", "Reviewer findings" }
             if blocking > 0 {
                 p { class: "section-hint",
-                    "{blocking} reviewer finding(s) are still open. Fix them or record a decision on each before signing off."
+                    "{blocking} reviewer finding(s) are still open. Fix them or record a decision on each before marking the run reviewed."
                 }
             } else {
                 p { class: "section-hint",

@@ -789,6 +789,11 @@ pub(super) fn RunClarificationPrompt(story_id: String, uow_refresh: Signal<u32>)
     }
 }
 
+/// The button that marks a finished run reviewed (#1108).
+pub(super) const CTRL_MARK_REVIEWED: &str = "mark-run-reviewed";
+/// The box for the reason that waives a Critical finding before the run is marked reviewed.
+pub(super) const CTRL_REVIEW_WAIVER: &str = "mark-run-reviewed-waiver";
+
 /// The provenance summary for a completed run plus the architect's sign-off action
 /// (issue #21). Fetches `GET /api/runs/:id/provenance`; the sign-off button posts to
 /// `POST /api/runs/:id/sign-off` and bumps `uow_refresh` so the UoW panel reflects it.
@@ -846,20 +851,22 @@ pub(super) fn RunProvenancePanel(run_id: String, uow_refresh: Signal<u32>) -> El
             // The explicit sign-off action — never automatic.
             div { class: "run-signoff-row",
                 if signed() {
-                    span { class: "run-signoff-done", "✓ Signed off" }
+                    span { class: "run-signoff-done", "✓ Reviewed" }
                 } else {
                     // When a Critical finding blocks sign-off, the architect must justify
                     // the waiver before re-submitting (the server rejects an empty reason).
                     if waive_required() {
                         textarea {
                             class: "uow-waive-reason",
-                            placeholder: "A Critical security finding blocks sign-off. Explain why it is acceptable to ship…",
+                            "data-control": CTRL_REVIEW_WAIVER,
+                            placeholder: "A Critical security finding keeps this run from being marked reviewed. Explain why it is acceptable to ship…",
                             value: "{waive_reason}",
                             oninput: move |e| waive_reason.set(e.value()),
                         }
                     }
                     button {
                         class: "btn-run",
+                        "data-control": CTRL_MARK_REVIEWED,
                         // While a waiver is required, only enable once a reason is typed.
                         disabled: signing() || (waive_required() && waive_reason().trim().is_empty()),
                         onclick: move |_| {
@@ -879,7 +886,7 @@ pub(super) fn RunProvenancePanel(run_id: String, uow_refresh: Signal<u32>) -> El
                                         crate::toast::push_toast(
                                             toasts,
                                             crate::toast::ToastKind::Info,
-                                            "Run signed off.".to_string(),
+                                            "Run marked reviewed.".to_string(),
                                         );
                                     }
                                     SignOffOutcome::Blocked(reason) => {
@@ -897,22 +904,22 @@ pub(super) fn RunProvenancePanel(run_id: String, uow_refresh: Signal<u32>) -> El
                                         crate::toast::push_toast(
                                             toasts,
                                             crate::toast::ToastKind::Warning,
-                                            "Could not sign off the run.".to_string(),
+                                            "Could not mark the run reviewed.".to_string(),
                                         );
                                     }
                                 }
                             });
                         },
                         if signing() {
-                            "Signing off…"
+                            "Marking reviewed…"
                         } else if waive_required() {
-                            "✓ Sign off with waiver"
+                            "✓ Mark reviewed with waiver"
                         } else {
-                            "✓ Sign off this run"
+                            "✓ Mark reviewed"
                         }
                     }
                 }
-                span { class: "section-hint", "Camerata never auto-opens a PR or signs off. Review the provenance, then sign off explicitly." }
+                span { class: "section-hint", "Camerata never auto-opens a PR or marks a run reviewed. Read the provenance, then press Mark reviewed." }
             }
         }
     }
@@ -1162,12 +1169,12 @@ mod render_tests {
             "the provenance heading; html=\n{html}"
         );
         assert!(
-            html.contains("Sign off this run") || html.contains("Computing provenance"),
-            "the sign-off affordance / pending branch renders; html=\n{html}"
+            html.contains("Mark reviewed") || html.contains("Computing provenance"),
+            "the Mark reviewed button / pending branch renders; html=\n{html}"
         );
         assert!(
             html.contains("never auto-opens a PR"),
-            "the explicit-sign-off hint renders; html=\n{html}"
+            "the explicit review hint renders; html=\n{html}"
         );
     }
 

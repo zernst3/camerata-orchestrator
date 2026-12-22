@@ -3809,8 +3809,13 @@ ruled the sentences on #1107 (issue body, then comment 7644926187, which wins ov
   its control mapping (`EvidenceSignOff::controls`, part of the content hash); only the line goes.
 
 Internal identifiers (`sign_off`, `SignOff`, `is_sign_off_blocked`, the `sign_off` event kind and the
-`/api/runs/:id/sign-off` route) are unchanged. The operator's own labels in the app ("Sign off this
-run", "Needs sign-off") change in a later story (#1108). Tests: `report_export/reviewed_wording_tests.rs`
+`/api/runs/:id/sign-off` route) are unchanged. The operator's own words follow the same rule
+(#1108): the button of a finished run reads "Mark reviewed" ("Mark reviewed with waiver" when a
+Critical finding is open), the toast "Run marked reviewed.", an open unit "not reviewed" and the last
+stage and the schedule outcome "Reviewed". The server's messages, the command line and the status
+written to a tracker say the same. `crates/ui/tests/review_not_sign_off.rs` reads every string of
+those sources and the User Guide and fails on the old word;
+`cockpit/uow/tests/mark_reviewed_click_tests.rs` clicks the button. Tests: `report_export/reviewed_wording_tests.rs`
 (the template as source and as rendered PDF text, both states and the next steps for one repo and
 for several), `evidence_pr_comment_tests.rs` (every status line, the note, the removed line and
 no "sign off" in any state) and `release_gate/reviewed_wording_package_tests.rs` (a real draft and a
@@ -9865,7 +9870,7 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 
 `event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a line cut off part way is reported as torn wherever it sits (#492 round 2 ruling) and any other unreadable line as unreadable; blank lines are skipped. A cut line is a write that never finished: the last line with no line end that does not read, or a line whose JSON runs out before it closes, also when the rest of it is the zero bytes a crash can leave. A cut write never returned, so no run started from it. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
 
-**Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
+**Outcomes.** Running, Waiting for review, Reviewed, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
 
 **Transitions.** A slot's outcome is its latest line. `transition` holds the table, and a test writes it out in full:
 
@@ -9874,8 +9879,8 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 | no line | Claimed, Missed |
 | Claimed | Running, Nothing changed, Not run, Failed, Interrupted |
 | Running | Waiting for review, Nothing changed, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted |
-| Waiting for review | Signed off, Dismissed |
-| Signed off | Signed off (again, after a row changed, #501), Released |
+| Waiting for review | Reviewed, Dismissed |
+| Reviewed | Reviewed (again, after a row changed, #501), Released |
 | Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (the resume or a new run), Skipped |
 | Missed | Dismissed |
 | Released, Nothing changed, Skipped, Dismissed | nothing |
@@ -9923,7 +9928,7 @@ Partial means the run store's state is incomplete or the check refuses the repor
 | No pending slot, and the newest recorded month's run stopped without finishing (not a bare claim) | Not due, that run offered for resume: "Not due: the scheduled run for <month> did not finish. It is offered for resume." |
 | No pending slot, and the newest passed slot is in the history | Not due: "Not due: the <month> slot is already claimed.", with the next slot time |
 | No pending slot otherwise | Not due: "Not due yet.", with the next slot time |
-| Any re-inspection unreleased (the fact), or a scheduled slot whose latest line is Waiting for review or Signed off (or the claim or Running with a live run) | Not due: "Waiting: an earlier re-inspection is not released yet." |
+| Any re-inspection unreleased (the fact), or a scheduled slot whose latest line is Waiting for review or Reviewed (or the claim or Running with a live run) | Not due: "Waiting: an earlier re-inspection is not released yet." |
 | A scheduled slot whose run stopped without finishing: the claim or Running with no live run, or Interrupted, Failed, Stopped at the spend limit, Stalled or Paused | Not due, the newest such slot and its run offered for resume: "Not due: the scheduled run for <slot> did not finish. It is offered for resume." |
 | One pending slot | Due, trigger Monthly |
 | Several pending slots | Due, trigger Catch-up, for the newest; the older ones are returned as missed |
@@ -13162,7 +13167,7 @@ reached via the "Governed Development" tab. Its left nav (`GovDevSel`) is an
   keyed by the UoW's story id. The old standalone "Run this work (governed)" button is gone;
   runs are now bound to the UoW lifecycle stage. `UowDevControls` contains:
   - `UowStepRunControls` — the lifecycle strip (`UowLifecycleStrip`: Intake → Investigating →
-    Decisions Approved → Development → Awaiting QA → Signed Off), with the run control for the
+    Decisions Approved → Development → Awaiting QA → Reviewed), with the run control for the
     active phase rendered inline. At Intake: model select + **▶ Begin investigation** (single-model).
     At Decisions Approved: Strongest/Balanced/Fast tier selects + **▶ Run development (governed)**
     (three-tier, orchestrator-led) + the default-OFF **"Bootstrap run — skip layer-2 checks"**
