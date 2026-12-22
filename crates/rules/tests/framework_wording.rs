@@ -500,6 +500,26 @@ async fn every_printed_rule_text_field_is_held_and_named() {
     );
 }
 
+/// A package prints the titles of a rule's sources as one citation. A title that is harmless on its
+/// own is refused beside a title that names a framework: the release gate would refuse the export.
+#[tokio::test]
+async fn the_source_titles_of_a_rule_are_read_as_one_citation() {
+    let first = "title = \"A certified source\"";
+    let two = RULE_WITH_EVERY_FIELD.replace("ertified", "hecked").replace(
+        "title = \"A checked source\"",
+        "title = \"How a change is approved\"\n\n[[sources]]\n\
+         url = \"https://example.com/owasp\"\ntitle = \"OWASP Top 10: A01 Broken Access Control\"",
+    );
+    assert!(RULE_WITH_EVERY_FIELD.contains(first) && two.contains("OWASP"));
+    let (_dir, set) = corpus_with(two).await;
+    let hits = rule_text_with_framework_claim_words(&set, &registry());
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(
+        hits[0].starts_with("FW-WORDING-1: the citation holds \"approved\""),
+        "{hits:?}"
+    );
+}
+
 /// A rule whose every printed field holds "certified", and whose `qualifies` and source URL hold
 /// it where the package does not print them.
 const RULE_WITH_EVERY_FIELD: &str = r#"
