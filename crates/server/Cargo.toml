@@ -4,6 +4,8 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 version = "0.0.0"
+# `build.rs` (the build's identity, shared with the app crate) plus Camerata's dependency list.
+build = "build_main.rs"
 
 [lints]
 workspace = true
@@ -17,6 +19,11 @@ workspace = true
 [[bin]]
 name = "camerata-server"
 path = "src/main.rs"
+
+[build-dependencies]
+# `build_parts.rs` reads Cargo.lock, deny.toml and the eslint lockfile.
+serde_json = { workspace = true }
+toml = "0.8"
 
 [dependencies]
 # The pure-serde wire-contract leaf crate (Phase A of the DTO extraction): `llm`,

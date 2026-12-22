@@ -14,8 +14,9 @@
 //! use leaves it alone (a rerun recompiles the package). The lists below are checked against
 //! `cargo metadata` by `crates/server/tests/build_watch_list.rs`.
 //!
-//! The app (`crates/ui`) includes this file by path as its own build script, so both binaries
-//! name their build the same way (the app refuses to run against a server from another build).
+//! The app (`crates/ui`) includes this file by path as its own build script, and the server's
+//! script (`build_main.rs`) does the same, so both binaries name their build the same way (the
+//! app refuses to run against a server from another build).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -81,6 +81,7 @@ pub mod limits;
 pub mod llm;
 pub mod model_registry;
 pub mod not_checked;
+pub mod own_parts;
 pub mod package_paths;
 pub mod process_alive;
 pub mod project;

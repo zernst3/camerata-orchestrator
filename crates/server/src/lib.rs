@@ -118,6 +118,7 @@ pub mod operator_stop;
 /// `POST /api/orchestrator/message` — the architect-orchestrator's first
 /// functional turn (real LLM + real governed execution seam). See the module doc.
 pub mod orchestrator_message;
+pub mod own_parts;
 pub mod ownership;
 pub mod pinned_tools;
 pub mod pr;
@@ -1646,6 +1647,7 @@ pub fn router(state: AppState) -> Router {
         axum::middleware::from_fn_with_state(state.clone(), crate::client_delivery::delivery_gate);
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/about/parts", get(own_parts::get_own_parts))
         .route("/api/rules", get(rules))
         .route("/api/corpus-rules", get(corpus_rules))
         .route("/api/stories", get(stories))
