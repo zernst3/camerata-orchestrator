@@ -1,0 +1,880 @@
+# Corpus review, Q1 2027, issue #1221. Domain: go. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 30 rules. CURRENT 5, SHIFTED 25, UNCERTAIN 0.
+#
+# SHIFTED (25):
+# - GO-ERRORS-MUST-BE-CHECKED-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-GORM-CONTEXT-QUERIES-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-GORM-PARAMETERIZED-QUERIES-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Go project and add GORM's security page as a source.
+# - GO-GRPC-STATUS-CODES-CORRECT-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-NO-GOROUTINE-GLOBALS-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Go project.
+# - GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Go project and cite the synctest page.
+# - GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-WEB-REQUEST-BINDING-VALIDATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a Go project.
+# - GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-GORM-MIGRATIONS-MANAGED-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-GRPC-STREAMING-CLEANUP-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-PACKAGE-BOUNDARIES-CLEAR-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-SQL-PARAMETERIZED-1 [Fact, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-TESTING-COLOCATED-TEST-FILES-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-TESTING-HELPER-T-HELPER-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-HANDLER-SERVICE-REPOSITORY-1 [Fact, low] was UNCERTAIN, source not reached
+#   Accept. The rule itself is a policy and stays.
+# - GO-TESTING-TABLE-DRIVEN-T-RUN-1 [Fact, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-WEB-STRUCTURED-ERROR-RESPONSES-1 [Fact, low] was SHIFTED
+#   Accept both edits.
+# - GO-ERROR-WRAPPING-WITH-FMT-W-1 [Choice, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-GORM-NO-N-PLUS-ONE-1 [Wording or source, medium] was SHIFTED
+#   Accept with the added sentence.
+# - GO-GRPC-PROTO-GENERATED-IMMUTABLE-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-LOGGING-STRUCTURED-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-TESTING-BLACK-BOX-PKG-TEST-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - GO-WEB-HANDLER-TIMEOUTS-1 [Wording or source, low] was SHIFTED
+#   Accept as sweep 3 proposed.
+#
+# CURRENT: GO-CONTEXT-PROPAGATION-1, GO-GORM-TRANSACTIONS-MULTI-WRITE-1,
+# GO-GRPC-CONTEXT-DEADLINES-1, GO-SMALL-INTERFACES-1, GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1.
+
+[[entry]]
+rule = "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The wiki says that interfaces belong in the package that uses them and that the implementing package returns concrete types. Effective Go adds the exception: a type that exists only to implement an interface need not be exported and only the interface is."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#interfaces"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go#interfaces_and_types"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-CONTEXT-PROPAGATION-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The wiki says that Go programs pass contexts along the entire call chain and that the default is to pass one even if you think you need none. It allows context.Background() for work that is never tied to a request, as the third option does. golangci-lint lists contextcheck for this."
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Linters: Golangci-lint"
+address = "https://golangci-lint.run/docs/linters/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-ERROR-WRAPPING-WITH-FMT-W-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed in the post's own words: there is no single answer, wrapping makes the error part of your API and an error that exposes an implementation detail should not be wrapped."
+since = "Go 1.13, 2019-10-17"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Choice. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Working with Errors in Go 1.13: The Go Programming Language"
+address = "https://go.dev/blog/go1.13-errors"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-ERRORS-MUST-BE-CHECKED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. Effective Go closes a file that it only read with a plain deferred Close, which the rule would report. The wiki does say not to discard errors with _, so that part of the rule has a source although errcheck does not report it by default. A naked return is a different matter from a dropped error."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#handle-errors"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Linters: Golangci-lint"
+address = "https://golangci-lint.run/docs/linters/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-GORM-CONTEXT-QUERIES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on GORM's context page. It shows two ways: in the generics API the context is the first argument of the finishing call and in the traditional API it goes through WithContext. It also shows a session that keeps the context for later calls, which the rule reports as well."
+since = "gorm 1.30.0, 2025-05-25"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Context: GORM: The fantastic ORM library for Golang, aims to be developer friendly."
+address = "https://gorm.io/docs/context.html"
+version = "2026-10-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-GORM-MIGRATIONS-MANAGED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed word for word: AutoMigrate will change an existing column's type if its size or precision changed or if it goes from non-nullable to nullable and it won't delete unused columns. The rule says that it only adds."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Migration: GORM: The fantastic ORM library for Golang, aims to be developer friendly."
+address = "https://gorm.io/docs/migration.html"
+version = "2026-10-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-GORM-NO-N-PLUS-ONE-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The method is Joins. The page says that Preload loads the association in a separate query and that a preload through a join works only for has one and belongs to. The rule does not say the last part, so add it."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. Add to the directive: \"Joins loads only has-one and belongs-to relations. A has-many relation needs Preload.\""
+seriousness = "medium"
+recommend = "Wording or source. Accept with the added sentence."
+
+[[entry.sources]]
+title = "Preloading (Eager Loading): GORM: The fantastic ORM library for Golang, aims to be developer friendly."
+address = "https://gorm.io/docs/preload.html"
+version = "2026-10-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-GORM-PARAMETERIZED-QUERIES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on GORM's security page, which lists methods whose input is not escaped: Order, Group, Having, Select, Table, Joins and others. The rule calls Order safe. The page shows one more trap: a string from a request given straight to First as the condition is an injection too."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. In the added sentence also name Select, Group, Having, Table, Joins and an inline condition such as db.First(&user, input) with a string."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Go project and add GORM's security page as a source."
+
+[[entry.sources]]
+title = "G201/G202: SQL query construction using format string/string concatenation: Secure Go"
+address = "https://securego.io/docs/rules/g201-g202.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "SQL Builder: GORM: The fantastic ORM library for Golang, aims to be developer friendly."
+address = "https://gorm.io/docs/sql_builder.html"
+version = "2026-10-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Security: GORM: The fantastic ORM library for Golang, aims to be developer friendly."
+address = "https://gorm.io/docs/security.html"
+version = "2026-10-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-GORM-TRANSACTIONS-MULTI-WRITE-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. GORM's page shows the same function form: returning an error rolls back, returning nil commits and every write inside uses tx. It also says that a single write runs in its own transaction by default, as the rule says."
+
+[[entry.sources]]
+title = "Transactions: GORM: The fantastic ORM library for Golang, aims to be developer friendly."
+address = "https://gorm.io/docs/transactions.html"
+version = "2026-10-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. Effective Go opens files with os.Open and defers the Close. The wiki asks to make clear when or whether a goroutine ends."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go#defer"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#goroutine-lifetimes"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-GRPC-CONTEXT-DEADLINES-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The guide says that a server which calls another server should honor the deadline of the original client and that long work should check whether the call was cancelled. The narrow exception for work that outlives the call is still worth a sentence."
+
+[[entry.sources]]
+title = "Deadlines: gRPC"
+address = "https://grpc.io/docs/guides/deadlines/"
+version = "2025-07-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-GRPC-PROTO-GENERATED-IMMUTABLE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The tutorial generates the code from the .proto file and defines services and messages there. It has no place for a Go method in that file, so the remediation cannot be followed for a helper method."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Basics tutorial: Go: gRPC"
+address = "https://grpc.io/docs/languages/go/basics/"
+version = "2024-11-25"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-GRPC-STATUS-CODES-CORRECT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cited page in its own words. DEADLINE_EXCEEDED is the code for a deadline that expired and RESOURCE_EXHAUSTED for a quota or resource that ran out. PERMISSION_DENIED must not be used for a caller who cannot be identified, that is UNAUTHENTICATED. The rule maps the first two to Unavailable."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Status Codes: gRPC"
+address = "https://grpc.io/docs/guides/status-codes/"
+version = "2024-08-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-GRPC-STREAMING-CLEANUP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The tutorial tells io.EOF, the normal end, apart from other errors: it returns nil or answers with SendAndClose on io.EOF and returns any other error as it is. The rule's example treats both alike."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Basics tutorial: Go: gRPC"
+address = "https://grpc.io/docs/languages/go/basics/"
+version = "2024-11-25"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#goroutine-lifetimes"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-HANDLER-SERVICE-REPOSITORY-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is SHIFTED here. Sweep 3 asked whether the two articles argue for packages by business domain. They do not. Ben Johnson puts all domain types in the root package and groups the other packages by dependency, for example one for the database. He calls grouping by kind of function flawed, which supports the option in part. Mat Ryer writes about routes, handlers and tests and gives no package layout by domain."
+since = "unknown, the cited articles never said so"
+should_say = "In the `why` of the third option replace \"associated with Ben Johnson's 'Standard Package Layout' and Mat Ryer's 'How I write HTTP services in Go'\" with \"close to Ben Johnson's 'Standard Package Layout', which keeps domain types in the root package and groups the rest by dependency\". Take Mat Ryer's article off the sources or cite it for handlers only."
+seriousness = "low"
+recommend = "Fact. Accept. The rule itself is a policy and stays."
+
+[[entry.sources]]
+title = "How I write HTTP services in Go after 13 years: Grafana Labs"
+address = "https://grafana.com/blog/how-i-write-http-services-in-go-after-13-years/"
+cited = "https://grafana.com/blog/2024/02/09/how-i-write-http-services-in-go-after-13-years/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Standard Package Layout"
+address = "https://www.gobeyond.dev/standard-package-layout/"
+version = "2016-08-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "martinfowler.com: Repository"
+address = "https://martinfowler.com/eaaCatalog/repository.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-LOGGING-STRUCTURED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. zap's page keeps loose key and value pairs for Infow on the sugared logger, so the example fits slog and not zap's plain logger."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Structured Logging with slog: The Go Programming Language"
+address = "https://go.dev/blog/slog"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "slog package: log/slog: Go Packages"
+address = "https://pkg.go.dev/log/slog"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "zap package: go.uber.org/zap: Go Packages"
+address = "https://pkg.go.dev/go.uber.org/zap"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-NO-GOROUTINE-GLOBALS-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the cited page. Under the heading on an unprotected global variable it says that the fix is to protect the accesses with a mutex and shows that mutex at package level next to the map. The rule reports exactly this as a defect."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Go project."
+
+[[entry.sources]]
+title = "Data Race Detector: The Go Programming Language"
+address = "https://go.dev/doc/articles/race_detector"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go#goroutines"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-PACKAGE-BOUNDARIES-CLEAR-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The Go 1.4 notes describe internal packages as a mechanism that one may use and the layout guide recommends them as a first step for supporting packages. Neither calls a module without internal/ faulty."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Go 1.4 Release Notes: The Go Programming Language"
+address = "https://go.dev/doc/go1.4#internalpackages"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go#names"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Organizing a Go module: The Go Programming Language"
+address = "https://go.dev/doc/modules/layout"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-SMALL-INTERFACES-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. Effective Go says that interfaces with only one or two methods are common and the proverb on the cited page is quoted correctly. The upper end of three methods is our own number."
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go#interfaces_and_types"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Proverbs"
+address = "https://go-proverbs.github.io/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-SQL-PARAMETERIZED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed as far as the page goes: gosec's text and samples for G201 and G202 are about database/sql and do not mention an ORM."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "G201/G202: SQL query construction using format string/string concatenation: Secure Go"
+address = "https://securego.io/docs/rules/g201-g202.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-TESTING-BLACK-BOX-PKG-TEST-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the linter's own page: a test of unexported functions goes into a file named XXX_internal_test.go, which the linter skips by default. A comment has no effect."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "go command: cmd/go: Go Packages"
+address = "https://pkg.go.dev/cmd/go#hdr-Test_packages"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Linters: Golangci-lint"
+address = "https://golangci-lint.run/docs/linters/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub: maratori/testpackage: Golang linter that encourages you to use a separate _test package: GitHub"
+address = "https://github.com/maratori/testpackage"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-TESTING-COLOCATED-TEST-FILES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. How to Write Go Code asks for a file whose name ends in _test.go and nothing about matching names. The sentence in cmd/go is quoted almost literally, but it is about a file named exactly _test.go, so the note draws the wrong conclusion."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "How to Write Go Code: The Go Programming Language"
+address = "https://go.dev/doc/code#Testing"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "go command: cmd/go: Go Packages"
+address = "https://pkg.go.dev/cmd/go#hdr-Test_packages"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the package's own page: inside a bubble the time package uses a fake clock and the examples call time.Sleep in tests. synctest.Test exists since Go 1.25. The rule reports such tests as a defect."
+since = "Go 1.25, 2025-08"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Go project and cite the synctest page."
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing#T.TempDir"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing#T.Setenv"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing#T.Cleanup"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Linters: Golangci-lint"
+address = "https://golangci-lint.run/docs/linters/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "synctest package: testing/synctest: Go Packages"
+address = "https://pkg.go.dev/testing/synctest"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-TESTING-HELPER-T-HELPER-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The wiki defines a helper as a function that does setup or teardown for a test, so a Test function or a subtest closure is none."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing#T.Helper"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Wiki: Go Test Comments: The Go Programming Language"
+address = "https://go.dev/wiki/TestComments"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Linters: Golangci-lint"
+address = "https://golangci-lint.run/docs/linters/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is CURRENT here. The wiki shows a fake type in the consumer's test that satisfies the consumer's interface and says not to define interfaces on the implementor's side for mocking. Effective Go and testify's page support the rest."
+
+[[entry.sources]]
+title = "mock package: github.com/stretchr/testify/mock: Go Packages"
+address = "https://pkg.go.dev/github.com/stretchr/testify/mock"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Effective Go: The Go Programming Language"
+address = "https://go.dev/doc/effective_go#interfaces_and_types"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#interfaces"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-TESTING-TABLE-DRIVEN-T-RUN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed and stronger than sweep 3 could see. The wiki page that the rule cites says the opposite of the rule: inside t.Run a t.Fatal ends only that subtest, \"so use t.Fatal\". The note on that source claims that it asks for t.Error."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. In the note on the source Test Comments replace \"use t.Error not t.Fatal inside the loop so all cases are reported in one run\" with \"use t.Error to report several properties of one case and t.Fatal inside t.Run when a case cannot go on\"."
+seriousness = "low"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Go Wiki: TableDrivenTests: The Go Programming Language"
+address = "https://go.dev/wiki/TableDrivenTests"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "testing package: testing: Go Packages"
+address = "https://pkg.go.dev/testing#hdr-Subtests_and_Sub_benchmarks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Wiki: Go Test Comments: The Go Programming Language"
+address = "https://go.dev/wiki/TestComments"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-WEB-HANDLER-TIMEOUTS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. net/http says that TimeoutHandler answers 503 and that later writes of the handler get an error, so the handler is still running. It does not support Flusher."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "http package: net/http: Go Packages"
+address = "https://pkg.go.dev/net/http#Server"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go Wiki: Go Code Review Comments: The Go Programming Language"
+address = "https://go.dev/wiki/CodeReviewComments#contexts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "GO-WEB-MIDDLEWARE-CROSS-CUTTING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed. The Go blog on context calls WithTimeout useful for a deadline on requests to backend servers and its example handler sets one itself. Gin's page shows middleware for all routes, for a group and for one route."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "http package: net/http: Go Packages"
+address = "https://pkg.go.dev/net/http#Handler"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Using middleware: Gin Web Framework"
+address = "https://gin-gonic.com/en/docs/middleware/using-middleware/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Go Concurrency Patterns: Context: The Go Programming Language"
+address = "https://go.dev/blog/context"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "GO-WEB-REQUEST-BINDING-VALIDATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed for Gin on the cited page: a field is required when it carries binding:\"required\". The page never uses a validate tag. The part on Echo rests on the source that sweep 3 read, because Echo's documentation page did not load here."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a Go project."
+
+[[entry.sources]]
+title = "Model binding and validation: Gin Web Framework"
+address = "https://gin-gonic.com/en/docs/binding/binding-and-validation/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "GitHub: go-playground/validator: :100:Go Struct and Field validation, including Cross Field, Cross Struct, Map, Slice an"
+address = "https://github.com/go-playground/validator"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "GO-WEB-STRUCTURED-ERROR-RESPONSES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. The RFC is now read. A problem object can have the members and a missing type counts as about:blank, so none is required and the second edit is right too."
+since = "RFC 9457, 2023-07"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "low"
+recommend = "Fact. Accept both edits."
+
+[[entry.sources]]
+title = "RFC 9457: Problem Details for HTTP APIs"
+address = "https://www.rfc-editor.org/rfc/rfc9457.html"
+version = "2023-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
