@@ -251,7 +251,8 @@ def facts_page(rv, title):
     out += ["", "**A security rule that then reports less.** These are facts, but the ruling of 2026-12-22 sends a change",
             "that makes an always-on security check catch less to the owner. Decide which of them that covers:", ""]
     out += [f"- {r}: {rv.state(r)}" for r in rv.marks["security_less"]]
-    turned = [r for r in sorted(rv.fixed, key=rv.rank) if rv.said_mark(r) == "Choice" and rv.effect(r) < 3]
+    turned = [r for r in sorted(rv.fixed, key=rv.rank) if rv.said_mark(r) == "Choice" and rv.effect(r) < 3
+              and rv.fixed[r][0]["area"] not in rv.marks["approved"]]
     out += ["", f"**Corrected as a fact although the second look called it a choice ({len(turned)}).** By the ruling of",
             "2026-12-22 a choice goes to the owner, so these need a look before they land:", ""]
     out += [f"- {r}: {rv.state(r)}. The second look advised: {cell(rv.advice(r))}" for r in turned]
@@ -280,7 +281,9 @@ def choices(rv):
     """Every open question once: the owner's notes first, then the lists, then the records alone."""
     noted = {r for q in rv.notes["question"] for r in q["rules"]}
     done = noted | set(rv.marks["settled"]) | set(rv.marks["house"])
-    rows = [q for q in rv.asked if not q["rules"] or set(q["rules"]) - done]
+    now = [q for q in rv.asked if q["area"] not in rv.marks["later"]]
+    done |= {r for q in rv.asked if q not in now for r in q["rules"]}
+    rows = [q for q in now if not q["rules"] or set(q["rules"]) - done]
     listed = done | {r for q in rows for r in q["rules"]}
     for r in rv.open:
         if rv.mark(r) == "Choice" and r not in listed and r not in rv.fixed and r not in rv.taken:
@@ -311,6 +314,9 @@ def owner_page(rv, title, facts):
         out += [f"## {name} ({len(some)})", "", "| Rule | Question | Recommended | Why |", "|---|---|---|---|"]
         out += [f"| {cell(', '.join(q['rules']) or q['named'] or 'general')} | {cell(ask(q))} | {cell(q['recommend'])} | {cell(q['why'])} |"
                 for q in some] + [""]
+    if rv.marks["later"]:
+        out += ["The choices in the lists " + ", ".join(f"`{a}`" for a in rv.marks["later"]) + " wait until a client brings that stack",
+                "(ruling on #1221, 2026-12-22). Their recommendations are kept in the lists.", ""]
     out += ["## New rules to consider", "", "| Rank | What is missing | Recommended |", "|---|---|---|"]
     out += [f"| {c['seriousness']} | {cell(c['what'])} | {cell(c['recommend'])} |" for c in rv.notes.get("candidate", [])]
     out += ["", "## Rules with no second look", "",

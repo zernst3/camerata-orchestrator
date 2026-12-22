@@ -88,7 +88,7 @@ Recommended: no. Report it only for a browser or phone app that has neither rota
 | PROC-PERMISSION-CONFIG-1 | Is it a defect? | No. Change the kind to decision. | It describes how to sort a support request, which no code shows. It is not inspected today. |
 | SPIRIT-DOC-DECISIONS-1 | Must every decision be recorded, "even small"? | Only one "that affects structure, interfaces, dependencies or a shared convention". | Nygard and Microsoft both limit it that way. It is not inspected today. |
 
-## Choices for other stacks and for the build (38)
+## Choices for other stacks and for the build (28)
 
 | Rule | Question | Recommended | Why |
 |---|---|---|---|
@@ -110,22 +110,12 @@ Recommended: no. Report it only for a browser or phone app that has neither rota
 | PYTHON-TESTING-FIXTURES-CONFTEST-1 | Is the choice between fixtures and TestCase a defect rule at all? | Change the kind to `decision`. | pytest supports both styles. The wording fix already takes TestCase suites out. |
 | PYTHON-TYPE-HINTS-1 | Is a public function without type hints a defect? | Change the kind to `decision` or `default_with_exceptions`. | PEP 484, its first source, keeps hints optional. A changed kind changes the report. |
 | CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1 | Mention that the `xunit` v2 package is deprecated in favor of `xunit.v3`? | Yes, as a hint and not as a finding | NuGet marks the package as deprecated. A finding on it would be a new rule. |
-| JAVA-SMALL-INTERFACES-1 | Should the option `no-interfaces` be limited to a dependency that crosses an architectural boundary and has or will have a second implementation? | Yes. | The cited PMD check counts public members and says nothing about a class without an interface. One implementation behind a concrete class is ordinary Spring code. Today it is reported. |
-| JAVA-SPRING-LAYERED-ARCHITECTURE-1 | How severe is a controller that makes one repository call? | Low. High only when it makes several writes or decides a business rule. | The repository class of Spring Data is transactional, so one call is safe. The text now says so, the severity is unchanged. |
-| JAVA-SPRING-METHOD-SECURITY-1 | Should a check that sits only on the controller be a fault just where a job, a listener or another entry point reaches the same service method? | Yes, but decide it on purpose. | URL rules have the same gap and the rule accepts them, so the present text is uneven. The change makes an always-on security rule report less, so it is not built. |
-| JAVA-TESTING-UNIT-TEST-LOCATION-1 | Should the kind change from `defect` to `default_with_exceptions`? | Yes. | The text now accepts any package for a test through the public API, so what remains is a convention with exceptions. |
-| RUBY-TESTING-DESCRIBE-NAMING-1 | Should the kind change from `defect` to `default_with_exceptions`? | Yes. | The sources call it a guideline and name exceptions. `defect` is stronger than that. |
 | CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1 | Make Minimal APIs the default for new services? | Yes, for new services only | Microsoft recommends them for most new projects. The rule has no default today. |
 | CSHARP-EFCORE-NO-LAZY-LOADING-1 | Change the kind from defect to a default with exceptions? | Yes | Microsoft warns of extra round trips and still documents lazy loading as a supported way. |
-| GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1 | Should the kind change from `defect` to `default_with_exceptions`? | Yes. | GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 says the same for HTTP and has that kind. |
-| GO-PACKAGE-BOUNDARIES-CLEAR-1 | Should the kind change from `defect` to `default_with_exceptions`? | Yes. | The Go module guide starts with a module that has no `internal/` directory. The text now says so, but a rule with a stated exception is no longer a plain defect. |
-| RUBY-CONCERNS-JUDICIOUSLY-1 | Should the limits of 3 models and 50 lines stay? | Keep them. | Rails gives no number. The text now calls them its own limits and holds them for model concerns only. |
-| RUBY-TESTING-MOCK-AT-BOUNDARY-1 | Should the kind change from `defect` to `default_with_exceptions`? | Yes. | RSpec documents plain doubles as normal use and calls the verifying ones a stricter alternative. |
 | RUST-SQLX-MIGRATIONS-CHECKED-IN-1 | Add an equal option: checked-in migrations that run as a step before the deployment? | Yes | sqlx shows migrations on startup and does not call another moment wrong. Microsoft prefers a separate step in several cases. |
 | RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1 | Accept a design that documents how it reconciles intermediate states? | Yes | `RUST-SEAORM-INTRA-AGGREGATE-TX-1` accepts that design and this rule reports it. |
 | RUST-TESTING-6 | Shall a test lock (a shared mutex or `serial_test`) count as a valid way, as `--test-threads=1` does now? | Yes | Both run the tests that share state one at a time. The Rust Book names only the flag, so this goes one step beyond the source. Our own tests use such a lock. |
 | RUST-TOKIO-BOUNDED-CHANNELS-1 | Change the kind from defect to a default with exceptions, and except channels that carry messages from sync code? | Yes | The Tokio tutorial asks for bounded queues. The reference says that a message from sync to async code should use an unbounded channel. |
-| RUBY-SMALL-METHODS-1 | Should the limit go from 20 lines to 10, the default of RuboCop? | Keep 20. | RuboCop itself notes that a third of projects reject its check and that the others disagree on the limit. The text now calls 20 its own limit. |
 | RUST-DIOXUS-1 | Keep it without a presumed answer? | Yes | No outside source settles it. |
 | RUST-ENTITIES-13 | Keep it without a presumed answer? | Yes | The SeaORM pages do not say in which crate an entity lives. |
 | RUST-TESTING-4 | Stop counting a second act in one test as a fault? | Yes. Keep one act as advice. | The Rust Book calls the three steps typical and sets no limit. |
@@ -140,6 +130,9 @@ Recommended: no. Report it only for a browser or phone app that has neither rota
 | ORCH-TRAINING-CUTOFF-1 | May an agent read the official source before it asks a person? | Yes: read the source first, then ask with the citation. | LLM07:2026 asks for verification against evidence. It changes how the agent works. Only the source was updated here. |
 | ORCH-BUDGET-MONITOR-1 | Should step and run time limits be part of the rule? | Add them to the default option. | LLM06:2026 asks for step, recursion, time and per-run cost limits. It adds a demand to a defect rule. Only the source was updated here. |
 | ORCH-PRECISION-RECALL-1 | Is a default to precision a fault? | Make the rule `default_with_exceptions` and take the fault off. | The review found that Google's course names no default, it depends on which mistake costs more (developers.google.com was not reached here). |
+
+The choices in the lists `go-java-ruby` wait until a client brings that stack
+(ruling on #1221, 2026-12-22). Their recommendations are kept in the lists.
 
 ## New rules to consider
 
@@ -253,25 +246,25 @@ A choice has no number until it is answered.
 | CSHARP-NO-SWALLOWED-EXCEPTIONS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-SQL-PARAMETERIZED-1 | Fact | 1 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
-| GO-ERRORS-MUST-BE-CHECKED-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-GORM-CONTEXT-QUERIES-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-GRPC-STATUS-CODES-CORRECT-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-NO-GOROUTINE-GLOBALS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-EXCEPTION-HANDLING-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-IMMUTABILITY-FINAL-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-RESOURCE-MANAGEMENT-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-CONSTRUCTOR-INJECTION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-TESTING-DETERMINISTIC-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-TESTING-UNIT-TEST-LOCATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-CSRF-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-NO-STRING-SQL-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-STRONG-PARAMS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-DESCRIBE-NAMING-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-FACTORIES-OVER-FIXTURES-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| GO-ERRORS-MUST-BE-CHECKED-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-GORM-CONTEXT-QUERIES-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-GRPC-STATUS-CODES-CORRECT-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-NO-GOROUTINE-GLOBALS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-WEB-MIDDLEWARE-CROSS-CUTTING-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-EXCEPTION-HANDLING-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-IMMUTABILITY-FINAL-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-RESOURCE-MANAGEMENT-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-CONSTRUCTOR-INJECTION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-TESTING-DETERMINISTIC-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-TESTING-UNIT-TEST-LOCATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-CSRF-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-NO-STRING-SQL-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-STRONG-PARAMS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-DESCRIBE-NAMING-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-FACTORIES-OVER-FIXTURES-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | RUST-AXUM-MIDDLEWARE-TOWER-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | RUST-DOMAIN-6 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | RUST-ENTITIES-9 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
@@ -284,22 +277,22 @@ A choice has no number until it is answered.
 | CSHARP-TESTING-AAA-STRUCTURE-1 | Choice | 1 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-TESTING-INTEGRATION-WEBAPPLICATIONFACTORY-1 | Fact | 1 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
-| GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-ERROR-WRAPPING-WITH-FMT-W-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1 | Fact | 1 | SHIFTED | SHIFTED | by the correcting session | corrected, list `go-java-ruby`, waits for the PO |
-| GO-GRPC-STREAMING-CLEANUP-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-PACKAGE-BOUNDARIES-CLEAR-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-TESTING-COLOCATED-TEST-FILES-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-TESTING-HELPER-T-HELPER-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-THIN-CONTROLLERS-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-TESTING-AAA-STRUCTURE-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-TESTING-INTEGRATION-TEST-LOCATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-TESTING-MOCK-BOUNDARIES-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-CONCERNS-JUDICIOUSLY-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-EAGER-LOAD-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-SKINNY-CONTROLLERS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-MOCK-AT-BOUNDARY-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-UNIT-FILE-LOCATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-ERROR-WRAPPING-WITH-FMT-W-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1 | Fact | 1 | SHIFTED | SHIFTED | by the correcting session | corrected, list `go-java-ruby`, approved |
+| GO-GRPC-STREAMING-CLEANUP-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-PACKAGE-BOUNDARIES-CLEAR-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-TESTING-COLOCATED-TEST-FILES-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-TESTING-HELPER-T-HELPER-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-THIN-CONTROLLERS-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-TESTING-AAA-STRUCTURE-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-TESTING-INTEGRATION-TEST-LOCATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-TESTING-MOCK-BOUNDARIES-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-CONCERNS-JUDICIOUSLY-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-EAGER-LOAD-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-SKINNY-CONTROLLERS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-MOCK-AT-BOUNDARY-1 | Choice | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-UNIT-FILE-LOCATION-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | RUST-AXUM-TIMEOUT-LIMITS-1 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | RUST-DIOXUS-12 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | RUST-DIOXUS-3 | Fact | 1 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
@@ -341,13 +334,13 @@ A choice has no number until it is answered.
 | CICD-NO-SECRETS-ON-FORK-PR-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `python-ci`, approved |
 | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | Fact | 2 | SHIFTED | SHIFTED | by the correcting session | corrected, list `javascript`, approved |
 | FIREBASE-FUNCTIONS-AUTH-1 | Fact | 2 | SHIFTED | SHIFTED | no | not corrected yet |
-| GO-GORM-PARAMETERIZED-QUERIES-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-WEB-REQUEST-BINDING-VALIDATION-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| GO-GORM-PARAMETERIZED-QUERIES-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-WEB-REQUEST-BINDING-VALIDATION-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | IAC-TERRAFORM-DATABASE-EXPOSURE-1 | Fact | 2 | UNCERTAIN | SHIFTED | yes | corrected, list `python-ci`, approved |
 | RUST-NO-UNWRAP-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 | Fact | 2 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-ASPNETCORE-CORS-EXPLICIT-1 | Fact | 2 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
-| JAVA-LOGGING-STRUCTURED-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| JAVA-LOGGING-STRUCTURED-1 | Fact | 2 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Fact | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
 | SUPABASE-FUNC-SEARCH-PATH-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
 | SUPABASE-STORAGE-SIGNED-URL-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
@@ -403,29 +396,29 @@ A choice has no number until it is answered.
 | PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1 | Wording or source | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `python-ci`, approved |
 | PYTHON-FLASK-CONFIG-FROM-ENV-1 | Wording or source | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `python-ci`, approved |
 | PYTHON-FLASK-SERVICE-LAYER-1 | Wording or source | 3 | UNCERTAIN | UNCERTAIN | by the correcting session | corrected, list `python-ci`, approved |
-| JAVA-SMALL-INTERFACES-1 | Choice | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-LAYERED-ARCHITECTURE-1 | Choice | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-METHOD-SECURITY-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| JAVA-SMALL-INTERFACES-1 | Choice | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-LAYERED-ARCHITECTURE-1 | Choice | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-METHOD-SECURITY-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | JAVA-SPRING-VALID-REQUEST-VALIDATION-1 | Fact | 3 | SHIFTED | SHIFTED | yes | changed by #1666 |
 | CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1 | Choice | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-EFCORE-MIGRATIONS-CHECKED-IN-1 | Wording or source | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-EFCORE-NO-NPLUS1-1 | Wording or source | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-RECORDS-IMMUTABILITY-1 | Wording or source | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | CSHARP-TESTING-MOCK-AT-BOUNDARY-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
-| GO-GORM-MIGRATIONS-MANAGED-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-GORM-NO-N-PLUS-ONE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-GRPC-PROTO-GENERATED-IMMUTABLE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-SQL-PARAMETERIZED-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-WEB-GRACEFUL-SHUTDOWN-1 | Fact | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-NO-HARDCODED-SECRETS-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-OPTIONAL-OVER-NULL-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-CONFIGURATION-PROPERTIES-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-SPRING-DTO-BOUNDARY-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-FROZEN-STRING-LITERAL-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-BACKGROUND-JOBS-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-RAILS-MODEL-VALIDATIONS-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-INTEGRATION-LOCATION-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| GO-GORM-MIGRATIONS-MANAGED-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-GORM-NO-N-PLUS-ONE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-GRPC-PROTO-GENERATED-IMMUTABLE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-SQL-PARAMETERIZED-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-WEB-GRACEFUL-SHUTDOWN-1 | Fact | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `go-java-ruby`, approved |
+| JAVA-NO-HARDCODED-SECRETS-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-OPTIONAL-OVER-NULL-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-CONFIGURATION-PROPERTIES-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-SPRING-DTO-BOUNDARY-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-FROZEN-STRING-LITERAL-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-BACKGROUND-JOBS-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-RAILS-MODEL-VALIDATIONS-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-INTEGRATION-LOCATION-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | RUST-ENTITIES-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | RUST-ENTITIES-11 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |
 | RUST-SQLX-CONNECTION-POOL-SIZED-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | changed by #1666 |
@@ -438,21 +431,21 @@ A choice has no number until it is answered.
 | CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1 | Wording or source | 3 | SHIFTED | SHIFTED | by the correcting session | corrected, list `rust-csharp`, waits for the PO |
 | GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | changed by #1666 |
 | GO-HANDLER-SERVICE-REPOSITORY-1 | Fact | 3 | UNCERTAIN | SHIFTED | yes | not corrected yet |
-| GO-LOGGING-STRUCTURED-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-TESTING-BLACK-BOX-PKG-TEST-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-TESTING-INTEGRATION-BUILD-TAGS-1 | Choice | 3 | UNCERTAIN | UNCERTAIN | by the correcting session | corrected, list `go-java-ruby`, waits for the PO |
-| GO-TESTING-TABLE-DRIVEN-T-RUN-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-WEB-HANDLER-TIMEOUTS-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| GO-WEB-STRUCTURED-ERROR-RESPONSES-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| GO-LOGGING-STRUCTURED-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-TESTING-BLACK-BOX-PKG-TEST-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-TESTING-INTEGRATION-BUILD-TAGS-1 | Choice | 3 | UNCERTAIN | UNCERTAIN | by the correcting session | corrected, list `go-java-ruby`, approved |
+| GO-TESTING-TABLE-DRIVEN-T-RUN-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-WEB-HANDLER-TIMEOUTS-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| GO-WEB-STRUCTURED-ERROR-RESPONSES-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | IAC-TERRAFORM-ENCRYPTION-AT-REST-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
 | IAC-TERRAFORM-NETWORK-EXPOSURE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
 | IAC-TERRAFORM-PUBLIC-BUCKET-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
 | IAC-TERRAFORM-WILDCARD-IAM-POLICY-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | not corrected yet |
-| JAVA-SQL-PARAMETERIZED-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| JAVA-TESTING-ASSERTIONS-ASSERTJ-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-AVOID-EVAL-SEND-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-SMALL-METHODS-1 | Choice | 3 | UNCERTAIN | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
-| RUBY-TESTING-AAA-STRUCTURE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, waits for the PO |
+| JAVA-SQL-PARAMETERIZED-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| JAVA-TESTING-ASSERTIONS-ASSERTJ-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-AVOID-EVAL-SEND-1 | Fact | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-SMALL-METHODS-1 | Choice | 3 | UNCERTAIN | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
+| RUBY-TESTING-AAA-STRUCTURE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `go-java-ruby`, approved |
 | RUST-AXUM-EXTRACTORS-VALIDATE-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | changed by #1666 |
 | RUST-AXUM-HANDLERS-THIN-DELEGATE-1 | Wording or source | 3 | UNCERTAIN | SHIFTED | yes | changed by #1666 |
 | RUST-AXUM-STATE-SHARED-DEPS-1 | Wording or source | 3 | SHIFTED | SHIFTED | yes | corrected, list `rust-csharp`, waits for the PO |

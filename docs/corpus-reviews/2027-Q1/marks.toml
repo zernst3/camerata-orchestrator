@@ -1,8 +1,12 @@
 # What the records and the lists of corrections do not say themselves. Written by the runbook session
 # on 2026-12-22 and read by `owner_table.py`. No rule changes because of this file.
 
-# The lists of corrections that the Product Owner has approved (#1221, 2026-12-22 05:03).
-approved = ["javascript", "python-ci"]
+# The lists of corrections that the Product Owner has approved, some with changes to make before they
+# land (#1221, 2026-12-22 05:03 and 05:18).
+approved = ["javascript", "python-ci", "go-java-ruby"]
+
+# Lists whose open choices wait until a client brings that stack. They are not asked now.
+later = ["go-java-ruby"]
 
 # Questions of the lists that are answered (#1221 and #1698). They are not asked again.
 settled = ["JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"]
@@ -16,7 +20,7 @@ less_safe = ["JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1", "JAVASCRIPT-NEXT-ROUTE-PLACEME
 
 # Corrected facts of a security rule that then report less. The ruling of 2026-12-22 sends a change that
 # makes an always-on security check catch less to the owner, so the Product Owner looks at these.
-security_less = ["ARCH-NO-LEAKY-ERROR-DETAILS-1", "SUPABASE-AUTH-EDGE-JWT-1", "SUPABASE-AUTH-ANON-SIGNIN-1", "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1", "CSHARP-SQL-PARAMETERIZED-1", "RUBY-RAILS-CSRF-1", "RUBY-RAILS-NO-STRING-SQL-1", "RUBY-RAILS-STRONG-PARAMS-1"]
+security_less = ["ARCH-NO-LEAKY-ERROR-DETAILS-1", "SUPABASE-AUTH-EDGE-JWT-1", "SUPABASE-AUTH-ANON-SIGNIN-1", "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1", "CSHARP-SQL-PARAMETERIZED-1"]
 
 # How common the code is in a small JavaScript or TypeScript app on Supabase, most common first. A
 # judgment and not a count. Rules not named here follow by their stack.
