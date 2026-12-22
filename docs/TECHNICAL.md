@@ -10757,7 +10757,10 @@ order. Four rules keep a decision safe:
   drawn before the project was known asked for a blank project's gate for as long as the screen was
   up and every group decision was refused. `HeldRows::read` (`GateRead`) says how the last read
   went: while it is `Reading` the header's **Confirm all** and **False positive all** are off; when
-  it is `Failed` a group action is refused aloud and has the gate read again.
+  it is `Failed` a group action is refused aloud and has the gate read again. A new child sets it
+  back to `Reading`, so the gate of the inspection shown before never vouches for a group decision
+  on this one. With no open project it is `NoProject`: the buttons are off and say that, not that
+  an answer is on its way (`gate_wait_title`).
 - **Only the newest read of a view is shown.** Every review view (the shell's counts, the gate, the
   tree and each rule's rows, the Escalations, the Engine Check) is read again after a decision.
   `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but

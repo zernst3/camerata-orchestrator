@@ -2351,6 +2351,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         AuditReportExportPanel {
                             project_id: pid_report,
                             dispositions,
+                            no_project: project_id.is_empty()
+                                && active_project_res.read().is_some(),
                         }
                         super::remediation::RemediationPlanPanel { project_id: pid_remediation, dispositions }
                     }
