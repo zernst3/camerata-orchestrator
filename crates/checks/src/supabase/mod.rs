@@ -48,6 +48,7 @@ pub mod search_path_checker;
 pub mod service_role_client_checker;
 pub mod splitter;
 pub mod sql_parse;
+mod sql_quotes;
 pub mod timeline;
 
 #[cfg(test)]

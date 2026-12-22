@@ -13,6 +13,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::sql_quotes::{closing_paren, code_chars, quoted_end};
+
 /// The PostgreSQL functions that make a value safe to put into a query string.
 const QUOTING_FUNCTIONS: &[&str] = &["quote_ident", "quote_literal", "quote_nullable"];
 
@@ -115,9 +117,24 @@ impl Names {
         segments.len() > 1 && !segments.iter().all(|s| self.is_quoted(s))
     }
 
+    /// Whether `expr` holds a `format()` call, at any depth, that puts an unquoted value in.
+    pub(super) fn formats_unquoted(&self, expr: &str) -> bool {
+        let mut found = false;
+        walk(expr, |at, _, word| {
+            let after = at + word.len();
+            let open = after + (expr.len() - after - expr[after..].trim_start().len());
+            if word.eq_ignore_ascii_case("format") {
+                found |= closing(expr, open)
+                    .is_some_and(|close| self.format_is_unsafe(&expr[open + 1..close]));
+            }
+            !found
+        });
+        found
+    }
+
     /// Whether `format()` arguments put an unquoted value through `%s`. The placeholders are not
     /// matched to the arguments one by one: any unquoted argument beside any `%s` counts.
-    pub(super) fn format_is_unsafe(&self, args: &str) -> bool {
+    fn format_is_unsafe(&self, args: &str) -> bool {
         let args = split_top_level(args, ",");
         args.first().is_some_and(|template| template.contains("%s"))
             && !args[1..].iter().all(|a| self.is_quoted(a))
@@ -138,19 +155,47 @@ pub(super) fn query_expression(text: &str) -> &str {
     text[..end].trim()
 }
 
-/// A single-quoted text, `NULL` or a number.
+/// A quoted text, `NULL` or a number.
 fn is_literal(s: &str) -> bool {
     let s = s.trim();
     if s.is_empty() {
         return false;
     }
-    if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2 {
+    if is_text(s) {
         return true;
     }
     s.eq_ignore_ascii_case("null")
         || s.chars()
             .enumerate()
             .all(|(i, c)| c.is_ascii_digit() || matches!(c, '.' | '_') || (i == 0 && c == '-'))
+}
+
+/// The marks PostgreSQL allows directly before a single-quoted text (`E'\n'`, `U&'\0061'`).
+const TEXT_PREFIXES: &[&str] = &["u&", "e", "b", "x", "n"];
+
+/// Whether `s` is fixed text and nothing else: `'...'`, `E'...'` or `$tag$...$tag$`, or several
+/// of them in a row, which PostgreSQL reads as one text.
+fn is_text(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let prefix = TEXT_PREFIXES.iter().map(|p| p.len()).find(|&n| {
+            bytes.get(i + n) == Some(&b'\'')
+                && TEXT_PREFIXES
+                    .iter()
+                    .any(|p| p.as_bytes().eq_ignore_ascii_case(&bytes[i..i + n]))
+        });
+        i += prefix.unwrap_or(0);
+        match quoted_end(bytes, i) {
+            Some(end) if bytes[i] != b'"' => i = end,
+            _ => return false,
+        }
+    }
+    !bytes.is_empty()
 }
 
 /// `expr` without the parentheses around all of it and without casts (`::text`) after it.
@@ -191,48 +236,23 @@ fn is_name(s: &str) -> bool {
 
 /// The byte index of the `)` that closes the `(` at byte `open`.
 fn closing(text: &str, open: usize) -> Option<usize> {
-    let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    for (i, c) in text[open..].char_indices() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(open + i);
-                    }
-                }
-                _ => {}
-            },
-        }
-    }
-    None
+    closing_paren(text.as_bytes(), open)
 }
 
 /// Split at every `separator` outside quotes and parentheses.
 fn split_top_level<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
-    let mut quote: Option<char> = None;
     let mut start = 0;
-    for (i, c) in text.char_indices() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth -= 1,
-                _ if depth == 0 && i >= start && text[i..].starts_with(separator) => {
-                    parts.push(text[start..i].trim());
-                    start = i + separator.len();
-                }
-                _ => {}
-            },
+    for (i, c) in code_chars(text) {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ if depth == 0 && i >= start && text[i..].starts_with(separator) => {
+                parts.push(text[start..i].trim());
+                start = i + separator.len();
+            }
+            _ => {}
         }
     }
     parts.push(text[start..].trim());
@@ -243,15 +263,8 @@ fn split_top_level<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
 /// quotes, until it returns `false`.
 fn walk(text: &str, mut visit: impl FnMut(usize, i32, &str) -> bool) {
     let mut depth = 0i32;
-    let mut quote: Option<char> = None;
     let mut word: Option<usize> = None;
-    for (i, c) in text.char_indices().chain([(text.len(), ';')]) {
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            }
-            continue;
-        }
+    for (i, c) in code_chars(text).chain([(text.len(), ';')]) {
         if c.is_alphanumeric() || c == '_' {
             word.get_or_insert(i);
             continue;
@@ -262,7 +275,6 @@ fn walk(text: &str, mut visit: impl FnMut(usize, i32, &str) -> bool) {
             }
         }
         match c {
-            '\'' | '"' => quote = Some(c),
             '(' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
             _ => {}
@@ -350,23 +362,17 @@ fn statements(body: &str) -> Vec<&str> {
 /// stands and where the value starts.
 fn assignment_sign(statement: &str) -> Option<(usize, usize)> {
     let mut depth = 0i32;
-    let mut quote: Option<char> = None;
     let mut bare = None;
     let mut previous = ' ';
-    for (i, c) in statement.char_indices() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth -= 1,
-                '=' if depth == 0 && previous == ':' => return Some((i - 1, i + 1)),
-                '=' if depth == 0 && bare.is_none() && !matches!(previous, '<' | '>' | '!') => {
-                    bare = Some((i, i + 1));
-                }
-                _ => {}
-            },
+    for (i, c) in code_chars(statement) {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '=' if depth == 0 && previous == ':' => return Some((i - 1, i + 1)),
+            '=' if depth == 0 && bare.is_none() && !matches!(previous, '<' | '>' | '!') => {
+                bare = Some((i, i + 1));
+            }
+            _ => {}
         }
         previous = c;
     }

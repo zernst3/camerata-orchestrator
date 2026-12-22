@@ -64,8 +64,9 @@
 //!   PostgreSQL manual shows. One operand in the same statement without them still counts.
 //! - A local variable of which every assignment is built from fixed text and quoted values alone.
 //! - A fully static query string with no interpolation at all.
-//! - `format()`/`||` where every operand is a literal (a quoted string, a number, `NULL`) —
-//!   carries no runtime-determined content, so there is nothing to inject.
+//! - `format()`/`||` where every operand is a literal (a text in any of PostgreSQL's quoting forms,
+//!   `$tag$...$tag$` and `E'...'` included, a number or `NULL`) carries no runtime-determined
+//!   content, so there is nothing to inject.
 //!
 //! # Intra-function dataflow: the build-then-EXECUTE idiom
 //!
@@ -118,9 +119,10 @@
 //! argument alongside ANY `%s` in the template is flagged, even if that particular argument's
 //! position corresponds to a `%L`/`%I` placeholder instead.
 
-use super::function_access::{input_parameters, FunctionAccess, Reach, FUNCTION_RULE_GLOBS};
+use super::function_access::{functions_of, input_parameters, Reach, FUNCTION_RULE_GLOBS};
 use super::query_text::{query_expression, Names};
 use super::splitter::{parse_dollar_tag, SqlStatement};
+use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH,
 };
@@ -143,8 +145,7 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        FunctionAccess::read(repo)
-            .functions(parse_create_function_candidate)
+        functions_of(repo, parse_create_function_candidate)
             .iter()
             .filter_map(|(f, facts)| {
                 let hit = unsafe_dynamic_exec(&f.body, &f.params)?;
@@ -336,50 +337,6 @@ fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), u
     Some(((DEFAULT_SCHEMA.to_string(), first), j))
 }
 
-/// Extract the content between a `(` at `open_idx` and its matching `)`, quote-aware
-/// (`'`/`"` are opaque) and depth-aware (nested parens don't close early). Returns
-/// `(inner_chars, close_idx)`.
-fn extract_paren_inner(chars: &[char], open_idx: usize) -> Option<(Vec<char>, usize)> {
-    if chars.get(open_idx) != Some(&'(') {
-        return None;
-    }
-    let mut depth: i32 = 1;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let start = open_idx + 1;
-    let mut i = start;
-    while i < chars.len() {
-        let ch = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' => quote = Some(ch),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((chars[start..i].to_vec(), i));
-                    }
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    None
-}
-
 /// If a dollar-quote begins at or after `from`, return `(after_open_idx, close_start_idx)` —
 /// the body's interior span (exclusive of both delimiters). Scans forward past any `$` that
 /// doesn't actually open a valid dollar-quote tag (e.g. a stray `$` in a default-value
@@ -424,9 +381,10 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
     let mut after_params = skip_ws(&lower, after_name);
     let mut params = Vec::new();
     if lower.get(after_params) == Some(&'(') {
-        if let Some((inner, close_idx)) = extract_paren_inner(&raw, after_params) {
-            params = input_parameters(&inner.iter().collect::<String>());
-            after_params = close_idx + 1;
+        if let Some(close) = closing_paren(&raw, after_params) {
+            let list: String = raw[after_params + 1..close].iter().collect();
+            params = input_parameters(&list);
+            after_params = close + 1;
         }
     }
 
@@ -445,104 +403,22 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
 
 // ── function-body scan: EXECUTE + non-quoting interpolation ────────────────────────────
 
-/// Strip `--` line comments and `/* */` block comments (non-nesting) from a plpgsql body,
-/// treating `'...'` and `"..."` as opaque. Deliberately does NOT handle a nested dollar-quoted
-/// string inside the body (e.g. a function that itself builds a `$sql$...$sql$` literal) — see
-/// the module doc's scope note; this is a conscious simplification, not an oversight.
-fn strip_sql_comments(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::with_capacity(body.len());
-    let mut i = 0usize;
-    let mut quote: Option<char> = None;
-    while i < chars.len() {
-        let c = chars[i];
-        if let Some(q) = quote {
-            out.push(c);
-            if c == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
-
-/// Find the next occurrence of `word` (a standalone token) in `chars`, starting the search at
-/// `from`.
-fn find_word_from(chars: &[char], from: usize, word: &str) -> Option<usize> {
-    let w: Vec<char> = word.chars().collect();
-    if w.is_empty() || from + w.len() > chars.len() {
-        return None;
-    }
-    let mut i = from;
-    while i + w.len() <= chars.len() {
-        if chars[i..i + w.len()] == w[..] {
-            let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
-            let end = i + w.len();
-            let after_ok =
-                end == chars.len() || !(chars[end].is_alphanumeric() || chars[end] == '_');
-            if before_ok && after_ok {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
 /// From `from` (just past the `EXECUTE` keyword), find the end of this one dynamic-SQL
 /// statement: the next top-level `;` (quote/paren-depth aware), or the end of the body.
 /// Returns `(expr_end_exclusive, next_search_from)`.
 fn find_statement_end(chars: &[char], from: usize) -> (usize, usize) {
     let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
     let mut i = from;
     while i < chars.len() {
-        let c = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
+        if let Some(end) = quoted_end(chars, i) {
+            i = end;
             continue;
         }
-        match quote {
-            Some(q) => {
-                if c == '\\' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
-            }
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ';' if depth <= 0 => return (i, i + 1),
-                _ => {}
-            },
+        match chars[i] {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ';' if depth <= 0 => return (i, i + 1),
+            _ => {}
         }
         i += 1;
     }
@@ -552,20 +428,11 @@ fn find_statement_end(chars: &[char], from: usize) -> (usize, usize) {
 /// Classify the query expression of an `EXECUTE`, or what a variable is set to: the unquoted
 /// channel it uses, or `None` for every safe shape (see the module doc's safe twins).
 fn classify_expr(expr: &str, names: &Names) -> Option<&'static str> {
-    let chars: Vec<char> = expr.chars().collect();
-    let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
-
-    let mut from = 0;
-    while let Some(format_kw) = find_word_from(&lower, from, "format") {
-        from = format_kw + "format".len();
-        let args = extract_paren_inner(&chars, skip_ws(&lower, from));
-        if args.is_some_and(|(inner, _)| names.format_is_unsafe(&inner.iter().collect::<String>()))
-        {
-            return Some(
-                "a `format()` call using the non-escaping `%s` placeholder with a non-literal \
-                 argument",
-            );
-        }
+    if names.formats_unquoted(expr) {
+        return Some(
+            "a `format()` call using the non-escaping `%s` placeholder with a non-literal \
+             argument",
+        );
     }
     names
         .concatenates_unquoted(expr)
@@ -619,10 +486,8 @@ fn unsafe_dynamic_exec(body: &str, params: &[Option<String>]) -> Option<Hit> {
 
     let mut pos = 0usize;
     while pos < lower.len() {
-        if matches!(lower[pos], '\'' | '"') {
-            let quote = lower[pos];
-            let end = (pos + 1..lower.len()).find(|&i| lower[i] == quote);
-            pos = end.map_or(lower.len(), |i| i + 1);
+        if let Some(end) = quoted_end(&lower, pos) {
+            pos = end;
             continue;
         }
         let Some((ident, after_ident)) = parse_bare_ident_at(&lower, pos) else {

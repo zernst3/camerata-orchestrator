@@ -187,6 +187,21 @@ fn a_sql_file_outside_a_supabase_project_keeps_needing_a_grant_to_be_critical() 
     assert_eq!(api[0].severity, SEVERITY_CRITICAL);
 }
 
+#[test]
+fn a_comment_that_names_an_api_role_is_no_evidence_of_a_data_api() {
+    for (comment, reported) in [
+        ("-- anon never sees this\n", 0),
+        ("revoke all on t from anon;", 1),
+    ] {
+        let sql = format!("{comment}{WRITE}");
+        let vs = check(
+            &PrivilegedFunctionNoAuthzChecker,
+            &[("db/schema.sql", &sql)],
+        );
+        assert_eq!(vs.len(), reported, "{comment}: {vs:#?}");
+    }
+}
+
 // ── 2. Who can call it ──────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -195,7 +210,9 @@ fn a_privileged_function_with_no_grant_is_reported_by_both_rules() {
     let vs = writes(WRITE);
     assert_eq!(vs[0].severity, SEVERITY_HIGH);
     assert!(
-        vs[0].message.contains("nothing in this SQL revokes it"),
+        vs[0]
+            .message
+            .contains("No plain REVOKE in this SQL takes it away"),
         "{}",
         vs[0].message
     );
@@ -248,7 +265,7 @@ fn a_finding_says_so_when_the_migrations_do_not_show_the_grants_of_the_project()
     assert!(message.contains("It may still be open"), "{message}");
     assert!(message.contains("do not show which kind"), "{message}");
     assert!(
-        !message.contains("nothing in this SQL revokes it"),
+        !message.contains("No plain REVOKE in this SQL takes it away"),
         "{message}"
     );
 
@@ -325,7 +342,11 @@ fn a_function_the_api_does_not_expose_is_silent_even_with_a_grant() {
     assert!(writes(&write).is_empty());
     assert!(reads(&read).is_empty());
     let granted = format!("{write}grant execute on function private.wipe(uuid) to authenticated;");
-    assert!(writes(&granted).is_empty());
+    let files = [
+        ("supabase/config.toml", "[api]\nschemas = [\"public\"]\n"),
+        (MIGRATION, granted.as_str()),
+    ];
+    assert!(check(&PrivilegedFunctionNoAuthzChecker, &files).is_empty());
     // The same function once the project exposes that schema.
     for config in ["supabase/config.toml", "apps/api/supabase/config.toml"] {
         let files = [
@@ -338,6 +359,178 @@ fn a_function_the_api_does_not_expose_is_silent_even_with_a_grant() {
             "{config}"
         );
     }
+}
+
+#[test]
+fn a_grant_by_name_counts_while_no_file_shows_which_schemas_the_api_exposes() {
+    let in_api = |sql: &str| sql.replace("public.", "api.");
+    let grant = |function: &str| format!("grant execute on function api.{function} to anon;");
+    let run = plpgsql("q text", "", "execute q;");
+    let dynamic = &DynamicSqlExecInjectionChecker as &dyn ArchChecker;
+    let cases = [
+        (dynamic, in_api(&run), grant("run_sql(text)")),
+        (
+            &PrivilegedFunctionNoAuthzChecker,
+            in_api(WRITE),
+            grant("wipe(uuid)"),
+        ),
+        (
+            &CrossTenantDefinerReadChecker,
+            in_api(READ),
+            grant("invoices_of(uuid)"),
+        ),
+    ];
+    for (checker, function, grant) in cases {
+        let granted = format!("{function}{grant}");
+        let config = |schemas: &str| format!("[api]\nschemas = [{schemas}]\n");
+        // No configuration, and one that does not name the schemas: nobody can tell.
+        for silent in [None, Some("[api]\nport = 54321\n"), Some("not [[ toml")] {
+            let mut files = vec![(MIGRATION, granted.as_str())];
+            files.extend(silent.map(|text| ("supabase/config.toml", text)));
+            let vs = check(checker, &files);
+            assert_eq!(vs.len(), 1, "{silent:?}: {vs:#?}");
+            let message = &vs[0].message;
+            assert!(message.contains("grants EXECUTE"), "{message}");
+            assert!(
+                message.contains("do not show which schemas the API exposes"),
+                "{message}"
+            );
+        }
+        // The configuration names the schema: open for certain.
+        let open = config("\"public\", \"api\"");
+        let files = [
+            ("supabase/config.toml", open.as_str()),
+            (MIGRATION, granted.as_str()),
+        ];
+        let vs = check(checker, &files);
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert!(
+            !vs[0].message.contains("do not show which schemas"),
+            "{}",
+            vs[0].message
+        );
+    }
+    // The clean twins: the configuration leaves the schema out, or nothing but the default is left.
+    let granted = format!("{}{}", in_api(WRITE), grant("wipe(uuid)"));
+    let files = [
+        (
+            "supabase/config.toml",
+            "[api]\nschemas = [\"public\", \"graphql_public\"]\n",
+        ),
+        (MIGRATION, granted.as_str()),
+    ];
+    assert!(check(&PrivilegedFunctionNoAuthzChecker, &files).is_empty());
+    assert!(writes(&in_api(WRITE)).is_empty());
+}
+
+#[test]
+fn caller_sql_granted_to_anon_in_a_schema_no_file_places_stays_critical() {
+    let run = plpgsql("q text", "", "execute q;").replace("public.", "api.");
+    let granted = format!("{run}grant execute on function api.run_sql(text) to anon;");
+    let vs = dynamic(&granted);
+    assert_eq!(vs.len(), 1, "{vs:#?}");
+    assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+    assert_eq!(dynamic(&run)[0].severity, SEVERITY_HIGH);
+}
+
+#[test]
+fn a_plain_postgres_project_follows_the_same_list_of_schemas() {
+    // Neither file name nor text says Supabase, only the configuration beside them does.
+    let granted = format!("{WRITE}grant execute on function public.wipe(uuid) to public;")
+        .replace("public.wipe", "internal.wipe");
+    let alone = [("db/schema.sql", granted.as_str())];
+    assert_eq!(check(&PrivilegedFunctionNoAuthzChecker, &alone).len(), 1);
+    let placed = [
+        ("db/schema.sql", granted.as_str()),
+        ("supabase/config.toml", "[api]\nschemas = [\"public\"]\n"),
+    ];
+    assert!(check(&PrivilegedFunctionNoAuthzChecker, &placed).is_empty());
+}
+
+#[test]
+fn two_projects_in_one_repository_do_not_share_their_rights() {
+    let grant = format!("{WRITE}grant execute on function public.wipe(uuid) to anon;\n");
+    let revoke = format!(
+        "{WRITE}revoke execute on function public.wipe(uuid) from public, anon, authenticated;\n"
+    );
+    let defaults = format!(
+        "alter default privileges revoke execute on functions from public;\n\
+         alter default privileges in schema public revoke execute on functions \
+         from anon, authenticated;\n{WRITE}"
+    );
+    let a = "apps/a/supabase/migrations/0001_fn.sql";
+    let b = "apps/b/supabase/migrations/0001_fn.sql";
+    for (in_a, in_b, reported, case) in [
+        (
+            grant.as_str(),
+            revoke.as_str(),
+            vec![a],
+            "b revokes, a stays open",
+        ),
+        (
+            defaults.as_str(),
+            WRITE,
+            vec![b],
+            "a revokes the defaults, b does not",
+        ),
+        (WRITE, WRITE, vec![a, b], "both open"),
+        (revoke.as_str(), defaults.as_str(), vec![], "both closed"),
+    ] {
+        let vs = check(&PrivilegedFunctionNoAuthzChecker, &[(a, in_a), (b, in_b)]);
+        let files: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
+        assert_eq!(files, reported, "{case}");
+    }
+}
+
+#[test]
+fn each_project_follows_its_own_list_of_exposed_schemas() {
+    let open = WRITE.replace("public.wipe", "api.wipe");
+    let files = [
+        (
+            "apps/a/supabase/config.toml",
+            "[api]\nschemas = [\"api\"]\n",
+        ),
+        ("apps/a/supabase/migrations/0001_fn.sql", open.as_str()),
+        (
+            "apps/b/supabase/config.toml",
+            "[api]\nschemas = [\"public\"]\n",
+        ),
+        ("apps/b/supabase/migrations/0001_fn.sql", open.as_str()),
+    ];
+    let vs = check(&PrivilegedFunctionNoAuthzChecker, &files);
+    let files: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
+    assert_eq!(files, ["apps/a/supabase/migrations/0001_fn.sql"]);
+}
+
+#[test]
+fn sql_outside_the_supabase_folder_still_counts_for_the_project_it_belongs_to() {
+    let revoke = "revoke execute on function public.wipe(uuid) from public, anon, authenticated;";
+    // One project: every file is about its database, wherever it stands.
+    for (function, rights) in [
+        (MIGRATION, "db/rights.sql"),
+        ("apps/a/supabase/migrations/1.sql", "db/rights.sql"),
+        (
+            "packages/supabase/supabase/migrations/1.sql",
+            "packages/supabase/sql/rights.sql",
+        ),
+    ] {
+        let vs = check(
+            &PrivilegedFunctionNoAuthzChecker,
+            &[(function, WRITE), (rights, revoke)],
+        );
+        assert!(vs.is_empty(), "{function}: {vs:#?}");
+    }
+    // Two projects: a file in the folder of one of them is about that one.
+    let vs = check(
+        &PrivilegedFunctionNoAuthzChecker,
+        &[
+            ("apps/a/supabase/migrations/1.sql", WRITE),
+            ("apps/a/db/rights.sql", revoke),
+            ("apps/b/supabase/migrations/1.sql", WRITE),
+        ],
+    );
+    let files: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
+    assert_eq!(files, ["apps/b/supabase/migrations/1.sql"]);
 }
 
 #[test]
@@ -472,4 +665,99 @@ fn one_unquoted_value_in_the_statement_still_counts() {
             "{body}"
         );
     }
+}
+
+/// The texts of the PostgreSQL manual: `$tag$...$tag$` and `E'...'` are fixed text like `'...'`.
+const FIXED_TEXTS: &[&str] = &[
+    "execute $q$select * from $q$ || quote_ident(c);",
+    "execute $$select * from $$ || quote_ident(c) || $$ where a = $$ || quote_literal(p);",
+    "execute E'select *\\n from ' || quote_ident(c);",
+    "execute E'select \\'a\\' || b from ' || quote_ident(c);",
+    "execute e'it\\'s ' || quote_literal(p) || E'\\'';",
+    "execute $q$update a set b = b || 'x'$q$;",
+    "execute $q$select a || b from t$q$ into n;",
+    "execute $q$select a from t where b = 'it''s' || c$q$ || format(' limit %L', p);",
+    "execute format($q$select a, b from t where c = %L and d = 'x' || e$q$, p);",
+    "execute format($q$select a, b from t where c = %s$q$, quote_literal(p));",
+    "execute $q$select format('%s', a) from t$q$;",
+    "execute 'select format(''%s'', a) from t';",
+    "execute $q$insert into t select a from u$q$ || format(' where b = %L', p);",
+    "execute 'select ' 'a from ' || quote_ident(c);",
+    "execute U&'select \\0061 from ' || quote_ident(c);",
+    "v := $q$select * from $q$ || quote_ident(c); execute v;",
+    "v := $q$select a; select b || c$q$; execute v;",
+    "v := E'a\\';' || quote_literal(p); execute v;",
+    "for r in execute $q$select a from t loop$q$ || quote_ident(c) loop null; end loop;",
+    "raise notice $m$execute 'x' || p;$m$;",
+];
+
+#[test]
+fn a_dollar_quoted_text_and_an_escape_string_are_fixed_text() {
+    for body in FIXED_TEXTS {
+        let tag = "$body$";
+        let sql = plpgsql("p text, c text", "declare v text; n int; r record;", body);
+        let vs = dynamic(
+            &sql.replacen("$$ declare", &format!("{tag} declare"), 1)
+                .replace("end; $$;", &format!("end; {tag};")),
+        );
+        assert!(vs.is_empty(), "{body}: {vs:#?}");
+    }
+}
+
+#[test]
+fn an_unquoted_value_beside_a_dollar_quoted_text_or_an_escape_string_counts() {
+    for body in [
+        "execute $q$select * from $q$ || c;",
+        "execute $q$select a -- why\n from $q$ || c;",
+        "execute $q$select a -- why $q$ || c;",
+        "execute $q$insert into t select a from $q$ || c;",
+        "execute $q$it's $q$ || c || $q$ it's$q$;",
+        "execute E'select \\'a\\' from ' || c;",
+        "execute E'select a -- \\' ' || c;",
+        "execute 'a\\' || c;",
+        "execute c || E'\\'';",
+        "execute format($q$select a, b from t where c = %s$q$, p);",
+        "execute format($q$select ')' from t where c = %s$q$, p);",
+        "execute $q$select $q$ || quote_ident(c) || p;",
+        "v := $q$select ; $q$ || c; execute v;",
+        "raise notice $m$it's$m$; execute 'select ' || c;",
+        "raise notice E'it\\'s'; execute 'select ' || c;",
+        // A text only looks whole: it starts and ends with a quote.
+        "execute 'select ' || (case when true then c else 'x' end);",
+    ] {
+        let sql = plpgsql("p text, c text", "declare v text;", body)
+            .replacen("$$ declare", "$body$ declare", 1)
+            .replace("end; $$;", "end; $body$;");
+        let vs = dynamic(&sql);
+        assert_eq!(vs.len(), 1, "{body}: {vs:#?}");
+    }
+}
+
+#[test]
+fn a_comment_is_told_from_code_beside_a_dollar_quoted_text() {
+    // The apostrophe is text, so the comment after it is a comment and no check on the caller.
+    for text in [
+        "raise notice $m$it's done$m$;",
+        "raise notice E'it\\'s done';",
+    ] {
+        let body = format!("begin {text} -- auth.uid() is checked elsewhere\n");
+        let write = WRITE
+            .replace("begin", &body)
+            .replacen("$$ begin", "$body$ begin", 1)
+            .replace("$$;", "$body$;");
+        assert_eq!(writes(&write).len(), 1, "{text}");
+        let read = format!(
+            "create function public.invoices_of(p_org uuid) returns setof invoices \
+             language plpgsql security definer as $body$ {body} return query \
+             select * from invoices where org_id = p_org; end; $body$;"
+        );
+        assert_eq!(reads(&read).len(), 1, "{text}");
+    }
+    // The twin: the check stands in the code.
+    let guard = "begin raise notice $m$it's$m$; if auth.uid() is null then return; end if;";
+    let write = WRITE
+        .replace("begin", guard)
+        .replacen("$$ begin", "$body$ begin", 1)
+        .replace("$$;", "$body$;");
+    assert!(writes(&write).is_empty());
 }

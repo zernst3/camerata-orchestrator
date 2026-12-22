@@ -95,8 +95,9 @@
 //! treated as evidence of authorization-awareness, matching this corpus's documented floor-tier
 //! scope line.
 
-use super::function_access::{FunctionAccess, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
+use super::function_access::{functions_of, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
 use super::splitter::{parse_dollar_tag, SqlStatement};
+use super::sql_quotes::{closing_paren, strip_sql_comments};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_PRIVILEGED_NO_AUTHZ: &str = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1";
@@ -134,8 +135,7 @@ impl ArchChecker for PrivilegedFunctionNoAuthzChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        FunctionAccess::read(repo)
-            .functions(parse_create_function_candidate)
+        functions_of(repo, parse_create_function_candidate)
             .iter()
             .filter_map(|(f, facts)| {
                 if !f.security_definer {
@@ -318,47 +318,6 @@ fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), u
     Some(((DEFAULT_SCHEMA.to_string(), first), j))
 }
 
-fn extract_paren_inner(chars: &[char], open_idx: usize) -> Option<(Vec<char>, usize)> {
-    if chars.get(open_idx) != Some(&'(') {
-        return None;
-    }
-    let mut depth: i32 = 1;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let start = open_idx + 1;
-    let mut i = start;
-    while i < chars.len() {
-        let ch = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' => quote = Some(ch),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((chars[start..i].to_vec(), i));
-                    }
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    None
-}
-
 fn find_dollar_quoted_body(chars: &[char], from: usize) -> Option<(usize, usize)> {
     let open_idx =
         (from..chars.len()).find(|&i| chars[i] == '$' && parse_dollar_tag(chars, i).is_some())?;
@@ -399,8 +358,8 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
 
     let mut after_params = skip_ws(&lower, after_name);
     if lower.get(after_params) == Some(&'(') {
-        if let Some((_, close_idx)) = extract_paren_inner(&raw, after_params) {
-            after_params = close_idx + 1;
+        if let Some(close) = closing_paren(&raw, after_params) {
+            after_params = close + 1;
         }
     }
 
@@ -426,50 +385,6 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
 }
 
 // ── function-body scan: mutating write + authorization predicate ───────────────────────
-
-/// Strip `--` line comments and `/* */` block comments (non-nesting) from a plpgsql body,
-/// treating `'...'` and `"..."` as opaque. Byte-for-byte the same mechanism as
-/// `dynamic_sql_exec_checker::strip_sql_comments` — duplicated per this module's convention.
-fn strip_sql_comments(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::with_capacity(body.len());
-    let mut i = 0usize;
-    let mut quote: Option<char> = None;
-    while i < chars.len() {
-        let c = chars[i];
-        if let Some(q) = quote {
-            out.push(c);
-            if c == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
 
 /// Find the next occurrence of `word` (a standalone token) in `chars`, starting at `from`.
 /// Byte-for-byte the same mechanism as `dynamic_sql_exec_checker::find_word_from`.

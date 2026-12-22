@@ -21,11 +21,19 @@
 //! A `GRANT` or `REVOKE` that names a function no earlier file created is held until the function
 //! appears: file names do not always sort in the order the files were applied.
 //!
+//! # One database at a time
+//!
+//! A repository can hold more than one Supabase project, and each has its own database: a revoke
+//! in one says nothing about the other. The folder that holds the `supabase` folder is the border
+//! ([`databases`]), and each project follows its own `config.toml`.
+//!
 //! # When a function counts as reachable from outside
 //!
 //! - A trigger function is never reachable: PostgreSQL refuses to call it directly.
-//! - A function in a schema that the Data API does not expose is not reachable. The exposed
-//!   schemas come from `supabase/config.toml` (`public` alone without one).
+//! - A function in a schema that the Data API does not expose is not reachable. Only the list in
+//!   `supabase/config.toml` shows that. Without one nobody can tell, so a default alone counts in
+//!   the schema `public` and nowhere else, while a named grant keeps counting everywhere
+//!   ([`Reach::GrantedSchemaUnknown`]).
 //! - A broad role ([`BROAD_ROLES`]) that holds the right makes it reachable
 //!   ([`Reach::Granted`] when a statement gave it, [`Reach::ByDefault`] when nothing took the
 //!   default of PostgreSQL away, [`Reach::PlatformDefault`] when only the grants a Supabase
@@ -44,12 +52,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::parse_exposed_schemas;
+use super::config::named_exposed_schemas;
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
     skip_ws,
 };
+use super::sql_quotes::{closing_paren, code_chars};
 use crate::arch_checker::{matches_any_glob, RepoView};
 
 /// The files the three function rules read: every `.sql` file, and the Supabase configuration
@@ -58,6 +67,7 @@ pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &["**/*.sql", CONFIG_GLOB];
 
 const SQL_GLOBS: &[&str] = &["**/*.sql"];
 const CONFIG_GLOB: &str = "**/supabase/config.toml";
+const SUPABASE_FOLDER: &str = "supabase";
 
 /// Roles that stand for an anonymous or any signed-in API caller. `anon` and `authenticated` are
 /// Supabase's own, `public` is PostgreSQL's name for every role.
@@ -78,11 +88,19 @@ pub(super) enum Reach {
     /// The right was taken from `PUBLIC`, but not from `anon` or `authenticated`, to which the
     /// project may have granted it by name when the function was created.
     PlatformDefault,
+    /// A `GRANT` (or a default privilege) names a broad role, but no file shows whether the API
+    /// exposes the schema.
+    GrantedSchemaUnknown,
     /// A `GRANT` (or a default privilege) names a broad role.
     Granted,
 }
 
 impl Reach {
+    /// A statement gave the right to a broad role by name.
+    pub(super) fn is_granted_by_name(self) -> bool {
+        matches!(self, Self::Granted | Self::GrantedSchemaUnknown)
+    }
+
     /// Who can call the function and why, for a finding's text. Empty for [`Reach::No`].
     pub(super) fn sentence(self) -> &'static str {
         match self {
@@ -91,10 +109,17 @@ impl Reach {
                 "Anonymous visitors or any signed-in user can call it through the project's API, \
                  because this SQL grants EXECUTE to a broad role (anon/public/authenticated)."
             }
+            Self::GrantedSchemaUnknown => {
+                "Anonymous visitors or any signed-in user can call it if the project's API exposes \
+                 its schema, because this SQL grants EXECUTE to a broad role \
+                 (anon/public/authenticated). The files do not show which schemas the API exposes, \
+                 so check that in the project's API settings."
+            }
             Self::ByDefault => {
                 "Anonymous visitors can call it through the project's API: every role (anon \
-                 included) may call a new function until that right is revoked from public, and \
-                 nothing in this SQL revokes it. A default revoke limited to one schema does not."
+                 included) may call a new function until that right is revoked from public. No \
+                 plain REVOKE in this SQL takes it away, and a default revoke limited to one \
+                 schema does not either."
             }
             Self::PlatformDefault => {
                 "It may still be open to anonymous visitors or any signed-in user: this SQL \
@@ -124,6 +149,9 @@ enum Kind {
 }
 
 type Name = (String, String);
+
+/// A path and its content.
+type File = (String, String);
 
 #[derive(Debug)]
 struct Function {
@@ -160,19 +188,79 @@ struct Defaults {
     by_schema: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// The replayed rights of every function in the SQL of one repository.
+/// The replayed rights of every function in the SQL of one database.
 #[derive(Debug)]
-pub(super) struct FunctionAccess {
+struct FunctionAccess {
     functions: Vec<Function>,
     defaults: Defaults,
     /// Changes that name a function not created yet.
     held: BTreeMap<Name, Vec<(Option<usize>, RightsChange)>>,
-    exposed: BTreeSet<String>,
+    /// The schemas the API exposes, `None` when no configuration names them.
+    exposed: Option<BTreeSet<String>>,
     data_api: bool,
 }
 
+/// Every function in the SQL of `repo` as its last definition leaves it, read by `parse`, one
+/// database after the other and in the order of its name. A dropped function is left out, and so
+/// is one `parse` can't read.
+pub(super) fn functions_of<T>(
+    repo: &RepoView<'_>,
+    parse: impl Fn(&SqlStatement, &str) -> Option<T>,
+) -> Vec<(T, FunctionFacts)> {
+    let mut files: Vec<&File> = repo
+        .files
+        .iter()
+        .filter(|(path, _)| matches_any_glob(SQL_GLOBS, path))
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let data_api = files.iter().any(|(path, content)| {
+        path.split('/').any(|segment| segment == SUPABASE_FOLDER)
+            // The whole text first: only a file that has the words is worth splitting, which
+            // leaves its comments out.
+            || (names_the_data_api(content)
+                && split_statements(content)
+                    .iter()
+                    .any(|stmt| names_the_data_api(&stmt.text)))
+    });
+    databases(&files)
+        .into_iter()
+        .flat_map(|(project, files)| {
+            let exposed = exposed_schemas(repo, project.as_deref());
+            FunctionAccess::replay(&files, exposed, data_api).functions(&parse)
+        })
+        .collect()
+}
+
+/// The SQL files of each database, with the folder of the project it belongs to.
+///
+/// A project is a folder that holds a `supabase` folder with SQL in it, and a file belongs to the
+/// deepest project it stands in. With one project (or none) every file counts for it, wherever it
+/// stands. With more, the files outside all of them are read together as one more database.
+fn databases<'a>(files: &[&'a File]) -> Vec<(Option<String>, Vec<&'a File>)> {
+    let projects: BTreeSet<String> = files.iter().filter_map(|f| project_folder(&f.0)).collect();
+    let mut found: BTreeMap<Option<String>, Vec<&File>> = BTreeMap::new();
+    for &file in files {
+        let project = projects.iter().filter(|p| file.0.starts_with(*p));
+        let deepest = project.max_by_key(|p| p.len()).cloned();
+        found.entry(deepest).or_default().push(file);
+    }
+    if found.keys().flatten().count() < 2 {
+        return vec![(None, files.to_vec())];
+    }
+    found.into_iter().collect()
+}
+
+/// The folder that holds the last `supabase` folder of `path`, with its `/` (empty at the root of
+/// the repository).
+fn project_folder(path: &str) -> Option<String> {
+    let mut folders: Vec<&str> = path.split('/').collect();
+    folders.pop();
+    let at = folders.iter().rposition(|f| *f == SUPABASE_FOLDER)?;
+    Some(folders[..at].iter().map(|f| format!("{f}/")).collect())
+}
+
 impl FunctionAccess {
-    pub(super) fn read(repo: &RepoView<'_>) -> Self {
+    fn replay(files: &[&File], exposed: Option<BTreeSet<String>>, data_api: bool) -> Self {
         let mut access = Self {
             functions: Vec::new(),
             defaults: Defaults {
@@ -182,20 +270,12 @@ impl FunctionAccess {
                 by_schema: BTreeMap::new(),
             },
             held: BTreeMap::new(),
-            exposed: exposed_schemas(repo),
-            data_api: false,
+            exposed,
+            data_api,
         };
-        let mut files: Vec<&(String, String)> = repo
-            .files
-            .iter()
-            .filter(|(path, _)| matches_any_glob(SQL_GLOBS, path))
-            .collect();
-        files.sort_by(|a, b| a.0.cmp(&b.0));
         for (path, content) in files {
-            access.data_api |= path.split('/').any(|segment| segment == "supabase");
             let undo_from = undo_starts_at(path, content);
             for stmt in split_statements(content) {
-                access.data_api |= names_the_data_api(&stmt.text);
                 if undo_from.is_none_or(|line| stmt.line < line) {
                     access.apply(&stmt, path);
                 }
@@ -204,9 +284,7 @@ impl FunctionAccess {
         access
     }
 
-    /// Every function as its last definition leaves it, read by `parse`, in the order of its
-    /// name. A dropped function is left out, and so is one `parse` can't read.
-    pub(super) fn functions<T>(
+    fn functions<T>(
         &self,
         parse: impl Fn(&SqlStatement, &str) -> Option<T>,
     ) -> Vec<(T, FunctionFacts)> {
@@ -225,12 +303,18 @@ impl FunctionAccess {
     }
 
     fn reach_of(&self, f: &Function) -> Reach {
-        let hidden = self.data_api && !self.exposed.contains(&f.name.0);
-        if f.kind == Kind::Trigger || hidden {
+        let schema = &f.name.0;
+        let exposed = self.exposed.as_ref().map(|names| names.contains(schema));
+        let unknown = exposed.is_none() && schema != PLATFORM_SCHEMA;
+        if f.kind == Kind::Trigger || exposed == Some(false) {
             Reach::No
         } else if !f.granted.is_empty() {
-            Reach::Granted
-        } else if !self.data_api || f.kind != Kind::Function {
+            if unknown {
+                Reach::GrantedSchemaUnknown
+            } else {
+                Reach::Granted
+            }
+        } else if unknown || !self.data_api || f.kind != Kind::Function {
             Reach::No
         } else if f.default_right {
             Reach::ByDefault
@@ -543,7 +627,7 @@ impl Stmt<'_> {
     fn routine(&self, i: usize) -> Option<(Name, Option<usize>, usize)> {
         let (name, after) = parse_qualified_name(self.raw, i)?;
         let open = skip_ws(self.raw, after);
-        match list_end(self.raw, open) {
+        match closing_paren(self.raw, open) {
             Some(close) => {
                 let inner: String = self.raw[open + 1..close].iter().collect();
                 let arity = input_parameters(&inner).len();
@@ -579,60 +663,25 @@ impl Stmt<'_> {
     }
 }
 
-/// The index of the `)` that closes the `(` at `open`, quotes and nesting respected.
-fn list_end(chars: &[char], open: usize) -> Option<usize> {
-    if chars.get(open) != Some(&'(') {
-        return None;
-    }
-    let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    for (i, &c) in chars.iter().enumerate().skip(open) {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                }
-                _ => {}
-            },
-        }
-    }
-    None
-}
-
 /// The input parameters of a function's parameter list, in order: the lower-cased name of each,
 /// or `None` for one written as a type alone. `OUT` parameters carry nothing from the caller and
 /// are left out.
 pub(super) fn input_parameters(list: &str) -> Vec<Option<String>> {
-    let chars: Vec<char> = list.chars().collect();
-    let mut parts: Vec<String> = vec![String::new()];
+    let mut parts: Vec<&str> = Vec::new();
     let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    for &c in &chars {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {}
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' | '[' => depth += 1,
-                ')' | ']' => depth -= 1,
-                ',' if depth == 0 => {
-                    parts.push(String::new());
-                    continue;
-                }
-                _ => {}
-            },
-        }
-        if let Some(part) = parts.last_mut() {
-            part.push(c);
+    let mut start = 0;
+    for (i, c) in code_chars(list) {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&list[start..i]);
+                start = i + 1;
+            }
+            _ => {}
         }
     }
+    parts.push(&list[start..]);
     parts
         .iter()
         .filter(|part| !part.trim().is_empty())
@@ -667,18 +716,20 @@ fn input_parameter(part: &str) -> Option<Option<String>> {
     Some(typed.then_some(name.to_lowercase()))
 }
 
-fn exposed_schemas(repo: &RepoView<'_>) -> BTreeSet<String> {
-    let exposed: BTreeSet<String> = repo
-        .files
+/// The schemas that the configuration of `project` names, or that all of them together name when
+/// no project is given. `None` when none does.
+fn exposed_schemas(repo: &RepoView<'_>, project: Option<&str>) -> Option<BTreeSet<String>> {
+    repo.files
         .iter()
-        .filter(|(path, _)| matches_any_glob(&[CONFIG_GLOB], path))
-        .flat_map(|(_, content)| parse_exposed_schemas(content))
-        .collect();
-    if exposed.is_empty() {
-        parse_exposed_schemas("")
-    } else {
-        exposed
-    }
+        .filter(|(path, _)| match project {
+            Some(folder) => *path == format!("{folder}{SUPABASE_FOLDER}/config.toml"),
+            None => matches_any_glob(&[CONFIG_GLOB], path),
+        })
+        .filter_map(|(_, content)| named_exposed_schemas(content))
+        .reduce(|mut all, more| {
+            all.extend(more);
+            all
+        })
 }
 
 /// Whether a statement uses what only a Supabase or PostgREST database has.

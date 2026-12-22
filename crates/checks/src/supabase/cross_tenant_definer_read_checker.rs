@@ -80,8 +80,9 @@
 //! cross-function analysis: the function body is the unit of analysis, exactly as in every
 //! other checker in this corpus.
 
-use super::function_access::{FunctionAccess, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
+use super::function_access::{functions_of, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
 use super::splitter::{parse_dollar_tag, SqlStatement};
+use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_DEFINER_CROSS_TENANT_READ: &str = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1";
@@ -118,8 +119,7 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        FunctionAccess::read(repo)
-            .functions(parse_create_function_candidate)
+        functions_of(repo, parse_create_function_candidate)
             .iter()
             .filter_map(|(f, facts)| {
                 if !f.security_definer {
@@ -134,7 +134,7 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
                 }
                 // The yes-or-no helper that access policies call hands back no rows. Every
                 // project has one, so only a grant by name makes it worth a finding.
-                let helper = facts.returns_boolean && facts.reach != Reach::Granted;
+                let helper = facts.returns_boolean && !facts.reach.is_granted_by_name();
                 if facts.reach == Reach::No || helper {
                     return None;
                 }
@@ -315,47 +315,6 @@ fn parse_qualified_name(chars: &[char], i: usize) -> Option<((String, String), u
     Some(((DEFAULT_SCHEMA.to_string(), first), j))
 }
 
-fn extract_paren_inner(chars: &[char], open_idx: usize) -> Option<(Vec<char>, usize)> {
-    if chars.get(open_idx) != Some(&'(') {
-        return None;
-    }
-    let mut depth: i32 = 1;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let start = open_idx + 1;
-    let mut i = start;
-    while i < chars.len() {
-        let ch = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' => quote = Some(ch),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((chars[start..i].to_vec(), i));
-                    }
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    None
-}
-
 fn find_dollar_quoted_body(chars: &[char], from: usize) -> Option<(usize, usize)> {
     let open_idx =
         (from..chars.len()).find(|&i| chars[i] == '$' && parse_dollar_tag(chars, i).is_some())?;
@@ -376,45 +335,25 @@ fn find_dollar_quoted_body(chars: &[char], from: usize) -> Option<(usize, usize)
 }
 
 /// Split `chars` into top-level comma-separated segments — quote-aware and depth-aware.
-/// Identical mechanism to `dynamic_sql_exec_checker::split_top_level_commas`.
 fn split_top_level_commas(chars: &[char]) -> Vec<String> {
     let mut args = Vec::new();
     let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
     let mut start = 0usize;
     let mut i = 0usize;
     while i < chars.len() {
-        let c = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
+        if let Some(end) = quoted_end(chars, i) {
+            i = end;
             continue;
         }
-        match quote {
-            Some(q) => {
-                if c == '\\' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
+        match chars[i] {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                let arg: String = chars[start..i].iter().collect();
+                args.push(arg.trim().to_string());
+                start = i + 1;
             }
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => {
-                    args.push(
-                        chars[start..i]
-                            .iter()
-                            .collect::<String>()
-                            .trim()
-                            .to_string(),
-                    );
-                    start = i + 1;
-                }
-                _ => {}
-            },
+            _ => {}
         }
         i += 1;
     }
@@ -485,9 +424,9 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
     let mut after_params = skip_ws(&lower, after_name);
     let mut params: Vec<String> = Vec::new();
     if lower.get(after_params) == Some(&'(') {
-        if let Some((inner, close_idx)) = extract_paren_inner(&raw, after_params) {
-            params = parse_param_names(&inner);
-            after_params = close_idx + 1;
+        if let Some(close) = closing_paren(&raw, after_params) {
+            params = parse_param_names(&raw[after_params + 1..close]);
+            after_params = close + 1;
         }
     }
 
@@ -511,50 +450,6 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
 }
 
 // ── function-body scan: read shape, param filter, authorization predicate ──────────────
-
-/// Strip `--` line comments and `/* */` block comments (non-nesting) from a plpgsql body,
-/// treating `'...'` and `"..."` as opaque. Byte-for-byte the same mechanism as
-/// `privileged_no_authz_checker::strip_sql_comments` — duplicated per this module's convention.
-fn strip_sql_comments(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::with_capacity(body.len());
-    let mut i = 0usize;
-    let mut quote: Option<char> = None;
-    while i < chars.len() {
-        let c = chars[i];
-        if let Some(q) = quote {
-            out.push(c);
-            if c == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
 
 /// Find the next occurrence of `word` (a standalone token) in `chars`, starting at `from`.
 /// Byte-for-byte the same mechanism as `dynamic_sql_exec_checker::find_word_from`.
