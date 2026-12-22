@@ -123,8 +123,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | b6-2 | B6/index_in_a_later_change |  | SQL-DB-INDEX-1 at `supabase/migrations/20260915090000_orders_team.sql:1` |
 | b6-3 | B6/no_second_migration |  | SQL-DB-INDEX-1 at `supabase/migrations/20260915090000_orders_team.sql:1` |
 | b7-1 | B7/a_name_function_around_a_value |  | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 at `supabase/migrations/20260901090000_count_rows.sql:11` |
-| b7-2 | B7/each_function_in_its_place | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 |  |
-| b7-3 | B7/the_caller_chooses_any_table |  | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 at `supabase/migrations/20260901090000_count_rows.sql:7` |
+| b7-2 | B7/a_quoting_function_of_the_app |  | SEC-NO-RAW-SQL-CONCAT-1 at `lib/notes.ts:6` |
+| b7-3 | B7/each_function_in_its_place | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1<br>SEC-NO-RAW-SQL-CONCAT-1 |  |
+| b7-4 | B7/the_caller_chooses_any_table |  | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 at `supabase/migrations/20260901090000_count_rows.sql:7` |
 | b8-1 | B8/one_database_function | ARCH-EXPLICIT-TX-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 |  |
 | b8-2 | B8/two_saves_that_belong_together |  | ARCH-EXPLICIT-TX-1 at `src/payments/service.ts:6` |
 | b8-3 | B8/writes_that_stand_alone | ARCH-EXPLICIT-TX-1 |  |
