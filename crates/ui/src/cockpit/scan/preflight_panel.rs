@@ -58,7 +58,7 @@ impl PendingStart {
 
 /// The files of one repo the inspection would leave out for one reason.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
-pub(in crate::cockpit) struct LeftOutView {
+pub(crate) struct LeftOutView {
     #[serde(default)]
     pub reason: String,
     #[serde(default)]
@@ -67,7 +67,7 @@ pub(in crate::cockpit) struct LeftOutView {
 
 /// What the inspection would read of one repo.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
-pub(in crate::cockpit) struct RepoAdmissionView {
+pub(crate) struct RepoAdmissionView {
     #[serde(default)]
     pub repo: String,
     #[serde(default)]
@@ -86,7 +86,7 @@ const SUGGESTED_LIMIT_NOTE: &str = "The suggested limit is half again as much as
 
 /// The plan, as the server sends it.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
-pub(in crate::cockpit) struct PlanView {
+pub(crate) struct PlanView {
     #[serde(default)]
     pub repos: Vec<RepoAdmissionView>,
     #[serde(default)]
@@ -113,7 +113,7 @@ pub(in crate::cockpit) struct PlanView {
 /// A credential the inspection needs and the app does not hold (#1185): which one, how to say it
 /// and the server's sentence. Start is off while one is missing.
 #[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
-pub(in crate::cockpit) struct MissingCredentialView {
+pub(crate) struct MissingCredentialView {
     /// The credential's name in the keychain, `anthropic_api_key`.
     #[serde(default)]
     pub name: String,
@@ -126,7 +126,7 @@ pub(in crate::cockpit) struct MissingCredentialView {
 
 /// Where the pre-flight stands.
 #[derive(Clone, PartialEq, Debug)]
-pub(in crate::cockpit) enum PreflightState {
+pub(crate) enum PreflightState {
     Loading,
     /// The plan, what Start would say when it would refuse and the credential the inspection
     /// needs but the app does not hold.
@@ -228,9 +228,14 @@ fn failed_line(why: &str) -> String {
     )
 }
 
+/// Said under a refusal that asks for a spend limit when the inspection calls no model, so no
+/// limit is suggested.
+const NO_LIMIT_SUGGESTED: &str = "No limit is suggested because this inspection costs nothing. \
+     Any amount above zero is enough.";
+
 /// The panel. `on_start` sends the inspection; `on_back` closes the panel without sending it.
 #[component]
-pub(in crate::cockpit) fn PreflightPanel(
+pub(crate) fn PreflightPanel(
     state: PreflightState,
     /// The inspection calls a model. Without one the panel shows no cost figure or warning.
     #[props(default = true)]
@@ -369,6 +374,10 @@ pub(in crate::cockpit) fn PreflightPanel(
                     }
                     if let Some(why) = start_refusal {
                         p { class: "preflight-refusal", role: "alert", "{why}" }
+                        // The refusal points to a suggestion this panel does not show.
+                        if !model_calls && why.contains("the pre-flight suggests one") {
+                            p { class: "preflight-note", "{NO_LIMIT_SUGGESTED}" }
+                        }
                     }
                     if model_calls {
                         details { class: "preflight-text",

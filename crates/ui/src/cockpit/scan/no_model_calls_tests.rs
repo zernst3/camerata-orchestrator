@@ -206,3 +206,32 @@ async fn a_limit_that_cannot_be_read_stays_open_with_the_ai_review_off() {
     let field = limit_field(&screen);
     assert!(!field.contains("disabled"), "{field}");
 }
+
+/// A client engagement with no limit: the refusal points to a suggestion this panel does not
+/// show, so the panel says there is none and what is enough.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refusal_for_a_missing_limit_says_why_none_is_suggested() {
+    let (server, _) = server_for("agent", true).await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/plan"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true,
+            "plan": { "repos": [], "total_files": 10, "total_lines": 1234, "warnings": [] },
+            "start_refusal": "A client engagement needs a spend limit. Enter one above zero in \
+                              US dollars (the pre-flight suggests one), then start again.",
+        })))
+        .with_priority(0)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = screen_with("", "deterministic").await;
+    let preflight = open_preflight(&mut screen).await;
+    assert!(
+        preflight.contains(
+            "No limit is suggested because this inspection costs nothing. Any amount above zero \
+             is enough."
+        ),
+        "{preflight}"
+    );
+}

@@ -5,7 +5,24 @@
 use serde_json::json;
 
 use super::full_app::INSPECTION;
-use super::support::{js_str, Seed, Stack};
+use super::support::{js_str, ready_to_inspect, Seed, SeededProject, Stack};
+
+// A story's seed is an associated constant on `Seed`, declared in the story's own file.
+#[allow(non_upper_case_globals)]
+impl Seed {
+    /// The project ready to inspect, as a client engagement.
+    pub const InspectForAClient: Seed = Seed::variant("base").then(ready_for_a_client);
+}
+
+fn ready_for_a_client(project: &SeededProject) {
+    ready_to_inspect(project);
+    let id = project.project;
+    let answer = project.post(
+        &format!("/api/projects/{id}/client-engagement"),
+        &json!({ "client_engagement": true }),
+    );
+    assert_eq!(answer["project"]["client_engagement"], true, "{answer}");
+}
 
 const LINE: &str = "This inspection makes no model calls, so it costs nothing.";
 const HINT: &str = "Used when the AI review is on.";
@@ -86,5 +103,119 @@ fn with_the_ai_review_off_the_cost_figures_give_way_to_one_line_and_the_run_cost
     stack.click("#preflight-start", "Start inspection");
     stack.click("#review-open", "Review");
     stack.wait_text(".triage-tab", "Tree");
+    stack.assert_no_model_calls();
+}
+
+/// The project open on the Inspection screen with its rules proposed.
+fn proposed(seed: Seed) -> Stack {
+    let stack = Stack::open_app(seed);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.script_platform(&json!({ "folders": [stack.clone] }));
+    stack.click("[data-tour='repo-add']", "");
+    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
+    stack.click(".onboard-cta", "Propose rules");
+    stack.wait_text("#inspection-estimate", "Estimated cost");
+    stack
+}
+
+/// Move the keyboard to `selector`.
+fn focus(stack: &Stack, selector: &str) {
+    stack.wait_for(
+        &format!("{selector} to be on and ready"),
+        &format!(
+            "!!document.querySelector({}) && !document.querySelector({}).disabled",
+            js_str(selector),
+            js_str(selector)
+        ),
+    );
+    stack.js(&format!(
+        "document.querySelector({}).focus()",
+        js_str(selector)
+    ));
+}
+
+#[test]
+fn by_keyboard_the_ai_review_is_switched_off_and_the_inspection_runs() {
+    let stack = proposed(Seed::Inspect);
+    focus(&stack, "#inspection-checks");
+    stack.key("ArrowDown");
+    stack.wait_text("#inspection-estimate", LINE);
+    focus(&stack, "[data-tour='run-inspection']");
+    stack.key("Enter");
+    focus(&stack, "#preflight-start");
+    stack.key("Enter");
+    stack.click("#review-open", "Review");
+    stack.wait_text(".triage-tab", "Tree");
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn a_client_project_is_refused_without_a_limit_and_starts_once_one_is_typed() {
+    let stack = proposed(Seed::InspectForAClient);
+    pick_checks(&stack, "deterministic");
+    stack.wait_text("#inspection-estimate", LINE);
+    assert!(!limit_is_off(&stack), "a client start needs the limit");
+    stack.click(
+        "[data-tour='run-inspection']",
+        "Inspect code against selected rules",
+    );
+    stack.wait_text(".preflight-refusal", "spend limit");
+    assert!(stack
+        .text("#inspection-preflight")
+        .contains("No limit is suggested because this inspection costs nothing."));
+    assert!(stack.js_bool("document.querySelector('#preflight-start').disabled"));
+
+    stack.type_into(LIMIT, "", "1");
+    inspect(&stack);
+    stack.click("#preflight-start", "Start inspection");
+    stack.click("#review-open", "Review");
+    stack.wait_text(".triage-tab", "Tree");
+    stack.assert_no_model_calls();
+}
+
+/// Attempts to break it: the choice switched while the pre-flight is loading, a limit that
+/// cannot be read corrected after the AI review is off, and Start pressed twice.
+#[test]
+fn switching_while_loading_a_bad_limit_and_two_presses_of_start_leave_one_inspection() {
+    let stack = proposed(Seed::Inspect);
+    // Switch while the pre-flight is being worked out: no figure from the old choice is left.
+    stack.js(
+        "(() => { document.querySelector(\"[data-tour='run-inspection']\").click(); \
+         const s = document.querySelector('#inspection-checks'); s.value = 'deterministic'; \
+         s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()",
+    );
+    stack.wait_text("#inspection-estimate", LINE);
+    assert!(
+        !stack.page_text().contains("Projected cost: about $"),
+        "{}",
+        stack.page_text()
+    );
+
+    // A limit that cannot be read, typed with the AI review on, corrected with it off.
+    pick_checks(&stack, "all");
+    stack.wait_text("#inspection-estimate", "Estimated cost");
+    stack.type_into(LIMIT, "", "five");
+    pick_checks(&stack, "deterministic");
+    stack.wait_text("#inspection-estimate", LINE);
+    assert!(!limit_is_off(&stack), "the field stays open to be corrected");
+    stack.type_into(LIMIT, "", "5");
+    stack.wait_for(
+        "the field to be off once it reads as a figure",
+        "document.querySelector('#inspection-spend-limit').disabled",
+    );
+
+    inspect(&stack);
+    stack.js(
+        "(() => { const b = document.querySelector('#preflight-start'); b.click(); b.click(); \
+         return true; })()",
+    );
+    stack.click("#review-open", "Review");
+    stack.wait_text(".triage-tab", "Tree");
+    let saved = stack.store("inspections");
+    assert_eq!(
+        saved["entries"].as_array().map(Vec::len),
+        Some(1),
+        "{saved}"
+    );
     stack.assert_no_model_calls();
 }
