@@ -1,34 +1,38 @@
-//! What the inspection can say about each selected rule, worked out once for every surface.
+//! What the package may say about each rule, worked out once for an export.
 //!
 //! `provenance.audited_rule_ids` lists the rules that were SELECTED. Selection is not a check: a
 //! rule whose tool was missing, whose pass failed or that the spend limit stopped is on that list
-//! too. The scorecard, the Start here line, the Rules checked sheet, the coverage files and the
-//! counts used to read the list as "checked", so a rule that never ran was printed as checked and
-//! clean beside its own row on Not checked. They all read [`rule_results`] now, which takes the
-//! answer from the ledger, repo by repo, through the one cell definition
-//! ([`crate::onboard::patterns_matrix::cell_with`]).
+//! too. [`RuleOutcomes`] is the one place that decides, from facts nothing later overwrites: did
+//! the rule run in each repo, on how much of it, what was found there and what was ruled out. The
+//! result and the gap are kept apart, because a rule that found something can still have read
+//! only part of the code and a ruling takes away a finding, never a gap.
+//!
+//! The scorecard, the Start here line, the Rules checked and Not checked sheets, the coverage
+//! files, the healthy list and the counts all read it through
+//! [`super::ReviewedReport::rule_outcomes`], which works it out on first use and keeps it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::onboard::patterns_matrix::RuleRows;
 use crate::onboard::ScanReport;
-use crate::scan_ledger::CellState;
+use crate::scan_ledger::{CellState, RuleLedgerEntry};
 
 /// The reason of a rule with a gap that the ledger's own list does not name.
 const NOT_CHECKED_IN_FULL: &str = "Selected for this inspection and not checked in full.";
 
-/// The result of one selected rule over every repo of the report.
+/// What came of one rule over every repo of the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RuleResult {
-    /// The rule has a problem in at least one repo.
+    /// The rule has an open problem in at least one repo.
     Found,
-    /// Checked everywhere it applies, with no problem.
+    /// Checked in full everywhere it applies, with nothing to report.
     Clean,
-    /// Checked, no problem to report, and still not shown clean: the model judged the rule's
-    /// wording unmet but harmless.
+    /// Checked in full, no problem to report, and still not shown clean: the rows record a
+    /// convention, or the model judged the rule's wording unmet but harmless.
     NotShownClean,
-    /// Clean in at least one repo and not checked, or not in full, in another.
+    /// No open problem, and only part of what the rule applies to was checked.
     PartlyChecked,
-    /// Not checked in full in any repo it applies to.
+    /// Not checked in any repo it applies to.
     NotChecked,
     /// No repo holds anything the rule covers.
     NothingToCheck,
@@ -38,11 +42,6 @@ impl RuleResult {
     /// The rule was checked: it found something or was looked at everywhere it applies.
     pub(crate) fn checked(self) -> bool {
         matches!(self, Self::Found | Self::Clean | Self::NotShownClean)
-    }
-
-    /// At least one repo the rule applies to was not checked for it in full.
-    pub(crate) fn has_gap(self) -> bool {
-        matches!(self, Self::PartlyChecked | Self::NotChecked)
     }
 
     /// The word of the `result` field of the coverage files.
@@ -58,108 +57,26 @@ impl RuleResult {
     }
 }
 
-/// The rules of each result, for the scorecard cell and the Start here line.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ResultTally {
-    pub(crate) checked: usize,
-    pub(crate) found: usize,
-    pub(crate) clean: usize,
-    pub(crate) with_gap: usize,
-    pub(crate) nothing_to_check: usize,
+/// What came of one rule in one repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepoOutcome {
+    pub(crate) repo: String,
+    pub(crate) state: CellState,
+    /// The rule applies to the repo and was not checked there in full.
+    pub(crate) gap: bool,
 }
 
-impl ResultTally {
-    pub(crate) fn of(results: impl Iterator<Item = RuleResult>) -> Self {
-        let mut t = Self::default();
-        for r in results {
-            t.checked += usize::from(r.checked());
-            t.found += usize::from(r == RuleResult::Found);
-            t.clean += usize::from(r == RuleResult::Clean);
-            t.with_gap += usize::from(r.has_gap());
-            t.nothing_to_check += usize::from(r == RuleResult::NothingToCheck);
-        }
-        t
-    }
-}
-
-/// The cell of (rule, repo). An entry that names no repo speaks for every repo that has none of
-/// its own.
-fn cell_of(
-    report: &ScanReport,
-    rule_id: &str,
-    repo: &str,
-    ruled_out: &dyn Fn(&crate::onboard::Finding) -> bool,
-) -> CellState {
-    let cell = crate::onboard::patterns_matrix::cell_with(report, rule_id, repo, ruled_out);
-    match report.ledger.rule_for_repo(rule_id, "") {
-        Some(shared)
-            if !matches!(cell, CellState::Violated { .. })
-                && report.ledger.rule_for_repo(rule_id, repo).is_none() =>
-        {
-            shared.cell_state()
-        }
-        _ => cell,
-    }
-}
-
-/// Whether the repo's entry was checked in full and judged not a problem there.
-fn judged_harmless(report: &ScanReport, rule_id: &str, repo: &str) -> bool {
-    report
-        .ledger
-        .rule_for_repo(rule_id, repo)
-        .or_else(|| report.ledger.rule_for_repo(rule_id, ""))
-        .is_some_and(|e| {
-            e.ran
-                && e.judged_not_a_problem
-                && e.partial_reason.is_none()
-                && e.findings_emitted == 0
-                && !e.not_applicable
-        })
-}
-
-fn result_of(
-    report: &ScanReport,
-    rule_id: &str,
-    ruled_out: &dyn Fn(&crate::onboard::Finding) -> bool,
-) -> RuleResult {
-    let (mut clean, mut gap, mut harmless) = (false, false, false);
-    for repo in &report.repos {
-        match cell_of(report, rule_id, repo, ruled_out) {
-            CellState::Violated { .. } => return RuleResult::Found,
-            CellState::Clean => clean = true,
-            CellState::NotApplicable { .. } => {}
-            CellState::NotReviewed { .. } if judged_harmless(report, rule_id, repo) => {
-                harmless = true;
-            }
-            CellState::NotReviewed { .. } => gap = true,
-        }
-    }
-    match (clean || harmless, gap, harmless) {
-        (true, true, _) => RuleResult::PartlyChecked,
-        (true, false, true) => RuleResult::NotShownClean,
-        (true, false, false) => RuleResult::Clean,
-        (false, true, _) => RuleResult::NotChecked,
-        (false, false, _) => RuleResult::NothingToCheck,
-    }
-}
-
-/// The result of every selected rule, by rule id. Empty for a report whose ledger recorded no
-/// rule at all (one saved before the ledger existed): its callers keep to the findings, the only
-/// record it has.
-pub(crate) fn rule_results(
-    report: &ScanReport,
-    dispositions: &HashMap<String, super::DispositionWire>,
-) -> BTreeMap<String, RuleResult> {
-    if report.ledger.rules().next().is_none() {
-        return BTreeMap::new();
-    }
-    let ruled_out = |f: &crate::onboard::Finding| super::is_ruled_out(dispositions, f);
-    report
-        .provenance
-        .audited_rule_ids
-        .iter()
-        .map(|id| (id.clone(), result_of(report, id, &ruled_out)))
-        .collect()
+/// What came of one rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RuleOutcome {
+    /// The rule was selected for the inspection. The other rules of the ledger are always run:
+    /// they are never counted as checked, and their gaps are.
+    pub(crate) selected: bool,
+    pub(crate) result: RuleResult,
+    /// In at least one repo it applies to, the rule was not checked in full. True beside `Found`
+    /// too; never beside `Clean`.
+    pub(crate) gap: bool,
+    pub(crate) by_repo: Vec<RepoOutcome>,
 }
 
 /// One rule of the Not checked sheet.
@@ -167,35 +84,228 @@ pub(crate) fn rule_results(
 pub(crate) struct RuleGap {
     pub(crate) rule_id: String,
     pub(crate) reason: String,
-    /// The rule ran on part of the code, so the sheet never says that it did not run.
-    pub(crate) ran_in_part: bool,
+    pub(crate) kind: GapKind,
 }
 
-/// The selected rules that were not checked in full, each with its reason, for the Not checked
-/// sheet: the ledger's own list, then every selected rule with a gap the list does not name
-/// (nothing was recorded for it). Sorted by rule id.
-pub(crate) fn rules_with_a_gap(
-    report: &ScanReport,
-    results: &BTreeMap<String, RuleResult>,
-) -> Vec<RuleGap> {
-    let ran = |id: &str| report.ledger.rule(id).is_some_and(|e| e.ran);
-    let mut out: BTreeMap<String, String> = report
-        .ledger
-        .excluded_rules()
-        .into_iter()
-        .map(|(id, why)| (id.to_string(), why.to_string()))
-        .collect();
-    for (id, _) in results.iter().filter(|(_, r)| r.has_gap()) {
-        out.entry(id.clone())
-            .or_insert_with(|| NOT_CHECKED_IN_FULL.to_string());
+/// Why a rule is on the Not checked sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GapKind {
+    NotRun,
+    /// The rule ran on part of the code, so the sheet never says that it did not run.
+    PartOfFiles,
+    /// Nothing the rule covers is in the code: listed, and not counted as a gap.
+    NothingToCheck,
+}
+
+/// The outcome of every rule of a report: the selected ones, and every other rule its ledger names
+/// (the ones the engine always runs). Empty for a report whose ledger recorded no rule at all (one
+/// saved before the ledger existed): its readers keep to the findings, the only record it has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RuleOutcomes {
+    rules: BTreeMap<String, RuleOutcome>,
+    /// The rule rows of the Not checked sheet, by rule id.
+    listed: Vec<RuleGap>,
+}
+
+impl RuleOutcomes {
+    pub(crate) fn of(
+        report: &ScanReport,
+        dispositions: &HashMap<String, super::DispositionWire>,
+    ) -> Self {
+        #[cfg(test)]
+        work::pass();
+        let selected: BTreeSet<&str> = report
+            .provenance
+            .audited_rule_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        // Every entry by rule, so an entry whose repo the report does not list is not lost.
+        let mut entries: BTreeMap<&str, Vec<&RuleLedgerEntry>> = BTreeMap::new();
+        for e in report.ledger.rules() {
+            entries.entry(e.rule_id.as_str()).or_default().push(e);
+        }
+        if entries.is_empty() {
+            return Self::default();
+        }
+        for id in &selected {
+            entries.entry(id).or_default();
+        }
+        let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
+        let ruled_out = |f: &crate::onboard::Finding| super::is_ruled_out(dispositions, f);
+        let rules: BTreeMap<String, RuleOutcome> = entries
+            .iter()
+            .map(|(id, entries)| {
+                #[cfg(test)]
+                work::rule(report.findings.len());
+                let rows = RuleRows::of(report, id, &fits, &ruled_out);
+                let outcome = outcome_of(report, &rows, entries, selected.contains(id));
+                (id.to_string(), outcome)
+            })
+            .collect();
+        let listed = listed_rules(report, &rules);
+        Self { rules, listed }
     }
-    out.into_iter()
-        .map(|(rule_id, reason)| RuleGap {
-            ran_in_part: ran(&rule_id),
-            rule_id,
-            reason,
+
+    /// The outcome of a rule. `None` for every rule of a report with no ledger.
+    pub(crate) fn get(&self, rule_id: &str) -> Option<&RuleOutcome> {
+        self.rules.get(rule_id)
+    }
+
+    /// The rule rows of the Not checked sheet, sorted by rule id.
+    pub(crate) fn listed(&self) -> &[RuleGap] {
+        &self.listed
+    }
+
+    /// The rules the engine always runs that were not selected and were not checked in full. The
+    /// Not checked sheet names them, so every "not fully checked" number counts them.
+    pub(crate) fn unselected_gaps(&self) -> impl Iterator<Item = &str> {
+        self.rules
+            .iter()
+            .filter(|(_, o)| o.gap && !o.selected)
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// The tally of the whole report. `None` for a report with no ledger.
+    pub(crate) fn tally(&self) -> Option<ResultTally> {
+        (!self.rules.is_empty()).then(|| {
+            ResultTally::of(
+                self.rules
+                    .values()
+                    .filter(|o| o.selected)
+                    .map(|o| (o.result, o.gap)),
+            )
+            .with_unselected_gaps(self.unselected_gaps().count())
+        })
+    }
+}
+
+fn outcome_of(
+    report: &ScanReport,
+    rows: &RuleRows<'_>,
+    entries: &[&RuleLedgerEntry],
+    selected: bool,
+) -> RuleOutcome {
+    let (mut found, mut ran, mut harmless) = (false, false, false);
+    let (mut clean, mut convention) = (false, false);
+    let by_repo: Vec<RepoOutcome> = report
+        .repos
+        .iter()
+        .map(|repo| {
+            let state = rows.cell(report, repo);
+            let entry = rows.entry(report, repo).map(|(e, _)| e);
+            // The whole repo was looked at and the rule judged not a problem in it.
+            let judged_harmless = entry.is_some_and(|e| {
+                e.ran && e.judged_not_a_problem && e.partial_reason.is_none() && !e.not_applicable
+            }) && !rows.not_assessed_in(repo);
+            let not_reviewed = matches!(state, CellState::NotReviewed { .. });
+            let gap = match entry {
+                Some(e) => e.not_checked_in_full() || (not_reviewed && !judged_harmless),
+                // Nothing recorded: a gap of a rule that was asked for, also beside a finding.
+                None => selected && report.ledger.rule_applies_to_repo(rows.rule_id(), repo),
+            };
+            let applies = !matches!(state, CellState::NotApplicable { .. });
+            found |= matches!(state, CellState::Violated { .. });
+            clean |= state == CellState::Clean;
+            harmless |= not_reviewed && judged_harmless;
+            convention |= rows.convention_in(repo);
+            ran |= (applies || gap) && entry.is_some_and(|e| e.ran);
+            RepoOutcome {
+                repo: repo.clone(),
+                state,
+                gap,
+            }
+        })
+        .collect();
+    // An entry for a repo the report does not list still says what was not checked.
+    let elsewhere = entries
+        .iter()
+        .filter(|e| !e.repo.is_empty() && !report.repos.contains(&e.repo))
+        .any(|e| e.not_checked_in_full());
+    let gap = elsewhere || by_repo.iter().any(|r| r.gap);
+    let result = if found {
+        RuleResult::Found
+    } else if gap && ran {
+        RuleResult::PartlyChecked
+    } else if gap {
+        RuleResult::NotChecked
+    } else if harmless || (clean && convention) {
+        RuleResult::NotShownClean
+    } else if clean {
+        RuleResult::Clean
+    } else {
+        RuleResult::NothingToCheck
+    };
+    RuleOutcome {
+        selected,
+        result,
+        gap,
+        by_repo,
+    }
+}
+
+/// The ledger's own list of rules that did not run or ran on part of the code, then every other
+/// rule with a gap (nothing was recorded for it in a repo it applies to).
+fn listed_rules(report: &ScanReport, rules: &BTreeMap<String, RuleOutcome>) -> Vec<RuleGap> {
+    let mut reasons: BTreeMap<&str, &str> = report.ledger.excluded_rules().into_iter().collect();
+    for (id, _) in rules.iter().filter(|(_, o)| o.gap) {
+        reasons.entry(id).or_insert(NOT_CHECKED_IN_FULL);
+    }
+    reasons
+        .into_iter()
+        .map(|(rule_id, reason)| {
+            let kind = if !rules.get(rule_id).is_some_and(|o| o.gap) {
+                GapKind::NothingToCheck
+            } else if report.ledger.rule(rule_id).is_some_and(|e| e.ran) {
+                GapKind::PartOfFiles
+            } else {
+                GapKind::NotRun
+            };
+            RuleGap {
+                rule_id: rule_id.to_string(),
+                reason: reason.to_string(),
+                kind,
+            }
         })
         .collect()
+}
+
+/// The rules of each result, for the scorecard cell and the Start here line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ResultTally {
+    pub(crate) checked: usize,
+    pub(crate) found: usize,
+    pub(crate) clean: usize,
+    /// Every rule not checked in full, those that found something included.
+    pub(crate) with_gap: usize,
+    /// The rules of `with_gap` that found something: they are in `checked` too.
+    pub(crate) found_with_gap: usize,
+    /// The rules of `with_gap` that ran on part of the code and have no open problem.
+    pub(crate) partly: usize,
+    pub(crate) nothing_to_check: usize,
+}
+
+impl ResultTally {
+    /// The tally of rules given as (result, gap).
+    pub(crate) fn of(rules: impl Iterator<Item = (RuleResult, bool)>) -> Self {
+        let mut t = Self::default();
+        for (r, gap) in rules {
+            t.checked += usize::from(r.checked());
+            t.found += usize::from(r == RuleResult::Found);
+            t.clean += usize::from(r == RuleResult::Clean);
+            t.with_gap += usize::from(gap);
+            t.found_with_gap += usize::from(gap && r == RuleResult::Found);
+            t.partly += usize::from(r == RuleResult::PartlyChecked);
+            t.nothing_to_check += usize::from(r == RuleResult::NothingToCheck);
+        }
+        t
+    }
+
+    /// This tally with `n` more rules not checked in full that were not selected.
+    pub(crate) fn with_unselected_gaps(mut self, n: usize) -> Self {
+        self.with_gap += n;
+        self
+    }
 }
 
 /// The scorecard cell: how many rules of the area were checked, how many of those are clean and
@@ -213,4 +323,30 @@ pub(crate) fn scorecard_rules_line(checked: usize, clean: usize, tally: ResultTa
         ));
     }
     line
+}
+
+/// How much work the outcomes took, for the test that holds an export to one pass.
+#[cfg(test)]
+pub(crate) mod work {
+    use std::cell::Cell;
+    thread_local! {
+        /// Passes over the rules, rules worked out and rows read for them.
+        static SEEN: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+    }
+
+    pub(super) fn pass() {
+        SEEN.with(|s| s.set((s.get().0 + 1, s.get().1, s.get().2)));
+    }
+
+    pub(super) fn rule(rows: usize) {
+        SEEN.with(|s| s.set((s.get().0, s.get().1 + 1, s.get().2 + rows)));
+    }
+
+    pub(crate) fn reset() {
+        SEEN.with(|s| s.set((0, 0, 0)));
+    }
+
+    pub(crate) fn seen() -> (usize, usize, usize) {
+        SEEN.with(Cell::get)
+    }
 }

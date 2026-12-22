@@ -149,9 +149,19 @@ pub struct ReviewedReport {
     /// What the Engine Check store holds about this run, attached by the caller that has the
     /// store ([`Self::with_engine_check`]). Nothing recorded holds nothing.
     engine_check: crate::engine_check::EngineCheckEvidence,
+    /// What came of each rule, worked out on first use ([`Self::rule_outcomes`]).
+    rule_outcomes: std::sync::OnceLock<super::rule_results::RuleOutcomes>,
 }
 
 impl ReviewedReport {
+    /// What the package may say about each rule. Worked out once: every surface of an export
+    /// reads this one answer.
+    pub(crate) fn rule_outcomes(&self) -> &super::rule_results::RuleOutcomes {
+        self.rule_outcomes.get_or_init(|| {
+            super::rule_results::RuleOutcomes::of(self.report.as_scan_report(), &self.dispositions)
+        })
+    }
+
     /// The live rulings on a standard the overlay was applied with.
     pub fn standards(&self) -> &[camerata_api_types::decisions::StandardRuling] {
         &self.standards
@@ -167,6 +177,8 @@ impl ReviewedReport {
     pub(crate) fn in_todays_words(&self) -> ReviewedReport {
         ReviewedReport {
             report: self.report.in_todays_words(),
+            // The reasons it holds are text of the report, so it is worked out again.
+            rule_outcomes: std::sync::OnceLock::new(),
             ..self.clone()
         }
     }
@@ -257,6 +269,8 @@ impl ReviewedReport {
 
     fn with_legacy(mut self, dispositions: HashMap<String, DispositionWire>, unfold: bool) -> Self {
         self.dispositions = dispositions;
+        // Worked out from the decisions and the rows, which both change here.
+        self.rule_outcomes = std::sync::OnceLock::new();
         self.legacy = true;
         // An older client's rulings unfold the places they leave open, like the store's.
         let ruled_out: HashSet<String> = self
@@ -534,6 +548,7 @@ pub fn apply_overlay_with_standards(
             .cloned()
             .collect(),
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
+        rule_outcomes: std::sync::OnceLock::new(),
     }
 }
 

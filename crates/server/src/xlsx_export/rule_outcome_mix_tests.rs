@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use camerata_api_types::audit::{FindingKind, NotAssessedKind, NotAssessedReason};
+use camerata_api_types::audit::{
+    ConventionObservedKind, FindingKind, NotAssessedKind, NotAssessedReason,
+};
 
 use crate::onboard::{Finding, ScanReport};
 use crate::report_export::{build_report_json, ReportOptions, ReviewedReport};
@@ -29,9 +31,11 @@ enum End {
     NoFiles,
     /// It ran, and the model judged the rule's wording unmet and harmless.
     Harmless,
+    /// It found nothing wrong and noted a convention the repo follows.
+    Convention,
 }
 
-const ENDS: [End; 7] = [
+const ENDS: [End; 8] = [
     End::Found,
     End::Clean,
     End::Unfinished,
@@ -39,6 +43,7 @@ const ENDS: [End; 7] = [
     End::NotRun,
     End::NoFiles,
     End::Harmless,
+    End::Convention,
 ];
 
 /// The ends of a report saved without a run record: its rows are all it has. `Unfinished` is left
@@ -62,21 +67,33 @@ enum Class {
 /// One rule: how its check ended in each repo.
 type Rule = Vec<End>;
 
-/// The class the reader must be told, and whether the rule is on the Not checked sheet.
-fn class_of(rule: &Rule) -> (Class, bool) {
+/// What the reader must be told of one rule.
+struct Told {
+    class: Class,
+    /// It counts as not fully checked, beside a problem too.
+    gap: bool,
+    /// The Not checked sheet names it.
+    listed: bool,
+}
+
+fn told(rule: &Rule) -> Told {
     let any = |ends: &[End]| rule.iter().any(|e| ends.contains(e));
-    let gap = any(&[End::Unfinished, End::FoundUnfinished, End::NotRun]);
-    if any(&[End::Found, End::FoundUnfinished]) {
-        (Class::Found, gap)
+    let gap = any(&[End::Unfinished, End::NotRun]);
+    let class = if any(&[End::Found, End::FoundUnfinished]) {
+        Class::Found
     } else if gap {
-        (Class::Gap, true)
-    } else if any(&[End::Harmless]) {
-        (Class::Harmless, false)
+        Class::Gap
+    } else if any(&[End::Harmless, End::Convention]) {
+        Class::Harmless
     } else if any(&[End::Clean]) {
-        (Class::Clean, false)
+        Class::Clean
     } else {
-        (Class::Nothing, true)
-    }
+        Class::Nothing
+    };
+    // A rule that found something and did not finish in the same repo, with a run record that says
+    // it ran, has its row on Not checked and is not in the number of rules not fully checked.
+    let listed = gap || any(&[End::FoundUnfinished]) || class == Class::Nothing;
+    Told { class, gap, listed }
 }
 
 /// Every list of `n` ends, one for each repo.
@@ -149,7 +166,18 @@ fn report_of(mix: &[Rule], recorded: bool) -> ScanReport {
                         reason: NotAssessedReason::ModelDeclined,
                         reason_detail: "no answer".to_string(),
                     })),
-                    ..row
+                    ..row.clone()
+                });
+            }
+            if *end == End::Convention {
+                report.findings.push(Finding {
+                    kind: Some(FindingKind::ConventionObserved(ConventionObservedKind {
+                        convention_option_id: "cursor".to_string(),
+                        convention_label: "Cursor pagination".to_string(),
+                        standard_source: None,
+                        differs_from_default: None,
+                    })),
+                    ..row.clone()
                 });
             }
             let why = match end {
@@ -171,7 +199,7 @@ fn report_of(mix: &[Rule], recorded: bool) -> ScanReport {
                 ran,
                 why,
                 usize::from(ran),
-                usize::from(found),
+                usize::from(found || *end == End::Convention),
             );
         }
     }
@@ -187,7 +215,7 @@ struct Said {
     harmless: usize,
     gap: usize,
     nothing: usize,
-    /// Of the rules that found something, those on Not checked too.
+    /// Of the rules not fully checked, those that also found something.
     found_and_gap: usize,
 }
 
@@ -220,9 +248,14 @@ fn read(sentence: &str) -> Said {
         found,
         clean,
         harmless: number(" had nothing to report"),
-        gap: number(" could not be fully checked"),
+        gap: if sentence.contains("A further ") {
+            number(" could not be fully checked")
+        } else {
+            number(" rule could not be fully checked") + number(" rules could not be fully checked")
+        },
         nothing: number(" had nothing to check here"),
-        found_and_gap: number(" of the rules that found something could not be completed"),
+        found_and_gap: number(" of them also found something")
+            + usize::from(sentence.contains("; it also found something")),
     }
 }
 
@@ -234,18 +267,18 @@ fn faults_of(mix: &[Rule], recorded: bool) -> Vec<String> {
     let workbook = super::build_workbook(&reviewed, None, &options).expect("the workbook");
     let sheet = |name: &str| crate::release_gate::xlsx_sheet_grid(&workbook, name).unwrap();
 
-    let classes: Vec<(Class, bool)> = mix.iter().map(class_of).collect();
-    let count = |c: Class| classes.iter().filter(|(k, _)| *k == c).count();
+    let rules: Vec<Told> = mix.iter().map(told).collect();
+    let count = |c: Class| rules.iter().filter(|r| r.class == c).count();
     let want = Said {
         checked: count(Class::Found) + count(Class::Clean) + count(Class::Harmless),
         found: count(Class::Found),
         clean: count(Class::Clean),
         harmless: count(Class::Harmless),
-        gap: count(Class::Gap),
+        gap: rules.iter().filter(|r| r.gap).count(),
         nothing: count(Class::Nothing),
-        found_and_gap: classes
+        found_and_gap: rules
             .iter()
-            .filter(|(k, gap)| *k == Class::Found && *gap)
+            .filter(|r| r.gap && r.class == Class::Found)
             .count(),
     };
 
@@ -258,7 +291,10 @@ fn faults_of(mix: &[Rule], recorded: bool) -> Vec<String> {
         .cloned()
         .unwrap_or_default();
     let said = read(&sentence);
-    if said.found + said.clean + said.harmless + said.gap + said.nothing != mix.len() {
+    // Each rule once: one that found something and has a gap is in both numbers, and the sentence
+    // says so.
+    let all = said.found + said.clean + said.harmless + said.gap + said.nothing;
+    if all - said.found_and_gap != mix.len() {
         faults.push(format!("does not add up to {}: {sentence}", mix.len()));
     }
     if said != want {
@@ -277,13 +313,16 @@ fn faults_of(mix: &[Rule], recorded: bool) -> Vec<String> {
         })
         .collect();
     let not_checked: Vec<String> = sheet(v::NOT_CHECKED).concat();
-    for (i, (class, gap)) in classes.iter().enumerate() {
+    for (i, Told { class, listed, .. }) in rules.iter().enumerate() {
         let id = rule_id(i);
         let result = results[id.as_str()];
         let problems = mix[i]
             .iter()
             .filter(|e| matches!(e, End::Found | End::FoundUnfinished))
             .count();
+        let convention = |result: &str| {
+            mix[i].contains(&End::Convention) && result == "Convention noted, no problem"
+        };
         let right = match class {
             Class::Found => {
                 result
@@ -293,13 +332,18 @@ fn faults_of(mix: &[Rule], recorded: bool) -> Vec<String> {
                     )
             }
             Class::Clean => result == "Clean" || result == "Clean where it applies",
-            Class::Harmless => result == "Nothing to report, not counted as clean",
-            Class::Gap => [
-                "Could not be completed",
-                "Not reviewed in every service",
-                "Not fully checked, see the Not checked sheet",
-            ]
-            .contains(&result),
+            Class::Harmless => {
+                result == "Nothing to report, not counted as clean" || convention(result)
+            }
+            Class::Gap => {
+                [
+                    "Could not be completed",
+                    "Not reviewed in every service",
+                    "Not fully checked, see the Not checked sheet",
+                ]
+                .contains(&result)
+                    || convention(result)
+            }
             Class::Nothing => result == "Nothing to check here",
         };
         if !right {
@@ -307,8 +351,8 @@ fn faults_of(mix: &[Rule], recorded: bool) -> Vec<String> {
                 "{id} is {class:?} and Rules checked says {result:?}"
             ));
         }
-        if not_checked.contains(&id) != *gap {
-            faults.push(format!("{id} on Not checked: {}, wants {gap}", !gap));
+        if not_checked.contains(&id) != *listed {
+            faults.push(format!("{id} on Not checked: {}, wants {listed}", !listed));
         }
     }
 
@@ -390,9 +434,9 @@ fn one_rule_over_one_two_and_three_repos_is_in_exactly_one_class() {
 
 #[test]
 fn the_numbers_of_two_rules_over_one_and_two_repos_add_up() {
-    for repos in 1..=2 {
-        assert_every_mix_adds_up(&ENDS, true, 2, repos);
-    }
+    assert_every_mix_adds_up(&ENDS, true, 2, 1);
+    // Without the convention: it is a class of its own nowhere, and 2,080 mixes take long.
+    assert_every_mix_adds_up(&ENDS[..7], true, 2, 2);
 }
 
 #[test]

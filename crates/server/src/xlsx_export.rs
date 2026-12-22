@@ -396,6 +396,9 @@ struct CoverageRow {
     /// clean or never ran.
     #[serde(serialize_with = "result_word")]
     result: crate::report_export::rule_results::RuleResult,
+    /// The rule did not run on everything it applies to. True beside `found` too: a problem in
+    /// one service says nothing of the service the rule did not run on.
+    not_fully_checked: bool,
     /// For a project of several repos: what the rule found in each service, so "clean" is never
     /// said of the project when it holds for only some of the services. Empty for one repo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2302,13 +2305,14 @@ fn build_not_assessed_rows(
 }
 
 fn build_coverage_rows(
-    report: &ScanReport,
+    reviewed: &ReviewedReport,
     rows: &[FindingRow],
     corpus: Option<&camerata_rules::RuleSet>,
-    dispositions: &HashMap<String, crate::report_export::DispositionWire>,
 ) -> Vec<CoverageRow> {
-    use crate::report_export::rule_results::{rule_results, RuleResult};
-    let results = rule_results(report, dispositions);
+    use crate::report_export::rule_results::RuleResult;
+    let report = reviewed.report();
+    let dispositions = reviewed.dispositions();
+    let outcomes = reviewed.rule_outcomes();
     report
         .provenance
         .audited_rule_ids
@@ -2325,17 +2329,24 @@ fn build_coverage_rows(
             // nothing. Sites first (one per primary row + one per absorbed `also_locations`
             // entry under this rule); when the rule left no site record at all, same-location
             // `also_matches` demotions still count, so a fired rule can never read clean.
-            // A "could not be completed" row is a gap and not a place: it is counted only for a
-            // rule that has nothing else, so the rule still never reads clean.
-            let (gap_rows, primary_rows): (Vec<_>, Vec<_>) = rows
+            // A "could not be completed" row is a gap and a convention is what the code does: neither
+            // is a place with a problem. They are counted only for a rule that has nothing else, so
+            // the rule still never reads clean.
+            let (primary_rows, other_rows): (Vec<_>, Vec<_>) = rows
                 .iter()
                 .filter(|r| !r.is_fp && &r.rule_id == rid)
-                .partition(|r| kind_sheet(r) == KindSheet::Coverage);
+                .partition(|r| kind_sheet(r) == KindSheet::Findings);
+            // A ruling on the row answers for its own rule's sites merged into it, never for
+            // another rule's.
             let absorbed_sites = report
                 .findings
                 .iter()
-                .flat_map(|f| f.also_locations.iter())
-                .filter(|l| &l.rule_id == rid)
+                .flat_map(|f| f.also_locations.iter().map(move |l| (f, l)))
+                .filter(|(_, l)| &l.rule_id == rid)
+                .filter(|(f, l)| {
+                    crate::onboard::patterns_matrix::is_other_rules_place(f, &l.repo, &l.rule_id)
+                        || !crate::report_export::is_ruled_out(dispositions, f)
+                })
                 .count();
             // #616: a finding the finder named itself that was fitted to this rule is grouped
             // under it, so the rule found it: it can never read "Clean" beside that finding.
@@ -2354,24 +2365,24 @@ fn build_coverage_rows(
                     .count();
             }
             if findings_count == 0 {
-                findings_count = gap_rows.len();
+                findings_count = other_rows.len();
             }
-            let by_repo = if report.repos.len() > 1 && report.ledger.rules().next().is_some() {
-                report
-                    .repos
-                    .iter()
-                    .map(|repo| CoverageRepoCell {
-                        repo: repo.clone(),
-                        result: crate::report_export::pattern_cell_label(
-                            &crate::onboard::patterns_matrix::cell_with(report, rid, repo, &|f| {
-                                crate::report_export::is_ruled_out(dispositions, f)
-                            }),
-                        ),
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let outcome = outcomes.get(rid);
+            let by_repo = outcome
+                .filter(|_| report.repos.len() > 1)
+                .into_iter()
+                .flat_map(|o| &o.by_repo)
+                .map(|r| {
+                    let mut result = crate::report_export::pattern_cell_label(&r.state);
+                    if r.gap && matches!(r.state, crate::scan_ledger::CellState::Violated { .. }) {
+                        result.push_str(", not fully checked");
+                    }
+                    CoverageRepoCell {
+                        repo: r.repo.clone(),
+                        result,
+                    }
+                })
+                .collect();
             CoverageRow {
                 rule_id: rid.clone(),
                 title,
@@ -2380,11 +2391,15 @@ fn build_coverage_rows(
                 citation_label: citation.label,
                 findings_count,
                 // A report with no ledger has only its findings to go by.
-                result: results.get(rid).copied().unwrap_or(if findings_count > 0 {
-                    RuleResult::Found
-                } else {
-                    RuleResult::Clean
-                }),
+                result: outcome.map_or(
+                    if findings_count > 0 {
+                        RuleResult::Found
+                    } else {
+                        RuleResult::Clean
+                    },
+                    |o| o.result,
+                ),
+                not_fully_checked: outcome.is_some_and(|o| o.gap),
                 by_repo,
             }
         })
@@ -2506,9 +2521,10 @@ fn held_reasons(f: &crate::onboard::Finding) -> String {
 ///
 /// Only a rule the ledger shows as checked is called checked; the rest are counted for what they
 /// are, so the line never says that a rule which did not run came back clean.
-fn coverage_summary_line(coverage_rows: &[CoverageRow], multi_repo: bool) -> String {
-    let tally =
-        crate::report_export::rule_results::ResultTally::of(coverage_rows.iter().map(|r| r.result));
+fn coverage_summary_line(
+    tally: crate::report_export::rule_results::ResultTally,
+    multi_repo: bool,
+) -> String {
     let subject = if multi_repo {
         "these services"
     } else {
@@ -2547,7 +2563,20 @@ fn coverage_summary_line(coverage_rows: &[CoverageRow], multi_repo: bool) -> Str
             word(clean, "was", "were")
         )
     };
-    if tally.with_gap > 0 {
+    if tally.found_with_gap > 0 {
+        // Those rules are in the first sentence already, so this one never says "a further".
+        let them = if tally.with_gap == 1 {
+            "it".to_string()
+        } else {
+            format!("{} of them", tally.found_with_gap)
+        };
+        line.push_str(&format!(
+            " {} could not be fully checked in this inspection and {} named on the Not checked \
+             sheet, with the reason; {them} also found something.",
+            noun(tally.with_gap, "rule", "rules"),
+            word(tally.with_gap, "is", "are")
+        ));
+    } else if tally.with_gap > 0 {
         line.push_str(&format!(
             " A further {} could not be fully checked in this inspection and {} named on the Not \
              checked sheet, with the reason.",
@@ -2562,34 +2591,6 @@ fn coverage_summary_line(coverage_rows: &[CoverageRow], multi_repo: bool) -> Str
         ));
     }
     line
-}
-
-/// What follows the line above when a rule found something in one repo, or in part of the code, and
-/// could not be completed in the rest. The line counts it once, with the rules that found
-/// something; the reader meets it again on Not checked, so this says so. Empty without such a rule.
-fn also_on_not_checked(
-    coverage_rows: &[CoverageRow],
-    not_assessed: &[NotAssessedRow],
-    gaps: &[crate::report_export::rule_results::RuleGap],
-) -> String {
-    let on_the_sheet: std::collections::HashSet<&str> = not_assessed
-        .iter()
-        .map(|r| r.rule_id.as_str())
-        .chain(gaps.iter().map(|g| g.rule_id.as_str()))
-        .collect();
-    let n = coverage_rows
-        .iter()
-        .filter(|r| r.result == crate::report_export::rule_results::RuleResult::Found)
-        .filter(|r| on_the_sheet.contains(r.rule_id.as_str()))
-        .count();
-    if n == 0 {
-        return String::new();
-    }
-    format!(
-        " {n} of the rules that found something could not be completed everywhere and {} also \
-         named on the Not checked sheet.",
-        crate::report_export::counts_prose::word(n, "is", "are")
-    )
 }
 
 /// The kinds the All problems sheet lists one row per problem (`kind_sheet` routes the rest to
@@ -2666,16 +2667,12 @@ pub fn build_workbook_with_counts(
         reviewed, &rows, &dep_rows, corpus, false,
     ));
     let sorted_deps = sheets::sorted_deps(&dep_rows);
-    let coverage_rows = build_coverage_rows(report, &rows, corpus, reviewed.dispositions());
+    let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
     let tool_coverage_notes = crate::report_export::tool_coverage_disclosures_for(
         &report.coverage_notes,
         &report.ledger,
         report.repos.len(),
-    );
-    let rules_not_run = crate::report_export::rule_results::rules_with_a_gap(
-        report,
-        &crate::report_export::rule_results::rule_results(report, reviewed.dispositions()),
     );
     let dep_coverage_notes: Vec<String> = report
         .coverage_notes
@@ -2753,7 +2750,7 @@ pub fn build_workbook_with_counts(
     tables.push(sheets::not_checked_table(
         &sheets::NotChecked {
             not_assessed: &not_assessed_rows,
-            rules_not_run: &rules_not_run,
+            rules_not_run: reviewed.rule_outcomes().listed(),
             tool_notes: &tool_coverage_notes,
             dependency_notes: &dep_coverage_notes,
             excluded_mechanical: &report.excluded_mechanical_rules,
@@ -2881,8 +2878,16 @@ pub fn build_workbook_with_counts(
             corpus,
             counts,
             totals: report_counts,
-            coverage_summary: coverage_summary_line(&coverage_rows, multi_repo)
-                + &also_on_not_checked(&coverage_rows, &not_assessed_rows, &rules_not_run),
+            coverage_summary: coverage_summary_line(
+                reviewed.rule_outcomes().tally().unwrap_or_else(|| {
+                    crate::report_export::rule_results::ResultTally::of(
+                        coverage_rows
+                            .iter()
+                            .map(|r| (r.result, r.not_fully_checked)),
+                    )
+                }),
+                multi_repo,
+            ),
             model_stages: &model_stages,
             possible_false_positives: opts.internal.then(|| possible_false_positive_counts(&rows)),
             possible_duplicates: opts.internal.then(|| possible_duplicate_counts(&rows)),
@@ -3233,7 +3238,7 @@ pub fn build_json_exports(
     let deviation_groups = build_deviation_groups(&findings_rows, corpus);
     let convention_rows = build_convention_rows(&convention_sheet_rows, corpus);
     let not_assessed_rows = build_not_assessed_rows(&coverage_kind_rows, corpus);
-    let coverage_rows = build_coverage_rows(report, &rows, corpus, reviewed.dispositions());
+    let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
 
     // One (path, bytes) per table; pretty-printed for a diffable, human-skimmable file.
@@ -6501,7 +6506,14 @@ mod tests {
             None,
             &HashMap::new(),
         );
-        let coverage = build_coverage_rows(&report, &rows, None, &HashMap::new());
+        let coverage = build_coverage_rows(
+            &crate::report_export::ReviewedReport::unreviewed(
+                &report.clone().seal(),
+                &HashMap::new(),
+            ),
+            &rows,
+            None,
+        );
         let absorbed_rule = coverage
             .iter()
             .find(|c| c.rule_id == "SEC-NO-HARDCODED-SECRETS-1")
@@ -6540,7 +6552,14 @@ mod tests {
             None,
             &HashMap::new(),
         );
-        let coverage = build_coverage_rows(&report, &rows, None, &HashMap::new());
+        let coverage = build_coverage_rows(
+            &crate::report_export::ReviewedReport::unreviewed(
+                &report.clone().seal(),
+                &HashMap::new(),
+            ),
+            &rows,
+            None,
+        );
         let demoted = coverage
             .iter()
             .find(|c| c.rule_id == "ARCH-NO-DIRECT-DB-1")
@@ -7702,28 +7721,19 @@ mod tests {
     /// had no summary of any kind.
     #[test]
     fn req_pass3_coverage_summary_reads_as_a_sentence_in_every_degenerate_case() {
-        use crate::report_export::rule_results::RuleResult;
-        let with = |findings_count: usize, result: RuleResult| CoverageRow {
-            result,
-            rule_id: "R-1".to_string(),
-            title: "t".to_string(),
-            category: "c".to_string(),
-            citation_kind: "grounded".to_string(),
-            citation_label: "l".to_string(),
-            findings_count,
-            by_repo: Vec::new(),
+        use crate::report_export::rule_results::{ResultTally, RuleResult};
+        // One rule: what came of it and whether it has a gap.
+        let coverage_summary_line = |rules: &[(RuleResult, bool)], multi_repo| {
+            super::coverage_summary_line(ResultTally::of(rules.iter().copied()), multi_repo)
         };
         let row = |n: usize| {
-            with(
-                n,
-                if n > 0 {
-                    RuleResult::Found
-                } else {
-                    RuleResult::Clean
-                },
-            )
+            if n > 0 {
+                (RuleResult::Found, false)
+            } else {
+                (RuleResult::Clean, false)
+            }
         };
-        let gap = || with(0, RuleResult::NotChecked);
+        let gap = || (RuleResult::NotChecked, true);
 
         // Nothing checked at all: never a sentence with a 0 in it pretending to be a result.
         assert_eq!(
@@ -7779,14 +7789,28 @@ mod tests {
             coverage_summary_line(
                 &[
                     row(0),
-                    with(0, RuleResult::NotShownClean),
-                    with(0, RuleResult::NothingToCheck)
+                    (RuleResult::NotShownClean, false),
+                    (RuleResult::NothingToCheck, false)
                 ],
                 false
             ),
             "We checked 2 rules against this codebase. 0 found something to look at, 1 came back \
              clean and 1 had nothing to report and is not counted as clean. 1 had nothing to \
              check here."
+        );
+        // A rule that found something and was not checked everywhere is counted once in each
+        // sentence, and the second never calls it a further one.
+        assert_eq!(
+            coverage_summary_line(&[(RuleResult::Found, true), row(0), gap()], false),
+            "We checked 2 rules against this codebase. 1 found something to look at; the other 1 \
+             was checked and found clean. 2 rules could not be fully checked in this inspection and \
+             are named on the Not checked sheet, with the reason; 1 of them also found something."
+        );
+        assert_eq!(
+            coverage_summary_line(&[(RuleResult::Found, true), row(0)], false),
+            "We checked 2 rules against this codebase. 1 found something to look at; the other 1 \
+             was checked and found clean. 1 rule could not be fully checked in this inspection and \
+             is named on the Not checked sheet, with the reason; it also found something."
         );
     }
 

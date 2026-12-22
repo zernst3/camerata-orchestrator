@@ -293,7 +293,7 @@ pub fn report_counts(
         .iter()
         .filter(|f| view.fix_ids_to_do.contains(&f.id))
         .count();
-    let (rules_checked, rules_with_gap) = checked_and_gaps(report, reviewed.dispositions());
+    let (rules_checked, rules_with_gap) = checked_and_gaps(reviewed);
     let mut counts = counts_of(
         &view,
         FixCounts {
@@ -318,18 +318,16 @@ pub fn report_counts(
     counts
 }
 
-/// How many selected rules the ledger shows as checked and how many with a gap. A report with no
-/// ledger counts the selection, the only record it has.
-fn checked_and_gaps(
-    report: &crate::onboard::ScanReport,
-    dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
-) -> (usize, usize) {
-    let results = crate::report_export::rule_results::rule_results(report, dispositions);
-    if results.is_empty() {
-        return (report.provenance.audited_rule_ids.len(), 0);
-    }
-    let tally = crate::report_export::rule_results::ResultTally::of(results.into_values());
-    (tally.checked, tally.with_gap)
+/// How many selected rules the ledger shows as checked and how many rules have a gap: the rule rows
+/// of the Not checked sheet. A report with no ledger counts the selection, the only record it has.
+fn checked_and_gaps(reviewed: &crate::report_export::ReviewedReport) -> (usize, usize) {
+    reviewed.rule_outcomes().tally().map_or_else(
+        || {
+            let selected = &reviewed.report().provenance.audited_rule_ids;
+            (selected.len(), 0)
+        },
+        |tally| (tally.checked, tally.with_gap),
+    )
 }
 
 /// The counts of a counting view; split from [`report_counts`] so the arithmetic is testable on
