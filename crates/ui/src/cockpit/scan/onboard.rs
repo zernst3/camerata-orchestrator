@@ -465,7 +465,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     }
                 }
                 div { class: "onboard-repo-block",
-                    label { class: "onboard-repo-label", "Repositories — browse to each repo's local folder (a feature often spans several)" }
+                    label { class: "onboard-repo-label", "Repositories: browse to each repo's local folder or clone it from its GitHub address (a feature often spans several)" }
                     {
                         let names: Vec<String> = repo()
                             .lines()
@@ -474,7 +474,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                             .collect();
                         rsx! {
                             if names.is_empty() {
-                                p { class: "onboard-repos-empty", "No repos yet — browse to a local repo folder to add one." }
+                                p { class: "onboard-repos-empty", "No repos yet. Browse to a local repo folder or clone one from its GitHub address." }
                             } else {
                                 div { class: "onboard-repos-list",
                                     for name in names {
@@ -507,6 +507,11 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     // #788: a folder inside a repository is refused with a notice under the
                     // picker, and a change to a folder another project uses asks first.
                     super::repo_picker::RepoPicker {
+                        repo,
+                        project: active_project.as_ref().map(|p| p.id.clone()),
+                    }
+                    // #1186: or type the repository's GitHub address and let the app clone it.
+                    super::repo_address::RepoAddress {
                         repo,
                         project: active_project.as_ref().map(|p| p.id.clone()),
                     }
