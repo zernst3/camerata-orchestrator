@@ -1,0 +1,13 @@
+rule = "RUST-DIOXUS-12"
+
+[[silent]]
+code = "rsx! { Icon { icon: LdShoppingCart } } // dioxus-free-icons"
+because = "A crate with one type per icon is fine, because only the icons in use reach the binary"
+
+[[reported]]
+code = "rsx! { {icon_by_name(&name_from_database)} } // a match over the full set"
+because = "crates that look icons up by name at runtime and so pull every icon into the binary are all forbidden"
+
+[[reported]]
+code = "<link rel=\"stylesheet\" href=\"https://cdn.example/icon-font.css\">"
+because = "icons are rendered as glyphs from a web font containing the icon set"
