@@ -135,6 +135,7 @@ pub fn tech_debt_issue_body(findings: &[Finding]) -> String {
 /// debt. Returns the issue URL. Needs Issues write on the token.
 pub async fn create_tech_debt_ticket(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     token: &str,
@@ -144,6 +145,7 @@ pub async fn create_tech_debt_ticket(
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
     create_issue(
         projects,
+        keys,
         owner,
         repo,
         token,
@@ -158,6 +160,7 @@ pub async fn create_tech_debt_ticket(
 /// the dev layer (Pillar 2) does the actual work. Returns the issue's html_url.
 pub async fn create_issue(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     token: &str,
@@ -166,6 +169,8 @@ pub async fn create_issue(
 ) -> anyhow::Result<String> {
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    // #1006: no issue leaves with a key value an inspection found in it.
+    keys.refuse_send("The issue", &crate::key_values::titled(title, body))?;
     #[cfg(test)]
     if let Some(e) =
         crate::workspace::outbound::intercept("create_issue", &format!("{owner}/{repo}"))

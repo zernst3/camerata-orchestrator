@@ -135,10 +135,16 @@ pub(crate) async fn workitems_comment(
         )));
     }
     let (repo, number) = parse_github_work_item_id(&req.work_item_id)?;
-    let url =
-        crate::github_issues::comment_on_issue(&state.projects, &repo, number, &req.body, &token)
-            .await
-            .map_err(AppError)?;
+    let url = crate::github_issues::comment_on_issue(
+        &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
+        &repo,
+        number,
+        &req.body,
+        &token,
+    )
+    .await
+    .map_err(AppError)?;
     Ok(Json(serde_json::json!({ "ok": true, "url": url })))
 }
 
@@ -934,6 +940,7 @@ pub(crate) async fn uow_publish(
     let issue_body = embed_diagram(&issue_body, uow.diagram.as_deref());
     let (html_url, child_db_id) = crate::github_issues::create_issue_returning_id(
         &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
         &coord.owner,
         &coord.repo,
         &token,
