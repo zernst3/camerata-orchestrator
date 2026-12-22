@@ -47,6 +47,8 @@ mod compiled_types_tests;
 #[cfg(test)]
 mod git_reads_tests;
 #[cfg(test)]
+mod system_map_saved_tests;
+#[cfg(test)]
 mod well_known_docs_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
@@ -1206,6 +1208,15 @@ pub struct ScanReport {
     /// sealed, so it can never disagree with them.
     #[serde(default)]
     pub patterns_across_services: patterns_matrix::PatternsAcrossServices,
+    /// What the app is made of and how the parts connect (#1674), all repos together. `None` for an
+    /// inspection from before the map existed, which is never the same as a map with nothing in it
+    /// (see [`camerata_api_types::system_map`]). Never a finding and never counted as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_map: Option<camerata_api_types::system_map::SystemMap>,
+    /// The main paths that were followed over the map (#1675). `None` for an inspection without
+    /// that review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_review: Option<camerata_api_types::system_map::ArchitectureReview>,
     /// The files and source lines of each repo read, in scan order. [`Self::code_lines`] and
     /// [`Self::files_scanned`] are the totals over these.
     #[serde(default)]
@@ -1541,6 +1552,8 @@ impl ScanReport {
             recommendations_by_repo: Vec::new(),
             conventions: Vec::new(),
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
+            system_map: None,
+            architecture_review: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -1584,6 +1597,8 @@ impl ScanReport {
             recommendations_by_repo: Vec::new(),
             conventions: Vec::new(),
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
+            system_map: None,
+            architecture_review: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),

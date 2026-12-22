@@ -63,7 +63,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 
 | Crate | Binary / Lib | One-line purpose |
 |---|---|---|
-| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
+| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance/system-map). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
 | `camerata-core` | lib | Orchestrator brain: roles, tasks, DAG, coordination. Makes ZERO model calls. Defines the shared traits (`GovernanceGateway`, `AgentDriver`, `CheckRunner`) the rest of the stack depends on. |
 | `camerata-app-core` | lib | Framework-agnostic backend domain types + pure state transitions (`RUST-HEADLESS-CORE-1`); no `axum` dependency. Depends on `camerata-api-types`. |
 | `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection). Depends on `camerata-api-types`. |
@@ -2607,6 +2607,32 @@ first landed with #371).
 row but no corpus folder yet, because their first rule has not landed. A listed domain is exempt
 from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
 the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
+
+### The system map: the saved format (`api_types::system_map`, #1674)
+
+What an app is made of, how the parts connect and what the code does not show, plus the review
+that follows the app's main paths over it (#1675). `ScanReport::system_map` and
+`ScanReport::architecture_review` hold them. Data only: neither is a finding and no count of
+findings reads them.
+
+- **No map is not an empty map.** Both fields are an `Option` that is `None` for an inspection saved
+  before they existed, and such a report is saved again without the keys. An empty map means that
+  the code was read and holds none of these parts.
+- **Ids** (`PartId`, `ServiceId`) are a hash of the kind, the repository, the service and what tells
+  the part apart, never of a line, so a part that moves stays the same part. `ID_VERSION` changes
+  with the rule, and ids are compared only within one version.
+- **Open words.** Every kind and every reason is one word in JSON. A word this build does not know
+  is kept (`UnknownWord`) and written back, so a new kind needs no new version. `SCHEMA_VERSION`
+  goes up when a new field's default would read as "everything was looked at". A map from a newer
+  build still opens and then carries a `newer_version` entry under "not determined".
+- **`SystemMap::new` is the one way to make a map.** It puts everything in one order, so one
+  repository gives the same bytes on every run, joins the links between the same two parts and
+  refuses a map with an unknown id, a path outside its repository, a name that is empty or a line 0.
+- **`not_determined`** holds what the code does not show, each entry with a reason, a place and how
+  many places it stands for. `not_determined_total()` is the number to state. A reader never shows a
+  map without it.
+- **`Link::from`** is always the part whose code makes the connection, so a link's place is in the
+  repository of `from`. A job `handles` a message; the message does not point to the job.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 

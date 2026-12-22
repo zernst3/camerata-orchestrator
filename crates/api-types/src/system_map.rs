@@ -147,7 +147,7 @@ impl CodeSpot {
     }
 
     /// Whether the path stays inside the repository, so no folder of a machine is ever saved.
-    fn is_inside(&self) -> bool {
+    pub fn is_inside(&self) -> bool {
         let p = &self.path;
         let drive = p.as_bytes().get(1) == Some(&b':');
         !(p.is_empty()
