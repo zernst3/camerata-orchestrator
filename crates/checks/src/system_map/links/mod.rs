@@ -200,6 +200,7 @@ fn endpoints(
                     name: &name,
                     home: sources.services.folder_of(path),
                     system: None,
+                    apart: None,
                     at: CodeSpot::new(path, route.place.line.max(1)),
                     made: true,
                     told_apart: None,
@@ -344,6 +345,7 @@ fn definitions(
                 name: &definition.table,
                 home: &database.folder,
                 system: database.system,
+                apart: database.apart,
                 at: CodeSpot::new(path, line),
                 made: true,
                 told_apart: None,
@@ -390,6 +392,7 @@ fn jobs(
                 name,
                 home: sources.services.folder_of(path),
                 system: Some(task.system),
+                apart: Some(task.system),
                 at,
                 made: true,
                 told_apart: task.by_file.then_some(path),
@@ -452,6 +455,10 @@ fn schedules(
                         Some((link, resolver.store(&store, &one.at, map)?))
                     })
                     .collect()
+            }
+            Does::Steps => {
+                not_shown(map);
+                continue;
             }
             Does::Worker(main) => {
                 let root = main.as_deref().and_then(|path| {

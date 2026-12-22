@@ -1,9 +1,11 @@
 //! Requests that the reader of the app side (#1640) does not list, because no server of the app is
 //! called that way: the plain modules of Node, a few older libraries and sockets.
 
+use std::collections::BTreeSet;
+
 use camerata_api_types::system_map::{LinkKind, NotDeterminedReason, PartKind};
 
-use super::code::{Code, HOLE};
+use super::code::{Code, Shown, HOLE};
 use super::scan::{Scan, What};
 use crate::client_server::syntax::{At, Value};
 
@@ -57,6 +59,24 @@ pub(super) fn opened(scan: &mut Scan<'_, '_, '_>, at: At) {
     if is_socket {
         goes_out(scan, at, code.arguments(at).into_iter().take(1).collect());
     }
+}
+
+/// The hosts that the address of a call starts with, when each text it may be has one.
+pub(super) fn hosts(code: Code<'_, '_>, at: At) -> Vec<String> {
+    let Some(first) = code.arguments(at).first().copied() else {
+        return Vec::new();
+    };
+    let address = code.field(first, "url").unwrap_or(first);
+    let texts = code.texts(address);
+    let host = |text: &Shown| {
+        let (scheme, rest) = text.text().split_once("://")?;
+        // Without the sign after it the host may go on in the next piece.
+        let (host, _) = rest.split_once(['/', '?', '#'])?;
+        let is_shown = matches!(scheme, "http" | "https") && !host.contains(HOLE);
+        (is_shown && !host.is_empty()).then(|| host.to_string())
+    };
+    let shown: Option<BTreeSet<String>> = texts.iter().map(host).collect();
+    shown.unwrap_or_default().into_iter().collect()
 }
 
 fn goes_out(scan: &mut Scan<'_, '_, '_>, at: At, arguments: Vec<At>) {

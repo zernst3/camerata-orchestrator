@@ -11,6 +11,7 @@ use crate::client_server::app::AppCall;
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::{OpenReason, Service};
 use crate::system_map::outside;
+use crate::system_map::requests::is_near;
 
 /// One server of the repository with its addresses.
 pub(super) struct Server {
@@ -59,8 +60,16 @@ impl Server {
     }
 }
 
-/// The company behind a host, by its name when it is in the table.
+/// The company behind a host, by its name when it is in the table. A host of the app's own network
+/// (`http://api:8000`) is a server of the app, and no file says which one.
 pub(super) fn behind(host: &str) -> Target {
+    if is_near(host) {
+        return Target::Missing(Miss {
+            reason: NotDeterminedReason::NoCodeForTarget,
+            kind: Some(PartKind::Endpoint),
+            subject: outside::host_name(host),
+        });
+    }
     match outside::by_host(host) {
         Some(company) => Target::Company(company),
         None => outside::host_name(host).map_or_else(at_run_time, Target::Host),

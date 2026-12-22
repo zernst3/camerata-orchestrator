@@ -6,6 +6,7 @@ use camerata_api_types::system_map::{CodeSpot, PartKind};
 
 use super::build::{Builder, Found};
 use super::databases::Databases;
+use super::sql::table_name;
 use crate::model_calls::skipped;
 
 /// Read the tables. Gives the table of each model by the name the client has for it: `prisma.order`
@@ -25,9 +26,10 @@ pub(super) fn read(
         for model in models(text) {
             map.part(Found {
                 kind: PartKind::Store,
-                name: &model.table,
+                name: &table_name(&model.schema, &model.table),
                 home: &database.folder,
                 system: database.system,
+                apart: database.apart,
                 at: CodeSpot::new(path, model.line),
                 made: true,
                 told_apart: None,
@@ -36,7 +38,7 @@ pub(super) fn read(
             let mut letters = model.name.chars();
             if let Some(first) = letters.next() {
                 let client = first.to_lowercase().chain(letters).collect();
-                tables.insert(client, model.table);
+                tables.insert(client, table_name(&model.schema, &model.table));
             }
         }
     }
@@ -48,13 +50,15 @@ struct Model {
     name: String,
     /// The table: the name in `@@map("orders")`, else the model's own.
     table: String,
+    /// The one in `@@schema("billing")`, else empty.
+    schema: String,
     line: u32,
 }
 
 fn models(text: &str) -> Vec<Model> {
     let mut out: Vec<Model> = Vec::new();
     let mut open = false;
-    for (i, line) in text.lines().enumerate() {
+    for (i, line) in without_comments(text).lines().enumerate() {
         let line = line.trim();
         if let Some(name) = line
             .strip_prefix("model ")
@@ -65,6 +69,7 @@ fn models(text: &str) -> Vec<Model> {
             out.push(Model {
                 table: name.clone(),
                 name,
+                schema: String::new(),
                 line: u32::try_from(i + 1).unwrap_or(u32::MAX),
             });
         } else if line.starts_with('}') {
@@ -74,6 +79,46 @@ fn models(text: &str) -> Vec<Model> {
         {
             model.table = name.to_string();
         }
+        if let (true, Some(schema), Some(model)) =
+            (open, quoted_after(line, "@@schema("), out.last_mut())
+        {
+            model.schema = schema.to_string();
+        }
+    }
+    out
+}
+
+/// The schema with `// ...` and `/* ... */` blanked. An address in a text holds `//` as well.
+fn without_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut quoted, mut block, mut rest) = (false, false, false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
+        if c == '\n' {
+            (quoted, rest) = (false, false);
+            out.push(c);
+        } else if block {
+            if (c, next) == ('*', Some('/')) {
+                block = false;
+                chars.next();
+            }
+        } else if rest {
+        } else if quoted {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next());
+            }
+            quoted = c != '"';
+        } else if c == '/' && next == Some('/') {
+            rest = true;
+        } else if c == '/' && next == Some('*') {
+            block = true;
+            chars.next();
+        } else {
+            quoted = c == '"';
+            out.push(c);
+        }
     }
     out
 }
@@ -81,7 +126,7 @@ fn models(text: &str) -> Vec<Model> {
 /// The database of the `datasource` block.
 pub(super) fn provider(text: &str) -> Option<&'static str> {
     let mut open = false;
-    for line in text.lines().map(str::trim) {
+    for line in without_comments(text).lines().map(str::trim) {
         if line.starts_with("datasource ") {
             open = true;
         } else if line.starts_with('}') {

@@ -29,12 +29,16 @@
 //! and not faster.
 
 mod build;
+mod code_text;
 mod databases;
+mod history;
 mod jobs;
+mod libraries;
 pub mod limits;
 mod links;
 mod outside;
 mod prisma;
+mod requests;
 mod screens;
 mod services;
 mod sql;
@@ -121,7 +125,8 @@ fn read(repository: &RepoView<'_>, left_out: &[String], walk_steps: u64) -> Coll
     sql::read(repository.spec, files, &databases, &of, &mut map);
     sql::declared_buckets(files, &of, &databases, &mut map);
     jobs::read(files, &of, &mut map);
-    outside::read(&readable, &of, &mut map);
+    let named = libraries::read(files, &of, &mut map);
+    outside::read(&readable, files, &of, &named, &mut map);
     let sources = Sources {
         files,
         left_out,
@@ -132,6 +137,8 @@ fn read(repository: &RepoView<'_>, left_out: &[String], walk_steps: u64) -> Coll
         walk_steps,
     };
     links::read(&sources, &mut map);
+    outside::rest(&of, &mut map);
+    libraries::rest(&of, &mut map);
     Collected {
         services: of.into_list(),
         ..map.finish()

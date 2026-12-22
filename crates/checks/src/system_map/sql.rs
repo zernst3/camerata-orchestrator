@@ -3,12 +3,13 @@
 //!
 //! The files are read as one database for each package that holds them ([`super::databases`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind};
 
 use super::build::{Builder, Found, Gap};
 use super::databases::{Database, Databases};
+use super::history::{self, Unclear};
 use super::jobs;
 use super::services::Services;
 use crate::arch_checker::RepoView;
@@ -32,17 +33,37 @@ pub(super) fn read(
     let mut by_database: BTreeMap<Database, Vec<(String, String)>> = BTreeMap::new();
     for (path, text) in files {
         map.work.add(1);
-        if path.ends_with(".sql") && !skipped(path) && !takes_back(path) {
-            let database = databases.of(path, names_clickhouse(path, text).then_some("ClickHouse"));
-            let of = by_database.entry(database).or_default();
-            of.push((path.clone(), text.clone()));
+        if !path.ends_with(".sql") || skipped(path) {
+            continue;
         }
+        if takes_back(path) {
+            map.gap(Gap {
+                service: services.of(path),
+                part_kind: Some(PartKind::Store),
+                at: Some(CodeSpot::new(path, 1)),
+                ..Gap::new(NotDeterminedReason::FileNotRead)
+            });
+            continue;
+        }
+        let database = databases.of(path, names_clickhouse(path, text).then_some("ClickHouse"));
+        let of = by_database.entry(database).or_default();
+        of.push((path.clone(), text.clone()));
     }
-    for (database, files) in by_database {
-        tables(repository, &database, &files, map);
-        for (path, text) in &files {
-            statements(path, text, &database, services, map);
+    for (database, mut files) in by_database {
+        files.sort();
+        let mut unclear = Vec::new();
+        for (path, text) in &mut files {
+            let found;
+            (*text, found) = history::replayed(path, text);
+            unclear.extend(found.into_iter().map(|one| (path.clone(), one)));
         }
+        let known = tables(repository, &database, &files, map);
+        say_unclear(unclear, &known, &database, map);
+        let mut jobs = Jobs::default();
+        for (path, text) in &files {
+            statements(path, text, &database, &mut jobs, map);
+        }
+        jobs.finish(services, map);
     }
 }
 
@@ -57,8 +78,11 @@ fn names_clickhouse(path: &str, text: &str) -> bool {
 }
 
 /// A migration that undoes another one is not part of the history: `0002_orders.down.sql`,
-/// `down.sql`, `rollback_orders.sql`.
+/// `down.sql`, `rollback_orders.sql`. Supabase has none, so there every file goes forward.
 fn takes_back(path: &str) -> bool {
+    if format!("/{path}").contains("/supabase/migrations/") {
+        return false;
+    }
     const WORDS: &[&str] = &["down", "rollback", "undo", "revert"];
     let file = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     let stem = file.strip_suffix(".sql").unwrap_or(&file);
@@ -68,7 +92,14 @@ fn takes_back(path: &str) -> bool {
     WORDS.contains(&first) || WORDS.contains(&last)
 }
 
-fn tables(repository: &str, database: &Database, files: &[(String, String)], map: &mut Builder) {
+/// The tables at the end of the history. Gives the name of each.
+fn tables(
+    repository: &str,
+    database: &Database,
+    files: &[(String, String)],
+    map: &mut Builder,
+) -> BTreeSet<String> {
+    let mut known = BTreeSet::new();
     let view = RepoView {
         spec: repository,
         files,
@@ -86,17 +117,58 @@ fn tables(repository: &str, database: &Database, files: &[(String, String)], map
             name: &name,
             home: &database.folder,
             system: database.system,
+            apart: database.apart,
             at: CodeSpot::new(&at.file, line(at.line)),
             made: true,
             told_apart: None,
             seen_in: database.service.clone(),
+        });
+        known.insert(name);
+    }
+    known
+}
+
+fn say_unclear(
+    unclear: Vec<(String, Unclear)>,
+    known: &BTreeSet<String>,
+    database: &Database,
+    map: &mut Builder,
+) {
+    for (path, one) in unclear {
+        let (at, subject, reason) = match one {
+            Unclear::Removed {
+                schema,
+                table,
+                line,
+            } => {
+                let name = table_name(&schema, &table);
+                // A table that no file makes can't be missing.
+                if !known.contains(&name) {
+                    continue;
+                }
+                (line, Some(name), NotDeterminedReason::ActionNotShown)
+            }
+            Unclear::Schema { name, line } => {
+                (line, Some(name), NotDeterminedReason::ActionNotShown)
+            }
+            Unclear::Form { line } => (line, None, NotDeterminedReason::FileNotRead),
+        };
+        map.gap(Gap {
+            service: database.service.clone(),
+            part_kind: Some(PartKind::Store),
+            subject: subject.map(Into::into),
+            at: Some(CodeSpot::new(&path, line(at))),
+            ..Gap::new(reason)
         });
     }
 }
 
 /// `orders`, or `billing.invoices` outside the default schema.
 pub(super) fn table_name(schema: &str, table: &str) -> String {
-    if schema.is_empty() || schema.eq_ignore_ascii_case("public") {
+    let is_default = ["public", "dbo"]
+        .iter()
+        .any(|s| schema.eq_ignore_ascii_case(s));
+    if schema.is_empty() || is_default {
         table.to_string()
     } else {
         format!("{schema}.{table}")
@@ -109,6 +181,7 @@ fn bucket(name: &str, database: &Database, at: CodeSpot, map: &mut Builder) {
         name,
         home: &database.folder,
         system: Some(SUPABASE),
+        apart: Some(SUPABASE),
         at,
         made: true,
         told_apart: None,
@@ -120,9 +193,31 @@ fn line(line: usize) -> u32 {
     u32::try_from(line).unwrap_or(u32::MAX).max(1)
 }
 
+/// The jobs of one database: a later migration may stop one that an earlier one starts.
+#[derive(Default)]
+struct Jobs {
+    /// The places that schedule each name, with the SQL that it runs.
+    named: BTreeMap<String, Vec<(String, u32, String)>>,
+    /// Schedules with a name from elsewhere, and in a text that a block runs.
+    open: Vec<(String, u32)>,
+}
+
+impl Jobs {
+    fn finish(self, services: &Services, map: &mut Builder) {
+        for (name, places) in self.named {
+            for (path, line, runs) in places {
+                jobs::postgres(Some(&name), &runs, &path, line, services, map);
+            }
+        }
+        for (path, line) in self.open {
+            jobs::postgres(None, "", &path, line, services, map);
+        }
+    }
+}
+
 /// The buckets and jobs that the statements of one file make, and the tables a `do` block makes:
 /// the timeline does not run a block, so those are said and not named.
-fn statements(path: &str, text: &str, database: &Database, services: &Services, map: &mut Builder) {
+fn statements(path: &str, text: &str, database: &Database, jobs: &mut Jobs, map: &mut Builder) {
     let lower = text.to_lowercase();
     let buckets = lower.contains("buckets");
     let cron = lower.contains("cron");
@@ -143,16 +238,81 @@ fn statements(path: &str, text: &str, database: &Database, services: &Services, 
                 ..Gap::new(NotDeterminedReason::NameBuiltAtRunTime)
             });
         }
+        let said = |kind: PartKind, subject, reason| Gap {
+            service: database.service.clone(),
+            part_kind: Some(kind),
+            subject: Option::<&str>::map(subject, Into::into),
+            at: Some(CodeSpot::new(path, at)),
+            ..Gap::new(reason)
+        };
         if buckets {
-            if let Some(from) = after_words(&tokens, &["insert", "into", "storage", "buckets"]) {
+            for from in after_words(&tokens, &["insert", "into", "storage", "buckets"]) {
                 inserted_buckets(&tokens[from..], database, &CodeSpot::new(path, at), map);
+            }
+            // Which ones go is a question to the database.
+            for _ in after_words(&tokens, &["delete", "from", "storage", "buckets"]) {
+                let reason = NotDeterminedReason::ActionNotShown;
+                map.gap(said(PartKind::Bucket, None, reason));
             }
         }
         if cron {
-            if let Some(from) = after_words(&tokens, &["cron", "schedule"]) {
-                let (arguments, _) = group(&tokens, from);
-                jobs::postgres(&arguments, path, at, services, map);
+            scheduled(&tokens, path, at, jobs, |subject| {
+                let reason = NotDeterminedReason::ActionNotShown;
+                map.gap(said(PartKind::Job, Some(subject), reason));
+            });
+        }
+        // `execute 'insert into storage.buckets ...'`
+        for token in &tokens {
+            let Token::Text(text) = token else { continue };
+            let text = text.to_lowercase();
+            if cron && text.contains("cron.schedule") {
+                jobs.open.push((path.to_string(), at));
             }
+            if buckets && text.contains("insert into storage.buckets") {
+                let reason = NotDeterminedReason::NameBuiltAtRunTime;
+                map.gap(said(PartKind::Bucket, None, reason));
+            }
+        }
+    }
+}
+
+/// Every `cron.schedule` and `cron.unschedule` of a statement, in order.
+fn scheduled(
+    tokens: &[Token],
+    path: &str,
+    line: u32,
+    jobs: &mut Jobs,
+    mut not_clear: impl FnMut(&'static str),
+) {
+    let mut calls: Vec<(usize, bool)> = Vec::new();
+    for (word, starts) in [
+        ("schedule", true),
+        ("schedule_in_database", true),
+        ("unschedule", false),
+    ] {
+        let found = after_words(tokens, &["cron", word]);
+        calls.extend(found.into_iter().map(|from| (from, starts)));
+    }
+    calls.sort_unstable();
+    for (from, starts) in calls {
+        let (arguments, _) = group(tokens, from);
+        // The name, the time and the SQL. In `schedule_in_database` the database comes after them.
+        let runs = match arguments.get(2) {
+            Some(Argument::Text(sql)) => sql.clone(),
+            _ => String::new(),
+        };
+        match (arguments.into_iter().next(), starts) {
+            (Some(Argument::Text(name)), true) => {
+                let places = jobs.named.entry(name).or_default();
+                places.push((path.to_string(), line, runs));
+            }
+            (_, true) => jobs.open.push((path.to_string(), line)),
+            (Some(Argument::Text(name)), false) if history::is_history(path) => {
+                jobs.named.remove(&name);
+            }
+            // A script says nothing about when it runs, and a number names no job.
+            (Some(Argument::Text(name)), false) if !jobs.named.contains_key(&name) => {}
+            (_, false) => not_clear("Postgres cron"),
         }
     }
 }
@@ -331,9 +491,9 @@ fn dollar_quoted(chars: &[char]) -> Option<(String, usize)> {
     Some((body[..end].iter().collect(), end + 2 * tag))
 }
 
-/// Where the tokens go on after `words`, with dots between words left out.
-fn after_words(tokens: &[Token], words: &[&str]) -> Option<usize> {
-    (0..tokens.len()).find_map(|start| {
+/// Where the tokens go on after each `words`, with dots between words left out.
+fn after_words(tokens: &[Token], words: &[&str]) -> Vec<usize> {
+    let after = |start: usize| {
         let mut at = start;
         for word in words {
             while at > start && tokens.get(at) == Some(&Token::Sign('.')) {
@@ -345,7 +505,8 @@ fn after_words(tokens: &[Token], words: &[&str]) -> Option<usize> {
             }
         }
         Some(at)
-    })
+    };
+    (0..tokens.len()).filter_map(after).collect()
 }
 
 /// The values of the group that opens at `open`, and where the tokens go on after it.

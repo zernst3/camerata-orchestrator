@@ -60,19 +60,30 @@ impl Resolver<'_, '_> {
     }
 
     /// The folder of the package that `path` is in, as the reader of the servers names it.
-    pub(super) fn folder_of(&self, path: &str) -> &str {
+    pub(super) fn folder_of<'s>(&'s self, path: &'s str) -> &'s str {
         self.sources
             .services
-            .js_package_of(path)
+            .js_packages_of(path)
+            .next()
             .map_or("", |(root, _)| root)
     }
 
     fn targets(&self, what: &What, at: &CodeSpot, map: &mut Builder) -> Vec<Target> {
         let one = match what {
-            What::Call(i) => {
+            What::Call(i, hosts) => {
                 return self
                     .servers
-                    .targets(&self.app.calls[*i], self.folder_of(&at.path));
+                    .targets(&self.app.calls[*i], self.folder_of(&at.path))
+                    .into_iter()
+                    .flat_map(|target| match target {
+                        // `https://pay.example/${body.id}`: the host is all that has to be known.
+                        Target::Missing(Miss {
+                            reason: NotDeterminedReason::AddressBuiltAtRunTime,
+                            ..
+                        }) if !hosts.is_empty() => hosts.iter().map(|h| behind(h)).collect(),
+                        target => vec![target],
+                    })
+                    .collect();
             }
             What::Company(name) => Some(Target::Company(name)),
             What::Host(host) => Some(behind(host)),
@@ -163,6 +174,7 @@ impl Resolver<'_, '_> {
             name,
             home: "",
             system,
+            apart: system,
             at: at.clone(),
             made: false,
             told_apart: None,

@@ -467,3 +467,27 @@ fn a_file_of_the_app_that_is_not_there_is_never_silent() {
         ]
     );
 }
+
+#[test]
+fn a_host_that_is_shown_is_enough_when_the_path_is_built_at_run_time() {
+    let route = "export async function POST(req) {\n  const body = await req.json();\n  \
+                 await fetch(`https://pay.example/v1/${body.id}?a=${encodeURIComponent(body.x)}`);\n  \
+                 await fetch('https://plain.example/' + Date.now());\n  \
+                 await fetch('https://region.' + body.region);\n  \
+                 await fetch(`https://${body.host}/x`);\n}";
+    let map = map_of(&[
+        ("package.json", r#"{ "dependencies": { "next": "15" } }"#),
+        ("app/api/a/route.ts", route),
+    ]);
+    assert_eq!(
+        linked(&map),
+        [
+            "POST /api/a calls pay.example @ app/api/a/route.ts:3 exact",
+            "POST /api/a calls plain.example @ app/api/a/route.ts:4 exact",
+        ]
+    );
+    assert_eq!(
+        open_ends(&map),
+        ["address_built_at_run_time calls endpoint - @ app/api/a/route.ts:5 x2"]
+    );
+}

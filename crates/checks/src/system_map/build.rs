@@ -12,6 +12,7 @@ use camerata_api_types::system_map::{
 
 use super::limits::{Work, MAX_GAPS, MAX_LINKS, MAX_NAME_CHARS, MAX_PARTS};
 use super::links::Miss;
+use super::services::{folders_above, Services};
 
 /// A part as a reader of the code found it.
 pub(super) struct Found<'a> {
@@ -20,7 +21,11 @@ pub(super) struct Found<'a> {
     /// The folder of the package that makes it ([`super::services::Services::folder_of`]). It is
     /// part of the id, so it never comes from code that only uses the part.
     pub home: &'a str,
+    /// What the map shows beside the name.
     pub system: Option<&'a str>,
+    /// The system as it goes into the id: only when it tells the part apart from another one of
+    /// this name in the same folder. What another file says must not change it.
+    pub apart: Option<&'a str>,
     pub at: CodeSpot,
     /// Whether the part is made here. A place that only uses it is not kept beside the first.
     pub made: bool,
@@ -54,6 +59,8 @@ pub(super) enum Does {
     /// It calls this path of the app.
     Address(String),
     Sql(String),
+    /// The steps of a workflow, which are not read.
+    Steps,
     /// It runs the `scheduled` function of this file.
     Worker(Option<String>),
 }
@@ -74,10 +81,17 @@ pub(super) struct Builder {
     pub(super) schedules: Vec<Schedule>,
     /// The outside services that JavaScript and TypeScript import, at the first place.
     pub(super) imported: BTreeMap<&'static str, CodeSpot>,
+    /// The hosts that a request in JavaScript or TypeScript names, for the ones that no connection
+    /// leads to in the end.
+    pub(super) hosts: Vec<(String, CodeSpot)>,
+    /// Libraries that `links/` follows. Each is said when no part of its kind came out of it.
+    pub(super) followed: Vec<(&'static str, PartKind, CodeSpot)>,
     links: Vec<Link>,
     gaps: BTreeMap<GapKey, NotDetermined>,
     /// Parts and gaps past their limits.
     over: u32,
+    /// The folders with a schema or SQL that makes tables, and whose code that is.
+    tables_of: (BTreeSet<String>, BTreeSet<Option<ServiceId>>),
     pub(super) work: Work,
 }
 
@@ -106,16 +120,35 @@ impl Builder {
             by_name: BTreeMap::new(),
             schedules: Vec::new(),
             imported: BTreeMap::new(),
+            hosts: Vec::new(),
+            followed: Vec::new(),
             links: Vec::new(),
             gaps: BTreeMap::new(),
             over: 0,
             work: Work::default(),
+            tables_of: Default::default(),
         }
+    }
+
+    /// Whether some file names the tables that code at `path` may use: one of the same folder or of
+    /// a folder above, of the same service or of a shared package.
+    pub(super) fn has_tables_for(&self, path: &str, services: &Services) -> bool {
+        let (folders, of) = &self.tables_of;
+        of.contains(&None)
+            || of.contains(&services.of(path))
+            || folders_above(path).any(|folder| folders.contains(folder))
     }
 
     /// Add a part, or one more sighting of it. `None` when it is past the limit.
     pub(super) fn part(&mut self, found: Found<'_>) -> Option<PartId> {
         self.work.add(1);
+        if found.kind == PartKind::Store && found.made {
+            let (folders, of) = &mut self.tables_of;
+            if !folders.contains(found.home) {
+                folders.insert(found.home.to_string());
+            }
+            of.insert(found.seen_in.clone());
+        }
         let (name, secret) = clean(found.name);
         // The whole name is only hashed, but a secret in it would still tell two maps apart.
         let (mut whole_name, _) = clean_whole(found.name);
@@ -127,7 +160,7 @@ impl Builder {
             kind: &found.kind,
             repository: &self.repository,
             home: found.home,
-            system: found.system,
+            system: found.apart,
             name: &whole_name,
         });
         if secret {
@@ -212,6 +245,16 @@ impl Builder {
         }
         let all = folders.values().flatten();
         all.filter(fit).take(2).cloned().collect()
+    }
+
+    /// The kinds of the parts, each with the services whose code uses one.
+    pub(super) fn kinds(&self) -> BTreeSet<(PartKind, Option<ServiceId>)> {
+        let of = |kept: &Kept| {
+            let kind = kept.part.kind.clone();
+            let seen_in = kept.seen_in.clone().into_iter();
+            seen_in.map(move |service| (kind.clone(), service))
+        };
+        self.parts.values().flat_map(of).collect()
     }
 
     /// Whether a framework of this name is said to be not read already.

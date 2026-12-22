@@ -1,14 +1,21 @@
-//! The one table that names an outside service from the library that talks to it or from its
-//! address. The name is the one a founder knows the company by.
+//! The one table that names an outside service from the library that talks to it or from the host of
+//! its address. The name is the one a founder knows the company by.
 //!
 //! A library that is not in the table is not named: the code does not say that it talks to a
 //! company. An address that is not in the table is shown by its host name.
 
-use camerata_api_types::system_map::{CodeSpot, PartId, PartKind, ServiceId};
+use std::collections::{HashMap, HashSet};
 
-use super::build::{Builder, Found};
+use camerata_api_types::system_map::{
+    CodeSpot, LinkKind, NotDeterminedReason, PartId, PartKind, ServiceId,
+};
+
+use super::build::{Builder, Found, Gap};
+use super::code_text::CodeText;
+use super::libraries::{self, takes_module, Named};
+use super::requests;
 use super::services::Services;
-use crate::extract::{self, SourceLang};
+use crate::extract::{self, lang_for_path, Import, SourceLang};
 use crate::model_calls::normalize_specifier;
 
 /// One outside service.
@@ -152,42 +159,169 @@ pub(super) fn host_name(host: &str) -> Option<String> {
     (!name.is_empty() && name.chars().all(fits)).then_some(name)
 }
 
-/// The service a Python import talks to.
-pub(super) fn by_python_module(module: &str) -> Option<&'static str> {
-    let is = |listed: &str| {
-        module
-            .strip_prefix(listed)
-            .is_some_and(|r| r.is_empty() || r.starts_with('.'))
-    };
-    COMPANIES
-        .iter()
-        .find(|c| c.python.iter().any(|p| is(p)))
-        .map(|c| c.name)
+/// What the map calls the service behind a host: the company, or the host itself.
+pub(super) fn named_by(host: &str) -> Option<String> {
+    by_host(host)
+        .map(str::to_string)
+        .or_else(|| host_name(host))
 }
 
-pub(super) fn read(files: &[(&str, &str, SourceLang)], services: &Services, map: &mut Builder) {
-    for (path, source, lang) in files {
-        for import in extract::imports(*lang, source) {
+/// The service a Python import talks to, with the module that says so.
+fn by_python_import(import: &Import) -> Option<(&'static str, &'static str)> {
+    COMPANIES.iter().find_map(|company| {
+        let module = company.python.iter().find(|m| takes_module(import, m))?;
+        Some((company.name, *module))
+    })
+}
+
+/// Whether an import with the name of a company is code of the app itself.
+enum Whose {
+    Company,
+    App,
+    /// A file of that name stands beside it, and no package file says which of the two it is.
+    NotClear,
+}
+
+/// What the names of modules can stand for.
+struct Modules<'f> {
+    /// The files of the repository by their path without the ending, and the folders.
+    own: HashSet<&'f str>,
+    /// Whether a package file names a library of this module, for each module asked for.
+    declared: HashMap<String, bool>,
+}
+
+impl<'f> Modules<'f> {
+    fn read(files: &'f [(String, String)]) -> Self {
+        let mut out = HashSet::new();
+        for (path, _) in files.iter().filter(|(p, _)| lang_for_path(p).is_some()) {
+            let mut path = path
+                .rsplit_once('.')
+                .map_or(path.as_str(), |(stem, _)| stem);
+            // Every folder above it, up to one that is known.
+            while out.insert(path) {
+                let Some((folder, _)) = path.rsplit_once('/') else {
+                    break;
+                };
+                path = folder;
+            }
+        }
+        Modules {
+            own: out,
+            declared: HashMap::new(),
+        }
+    }
+
+    /// Whose `module` is when the file at `path` imports it.
+    fn whose(&mut self, module: &str, path: &str, services: &Services) -> Whose {
+        let first = module.split(['.', '/']).next().unwrap_or(module);
+        // `squareup` gives `square` and `discord.py` gives `discord`.
+        let named = first.replace('_', "-").to_lowercase();
+        let declared = self.declared.entry(named).or_insert_with_key(|named| {
+            let mut packages = services.manifests().flat_map(|m| m.depends_on.keys());
+            packages.any(|package| package.contains(named.as_str()))
+        });
+        if *declared {
+            return Whose::Company;
+        }
+        let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+        let has = |folder: &str| {
+            let file = match folder {
+                "" => first.to_string(),
+                folder => format!("{folder}/{first}"),
+            };
+            file != stem && self.own.contains(file.as_str())
+        };
+        let package = services.folder_of(path);
+        let src = format!("{package}/src");
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if ["", "src", package, src.as_str()].into_iter().any(has) {
+            Whose::App
+        } else if has(folder) {
+            Whose::NotClear
+        } else {
+            Whose::Company
+        }
+    }
+}
+
+/// The services that the code names by a library or by an address, and what it names by a library
+/// that no reader here follows.
+pub(super) fn read(
+    readable: &[(&str, &str, SourceLang)],
+    files: &[(String, String)],
+    services: &Services,
+    named: &Named,
+    map: &mut Builder,
+) {
+    let mut modules = Modules::read(files);
+    for (path, source, lang) in readable {
+        let imports = extract::imports(*lang, source);
+        let python = *lang == SourceLang::Python;
+        for import in &imports {
             map.work.add(1);
             if import.type_only {
                 continue;
             }
-            let company = match lang {
-                SourceLang::Python => by_python_module(&import.specifier),
-                _ => by_js_package(&import.specifier),
+            let company = if python {
+                by_python_import(import)
+            } else {
+                let name = by_js_package(&import.specifier);
+                name.map(|name| (name, import.specifier.as_str()))
             };
-            if let Some(name) = company {
-                let line = u32::try_from(import.line).unwrap_or(u32::MAX).max(1);
-                let at = CodeSpot::new(*path, line);
-                if *lang != SourceLang::Python {
-                    let first = map.imported.entry(name).or_insert_with(|| at.clone());
-                    if at < *first {
-                        *first = at.clone();
+            let Some((name, module)) = company else {
+                continue;
+            };
+            let line = u32::try_from(import.line).unwrap_or(u32::MAX).max(1);
+            let at = CodeSpot::new(*path, line);
+            match modules.whose(module, path, services) {
+                Whose::Company => {
+                    if !python {
+                        let first = map.imported.entry(name).or_insert_with(|| at.clone());
+                        if at < *first {
+                            *first = at.clone();
+                        }
                     }
+                    part(name, at, services.of(path), map);
                 }
-                part(name, at, services.of(path), map);
+                Whose::App => {}
+                Whose::NotClear => map.gap(Gap {
+                    service: services.of(path),
+                    part_kind: Some(PartKind::OutsideService),
+                    subject: Some(name.into()),
+                    at: Some(at),
+                    ..Gap::new(NotDeterminedReason::MoreThanOneFits)
+                }),
             }
         }
+        let text = CodeText::read(source, python);
+        libraries::code((path, *lang), &imports, &text, named, services, map);
+        requests::read(path, &text, python, services, map);
+    }
+}
+
+/// The hosts of requests that no connection leads to: the service is in the map all the same, and
+/// the map says that its use is not shown.
+pub(super) fn rest(services: &Services, map: &mut Builder) {
+    let mut hosts = std::mem::take(&mut map.hosts);
+    hosts.sort();
+    hosts.dedup_by(|b, a| a.0 == b.0);
+    for (name, at) in hosts {
+        if !map
+            .of_name(&PartKind::OutsideService, &name, "", |_| true)
+            .is_empty()
+        {
+            continue;
+        }
+        let service = services.of(&at.path);
+        let part = part(&name, at.clone(), service.clone(), map);
+        map.gap(Gap {
+            service,
+            part_kind: Some(PartKind::OutsideService),
+            link_kind: Some(LinkKind::Calls),
+            part,
+            at: Some(at),
+            ..Gap::new(NotDeterminedReason::ActionNotShown)
+        });
     }
 }
 
@@ -203,6 +337,7 @@ pub(super) fn part(
         name,
         home: "",
         system: None,
+        apart: None,
         at,
         made: false,
         told_apart: None,

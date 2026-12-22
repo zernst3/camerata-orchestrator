@@ -19,7 +19,13 @@ pub(super) struct Database {
     pub service: Option<ServiceId>,
     /// `None` when the code does not show it.
     pub system: Option<&'static str>,
+    /// The system when it is not the main one of the folder, for the ids of its tables.
+    pub apart: Option<&'static str>,
 }
+
+/// Systems that stand beside a main database and are never one with it. Their tables are always
+/// told apart, so a first migration beside them changes nothing.
+const OF_THEIR_OWN: &[&str] = &["ClickHouse", "MongoDB"];
 
 pub(super) struct Databases<'a> {
     services: &'a Services,
@@ -38,7 +44,9 @@ impl<'a> Databases<'a> {
             } else {
                 None
             };
-            let Some(system) = system else { continue };
+            let Some(system) = system.filter(|s| !OF_THEIR_OWN.contains(s)) else {
+                continue;
+            };
             let kept = main.entry(services.folder_of(path).to_string());
             // Supabase is the Postgres that a Prisma schema beside it speaks of. Of two others the
             // first by name counts, whatever the order of the files.
@@ -60,10 +68,14 @@ impl<'a> Databases<'a> {
             (Some("Postgres"), Some(SUPABASE)) | (None, _) => main,
             (own, _) => own,
         };
+        // A folder with one main database keeps its ids when a file names that database for the
+        // first time. Only a second one of the same family is told apart by what stands beside it.
+        let is_apart = |s: &&str| OF_THEIR_OWN.contains(s) || main.is_some_and(|m| m != *s);
         Database {
             folder: folder.to_string(),
             service: self.services.of(path),
             system,
+            apart: system.filter(is_apart),
         }
     }
 }

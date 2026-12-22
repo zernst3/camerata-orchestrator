@@ -35,8 +35,8 @@ pub(super) enum What {
     Host(String),
     /// A file of the app that the code uses and that is not in the repository.
     NoCode(String),
-    /// One of the calls the app side of #1640 lists.
-    Call(usize),
+    /// One of the calls the app side of #1640 lists, with the hosts that its address starts with.
+    Call(usize, Vec<String>),
     Message {
         system: &'static str,
         name: String,
@@ -223,7 +223,8 @@ pub(super) fn file(known: &Known<'_, '_>, file: FileId) -> FileUses {
     for node in tree.subtree(tree.root()) {
         let at = At { file, node };
         for i in known.calls.get(&at).into_iter().flatten() {
-            scan.uses(at, LinkKind::Calls, What::Call(*i));
+            let hosts = requests::hosts(code, at);
+            scan.uses(at, LinkKind::Calls, What::Call(*i, hosts));
         }
         match tree.kind(node) {
             "call_expression" => {
