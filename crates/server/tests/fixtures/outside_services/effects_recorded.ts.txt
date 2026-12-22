@@ -1,0 +1,338 @@
+=== charge-then-save | planted | src/checkout.ts
+import { orders } from "./orders";
+import { gateway } from "./gateway";
+
+export async function checkout(cart: { id: string; card: string; cents: number }) {
+  const payment = await gateway.charge(cart.card, cart.cents);
+  return orders.save({ cart: cart.id, payment: payment.id, state: "paid" });
+}
+=== charge-then-save | right | src/checkout.ts
+import { orders } from "./orders";
+import { gateway } from "./gateway";
+
+export async function checkout(cart: { id: string; card: string; cents: number }) {
+  const order = await orders.save({ cart: cart.id, state: "pending" });
+  const payment = await gateway.charge(cart.card, cart.cents, { reference: order.id });
+  await orders.markPaid(order.id, payment.id);
+  return order;
+}
+=== charge-then-save | right | src/jobs/open-orders.ts
+import cron from "node-cron";
+import { gateway } from "../gateway";
+import { orders } from "../orders";
+
+cron.schedule("*/10 * * * *", async () => {
+  for (const order of await orders.pendingForMinutes(15)) {
+    try {
+      const payment = await gateway.findByReference(order.id);
+      if (payment?.state === "paid") await orders.markPaid(order.id, payment.id);
+      else if (!payment || payment.state === "failed") await orders.markFailed(order.id);
+    } catch (error) {
+      console.error("open order not settled, the next run tries again", { id: order.id, error });
+    }
+  }
+});
+=== account-then-save | planted | src/new-customer.ts
+import { phone } from "./phone-provider";
+import { customers } from "./customers";
+
+export async function openAccount(name: string) {
+  const line = await phone.rentNumber({ country: "DE" });
+  await customers.save({ name, number: line.number, lineId: line.id });
+}
+=== account-then-save | right | src/new-customer.ts
+import { phone } from "./phone-provider";
+import { customers } from "./customers";
+
+export async function openAccount(name: string) {
+  const customer = await customers.save({ name, line: "asked for" });
+  const line = await phone.rentNumber({ country: "DE", label: customer.id });
+  await customers.setLine(customer.id, line.id, line.number);
+}
+=== account-then-save | right | src/jobs/lines.ts
+import cron from "node-cron";
+import { customers } from "../customers";
+import { phone } from "../phone-provider";
+
+cron.schedule("15 * * * *", async () => {
+  try {
+    const waiting = await customers.waitingForLine();
+    for (const line of await phone.rentedNumbers()) {
+      const customer = waiting.find((c) => c.id === line.label);
+      if (customer) await customers.setLine(customer.id, line.id, line.number);
+    }
+  } catch (error) {
+    console.error("lines not compared, the next run tries again", error);
+  }
+});
+=== order-then-save | planted | src/refill.ts
+import { supplier } from "./supplier";
+import { purchases } from "./purchases";
+
+export async function refill(sku: string, pieces: number) {
+  const order = await supplier.order({ sku, pieces });
+  await purchases.save({ sku, pieces, supplierOrder: order.number });
+}
+=== order-then-save | right | src/refill.ts
+import { supplier } from "./supplier";
+import { purchases } from "./purchases";
+
+export async function refill(sku: string, pieces: number) {
+  const purchase = await purchases.save({ sku, pieces, state: "sending" });
+  const order = await supplier.order({ sku, pieces, yourReference: purchase.id });
+  await purchases.markSent(purchase.id, order.number);
+}
+=== order-then-save | right | src/routes/open-purchases.ts
+import { Router } from "express";
+import { staffOnly } from "../staff";
+import { purchases } from "../purchases";
+
+export const openPurchases = Router();
+
+openPurchases.get("/staff/purchases/open", staffOnly, async (_req, res, next) => {
+  try {
+    res.json(await purchases.inState("sending"));
+  } catch (error) {
+    next(error);
+  }
+});
+=== saved-first | planted | src/parcel.ts
+import { carrier } from "./carrier";
+import { parcels } from "./parcels";
+
+export async function ship(orderId: string) {
+  const label = await carrier.buyLabel(orderId);
+  await parcels.save({ orderId, code: label.code, state: "bought" });
+}
+=== saved-first | right | src/parcel.ts
+import { carrier } from "./carrier";
+import { parcels } from "./parcels";
+
+export async function ship(orderId: string) {
+  const parcel = await parcels.save({ orderId, state: "buying" });
+  const label = await carrier.buyLabel(parcel.id);
+  await parcels.markBought(parcel.id, label.code);
+}
+
+export async function settleOpenParcels() {
+  for (const parcel of await parcels.buyingForMinutes(10)) {
+    const label = await carrier.labelOf(parcel.id);
+    if (label) await parcels.markBought(parcel.id, label.code);
+    else await parcels.markFailed(parcel.id);
+  }
+}
+=== webhook-creates-it | planted | src/tickets.ts
+import { gateway } from "./gateway";
+import { tickets } from "./tickets-store";
+
+export async function buy(show: string, card: string) {
+  const payment = await gateway.charge(card, { show });
+  await tickets.save({ show, payment: payment.id });
+}
+=== webhook-creates-it | right | src/tickets.ts
+import { gateway } from "./gateway";
+import { tickets } from "./tickets-store";
+
+export async function buy(show: string, card: string) {
+  const payment = await gateway.charge(card, { show });
+  await tickets.saveOnce({ show, payment: payment.id });
+}
+=== webhook-creates-it | right | src/routes/gateway-events.ts
+import { Router } from "express";
+import { gateway } from "../gateway";
+import { tickets } from "../tickets-store";
+
+export const gatewayEvents = Router();
+
+gatewayEvents.post("/events/gateway", async (req, res, next) => {
+  try {
+    const event = gateway.readSigned(req);
+    if (event.type === "payment.succeeded") {
+      await tickets.saveOnce({ show: event.payment.show, payment: event.payment.id });
+    }
+    res.sendStatus(204);
+  } catch (error) {
+    next(error);
+  }
+});
+=== regular-comparison | planted | src/seats.ts
+import { licenses } from "./license-provider";
+import { teams } from "./teams";
+
+export async function addSeats(teamId: string, seats: number) {
+  await licenses.buy(teamId, seats);
+  await teams.addSeats(teamId, seats);
+}
+=== regular-comparison | right | src/seats.ts
+import cron from "node-cron";
+import { licenses } from "./license-provider";
+import { teams } from "./teams";
+
+export async function addSeats(teamId: string, seats: number) {
+  await licenses.buy(teamId, seats);
+  await teams.setSeats(teamId, await licenses.count(teamId));
+}
+
+cron.schedule("40 2 * * *", async () => {
+  for (const team of await teams.all()) {
+    try {
+      await teams.setSeats(team.id, await licenses.count(team.id));
+    } catch (error) {
+      console.error("seats not compared", { team: team.id, error });
+    }
+  }
+});
+=== repeated-until-saved | planted | src/workers/payout.ts
+import { Worker } from "bullmq";
+import { redis } from "../redis";
+import { bank } from "../bank";
+import { payouts } from "../payouts";
+
+export const worker = new Worker(
+  "payouts",
+  async (job) => {
+    const sent = await bank.transfer(job.data.account, job.data.cents);
+    await payouts.save({ id: job.data.id, transfer: sent.id }).catch(console.error);
+  },
+  { connection: redis },
+);
+=== repeated-until-saved | right | src/workers/payout.ts
+import { Queue, Worker } from "bullmq";
+import { redis } from "../redis";
+import { bank } from "../bank";
+import { payouts } from "../payouts";
+
+export const queue = new Queue("payouts", {
+  connection: redis,
+  defaultJobOptions: { attempts: 6, backoff: { type: "exponential", delay: 5000 } },
+});
+
+export const worker = new Worker(
+  queue.name,
+  async (job) => {
+    const sent = await bank.transferOnce(job.data.id, job.data.account, job.data.cents);
+    await payouts.saveOnce({ id: job.data.id, transfer: sent.id });
+  },
+  { connection: redis },
+);
+=== taken-back | planted | src/room.ts
+import { hotel } from "./hotel-partner";
+import { bookings } from "./bookings";
+
+export async function book(guest: string, night: string) {
+  const room = await hotel.reserve(night);
+  await bookings.save({ guest, night, room: room.code });
+}
+=== taken-back | right | src/room.ts
+import { hotel } from "./hotel-partner";
+import { bookings } from "./bookings";
+
+export async function book(guest: string, night: string) {
+  const room = await hotel.reserve(night);
+  try {
+    await bookings.save({ guest, night, room: room.code });
+  } catch (error) {
+    await hotel.cancel(room.code);
+    throw error;
+  }
+}
+=== nothing-caused-yet | planted | src/upgrade.ts
+import { stripe } from "./stripe";
+import { plans } from "./plans";
+
+export async function addSupport(team: { id: string; customer: string }) {
+  const item = await stripe.invoiceItems.create({
+    customer: team.customer,
+    price: process.env.SUPPORT_PRICE,
+  });
+  await plans.setSupport(team.id, item.id);
+}
+=== nothing-caused-yet | right | src/upgrade.ts
+import { stripe } from "./stripe";
+import { plans } from "./plans";
+
+export async function startUpgrade(team: { id: string; customer: string }) {
+  const page = await stripe.checkout.sessions.create({
+    customer: team.customer,
+    mode: "subscription",
+    line_items: [{ price: process.env.PLUS_PRICE, quantity: 1 }],
+    success_url: "https://app.example.com/plan",
+  });
+  await plans.rememberPage(team.id, page.id);
+  return page.url;
+}
+=== harmless-when-lost | planted | src/gift.ts
+import { giftCards } from "./gift-provider";
+import { gifts } from "./gifts";
+
+export async function sendGift(email: string) {
+  const card = await giftCards.issue({ email });
+  await gifts.save({ email, card: card.id });
+}
+=== harmless-when-lost | right | src/gift.ts
+import { mail } from "./mail";
+import { gifts } from "./gifts";
+
+export async function announceGift(email: string) {
+  await mail.send(email, "Your gift is waiting in the shop");
+  await gifts.countNotice(email);
+}
+=== two-right-ways | planted | src/plan.ts
+import { mail } from "./mail";
+import { gateway } from "./gateway";
+import { members } from "./members";
+
+export async function join(email: string, card: string) {
+  await mail.send(email, "Welcome");
+  const plan = await gateway.subscribe(card);
+  await members.save({ email, plan: plan.id });
+}
+=== two-right-ways | right | src/plan.ts
+import { mail } from "./mail";
+import { gateway } from "./gateway";
+import { members } from "./members";
+
+export async function join(email: string, card: string) {
+  const member = await members.save({ email, state: "joining" });
+  const plan = await gateway.subscribe(card, { reference: member.id });
+  await members.activate(member.id, plan.id);
+  await mail.send(email, "Welcome");
+}
+
+export async function settleJoining() {
+  for (const member of await members.joiningForMinutes(10)) {
+    const plan = await gateway.planByReference(member.id);
+    if (plan) await members.activate(member.id, plan.id);
+    else await members.markNotJoined(member.id);
+  }
+}
+=== filled-in-later | planted | src/driver.ts
+import { cards } from "./fuel-cards";
+import { drivers } from "./drivers";
+
+export async function addDriver(name: string) {
+  const card = await cards.order({ name });
+  await drivers.save({ name, card: card.number });
+}
+=== filled-in-later | right | src/sign-up.ts
+import { auth } from "./sign-in-service";
+import { profiles } from "./profiles";
+
+export async function signUp(email: string, password: string) {
+  const user = await auth.createUser({ email, password });
+  await profiles.saveOnce({ user: user.id, email });
+}
+
+export async function onSignIn(user: { id: string; email: string }) {
+  await profiles.saveOnce({ user: user.id, email: user.email });
+}
+=== harmless-when-lost | right | src/avatar.ts
+import { randomUUID } from "node:crypto";
+import { storage } from "./storage";
+import { gifts } from "./gifts";
+
+export async function saveCardPicture(gift: string, picture: Buffer) {
+  const key = `cards/${randomUUID()}.png`;
+  await storage.put(key, picture);
+  await gifts.setPicture(gift, key);
+}
