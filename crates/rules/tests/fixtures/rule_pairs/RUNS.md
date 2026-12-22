@@ -124,6 +124,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | d8-3 | D8/time_limit_only | ARCH-HOT-READ-CACHE-1 |  |
 | d9-1 | D9/certificate_of_the_database | SEC-NO-SECRET-FILE-1<br>SEC-NO-PRIVATE-KEY-1 |  |
 | d9-2 | D9/certificate_with_its_key |  | SEC-NO-SECRET-FILE-1 at `certs/db-ca.pem:1` |
+| d12-1 | D12/no_assertion |  | TESTING-MEANINGFUL-ASSERTION-1 at `test/receive.test.ts:8` |
+| d12-2 | D12/one_event_twice | TESTING-ARRANGE-ACT-ASSERT-1<br>JAVASCRIPT-TESTING-AAA-STRUCTURE-1<br>JAVASCRIPT-TESTING-NAMING-1 |  |
 | m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
 | m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |

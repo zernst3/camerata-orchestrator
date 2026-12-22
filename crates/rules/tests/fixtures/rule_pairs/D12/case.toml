@@ -1,0 +1,29 @@
+entry = "D12"
+
+[[says]]
+rule = "TESTING-ARRANGE-ACT-ASSERT-1"
+in = "finder"
+silent = ["This is our recommendation and never a fault in the code", "A test in several steps is fine when the order is what it proves, such as sending one event twice"]
+
+[[says]]
+rule = "JAVASCRIPT-TESTING-AAA-STRUCTURE-1"
+in = "finder"
+silent = ["This is our recommendation and never a fault in the code", "A test in several steps is fine when the order is what it proves, such as sending one event twice"]
+gone = ["is forbidden"]
+
+[[says]]
+rule = "JAVASCRIPT-TESTING-NAMING-1"
+in = "finder"
+silent = ["This is our recommendation and never a fault in the code"]
+
+[[app]]
+folder = "one_event_twice"
+silent_for = ["TESTING-ARRANGE-ACT-ASSERT-1", "JAVASCRIPT-TESTING-AAA-STRUCTURE-1", "JAVASCRIPT-TESTING-NAMING-1"]
+
+[[app]]
+folder = "no_assertion"
+
+[[app.report]]
+rule = "TESTING-MEANINGFUL-ASSERTION-1"
+file = "test/receive.test.ts"
+at = "await receive(store"
