@@ -474,3 +474,72 @@ fn the_functions_checker_is_a_scan_rule_not_a_write_time_bounce() {
     assert!(FirebaseFunctionsChecker.advisory_coexisting());
     assert!(!FirebaseFunctionsChecker.defects_need_review());
 }
+
+/// Review of #1221: a callback written in place that lets everybody in was read as `Decides` and
+/// went silent. Each form now reports: `Open` when it never looks at its first parameter,
+/// `SignedIn` when it looks at it but reads no claim and no second parameter.
+#[test]
+fn callable_whose_in_place_policy_lets_everybody_in_is_reported() {
+    for (policy, expect) in [
+        (
+            "authPolicy: function () { return true; }",
+            "unauthenticated client can call it",
+        ),
+        (
+            "authPolicy() { return true; }",
+            "unauthenticated client can call it",
+        ),
+        (
+            "authPolicy: () => Promise.resolve(true)",
+            "unauthenticated client can call it",
+        ),
+        (
+            "authPolicy: (auth) => { logger.info(auth?.uid); return true; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => { if (!auth) return false; return true; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => auth != null && auth.uid != null",
+            "any signed in user",
+        ),
+        ("authPolicy: ({ uid }) => !!uid", "any signed in user"),
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        let all = run_functions(&package(&src));
+        let rows = auth_rows(&all);
+        assert_eq!(rows.len(), 1, "{policy}: {all:#?}");
+        assert!(
+            rows[0].message.contains(expect),
+            "{policy}: {}",
+            rows[0].message
+        );
+    }
+}
+
+/// App Check verification split over two lines, or reached through a variable, is still App Check:
+/// it must be recognised, not read as a check of the caller that silences the function.
+#[test]
+fn app_check_over_two_lines_or_through_a_name_is_recognised() {
+    for call in [
+        "const t = req.header(\"X-Firebase-AppCheck\"); await getAppCheck()\n    .verifyToken(t);",
+        "const ac = getAppCheck(); const t = req.header(\"X-Firebase-AppCheck\"); await ac.verifyToken(t);",
+        "const ac = admin.appCheck(); const t = req.header(\"X-Firebase-AppCheck\"); await ac.verifyToken(t);",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const createOrder = onRequest(async (req, res) => {{ {call} await db.collection(\"orders\").add(req.body); res.send(1); }});\n"
+        );
+        let all = run_functions(&package(&src));
+        let rows = auth_rows(&all);
+        assert_eq!(rows.len(), 1, "{call}: {all:#?}");
+        assert!(
+            rows[0].message.contains("does not say which user sent it"),
+            "{call}: {}",
+            rows[0].message
+        );
+    }
+}
