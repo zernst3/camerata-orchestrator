@@ -267,6 +267,15 @@ async fn the_optimize_rule_hands_over_what_has_a_rule_of_its_own() {
             assert!(set.get_by_id(id).is_some(), "{id} is in the library");
             assert!(text.contains(id), "{id}: {text}");
         }
+        // It hands over only to a rule the project has, so no place goes quiet.
+        assert_says(
+            "SPIRIT-OPTIMIZE-1",
+            text,
+            &[
+                "has a rule of its own on this list",
+                "Where such a rule is not on this list, the case is reported here.",
+            ],
+        );
     }
 }
 
@@ -279,6 +288,11 @@ async fn the_parallel_rule_is_offered_only_where_its_fix_names_the_way() {
     assert_eq!(rule(&set, SLOW).domain, "api-layer");
     let p = rule(&set, PARALLEL);
     assert_eq!(p.domain, "fullstack");
+    assert_says(
+        PARALLEL,
+        default_directive(p),
+        &["JavaScript, TypeScript, Python, Go, C# and Rust code and no other language"],
+    );
     let ways = [
         ("python", "TaskGroup in an async Python function"),
         ("go", "errgroup in Go"),

@@ -6424,7 +6424,9 @@ extra domains) is offered only where the publisher documents a plain way to run 
 its fix names that way for each of them. Ruby, PHP and Java are left out: Rails runs `load_async` in
 the foreground until a thread pool is configured, Laravel starts one PHP process for each call and a
 Spring transaction does not reach a new thread. Calls that share one database session and synchronous
-calls are correct in line. Both rules are judged by the finder; there is no checker. The first is routed away from Ruby
+calls are correct in line. A JavaScript file is enough to suggest the rule, so its `applies_to` keeps
+Ruby, PHP and Java files away from it in an app that holds both. Both rules are judged by the finder;
+there is no checker. The first is routed away from Ruby
 files unless they name a web framework other than Rails or a Lambda handler, so on a Rails code base
 only `RUBY-RAILS-BACKGROUND-JOBS-1` is asked. In a Rails repository that holds other server code too
 both are asked, and the general rule's directive hands the Rails work over. A loop with one database

@@ -589,6 +589,73 @@ async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() 
     }
 }
 
+/// `SPIRIT-OPTIMIZE-1` hands a case over only to a rule the project has. With that rule on, the
+/// problem is one row of it; with it off, the problem stays one row of `SPIRIT-OPTIMIZE-1`, also
+/// when the finder names the missing rule. So no place goes quiet. For each rule it names, cited in
+/// either order.
+#[tokio::test]
+async fn the_optimize_rule_speaks_itself_where_the_rule_it_names_is_off() {
+    let library = library().await;
+    let text = "export async function orders(userId) {
+  const rows = await db.order.findMany({ where: { userId } });
+  return rows;
+}
+";
+    let files = vec![("src/orders.js".to_string(), text.to_string())];
+    let code = "const rows = await db.order.findMany({ where: { userId } });";
+    let directive = asked(&library, &[OPTIMIZE])[0].directive.clone();
+    let named: Vec<&str> = [
+        PARALLEL,
+        NPLUSONE,
+        "SQL-DB-INDEX-1",
+        "SQL-DB-INDEX-2",
+        "ARCH-HOT-READ-CACHE-1",
+    ]
+    .into_iter()
+    .filter(|id| directive.contains(id))
+    .collect();
+    assert_eq!(named.len(), 5, "{directive}");
+    for id in named {
+        for order in [[OPTIMIZE, id], [id, OPTIMIZE]] {
+            for on in [true, false] {
+                let on_the_list: Vec<&str> =
+                    order.iter().copied().filter(|r| on || *r != id).collect();
+                let agent = ScriptedAgent::new(full_script(
+                    &[("src/orders.js", 4)],
+                    vec![problem(1, "src/orders.js", 2, "low", code)],
+                    order
+                        .iter()
+                        .map(|rule| json!({"n": 1, "rule": rule}))
+                        .collect(),
+                    on_the_list
+                        .iter()
+                        .map(|rule| json!({"rule": rule, "answer": "problems", "problems": [1]}))
+                        .collect(),
+                ));
+                let (rows, _, _, failed, _, _) = run_with(
+                    &agent,
+                    &files,
+                    &asked(&library, &on_the_list),
+                    &library,
+                    &options(),
+                )
+                .await;
+                assert!(failed.is_empty(), "{order:?} on={on}: {failed:?}");
+                let (speaks, silent) = if on { (id, OPTIMIZE) } else { (OPTIMIZE, id) };
+                assert_eq!(
+                    problems_of(&rows, speaks).len(),
+                    1,
+                    "{order:?} on={on}: {rows:?}"
+                );
+                assert!(
+                    problems_of(&rows, silent).is_empty(),
+                    "{order:?} on={on}: {rows:?}"
+                );
+            }
+        }
+    }
+}
+
 /// In the shipped library no rule that is only our own opinion can take a place from a rule with a
 /// source: every such pair, cited in either order.
 #[tokio::test]

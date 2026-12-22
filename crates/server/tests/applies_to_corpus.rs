@@ -29,6 +29,8 @@ enum Family {
     /// Code that can answer a user over the web, in any server language. Ruby on Rails is left
     /// out: its own rule reports there.
     ServerCode,
+    /// Code in a language with a plain way to run calls together.
+    ConcurrentCode,
 }
 
 impl Family {
@@ -173,6 +175,21 @@ impl Family {
                 ("envs/prod.tfvars", "env = \"prod\""),
                 ("envs/prod.auto.tfvars.json", "{}"),
             ],
+            Family::ConcurrentCode => vec![
+                ("app/dashboard/page.js", ""),
+                ("app/dashboard/page.tsx", ""),
+                ("app/api/summary/route.ts", ""),
+                ("server/index.mjs", ""),
+                ("server/legacy.cjs", ""),
+                ("src/App.vue", ""),
+                ("src/routes/+page.svelte", ""),
+                ("src/pages/index.astro", ""),
+                ("app/main.py", ""),
+                ("internal/http/overview.go", ""),
+                ("Controllers/OverviewController.cs", ""),
+                ("Pages/Overview.cshtml", ""),
+                ("src/routes/overview.rs", ""),
+            ],
             Family::ServerCode => vec![
                 ("app/api/signup/route.ts", ""),
                 ("pages/api/signup.jsx", ""),
@@ -229,6 +246,10 @@ impl Family {
                 "src/components/Badge.tsx",
                 "export const Badge = ({ n }) => <b>{n}</b>;",
             ),
+            Family::ConcurrentCode => (
+                "app/controllers/dashboard_controller.rb",
+                "class DashboardController < ApplicationController\n  def show\n    @orders = Order.recent\n    @news = News.latest\n  end\nend\n",
+            ),
             // A Rails controller belongs to RUBY-RAILS-BACKGROUND-JOBS-1.
             Family::ServerCode => (
                 "app/controllers/signups_controller.rb",
@@ -276,6 +297,7 @@ const REVIEWED: &[(&str, Family)] = &[
     ("CICD-NO-SECRETS-ON-FORK-PR-1", Family::CiPipelines),
     ("ARCH-BOUNDED-LIST-READS-1", Family::ListQueries),
     ("ARCH-SLOW-WORK-OUT-OF-REQUEST-1", Family::ServerCode),
+    ("ARCH-PARALLEL-INDEPENDENT-1", Family::ConcurrentCode),
     ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", Family::ReactEffects),
     ("JAVASCRIPT-ASYNC-REJECTION-HANDLED-1", Family::AsyncCode),
     ("IAC-TERRAFORM-ENCRYPTION-AT-REST-1", Family::Terraform),
@@ -388,5 +410,47 @@ async fn no_scoped_rule_is_an_absence_rule_whose_finding_is_that_a_file_kind_is_
             "{id} reasons from what is absent; scoping it would turn a missing-file finding into a \
              not-assessed row"
         );
+    }
+}
+
+/// A Rails, Laravel or Spring app nearly always has a JavaScript file, which is enough to suggest
+/// the parallel rule. It is then sent that file and never the server code, whose language has no
+/// plain way to run calls together (#1642, second review).
+#[tokio::test]
+async fn the_parallel_rule_never_reads_ruby_php_or_java_beside_a_script() {
+    let set = corpus().await;
+    let rule = audit_rules(
+        &[("ARCH-PARALLEL-INDEPENDENT-1".to_string(), "d".to_string())],
+        Some(&set),
+    )
+    .pop()
+    .unwrap();
+    for (script, server) in [
+        (
+            "app/javascript/application.js",
+            "app/controllers/dashboard_controller.rb",
+        ),
+        (
+            "resources/js/app.js",
+            "app/Http/Controllers/DashboardController.php",
+        ),
+        (
+            "frontend/src/main.ts",
+            "src/main/java/DashboardController.java",
+        ),
+        (
+            "frontend/src/main.ts",
+            "src/main/kotlin/DashboardController.kt",
+        ),
+    ] {
+        let files: Vec<(String, String)> = [script, server, "Gemfile", "composer.json", "pom.xml"]
+            .iter()
+            .map(|p| ((*p).to_string(), "x\n".to_string()))
+            .collect();
+        let sent: Vec<String> = files_for_rule(&rule, true, &files)
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        assert_eq!(sent, [script], "{server}");
     }
 }
