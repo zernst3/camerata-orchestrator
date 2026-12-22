@@ -77,8 +77,8 @@
           "every_major_and_unsure_decided": true
         }
       },
-      "entries": 357,
-      "sha256": "118484b56da91f134745eb5091fd2c9fb10666e47d50b519af9d15117869970d"
+      "entries": 361,
+      "sha256": "58d0333a52b598d1e7df680d94f61dc01a035585d9d7aad3526c93f3268a4d04"
     },
     "inspection": {
       "counts": {
@@ -157,13 +157,13 @@
           "every_major_and_unsure_decided": true
         }
       },
-      "entries": 387,
-      "sha256": "4dc639d9a900311b84afc083e701e666f0de287312d7d9baf1d674a161e5e72e"
+      "entries": 389,
+      "sha256": "dfa370e33d3fe68b833268898ba6fbe28ef44c7ebb8459b78045c1e1d18e959c"
     },
     "workbook": {
       "counts": null,
-      "entries": 670,
-      "sha256": "c8bd7547135645e5f3c468b938ac158df1f8dde93e13b2b19afc63bf76b3508f"
+      "entries": 671,
+      "sha256": "8373bb86c51a0f57e00fc61cef92b60ded819d6e91cfb479945f9052a1030189"
     }
   },
   "rehearsal_full": {

@@ -157,6 +157,9 @@ pub(crate) struct SubgroupFacts {
     /// The Fix order of the sub-group, by the one Fix rule ([`class_of_fix`]).
     pub class: FixClass,
     pub is_dependency: bool,
+    /// The versions a dependency upgrade moves and the advisories it closes (#1609). `None` for
+    /// any other sub-group and for advisory rows that name no package.
+    pub upgrade: Option<crate::dep_upgrade_groups::Upgrade>,
 }
 
 pub(crate) fn effort_majority<'a>(efforts: impl Iterator<Item = &'a str>) -> String {
@@ -383,6 +386,15 @@ fn subgroup_facts_with(
                             .flatten()
                     })
                     .unwrap_or_else(|| DEPENDENCY_FIX.to_string());
+                // How many advisories the upgrade closes, and whether to read the release notes first
+                // (#1609): the sentences the review screen shows, from the same producer.
+                let upgrade = crate::dep_upgrade_groups::Upgrade::of(
+                    dep_in_group.iter().filter_map(|d| d.upgrade_row.as_ref()),
+                );
+                let dependency_fix = match &upgrade {
+                    Some(u) => format!("{dependency_fix} {}", u.note()),
+                    None => dependency_fix,
+                };
                 // A Fix whose every row is an override row has one sentence, the highest fixed
                 // version: its worked example states that one, not whichever row sorts first
                 // (#828). Any other Fix shows its first row's own action.
@@ -435,6 +447,7 @@ fn subgroup_facts_with(
                     worked_example_raw: example.clone(),
                     worked_example: example,
                     is_dependency: true,
+                    upgrade,
                 });
                 continue;
             }
@@ -549,6 +562,7 @@ fn subgroup_facts_with(
                 fix_raw: primary.fix_raw.clone().unwrap_or_default(),
                 worked_example_raw: primary.fix_specific_raw.clone().unwrap_or_default(),
                 is_dependency: false,
+                upgrade: None,
             });
         }
     }
@@ -712,6 +726,8 @@ pub(crate) struct FixFacts {
     /// places still to fix (every live place when none is).
     pub class: FixClass,
     pub is_dependency: bool,
+    /// The versions a dependency upgrade moves and the advisories it closes (#1609).
+    pub upgrade: Option<crate::dep_upgrade_groups::Upgrade>,
     /// Where the Fix stands with the reviewer, in words: Open with counts, the state all its
     /// rules share, or Mixed. Empty when there is nothing to decide.
     pub decision: String,
@@ -1077,6 +1093,7 @@ fn fold_fix(
         ),
         class,
         is_dependency,
+        upgrade: primary.upgrade.clone(),
         decision,
         shares,
         repo: node.map(|n| n.repo.clone()).unwrap_or_default(),
@@ -1373,6 +1390,8 @@ pub(crate) struct PdfSections {
     pub patterns: Vec<crate::report_export::PatternJson>,
     /// The Tasks, in the order of the first Fix of each in the plan (#690).
     pub tasks: Vec<crate::report_export::TaskLineJson>,
+    /// Each upgrade to make as the PDF's Dependencies section prints it, in plan order (#1609).
+    pub dependency_upgrades: Vec<String>,
     /// The facts of each Fix by id, for the top three.
     pub fixes: std::collections::HashMap<String, PdfFixFacts>,
     /// "Your conventions".
@@ -1463,6 +1482,18 @@ pub(crate) fn pdf_sections(
             .collect::<Vec<_>>();
         (lines, task_of)
     };
+    let dependency_upgrades = plan_ordered
+        .iter()
+        .filter_map(|g| {
+            let note = g.upgrade.as_ref()?.note();
+            let repo = if reviewed.report().repos.len() > 1 {
+                super::tasks::repo_of(g)
+            } else {
+                String::new()
+            };
+            Some(vocabulary::upgrade_line(&repo, &g.label, &note))
+        })
+        .collect();
     let patterns = facts
         .into_iter()
         .filter(|g| with_problems.contains(&g.id))
@@ -1488,6 +1519,7 @@ pub(crate) fn pdf_sections(
                 g.label.clone()
             },
             is_dependency: g.is_dependency,
+            upgrade: g.upgrade.as_ref().map(|u| u.json()),
             covers: g.covers,
             group: g.id,
             rule_id: g.rule_id,
@@ -1510,6 +1542,7 @@ pub(crate) fn pdf_sections(
         .collect();
     PdfSections {
         tasks,
+        dependency_upgrades,
         escalated,
         patterns,
         fixes: by_id,

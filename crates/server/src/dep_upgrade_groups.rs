@@ -51,9 +51,12 @@ use crate::review_tree::TextSource;
 mod npm_range;
 mod override_upgrade;
 mod parent_upgrade;
+mod upgrade_versions;
 pub(crate) use override_upgrade::{fix_text as override_fix, OverrideUpgrade};
 pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, Chain, ParentUpgrade};
 pub use parent_upgrade::{CHAIN_CAPTURE, PARENT_VERSION_CAPTURE};
+pub(crate) use upgrade_versions::{Upgrade, UpgradeRow};
+pub use upgrade_versions::{UpgradeJson, VersionChange};
 
 /// The action one dependency row states when it is not the plain package upgrade the dependency
 /// check wrote: the parent upgrade of a package that comes in through a parent (#643), or the
@@ -153,7 +156,8 @@ fn coordinate(f: &Finding) -> Option<(String, String)> {
 
 /// A coarse semver key, enough to pick the highest of several fixed versions.
 fn version_key(v: &str) -> (u64, u64, u64, String) {
-    let core = v.split(['-', '+']).next().unwrap_or(v);
+    let core = v.strip_prefix('v').unwrap_or(v);
+    let core = core.split(['-', '+']).next().unwrap_or(core);
     let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
     (
         parts.next().unwrap_or(0),
@@ -1043,12 +1047,21 @@ fn regroup(
 }
 
 /// What the Fix says, for one group: `(label, cause, summary)`. `ups` is the parent upgrade of
-/// each member row of a via group ([`ParentUpgrade::of`]).
+/// each member row of a via group ([`ParentUpgrade::of`]) and `upgrade` the versions the group
+/// moves ([`Upgrade`], #1609), which the label names. The summary ends with
+/// [`Upgrade::note`]: how many advisories the upgrade closes and whether to read the release notes.
 fn group_text(
     action: &Action,
     members: &[(&str, &str)],
     ups: &[ParentUpgrade],
+    upgrade: &Upgrade,
 ) -> (String, String, String) {
+    let moved = |pkg: &str| {
+        upgrade
+            .move_of(pkg)
+            .map_or_else(|| pkg.to_string(), upgrade_versions::Move::words)
+    };
+    let note = upgrade.note();
     // `members`: (package, fixed version) of each advisory row, fixed version empty when none.
     let highest = |pkg: &str| -> String {
         members
@@ -1062,27 +1075,25 @@ fn group_text(
     match action {
         Action::Direct(p) | Action::Package(p) => {
             let v = highest(p);
-            let label = format!("Upgrade {p} to >= {v}");
+            let label = format!("Upgrade {}", moved(p));
             let cause = format!(
                 "{p} has known advisories. Version {v} or later is the highest fixed version \
                  among them."
             );
-            (
-                label.clone(),
-                cause,
-                format!("{label}. This one upgrade closes every advisory listed."),
-            )
+            (label.clone(), cause, format!("{label}. {note}"))
         }
         Action::Via(parents, _) => {
             // The one producer of the parent-upgrade sentence, so the Fix and each of its rows
             // say the same thing (#643).
             let refs: Vec<&ParentUpgrade> = ups.iter().collect();
             match (
-                parent_upgrade::label(&refs),
+                parent_upgrade::label(&refs, &upgrade.moves_in_words()),
                 parent_upgrade::cause(&refs),
                 parent_upgrade_fix(&refs),
             ) {
-                (Some(label), Some(cause), Some(summary)) => (label, cause, summary),
+                (Some(label), Some(cause), Some(summary)) => {
+                    (label, cause, format!("{summary} {note}"))
+                }
                 // No member row states a fixed version (cannot happen for a via group, whose
                 // rows all have one): say the parents are the upgrade, with no version.
                 _ => {
@@ -1102,7 +1113,7 @@ fn group_text(
                             "are the packages"
                         }
                     );
-                    (label.clone(), cause, format!("{label}."))
+                    (label.clone(), cause, format!("{label}. {note}"))
                 }
             }
         }
@@ -1110,17 +1121,22 @@ fn group_text(
             // The one producer of the override sentence, so the Fix and each of its rows say the
             // same thing (#828).
             let v = highest(p);
-            let label = override_upgrade::label(p, &v);
+            let label = override_upgrade::group_label(&moved(p));
             let cause = override_upgrade::cause(p, &v);
-            (label.clone(), cause, format!("{label}."))
+            (label.clone(), cause, format!("{label}. {note}"))
         }
         Action::NoFix(p) => {
-            let label = format!("No fixed version of {p} yet");
+            let installed = upgrade
+                .move_of(p)
+                .and_then(|m| m.from.as_ref())
+                .map(|v| format!(", installed at {v}"))
+                .unwrap_or_default();
+            let label = format!("No fixed version of {p} yet{installed}");
             let cause = format!(
                 "{p} has known advisories and no release fixes them yet. Replace the package, \
                  remove it or accept the risk until a fix ships."
             );
-            (label.clone(), cause, format!("{label}."))
+            (label.clone(), cause, format!("{label}. {note}"))
         }
     }
 }
@@ -1165,7 +1181,16 @@ fn write_texts(
             .filter_map(|k| by_key.get(k.as_str()).copied())
             .filter_map(ParentUpgrade::of)
             .collect();
-        let (label, cause, summary) = group_text(action, &refs, &ups);
+        let moved: Vec<UpgradeRow> = node
+            .members
+            .iter()
+            .filter_map(|k| by_key.get(k.as_str()).copied())
+            .filter_map(UpgradeRow::of)
+            .collect();
+        let Some(upgrade) = Upgrade::of(&moved) else {
+            continue;
+        };
+        let (label, cause, summary) = group_text(action, &refs, &ups, &upgrade);
         node.label = label;
         node.cause = Some(cause);
         node.summary = Some(summary);

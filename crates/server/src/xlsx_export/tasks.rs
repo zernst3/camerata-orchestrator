@@ -675,6 +675,7 @@ mod tests {
             folders: Vec::new(),
             class: FixClass::Order(FixOrder::Later),
             is_dependency: false,
+            upgrade: None,
             decision: String::new(),
             shares: Vec::new(),
             repo: repo.to_string(),

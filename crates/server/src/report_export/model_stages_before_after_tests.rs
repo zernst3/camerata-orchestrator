@@ -109,6 +109,21 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             Some(&not_stated),
             "{name}: the PDF's Rules applied"
         );
+        // #1609: the PDF's Dependencies section lists the upgrades to make. Neither saved run has a
+        // dependency advisory, so the list is there and empty and no line counts the rest.
+        let snapshot = after["pdf"]["dependency_snapshot"]
+            .as_object_mut()
+            .expect("the dependency snapshot");
+        assert_eq!(
+            snapshot.remove("upgrades"),
+            Some(serde_json::json!([])),
+            "{name}: the upgrades to make"
+        );
+        assert_eq!(
+            snapshot.remove("upgrades_more_line"),
+            Some(serde_json::json!("")),
+            "{name}: the line that counts the rest"
+        );
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.

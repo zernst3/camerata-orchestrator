@@ -4231,9 +4231,22 @@ problem once except All source rows. The full list, with the glossary, is in
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
 
 **Dependency advisories are grouped by upgrade.** Each fix for a dependency advisory is one upgrade
-action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
-with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
-closes, across every lockfile of the repo. A package that comes in through another package is grouped
+action in one repo, not one lockfile. A direct dependency gets
+"Upgrade <package> from <version> to >= <version>": the lowest version you have installed and the highest fixed version among its
+advisories. The fix lists every advisory that upgrade closes, across every lockfile of the repo, and
+says how many there are: "This upgrade closes 3 advisories.", counting an advisory in two lockfiles
+once. When the upgrade crosses a major version (or, for a 0.x package, a minor one) it adds "Major
+version: check the release notes before upgrading.". When a version cannot be read, or the fix
+upgrades a parent whose fixed release is not looked up, it adds "Version change unknown: check the
+release notes before upgrading.". When an upgrade has neither, it stays within one major version.
+With several versions installed, one that crosses a major version is enough for the major sentence.
+You read the same words on the fix in Review, in the workbook's Fix plan and in the PDF's
+Dependencies section under "Upgrades to make", and `json/inspection.json` has them as
+`current_version`, `target_version`, `version_change` and `advisories_closed`. The inspection does
+not check whether an upgrade breaks your code. An inspection saved by an earlier version shows the
+versions in its fix names after `--recheck-saved`. Your decisions stay on the same advisories. A
+summary you wrote yourself on such a fix is kept and shown as out of date beside the new text, so
+save it again if you still want it. A package that comes in through another package is grouped
 under the direct dependencies that bring it in, at any depth, and its fix never tells you to install
 the package yourself, because the package manager picks the version inside the version ranges of
 the parents' dependency trees. The inspection reads those ranges from your lockfile, with no network
@@ -4259,7 +4272,8 @@ advisory's lowest fixed version. The fix, its worked example and the PDF use the
 name every package the parent brings in, each with the highest of its lowest fixed versions: two
 advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
 qs 6.2.0. A package no direct dependency reaches gets an override fix, for example "Add an
-override for orphan to >= 1.1.0.", and each of its advisories says the same in the app and on the
+override for orphan from 1.0.0 to >= 1.1.0", and each of its advisories names the override with its
+own fixed version in the app and on the
 Dependencies sheet (unless a workspace folder pattern could not be read, when the fix says to
 upgrade the package and makes no claim about who brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
 status is read from `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3,
