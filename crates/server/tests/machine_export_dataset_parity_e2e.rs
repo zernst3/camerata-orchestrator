@@ -585,11 +585,15 @@ fn line_text(row: &Value) -> String {
     }
 }
 
+const NO_FIX_WRITTEN: &str =
+    "No fix was written for this place in this inspection. Start from the \
+                              explanation of the problem on the All problems sheet.";
+
 fn source_text(row: &Value) -> String {
     let provenance = text(row, "provenance");
     match provenance.strip_prefix("Preview: ") {
         Some(tool) => format!("Tool: {tool}"),
-        None if provenance == "Deterministic" => provenance,
+        None if provenance == "Deterministic" || provenance == "Reviewer" => provenance,
         None => "Model-reviewed".to_string(),
     }
 }
@@ -618,11 +622,15 @@ fn problem_projection() -> Projection {
         c("Code seen", |r| text(r, "snippet")),
         c("More detail", |r| text(r, "detail")),
         c("What to do here", |r| {
-            let specific = text(r, "fix_specific");
-            if specific.is_empty() {
-                text(r, "fix")
-            } else {
-                specific
+            let written = [text(r, "fix_specific"), text(r, "fix")]
+                .into_iter()
+                .find(|t| !t.is_empty());
+            let serious = matches!(text(r, "severity").as_str(), "critical" | "high");
+            // The data file leaves a missing fix empty; the sheet says it in words (#1772).
+            match written {
+                Some(fix) => fix,
+                None if serious => NO_FIX_WRITTEN.to_string(),
+                None => String::new(),
             }
         }),
         c("Kind", |r| text(r, "kind")),

@@ -2905,7 +2905,7 @@
             ],
             [
               "B",
-              "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran."
+              "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. Not recorded when an older inspection did not keep it."
             ],
             [
               "C",
@@ -8113,7 +8113,7 @@
             ],
             [
               "B",
-              "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran."
+              "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. Not recorded when an older inspection did not keep it."
             ],
             [
               "C",

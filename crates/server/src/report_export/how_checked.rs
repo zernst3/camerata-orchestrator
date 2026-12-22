@@ -114,7 +114,13 @@ impl WaysChecked {
             },
         }));
         if ways.is_empty() {
-            return v::HOW_NOT_CHECKED.to_string();
+            // Without a ledger the rule can read clean, so "Not checked" would contradict it.
+            return if self.no_ledger {
+                v::HOW_NOT_RECORDED
+            } else {
+                v::HOW_NOT_CHECKED
+            }
+            .to_string();
         }
         ways.into_iter()
             .map(|w| match w {

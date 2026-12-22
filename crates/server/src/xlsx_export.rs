@@ -3509,9 +3509,9 @@ pub(crate) fn json_array_to_csv(
         }
     }
     // The dependencies dataset ends with its newest columns whatever order the rows wrote them
-    // in: `status` and the decision are written only on a row that has one, so first-seen order would otherwise
-    // put it after them when the first row is active and a later one is carried from the
-    // baseline. Every other column keeps its first-seen position.
+    // in: `status` and the decision are written only on a row that has one, so first-seen order
+    // would otherwise put `status` after them when the first row is active and a later one is
+    // carried from the baseline. Every other column keeps its first-seen position.
     if dataset == DS_DEPENDENCIES {
         let mut tail: Vec<String> = [
             "scope",

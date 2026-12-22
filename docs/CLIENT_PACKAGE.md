@@ -310,7 +310,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Dependency scope | Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown). | Dependencies |
 | Fixed in | The first version of the package that has the patch. | Dependencies |
 | Result | What a rule found: how many places, or clean. | Rules checked |
-| How we checked | What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. | Rules checked |
+| How we checked | What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. Not recorded when an older inspection did not keep it. | Rules checked |
 | Alternative applied | For a rule with several accepted ways to do a thing, the way we judged your code against. | Rules checked |
 | Evidence for it | The file and line that showed which alternative your code uses. | Rules checked |
 | Go to fix | A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a Task. | Rules checked; Tasks |

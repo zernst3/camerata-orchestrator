@@ -556,6 +556,8 @@ pub const SOURCE_TOOL_PREFIX: &str = "Tool: ";
 pub const SOURCE_TOOL: &str = "Tool";
 /// "How we checked" of a rule nothing ran for.
 pub const HOW_NOT_CHECKED: &str = "Not checked";
+/// The same column for a report saved before the run recorded its rules.
+pub const HOW_NOT_RECORDED: &str = "Not recorded";
 
 /// The Row role values of the All source rows sheet.
 pub const ROLE_PRIMARY: &str = "Primary";
@@ -1798,7 +1800,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "How we checked",
-        "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran.",
+        "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. Not recorded when an older inspection did not keep it.",
         "Rules checked",
     ),
     e(

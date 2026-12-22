@@ -155,3 +155,15 @@ async fn a_rule_left_out_of_an_old_inspection_promises_nothing_about_the_clients
     assert!(!row.contains("CI"), "{row}");
     assert!(row.contains("not checked"), "{row}");
 }
+
+/// A report saved before the run recorded its rules: a rule with no problem reads clean there, so
+/// the column says that the record is missing and claims neither a check nor its absence.
+#[tokio::test]
+async fn a_report_with_no_run_record_says_that_it_was_not_recorded() {
+    let corpus = library().await;
+    let mut report = report_of(Vec::new());
+    report.provenance.audited_rule_ids = vec![MODEL_ONLY.to_string()];
+    assert!(report.ledger.rules().next().is_none(), "anti-vacuity");
+    let (package, _) = built(report, Some(&corpus));
+    assert_eq!(how(&package, MODEL_ONLY), "Not recorded");
+}

@@ -10984,7 +10984,7 @@ files) is the row's own producer: its tool, the reviewer, the tier it was born u
 nothing identifies is the model's, never deterministic on a guess. "How we checked" (`how_checked` in
 the coverage dataset) joins the ledger entries that ran for the rule with the sources of its rows, so a
 rule that code checks and the model also found a problem of reads "Deterministic, Model-reviewed", and a
-rule nothing ran for reads "Not checked". With the checks by code turned off
+rule nothing ran for reads "Not checked". A report saved without a ledger reads "Not recorded". With the checks by code turned off
 (`ScanLedger::deterministic_deselected`) an entry of theirs that ran was read by the model.
 
 ### Heading, rule and fix are about one fault
