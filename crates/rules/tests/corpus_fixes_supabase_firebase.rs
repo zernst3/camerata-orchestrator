@@ -348,3 +348,32 @@ async fn realtime_payload_needs_a_limit_on_the_server() {
         &["narrow it only with the client's own `select` option"],
     );
 }
+
+/// Without a token the call reads the stored session, which a server has not verified.
+#[tokio::test]
+async fn mfa_privileged_asks_for_the_verified_token_on_a_server() {
+    let rule = rule("SUPABASE-AUTH-MFA-PRIVILEGED-1").await;
+    let text = required(&rule);
+    // Correct: the claim of a verified token.
+    assert_says(
+        &text,
+        &[
+            "`(select auth.jwt()->>'aal') = 'aal2'` in the RLS policy",
+            "the `aal` claim returned by `getClaims()` or `getAuthenticatorAssuranceLevel(jwt)`",
+        ],
+    );
+    // Unsafe, and not reported before: the call without a token in a handler.
+    assert_says(
+        &text,
+        &["Called without a token, `getAuthenticatorAssuranceLevel()` reads the stored session"],
+    );
+    assert_says(
+        &fault(&rule),
+        &["no policy or handler checks the session's `aal` claim"],
+    );
+    // Unsafe: the right call, read at the field that only tells a factor is enrolled.
+    assert_says(
+        &text,
+        &["`currentLevel`, not its `nextLevel`, which is `aal2` as soon as a factor is enrolled"],
+    );
+}
