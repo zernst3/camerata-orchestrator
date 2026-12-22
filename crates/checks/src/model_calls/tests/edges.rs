@@ -249,6 +249,7 @@ fn the_registry_shape_finds_the_same_call_sites_as_the_entry_point() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     // The registry runs the tools and stores extractor (#460) and the call context extractor
     // (#786) after this one, as its slots order.

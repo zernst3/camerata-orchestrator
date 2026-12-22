@@ -18,6 +18,7 @@ fn check(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {
     BrowserProviderChecker.check(&RepoView {
         spec: "acme/acme-help",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 
