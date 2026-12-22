@@ -89,10 +89,13 @@ const FIXES: &[Fix] = &[
     Fix {
         rule: "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
         silent: &[
+            "(`return login_manager.unauthorized()`) or stops with `abort(401)`",
             "Alternatively, a `before_request` hook on the app or on the Blueprint that groups the protected routes",
             "needs a login only some of the time (for example only for POST) may check for it as the first statement",
         ],
         reported: &[
+            "Calling `unauthorized()` without returning it does not count",
+            "A `before_request` hook has to return or abort in the same way.",
             "A route that needs authentication and has none of these is treated as unintentionally public",
             "Authentication checks after business logic begins are not sufficient",
             "although the route always needs a login",
@@ -490,6 +493,13 @@ const PLANTED: &[Planted] = &[
         ],
         named:
             "`Response` class as the annotation and `response_model=None` do not count as a schema",
+    },
+    Planted {
+        rule: "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1",
+        unsafe_code: include_str!("fixtures/corpus_fix_python_ci/flask_login_unsafe.py"),
+        right_code: include_str!("fixtures/corpus_fix_python_ci/flask_login_right.py"),
+        fault: &["login_manager.unauthorized()"],
+        named: "Calling `unauthorized()` without returning it does not count",
     },
 ];
 
