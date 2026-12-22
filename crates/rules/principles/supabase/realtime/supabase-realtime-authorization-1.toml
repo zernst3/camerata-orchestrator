@@ -1,5 +1,5 @@
 id = "SUPABASE-REALTIME-AUTHORIZATION-1"
-version = 4
+version = 5
 title = "Every private Realtime channel has an RLS policy on realtime.messages; public-access is an explicit, reviewed choice, never the silent default"
 domain = "supabase:realtime"
 layer = "platform"
@@ -31,8 +31,9 @@ Supabase Realtime's authorization model is structurally identical in spirit to t
 it is a SEPARATE mechanism living on a different table (`realtime.messages`, not the application table the channel
 happens to be about) and gated by a client-side flag (`private: true` in the channel config) PLUS a project-level
 'Allow public access' toggle that must also be disabled. A developer who has correctly locked down RLS on their
-application tables can still ship a Realtime channel that broadcasts or subscribes to changes on that same data with
-NO authorization at all, because table RLS and `realtime.messages` RLS are evaluated by entirely different code paths. Securing one says nothing about the other. Supabase's documentation is explicit that without the `private`
+application tables can still ship a Realtime channel that broadcasts that same data with NO authorization at all,
+because table RLS and `realtime.messages` RLS are evaluated by entirely different code paths. Only the rows of
+Postgres Changes are checked against the policies of their table, and a deletion isn't checked at all. Supabase's documentation is explicit that without the `private`
 flag and the matching policy, a channel is public: anyone who can reach the Realtime endpoint and knows (or
 guesses) the topic name can join it, with authorization validated 'when the user connects... based on' the
 realtime.messages policies that exist, so the absence of ANY policy is equivalent to the absence of ANY check.
@@ -50,8 +51,7 @@ id = "require-private-channel-plus-realtime-messages-policy"
 label = "Every channel carrying non-public data is private and has a matching realtime.messages policy"
 directive = """
 Realtime authorization is a separate mechanism from table RLS, living on `realtime.messages` rather
-than on the application table a channel happens to be about, and locking down one says nothing about
-the other. So every channel that broadcasts or subscribes to anything beyond genuinely public data
+than on the application table a channel happens to be about. Through Postgres Changes the policies of the table decide who receives an added or changed row. They say nothing about Broadcast and Presence. So every channel that broadcasts or subscribes to anything beyond genuinely public data
 is configured with both halves in place:
 
 - the channel is instantiated with `config: { private: true }`, and 'Allow public access' is
@@ -65,6 +65,8 @@ Either half alone leaves the check absent. A channel with no `private` flag is p
 reaches the Realtime endpoint and knows or guesses the topic name joins it. A private channel with
 no matching policy is treated by Realtime as granting nobody access, because authorization is
 validated at connection time against the policies that exist, and zero policies is zero grant.
+
+A deletion is sent to every subscriber with its primary key. That is fine for a random id or a number, and a fault when the key itself says something, such as an email address or an invitation code.
 """
 remediation = """
 For `<topic>`, set `config: { private: true }` on the channel and disable 'Allow public access' in your project's
@@ -74,11 +76,11 @@ ownership table). Verify by connecting to the channel as a user who should NOT h
 connection is rejected, not merely that the client UI happens not to display anything.
 """
 effort = "medium"
-why = "Realtime's authorization model lives entirely on a different table (realtime.messages) than the application data the channel is about, so securing the application's own RLS policies provides zero protection for the Realtime layer. Both the client-side private flag and the matching policy have to be present, or the channel defaults to public with no check at all."
+why = "Realtime's authorization model lives entirely on a different table (realtime.messages) than the application data the channel is about, so securing the application's own RLS policies protects the rows of Postgres Changes and provides zero protection for Broadcast and Presence. Both the client-side private flag and the matching policy have to be present, or the channel defaults to public with no check at all."
 
 [[option]]
 id = "treat-application-table-rls-as-sufficient-for-realtime-channels"
 violates = true
 label = "Realtime channels are left in public mode, with the application table's own RLS policies as the only access control"
 directive = "Channels are instantiated with no `private` flag and no `realtime.messages` policy, on the basis that the application table's existing RLS policies already protect the data the channel carries."
-why = "Rejected: table RLS and realtime.messages RLS are evaluated by entirely separate code paths. A channel left in public mode broadcasts or accepts subscriptions with NO authorization check regardless of how tightly the application table itself is locked down: the channel is a second, independent access surface onto the same information, and Supabase's own documentation is explicit that the private flag plus a matching realtime.messages policy are both required for any check to run at all."
+why = "Rejected: table RLS and realtime.messages RLS are evaluated by entirely separate code paths. A channel left in public mode carries Broadcast and Presence with NO authorization check regardless of how tightly the application table itself is locked down (only the rows of Postgres Changes are checked against its policies, and deletions are not): the channel is a second, independent access surface onto the same information, and Supabase's own documentation is explicit that the private flag plus a matching realtime.messages policy are both required for any check to run at all."

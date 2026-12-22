@@ -25,6 +25,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 
 | Name | App | Silent | Has to be reported |
 |---|---|---|---|
+| a1-1 | A1/deletion_shows_a_random_id | SUPABASE-REALTIME-AUTHORIZATION-1<br>SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 |  |
+| a1-2 | A1/deletion_shows_an_email |  | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 at `supabase/migrations/20260901090000_invitations.sql:15` |
 | a2-1 | A2/around_the_layer |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/routes/reports.ts:2`<br>ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/repositories/tasks.ts:2` |
 | a2-2 | A2/features |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/features/billing/seat-link.ts:1` |
 | a2-3 | A2/features_not_marked | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |

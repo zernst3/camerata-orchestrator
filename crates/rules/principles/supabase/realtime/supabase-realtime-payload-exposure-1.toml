@@ -12,7 +12,7 @@ inspectable = true
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over Postgres Changes subscriptions (`.on('postgres_changes', { event, schema, table, ... })`) with no `select` column-list option set, on a table whose column shape includes a sensitive-looking name (email, phone, ssn, password_hash, address, dob, salary and close variants), plus a scan over `broadcast` payload-construction call sites for the same sensitive-column heuristic being included in the payload object. Conformance holds when the server withholds a sensitive column from subscribers who must not see it: the migrations revoke select on that column from the subscribing role, the column lives in another table, or the server builds a Broadcast payload without it. A table/payload with no sensitive-looking column is conforming, and so is a table whose policies let a subscriber read only rows that are their own. The `select` option alone is not enough where other subscribers may read the row: the subscribing client chooses it, so anyone can open a subscription without it. Ambiguous column names are `needs_review`."
+qualifies = "Enforced by a scan over Postgres Changes subscriptions (`.on('postgres_changes', { event, schema, table, ... })`) with no `select` column-list option set, on a table whose column shape includes a sensitive-looking name (email, phone, ssn, password_hash, address, dob, salary and close variants), plus a scan over `broadcast` payload-construction call sites for the same sensitive-column heuristic being included in the payload object. Conformance holds when the server withholds a sensitive column from subscribers who must not see it: the migrations revoke select on that column from the subscribing role, the column lives in another table, or the server builds a Broadcast payload without it. A table/payload with no sensitive-looking column is conforming, and so is a table whose policies let a subscriber read only rows that are their own. A deletion is the exception: no policy limits it, and it carries the primary key, so a key that says something (an email address, an invitation code) is a finding on a watched table. The `select` option alone is not enough where other subscribers may read the row: the subscribing client chooses it, so anyone can open a subscription without it. Ambiguous column names are `needs_review`."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/realtime/postgres-changes"
@@ -72,6 +72,8 @@ nothing, because anyone who may subscribe can open their own subscription withou
 some subscribers of a row must not see is therefore withheld on the server: a separate table for the sensitive columns, a Broadcast payload built by the server or, last, a column privilege
 (`revoke select` on the table and `grant select (<columns>)` to the subscribing role). The exposure happens at transmission, so filtering
 in the receiving client does not prevent it.
+
+A deletion is sent to every subscriber with its primary key. That is fine for a random id or a number, and a fault when the key itself says something, such as an email address or an invitation code.
 """
 remediation = """
 Withhold `<column>` on the server. Move `<column>` to a table of its own, with a policy for the people
@@ -79,7 +81,7 @@ who may see it. Or send a Broadcast from the server, with only the fields that e
 Only where neither fits, use a column privilege: revoke select on `<table>` from the subscribing role and
 grant select on the columns it may see. Then add a
 `select` option to the `postgres_changes` subscription on `<table>`, naming only the columns this
-feature's UI needs (the table's primary key is always included). Queries that read all columns of
+feature's UI needs (the table's primary key is always included). Where the primary key itself says something, give the table a random id as its key and keep the value in a column of its own. Queries that read all columns of
 `<table>` with `select('*')` have to name their columns after a change of the column privileges. For a hand-constructed
 Broadcast payload, build the payload object from an explicit allowlist of fields rather than the
 full row/entity, excluding `<column>` and any other sensitive field the subscribing clients don't
