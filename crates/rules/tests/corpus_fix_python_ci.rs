@@ -338,6 +338,21 @@ const FIXES: &[Fix] = &[
             "through GitHub Advanced Security (GHAS)",
         ],
     },
+    Fix {
+        rule: "CICD-DEPENDENCY-AUDIT-1",
+        silent: &[
+            "actions/checkout@<full commit SHA> # v4",
+            "osv-scanner scan source -r .",
+        ],
+        reported: &[
+            "Pin an exact osv-scanner version (no ranges)",
+        ],
+        gone: &[
+            "actions/checkout@v4",
+            "osv-scanner -r .",
+            "osv-scanner --format json -r .",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
