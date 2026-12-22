@@ -22,13 +22,17 @@ fn Harness() -> Element {
     let repo = use_signal(String::new);
     let view = use_signal(|| CockpitView::Onboard);
     use_context_provider(|| view);
+    // The row a link into Settings asks for, as the cockpit provides it (#1185).
+    let focus = crate::credentials::CredentialFocus(use_signal(|| Option::<String>::None));
+    use_context_provider(|| focus);
+    let wanted = focus.0().unwrap_or_else(|| "nothing".to_string());
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let said: Vec<String> = toasts.read().iter().map(|t| t.message.clone()).collect();
     rsx! {
         RepoAddress { repo, project: "proj-7".to_string() }
         p { id: "rows", "rows=[{repo}]" }
         if view() == CockpitView::Credentials {
-            p { id: "settings-open", "settings-open" }
+            p { id: "settings-open", "settings-open, wanted: {wanted}" }
         }
         for t in said {
             p { class: "toast", "{t}" }
@@ -210,7 +214,11 @@ async fn a_clone_that_fails_shows_why_and_adds_nothing() {
     assert!(html.contains("Go to the GitHub Token"), "{html}");
     assert!(!html.contains("settings-open"), "{html}");
     ui.click(mark::OPEN_TOKEN_ROW);
-    ui.until("Settings", |h| h.contains("settings-open")).await;
+    let html = ui.until("Settings", |h| h.contains("settings-open")).await;
+    assert!(
+        html.contains("wanted: github_token"),
+        "the button asks for the GitHub Token row: {html}"
+    );
 }
 
 #[tokio::test]

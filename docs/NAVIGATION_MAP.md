@@ -96,7 +96,7 @@ Every inspection runs the project's selected rules and keeps a frozen copy of th
 
 | Screen | Kind | Holds | Today | Status |
 |---|---|---|---|---|
-| Repository Workspace | main screen | Choose the project's repos and their local folders (used by Rules and Inspection), the repo table with checkout status and health, detected stacks, workspace folder, clone or update all. | Workspace tab, plus the repo picker inside Inspection | planned (#1180) |
+| Repository Workspace | main screen | Choose the project's repos and their local folders (used by Rules and Inspection), the repo table with checkout status and health, detected stacks, workspace folder, clone or update all. | Workspace tab, plus the repo picker inside Inspection, which adds a repo from a local folder or by its GitHub address (#1186) | planned (#1180) |
 | Repository | sub-screen | One repo's git: branches, commit, recent commits, cherry-pick, start branch, opened PR. | Repo cards and the git panel | planned |
 
 #### Design Canvas

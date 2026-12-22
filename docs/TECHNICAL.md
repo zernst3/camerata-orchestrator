@@ -2471,7 +2471,7 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
   is made: in process, against the plain address, every branch into `refs/remotes/origin/*`, the
   token answering the credential request from memory. The fetch also reports the branches the
   remote advertised in this fetch (`fetch_all_branches_reporting`), not the clone's leftover
-  `refs/remotes/origin/*` refs (nothing prunes them). A failure is one of three fixed sentences
+  `refs/remotes/origin/*` refs (nothing prunes them). A failed fetch is one of three fixed sentences
   (token not accepted, no such repository, not reached or not saved here), chosen from
   `classify_git_failure` of the scrubbed message, so no text of the library reaches the caller (the
   scrubbed text is logged). Moving a remote branch writes a reflog entry, which needs a committer,
@@ -2531,7 +2531,7 @@ set, so a test can search them.
 
 **UI.** `crates/ui/src/cockpit/scan/repo_address.rs` is the address row under the folder picker. It polls
 the job every 300 ms through `crates/ui-core/src/add_by_address.rs` (the readers, the progress line and
-the toast), and a failure coded `no_token` or `token_rejected` (`fixed_in_settings`) adds a **Go to the GitHub Token** button that opens Settings. With no workspace folder it shows the offer and saves the suggestion through the existing
+the toast), and a failure coded `no_token` or `token_rejected` (`fixed_in_settings`) adds a **Go to the GitHub Token** button that opens Settings and asks for the row through `CredentialFocus`, as the pre-flight's missing-key link does. With no workspace folder it shows the offer and saves the suggestion through the existing
 workspace setting only when accepted. A clone that ends adds the repository through the same
 `/api/repo-path` save as a picked folder, so its notices (inside a repository, a changed shared folder)
 apply unchanged.

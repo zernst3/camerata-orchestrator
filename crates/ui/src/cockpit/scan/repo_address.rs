@@ -129,6 +129,7 @@ async fn adopt_clone(
 pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<String>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let nav = try_consume_context::<Signal<CockpitView>>();
+    let credential_focus = try_consume_context::<crate::credentials::CredentialFocus>();
     let mut address = use_signal(String::new);
     let mut phase = use_signal(|| Phase::Idle);
     let mut notice = use_signal(|| Option::<PathNotice>::None);
@@ -221,6 +222,9 @@ pub(in crate::cockpit) fn RepoAddress(repo: Signal<String>, project: Option<Stri
                             class: "btn-edit-sm",
                             "data-control": mark::OPEN_TOKEN_ROW,
                             onclick: move |_| {
+                                if let Some(crate::credentials::CredentialFocus(mut wanted)) = credential_focus {
+                                    wanted.set(Some(crate::credentials::GITHUB_TOKEN.to_string()));
+                                }
                                 if let Some(mut nav) = nav {
                                     nav.set(CockpitView::Credentials);
                                 }

@@ -249,6 +249,10 @@ fn each_way_the_clone_can_fail_says_so_and_leaves_nothing_behind() {
     // The sentence comes with a button that opens Settings, where the token is saved.
     stack.click(OPEN_TOKEN_ROW, "");
     stack.wait_text(".credentials-field-section", "GitHub Token");
+    stack.wait_for(
+        "the GitHub Token field to have the focus",
+        "!!document.activeElement && document.activeElement.id === 'credential-input-github_token'",
+    );
     stack.open_screen(&INSPECTION);
 
     // A token GitHub does not accept: named, never shown.

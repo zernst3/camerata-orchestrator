@@ -504,7 +504,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      a wrong address ("Only https addresses can be added…", or a repository on another host, or an
      address that does not name one repository); no token saved for a private repository ("no GitHub
      token is saved…"); a token GitHub did not accept ("Replace it in
-     Settings"); both come with a **Go to the GitHub Token** button that opens Settings; a repository that is not there or that the saved token cannot see; a destination
+     Settings"); both come with a **Go to the GitHub Token** button that opens Settings with that row in view and its field focused; a repository that is not there or that the saved token cannot see; a destination
      folder that already exists (it is never changed or replaced; "nothing was changed"); the network
      failing ("The connection to GitHub failed…"); and a repository with no commits.
    - An address with a user name or a password in it is refused without repeating it. Remove that part
