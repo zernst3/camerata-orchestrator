@@ -1,0 +1,7 @@
+[[case]]
+rule = "JAVA-EXCEPTION-HANDLING-1"
+correct = "try { Files.delete(tmp); } catch (NoSuchFileException e) { /* already gone, nothing to delete */ }"
+correct_text = "An empty catch block is allowed only when a comment or the variable name says why the exception can be ignored."
+unsafe = "try { repository.save(order); } catch (DataAccessException e) { }"
+unsafe_text = "Catch blocks that return a default value must still log the exception first."
+gone = ["Empty catch blocks are forbidden", "catch blocks with only a comment"]

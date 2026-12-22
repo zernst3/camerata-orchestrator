@@ -1,19 +1,19 @@
 id = "JAVA-EXCEPTION-HANDLING-1"
-version = 3
-title = "Exceptions are never silently swallowed; every catch block either re-throws, logs or transforms the exception with context"
+version = 4
+title = "Exceptions are never silently swallowed; every catch block re-throws, logs or transforms the exception with context or states why it can be ignored"
 domain = "java"
 layer = "language"
 enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Enforced by static analysis (SpotBugs, Checkstyle, Semgrep) that flags empty catch blocks, catch-and-return patterns without logging, or catch blocks with only a comment. A conforming catch block must contain a log statement, a re-throw, or a throw with the original exception as the cause."
+qualifies = "Enforced by static analysis (SpotBugs, Checkstyle, Semgrep) that flags empty catch blocks, catch-and-return patterns without logging, or empty catch blocks where neither a comment nor the variable name (`ignored`, `expected`) says why. A conforming catch block must contain a log statement, a re-throw, or a throw with the original exception as the cause."
 verification = "grounded"
 
 [decision]
 question = "What should happen when an exception is caught?"
 default = "log-or-rethrow-with-context"
-why = "Silently swallowing an exception hides failures, makes debugging impossible, and allows the program to continue in an inconsistent state that later manifests as cryptic downstream errors. The original error context is lost, breaking the causal chain. Every catch block should either log the exception with context (so operations teams can diagnose failures), re-throw it (so a higher layer handles it), or transform it into a domain exception while preserving the cause. Empty catch blocks are the most common form of this anti-pattern and the hardest to debug in production."
+why = "Silently swallowing an exception hides failures, makes debugging impossible, and allows the program to continue in an inconsistent state that later manifests as cryptic downstream errors. The original error context is lost, breaking the causal chain. Every catch block should either log the exception with context (so operations teams can diagnose failures), re-throw it (so a higher layer handles it), or transform it into a domain exception while preserving the cause. Empty catch blocks that give no reason are the most common form of this anti-pattern and the hardest to debug in production."
 
 [[sources]]
 url = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#de-method-might-ignore-exception-de-might-ignore"
@@ -32,7 +32,7 @@ title = "Google Java Style Guide: Section 6.2 (Caught exceptions: not ignored)"
 [[option]]
 id = "log-or-rethrow-with-context"
 label = "log with context or re-throw (preserving cause)"
-directive = "Every catch block contains exactly one of: (1) a log statement (error, warn or debug level) with the exception and relevant context variables, (2) a re-throw of the original or transformed exception or (3) a throw of a new exception with the original as the cause (.initCause(...) or new Exception(..., cause)). Empty catch blocks are forbidden. Catch blocks that return a default value must still log the exception first."
+directive = "Every catch block contains exactly one of: (1) a log statement (error, warn or debug level) with the exception and relevant context variables, (2) a re-throw of the original or transformed exception or (3) a throw of a new exception with the original as the cause (.initCause(...) or new Exception(..., cause)). An empty catch block is allowed only when a comment or the variable name says why the exception can be ignored. Catch blocks that return a default value must still log the exception first."
 remediation = """
 Change the catch block so it either logs the exception with its stack trace and relevant context variables, re-throws it or wraps it in a new exception with the original set as the cause, instead of continuing silently or returning a default value. Verify by triggering the failure path in a test and confirming the exception is visible in the logs or propagates rather than disappearing.
 """
@@ -43,7 +43,7 @@ why = "Logging or re-throwing preserves diagnostic information and ensures failu
 id = "silent-catch-and-continue"
 violates = true
 label = "catch and silently continue without logging or re-throwing"
-directive = "Exceptions are caught and the block continues or returns without logging, re-throwing or preserving the cause."
+directive = "Exceptions are caught and the block gives no reason and continues or returns without logging, re-throwing or preserving the cause."
 why = "Hides failures and breaks the causal chain; debugging is impossible when the error context is lost. Later failures appear unrelated to the original root cause."
 
 [[option]]
