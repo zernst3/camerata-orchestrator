@@ -68,15 +68,14 @@ pub(super) fn read(files: &[(String, String)], services: &Services, map: &mut Bu
         }
         let root = package.map_or("", |(root, _)| root);
         if let Some(name) = next_screen(inside(path, root)) {
-            let service = services.of(path);
             map.part(Found {
                 kind: PartKind::Screen,
-                key: &name,
                 name: &name,
-                owner: service.clone(),
+                home: services.folder_of(path),
                 system: None,
                 at: CodeSpot::new(path, 1),
-                seen_in: service,
+                made: true,
+                seen_in: services.of(path),
             });
         }
     }

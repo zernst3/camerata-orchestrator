@@ -2,10 +2,10 @@
 //! enters the map comes through here, so this is the one place where a secret is kept out, a name
 //! is cut to its limit and a second sighting of a part becomes the same part.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::system_map::{
-    CodeSpot, Link, NotDetermined, NotDeterminedReason, Part, PartId, PartKind, ServiceId,
+    CodeSpot, Link, NotDetermined, NotDeterminedReason, Part, PartId, PartKey, PartKind, ServiceId,
 };
 
 use super::limits::{Work, MAX_GAPS, MAX_NAME_CHARS, MAX_PARTS};
@@ -13,14 +13,14 @@ use super::limits::{Work, MAX_GAPS, MAX_NAME_CHARS, MAX_PARTS};
 /// A part as a reader of the code found it.
 pub(super) struct Found<'a> {
     pub kind: PartKind,
-    /// What tells it apart from others of its kind. The name, or the name and more.
-    pub key: &'a str,
     pub name: &'a str,
-    /// The service that is part of what it is: a page belongs to one app, an outside service to
-    /// none.
-    pub owner: Option<ServiceId>,
+    /// The folder of the package that makes it ([`super::services::Services::folder_of`]). It is
+    /// part of the id, so it never comes from code that only uses the part.
+    pub home: &'a str,
     pub system: Option<&'a str>,
     pub at: CodeSpot,
+    /// Whether the part is made here. A place that only uses it is not kept beside the first.
+    pub made: bool,
     /// The service whose code this place is in.
     pub seen_in: Option<ServiceId>,
 }
@@ -37,7 +37,8 @@ type GapKey = (
 
 struct Kept {
     part: Part,
-    owned: bool,
+    /// The places that make it.
+    made_at: BTreeSet<CodeSpot>,
     /// The services whose code was seen to use it, at most two: more than one is all that counts.
     seen_in: Vec<Option<ServiceId>>,
 }
@@ -76,9 +77,15 @@ impl Builder {
     pub(super) fn part(&mut self, found: Found<'_>) -> Option<PartId> {
         self.work.add(1);
         let (name, secret) = clean(found.name);
-        // The key is only hashed, but a secret in it would still tell two maps apart by its value.
-        let (key, _) = clean_whole(found.key);
-        let id = PartId::derive(&found.kind, &self.repository, found.owner.as_ref(), &key);
+        // The whole name is only hashed, but a secret in it would still tell two maps apart.
+        let (whole_name, _) = clean_whole(found.name);
+        let id = PartId::derive(&PartKey {
+            kind: &found.kind,
+            repository: &self.repository,
+            home: found.home,
+            system: found.system,
+            name: &whole_name,
+        });
         if secret {
             self.gap(Gap {
                 part_kind: Some(found.kind.clone()),
@@ -88,11 +95,11 @@ impl Builder {
             });
         }
         if let Some(kept) = self.parts.get_mut(&id) {
+            if found.made {
+                kept.made_at.insert(found.at.clone());
+            }
             if found.at < kept.part.at {
                 kept.part.at = found.at;
-            }
-            if kept.part.system.is_none() {
-                kept.part.system = found.system.map(str::to_string);
             }
             if kept.seen_in.len() < 2 && !kept.seen_in.contains(&found.seen_in) {
                 kept.seen_in.push(found.seen_in);
@@ -108,15 +115,16 @@ impl Builder {
             kind: found.kind,
             name,
             repository: self.repository.clone(),
-            service: found.owner.clone(),
+            service: None,
             system: found.system.map(str::to_string),
-            at: found.at,
+            at: found.at.clone(),
+            also_at: Vec::new(),
         };
         self.parts.insert(
             id.clone(),
             Kept {
                 part,
-                owned: found.owner.is_some(),
+                made_at: found.made.then_some(found.at).into_iter().collect(),
                 seen_in: vec![found.seen_in],
             },
         );
@@ -168,8 +176,13 @@ impl Builder {
             .parts
             .into_values()
             .map(|mut kept| {
-                if let ([only], false) = (kept.seen_in.as_slice(), kept.owned) {
+                if let [only] = kept.seen_in.as_slice() {
                     kept.part.service = only.clone();
+                }
+                // The first place that makes it, and not one that uses it, is the one to show.
+                if let Some(first) = kept.made_at.pop_first() {
+                    kept.part.at = first;
+                    kept.part.also_at = kept.made_at.into_iter().collect();
                 }
                 kept.part
             })

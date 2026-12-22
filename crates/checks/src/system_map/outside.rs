@@ -160,11 +160,11 @@ fn service(name: &str, at: CodeSpot, services: &Services, map: &mut Builder) {
     let seen_in = services.of(&at.path);
     map.part(Found {
         kind: PartKind::OutsideService,
-        key: name,
         name,
-        owner: None,
+        home: "",
         system: None,
         at,
+        made: false,
         seen_in,
     });
 }

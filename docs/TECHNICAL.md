@@ -2618,16 +2618,24 @@ findings reads them.
 - **No map is not an empty map.** Both fields are an `Option` that is `None` for an inspection saved
   before they existed, and such a report is saved again without the keys. An empty map means that
   the code was read and holds none of these parts.
-- **Ids** (`PartId`, `ServiceId`) are a hash of the kind, the repository, the service and what tells
-  the part apart, never of a line, so a part that moves stays the same part. `ID_VERSION` changes
-  with the rule, and ids are compared only within one version.
+- **Ids** (`PartId`, `ServiceId`) say what a part is and never who uses it. A part's id is made of
+  its kind, its repository, the folder it is made in, its system and its name (`PartKey`). The table
+  in `system_map/ids.rs` says what may change in an app without changing an id: the file and the
+  line, a second service that starts to use the part, a second place that makes it, the order of the
+  files and the services around it. `ID_VERSION` changes with the rule, and ids are compared only
+  within one version.
+- **Whatever is saved, the inspection opens.** A map or a review from a newer build, or a damaged
+  one, never closes the inspection around it: what can be read is shown, an entry says why the rest
+  is not, and the saved value is written back unchanged (`system_map/saved.rs`). So a map that was
+  read like that is not for changing.
 - **Open words.** Every kind and every reason is one word in JSON. A word this build does not know
-  is kept (`UnknownWord`) and written back, so a new kind needs no new version. `SCHEMA_VERSION`
-  goes up when a new field's default would read as "everything was looked at". A map from a newer
-  build still opens and then carries a `newer_version` entry under "not determined".
-- **`SystemMap::new` is the one way to make a map.** It puts everything in one order, so one
-  repository gives the same bytes on every run, joins the links between the same two parts and
-  refuses a map with an unknown id, a path outside its repository, a name that is empty or a line 0.
+  is kept (`UnknownWord`) and written back. A new kind needs no new version, because a map says which
+  kinds it looked for (`looked_for`) and a later build says `not_looked_for` for the others. Every
+  other change of the shape bumps `SCHEMA_VERSION` or, in the review, `REVIEW_SCHEMA_VERSION`.
+- **`SystemMap::new` and `ArchitectureReview::new` are the ways to make them.** The first puts
+  everything in one order, so one repository gives the same bytes on every run, and joins one part
+  or one link that is found twice (`also_at` names the other places). Both refuse an unknown id, a
+  path or a service folder outside its repository, a name that is empty and a line 0.
 - **`not_determined`** holds what the code does not show, each entry with a reason, a place and how
   many places it stands for. `not_determined_total()` is the number to state. A reader never shows a
   map without it.
@@ -2644,7 +2652,7 @@ not call it before they are there.
 |---|---|
 | Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
 | Screens | The Next.js app and pages routers |
-| Tables | The migrations of each service, through `supabase::timeline`, and Prisma schemas |
+| Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas |
 | Buckets | `insert into storage.buckets` and `supabase/config.toml` |
 | Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) and `cron.schedule` in SQL |
 | Outside services | The libraries a file imports, through the one table in `outside.rs` |
@@ -2655,6 +2663,13 @@ not call it before they are there.
   is not read never looks like an app with no screens.
 - **`build::Builder` is the only way in.** It keeps a secret out of every name (the part stays and
   a `secret_left_out` entry says so), cuts a long name and joins a second sighting of one part.
+- **What goes into an id** is the folder of the nearest package file (`Services::folder_of`), the
+  system and the name. The service comes from who uses the part and is worked out last.
+  `databases.rs` says which database the tables of a folder live in: migrations, a Prisma schema
+  and the Supabase folder of one package are one database, so a table that two of them name is one
+  part with both places. ClickHouse beside them is another database.
+- **What nobody looks for yet is said.** `looked_for()` in `mod.rs` lists the kinds this module
+  reads. Add a kind there together with its reader.
 - **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
   counted in steps, and a test holds the steps for 20,000 files.
 - **To name one more outside service**, add a row to `COMPANIES`. A library that is not in the table

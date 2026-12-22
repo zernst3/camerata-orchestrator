@@ -200,6 +200,15 @@ impl Services {
         None
     }
 
+    /// The folder of the nearest package file above `path`, empty without one. This is where a part
+    /// is made as far as its id goes: unlike [`Self::of`] it stays the same when another service
+    /// is added to the repository.
+    pub(super) fn folder_of<'p>(&self, path: &'p str) -> &'p str {
+        folders_above(path)
+            .find(|folder| self.manifests.contains_key(*folder))
+            .unwrap_or("")
+    }
+
     /// The nearest folder above `path` with a `package.json`, and that file. The packages a
     /// workspace declares at its root are not looked at: they do not say which folder uses them.
     pub(super) fn js_package_of(&self, path: &str) -> Option<(&str, &Manifest)> {
