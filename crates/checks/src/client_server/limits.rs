@@ -36,6 +36,11 @@ pub(crate) const MAX_ROUTER_USES: usize = 50_000;
 /// Field names kept in one list. The list then says it may hold more.
 pub const MAX_FIELDS: usize = 40;
 
+/// Steps taken to find the addresses one call fits. Past it the call is not compared.
+pub(crate) const MAX_FIT_STEPS: usize = 1_000;
+/// Prefixes tried for a base address that is not shown.
+pub(crate) const MAX_PREFIXES: usize = 20;
+
 /// A counter of the work one map did, so a test can hold the work and not the time.
 #[derive(Debug, Default)]
 pub(crate) struct Work(AtomicU64);

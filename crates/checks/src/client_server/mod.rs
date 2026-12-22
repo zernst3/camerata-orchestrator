@@ -31,6 +31,7 @@ pub mod address;
 pub mod app;
 pub mod fields;
 pub mod limits;
+pub mod matching;
 pub mod server;
 pub(crate) mod syntax;
 pub(crate) mod text;
@@ -38,8 +39,9 @@ pub(crate) mod text;
 use std::collections::BTreeMap;
 
 use self::app::AppSide;
+use self::matching::Comparison;
 use self::server::ServerSide;
-use self::syntax::{At, Program};
+use self::syntax::{At, Program, Unread};
 use crate::arch_checker::RepoView;
 use crate::dead_code_checker::exclusions::{has_generated_marker, is_generated_path};
 use crate::model_calls::skipped;
@@ -92,17 +94,20 @@ pub const COMPONENT_NOT_READ: &str = "calls in this file type are not read";
 /// Read the calls the app makes. Test code and vendored or built code are not the app's own and
 /// are left out.
 pub fn app_calls(repo: &RepoView<'_>) -> AppMap {
-    let (program, mut unread) = Program::read(repo.files, |path| !skipped(path));
-    let sources: BTreeMap<&str, &str> = repo
-        .files
+    let (program, unread) = Program::read(repo.files, |path| !skipped(path));
+    app_map(&program, repo.files, unread)
+}
+
+fn app_map(program: &Program<'_>, files: &[(String, String)], mut unread: Unread) -> AppMap {
+    let sources: BTreeMap<&str, &str> = files
         .iter()
         .map(|(path, source)| (path.as_str(), source.as_str()))
         .collect();
-    let side = app::read(&program, |file| {
+    let side = app::read(program, |file| {
         let path = program.path(file);
         !is_generated_path(path) && !sources.get(path).is_some_and(|s| has_generated_marker(s))
     });
-    for (path, _) in repo.files {
+    for (path, _) in files {
         let is_component = [".vue", ".svelte", ".astro"]
             .iter()
             .any(|ext| path.ends_with(ext));
@@ -111,6 +116,16 @@ pub fn app_calls(repo: &RepoView<'_>) -> AppMap {
         }
     }
     AppMap { side, unread }
+}
+
+/// Read both sides and hold the calls against the addresses. The code is parsed once. `whole`
+/// says that nothing of the repository was left out of `repo`, by a limit or by agreement: else
+/// no address is reported as missing.
+pub fn compare(repo: &RepoView<'_>, whole: bool) -> Comparison {
+    let (program, unread) = Program::read(repo.files, |path| !skipped(path));
+    let servers = server::read(&program, repo.files, &unread, skipped);
+    let app = app_map(&program, repo.files, unread);
+    matching::compare(&program, repo.files, app, servers, whole)
 }
 
 /// Read the servers of a repository and the addresses each of them answers.
