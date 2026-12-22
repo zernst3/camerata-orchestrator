@@ -1,0 +1,16 @@
+rule = "RUST-DIOXUS-3"
+gone = [
+    "written via set or with_mut",
+]
+
+[[silent]]
+code = "let mut count = use_signal(|| 0); rsx! { button { onclick: move |_| count += 1, \"{count}\" } }"
+because = "in-place mutation uses with_mut, `write()` or an operator such as `count += 1`"
+
+[[silent]]
+code = "let cart = use_store(Cart::default);"
+because = "Nested state can live in a store (`use_store`)"
+
+[[reported]]
+code = "#[component] fn Cart(items: Arc<Mutex<Vec<Item>>>) -> Element"
+because = "local component state is held in a lock-protected value wrapped in a shared pointer"
