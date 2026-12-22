@@ -1,0 +1,7 @@
+[[case]]
+rule = "RUBY-RAILS-CSRF-1"
+correct = "class ApplicationController < ActionController::Base; allow_browser versions: :modern; end, with config.load_defaults 8.1"
+correct_text = "A missing line alone is not a finding."
+unsafe = "class ApplicationController < ActionController::Base; skip_forgery_protection; end, with a session cookie login"
+unsafe_text = "Exempting an entire application or ApplicationController from CSRF verification is forbidden"
+gone = ["ApplicationController includes `protect_from_forgery", "by removing `protect_from_forgery`", "in ApplicationController by default", "still includes protect_from_forgery"]

@@ -113,3 +113,8 @@ async fn check(file: &str) {
 async fn corrected_go_rules_allow_correct_code_and_still_name_the_fault() {
     check("go.toml").await;
 }
+
+#[tokio::test]
+async fn corrected_ruby_rules_allow_correct_code_and_still_name_the_fault() {
+    check("ruby.toml").await;
+}
