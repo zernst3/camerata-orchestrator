@@ -259,8 +259,10 @@ async fn the_cases_are_asked_about_and_reported(fixture: &str) {
     let checklist = spy.checklist();
     for c in &cases {
         let block = block(&checklist, c.rule);
+        // The checklist wraps a very long line, so the words can stand on two lines.
+        let words = block.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            block.contains(&c.phrase),
+            words.contains(&c.phrase),
             "{}: the finder is not told {:?}: {block}",
             c.path,
             c.phrase

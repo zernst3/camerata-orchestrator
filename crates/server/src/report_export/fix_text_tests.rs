@@ -1038,7 +1038,12 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
     ),
     ("call `foo`s", "ambiguous (closer glued to a word): literal; round 0 set `foo` in mono and ran the s on"),
     ("Use sql`a ${b`c`} d` now", "adjacent template runs are one code run; the text is the same"),
+    (LIBRARY_TEXT_WITH_A_TEMPLATE, "ambiguous (a template inside a code span): literal; round 0 dropped the template's backticks"),
 ];
+
+/// The code of the one text of the rule library that puts a template inside a code span
+/// (`SEC-NO-QUERY-GRAMMAR-INJECTION-1`). The reader must get it whole, backticks included.
+const LIBRARY_TEXT_WITH_A_TEMPLATE: &str = r#".or(`name.ilike."%${v}%",email.ilike."%${v}%"`)"#;
 
 /// The number of option remediation texts in the shipped rule library. Update with the corpus.
 /// 538 since #371 (`AI-APP-NO-BROWSER-PROVIDER-CALLS-1`).
@@ -1100,12 +1105,17 @@ async fn the_parser_changes_no_shipped_fix_text_beyond_the_listed_cases() {
         texts.len(),
         differing.len()
     );
-    // The rule library's own texts do not change at all.
+    // Of the rule library's own texts only one changes, and its code is printed whole.
+    let library: Vec<&str> = differing
+        .iter()
+        .map(|(t, _, _)| t.as_str())
+        .filter(|t| texts[..from_rules].iter().any(|own| own == t))
+        .collect();
+    assert_eq!(library.len(), 1, "rule library texts changed: {library:#?}");
     assert!(
-        differing
-            .iter()
-            .all(|(t, _, _)| !texts[..from_rules].contains(t)),
-        "a rule library text changed"
+        fix_text::plain(library[0]).contains(LIBRARY_TEXT_WITH_A_TEMPLATE),
+        "{}",
+        fix_text::plain(library[0])
     );
     let unexpected: Vec<String> = differing
         .iter()

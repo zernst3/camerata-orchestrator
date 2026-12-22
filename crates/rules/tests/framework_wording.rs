@@ -508,7 +508,7 @@ async fn the_source_titles_of_a_rule_are_read_as_one_citation() {
     let two = RULE_WITH_EVERY_FIELD.replace("ertified", "hecked").replace(
         "title = \"A checked source\"",
         "title = \"How a change is approved\"\n\n[[sources]]\n\
-         url = \"https://example.com/owasp\"\ntitle = \"OWASP Top 10: A01 Broken Access Control\"",
+         url = \"https://example.com/owasp\"\ntitle = \"OWASP Top 10 for LLM Applications 2025\"",
     );
     assert!(RULE_WITH_EVERY_FIELD.contains(first) && two.contains("OWASP"));
     let (_dir, set) = corpus_with(two).await;
