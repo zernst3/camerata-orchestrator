@@ -60,6 +60,8 @@ if grep -E 'actions/cache@|cache/save' -A3 "$T/code" | grep -q 'ui-build\|target
 if [ "$(grep -c 'cargo build' "$T/code")" != 1 ]; then fail "the workflow compiles more than once"; fi
 grep -q 'retention-days: 1$' "$T/code" || fail "the build output is kept longer than a day"
 
+[ "$(grep -c "find .git -type f -exec touch" "$T/code")" = 3 ] || fail "the build, shard and visual jobs do not all give .git the same old file time (build.rs watches it)"
+
 # Same behaviour: the same checks as before.
 grep -q 'scripts/ci-visual-linux.sh' "$T/code" || fail "the visual check is gone"
 grep -q 'continue-on-error: true' "$T/code" || fail "the visual check is no longer report only"

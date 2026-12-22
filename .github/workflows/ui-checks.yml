@@ -153,7 +153,11 @@ jobs:
       # build, so cargo (and the harness's own `cargo build`) finds the sources older than what was
       # built from them, wherever the checkout was made.
       - name: Give the sources a fixed file time
-        run: git ls-files -z | xargs -0 touch -h -d '2020-01-01 00:00:00 UTC'
+        run: |
+          git ls-files -z | xargs -0 touch -h -d '2020-01-01 00:00:00 UTC'
+          # crates/server/build.rs watches .git/HEAD and the branch's ref file: a checkout made
+          # after the build would look newer and rebuild the server, the app and the CLI.
+          find .git -type f -exec touch -h -d '2020-01-01 00:00:00 UTC' {} +
       # The server, the app and both test families are built here, once, so every other job
       # starts straight away. The click-through harness builds `camerata` and `camerata-server`
       # itself on first use (same command, so up to date by then) and starts the liveview build
@@ -247,7 +251,11 @@ jobs:
       # fresh), then the build output of that job, checked by size and digest before it is unpacked
       # at the same path.
       - name: Give the sources the build job's file times
-        run: git ls-files -z | xargs -0 touch -h -d '2020-01-01 00:00:00 UTC'
+        run: |
+          git ls-files -z | xargs -0 touch -h -d '2020-01-01 00:00:00 UTC'
+          # crates/server/build.rs watches .git/HEAD and the branch's ref file: a checkout made
+          # after the build would look newer and rebuild the server, the app and the CLI.
+          find .git -type f -exec touch -h -d '2020-01-01 00:00:00 UTC' {} +
       - name: Download the build output
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -328,7 +336,11 @@ jobs:
       # fresh), then the build output of that job, checked by size and digest before it is unpacked
       # at the same path.
       - name: Give the sources the build job's file times
-        run: git ls-files -z | xargs -0 touch -h -d '2020-01-01 00:00:00 UTC'
+        run: |
+          git ls-files -z | xargs -0 touch -h -d '2020-01-01 00:00:00 UTC'
+          # crates/server/build.rs watches .git/HEAD and the branch's ref file: a checkout made
+          # after the build would look newer and rebuild the server, the app and the CLI.
+          find .git -type f -exec touch -h -d '2020-01-01 00:00:00 UTC' {} +
       - name: Download the build output
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

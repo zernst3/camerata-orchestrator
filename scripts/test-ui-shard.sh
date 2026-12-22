@@ -174,6 +174,11 @@ rm -rf "$T/rd"
 for k in 1 2 3; do STUB_DROP="b::four" sh run "$T/l/all.txt" 3 "$k" "$T/rd"; done
 if grep -q "b::four" "$T"/rd/ran-*.txt; then fail "a test that printed no result line was recorded as run"; fi
 
+scenario="run: a missing test executable fails the shard"
+mkdir -p "$T/lm"; cp "$T/l/all.txt" "$T/lm/all.txt"; printf 'clickthrough\t/nowhere/x\nclickthrough_pack\t/nowhere/y\nclickthrough_extra\t/nowhere/z\n' > "$T/lm/bins.txt"
+sh run "$T/lm/all.txt" 3 1 "$T/rm"
+[ $? -ne 0 ] || fail "a shard whose executables are missing passed"
+
 scenario="run: Chrome missing fails, never skips"
 CAMERATA_CHROME="$T/nowhere" sh run "$T/l/all.txt" 3 1 "$T/rc"
 [ $? -ne 0 ] || fail "a missing Chrome did not fail the run"
