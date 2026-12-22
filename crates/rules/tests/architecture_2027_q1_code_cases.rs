@@ -5,6 +5,8 @@
 //! each unsafe case has a fault the rule names, that the correct case does not have it, and that no
 //! case is left out. `shared.requirements.txt` is the `requirements.txt` the Python cases stand next
 //! to, because one rule depends on the version of PyYAML.
+//!
+//! The pairs in `SILENT` hold no fault. They show code that a rule leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;

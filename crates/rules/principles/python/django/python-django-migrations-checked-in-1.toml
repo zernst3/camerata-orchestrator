@@ -1,5 +1,5 @@
 id = "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1"
-version = 5
+version = 6
 title = "Every schema change of the Django app stands in a migration file in the repository"
 domain = "python:django"
 layer = "framework"
@@ -37,7 +37,8 @@ are gone, create a first migration from exactly the code that is live, compare i
 tables column by column and only then run `migrate --fake-initial`, which marks it as applied when
 the tables exist. It compares names and not columns, so a difference that you miss stays hidden.
 Other environments that made their own files need the same comparison or a fresh database.
-Verify that `makemigrations --check` finds nothing to add and that `migrate --plan` on the restored
+Verify that `makemigrations --check` finds nothing to add (before Django 4.2
+add `--dry-run`, because `--check` alone writes the files there) and that `migrate --plan` on the restored
 copy lists only what you expect.
 """
 effort = "medium"
@@ -67,7 +68,8 @@ are gone, create a first migration from exactly the code that is live, compare i
 tables column by column and only then run `migrate --fake-initial`, which marks it as applied when
 the tables exist. It compares names and not columns, so a difference that you miss stays hidden.
 Other environments that made their own files need the same comparison or a fresh database.
-Verify that `makemigrations --check` finds nothing to add and that `migrate --plan` on the restored
+Verify that `makemigrations --check` finds nothing to add (before Django 4.2
+add `--dry-run`, because `--check` alone writes the files there) and that `migrate --plan` on the restored
 copy lists only what you expect.
 """
 effort = "medium"
@@ -97,7 +99,8 @@ are gone, create a first migration from exactly the code that is live, compare i
 tables column by column and only then run `migrate --fake-initial`, which marks it as applied when
 the tables exist. It compares names and not columns, so a difference that you miss stays hidden.
 Other environments that made their own files need the same comparison or a fresh database.
-Verify that `makemigrations --check` finds nothing to add and that `migrate --plan` on the restored
+Verify that `makemigrations --check` finds nothing to add (before Django 4.2
+add `--dry-run`, because `--check` alone writes the files there) and that `migrate --plan` on the restored
 copy lists only what you expect.
 """
 effort = "medium"

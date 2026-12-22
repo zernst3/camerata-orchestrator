@@ -1,5 +1,5 @@
 id = "ARCH-REPO-PER-AGGREGATE-1"
-version = 7
+version = 8
 title = "In an app with repositories, a query or a write that several places need stands in one repository"
 domain = "api-layer"
 layer = "universal"
@@ -71,7 +71,7 @@ why = "Fits an app that is organized by feature: what a feature reads stands nex
 
 [[option]]
 id = "the-domain-layer-declares-no-repository-abstract"
-label = "Pages and handlers call the database directly, and the app has no repositories"
+label = "Pages and handlers call the database directly. That is fine for a small app. As it grows, a change to a table touches more places."
 directive = "Pages and handlers call the database or its library directly, and no service or data module stands between. Each of them checks who may see or change the record itself and passes values as parameters, because no layer does it for them."
 why = "A legitimate choice for a small app: there is less code to read and one file shows all that a page does. The price comes with growth, when a change to a table touches more places."
 

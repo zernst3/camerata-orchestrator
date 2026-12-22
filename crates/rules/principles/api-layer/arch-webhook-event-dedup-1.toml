@@ -1,5 +1,5 @@
 id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
-version = 6
+version = 7
 title = "An event from the payment provider that arrives twice has its effect once"
 domain = "api-layer"
 layer = "universal"
@@ -12,7 +12,7 @@ qualifies = "Applies to handlers of a payment provider's webhook. The fault is a
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks#handle-duplicate-events"
-title = "Stripe documentation: Webhooks: the same event can arrive more than once, two events can stand for one thing, events can arrive in any order and `created` doesn't tell the order"
+title = "Stripe documentation: Webhooks: the same event can arrive more than once, two events can stand for one thing, events can arrive in any order, `created` doesn't tell the order, and Stripe advises to work through events with a queue"
 
 [[sources]]
 url = "https://docs.stripe.com/checkout/fulfillment"

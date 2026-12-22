@@ -102,7 +102,7 @@ async fn both_rules_cite_only_pages_a_client_can_open() {
         &[
             "nextjs.org",
             "supabase.com",
-            "cloudflare.com",
+            "cloudflare/cloudflare-docs",
             "fastapi.tiangolo.com",
         ],
     );
@@ -176,32 +176,35 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
         PARALLEL,
         default_directive(r),
         &[
-            "a page, a request handler or a loop",
-            "two or more calls over the network or to the database",
-            "needs the result of an earlier one",
-            "same transaction",
+            "A page or a request handler that somebody waits for runs calls over the network or to the database together",
+            "a loop in such code that calls an outside service for each item in line",
+            "two or more such calls that are awaited one after the other",
+            "a later call that needs the result of an earlier one",
+            "calls inside the same transaction",
             "What has to be true before the next step may run is never run together with that step",
             "always finishes before the calls it protects",
             "calls that share one database session or connection",
             "synchronous calls",
             "several writes that belong together",
             "whose order matters",
-            "with a limit on how many run at once",
+            "one that goes slowly on purpose to stay within a provider's rate limit",
             "one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1)",
             "\"not determined\" and no fault is asserted",
         ],
     );
     // B1 of the pairs document (#1707): the fix never turns a query per row into many at once.
     for o in &r.options {
+        // The text wraps its lines.
+        let fix = o.remediation.as_deref().unwrap();
         assert_says(
             PARALLEL,
-            o.remediation.as_deref().unwrap(),
+            &fix.split_whitespace().collect::<Vec<_>>().join(" "),
             &[
-                "set a limit on how many calls run at once",
-                "one query for all rows",
-                "Whatever has to be true before the next step runs comes first",
-                "Run together only what comes after it",
-                "Never run two queries at once on one shared database session",
+                "set a limit on the calls that run at once",
+                "write one query for all rows",
+                "Whatever has to be true before the next step runs stays in front: a check of the caller, of the input or of a limit",
+                "Keep in line what needs the result of another call",
+                "what shares a database session, connection or transaction",
             ],
         );
     }
@@ -268,16 +271,29 @@ async fn the_optimize_rule_hands_over_what_has_a_rule_of_its_own() {
             assert!(set.get_by_id(id).is_some(), "{id} is in the library");
             assert!(text.contains(id), "{id}: {text}");
         }
-        // It hands over only to a rule the project has, so no place goes quiet.
         assert_says(
             "SPIRIT-OPTIMIZE-1",
             text,
-            &[
-                "has a rule of its own on this list",
-                "Where such a rule is not on this list, the case is reported here.",
-            ],
+            &["What has a rule of its own is reported there and not here"],
         );
     }
+    // A query for each row is work that a loop repeats. It is handed over only when the project has
+    // the other rule, so no place goes quiet.
+    assert_says(
+        "SPIRIT-OPTIMIZE-1",
+        default_directive(r),
+        &[
+            "One database query for each row belongs to SQL-DB-NPLUSONE-1 and is pointed out here only when that convention isn't on this list",
+        ],
+    );
+}
+
+/// `qualifies` is read together with the directive, so it names the same condition.
+#[tokio::test]
+async fn the_optimize_rule_names_the_condition_of_its_handover_in_qualifies_too() {
+    let set = corpus().await;
+    let r = rule(&set, "SPIRIT-OPTIMIZE-1");
+    assert_says("SPIRIT-OPTIMIZE-1", &r.summary, &["on this list"]);
 }
 
 /// The slow work rule reaches every server language (`api-layer`). The parallel rule reaches only
@@ -304,7 +320,9 @@ async fn the_parallel_rule_is_offered_only_where_its_fix_names_the_way() {
     ];
     assert_eq!(p.extra_domains, ways.map(|(domain, _)| domain.to_string()));
     for o in &p.options {
+        // The text wraps its lines.
         let fix = o.remediation.as_deref().unwrap();
+        let fix = fix.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(fix.contains("Promise.all in JavaScript"), "{fix}");
         for (domain, way) in ways {
             assert!(fix.contains(way), "{domain}: {fix}");

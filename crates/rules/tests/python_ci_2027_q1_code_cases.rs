@@ -9,6 +9,8 @@
 //! project's files, because its rule judges where a file stands and what it is called.
 //! `shared.requirements.txt` is the `requirements.txt` of every Python case, because two rules depend on
 //! the version of Django.
+//!
+//! The pairs in `SILENT` hold no fault. They show code that a rule leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -113,7 +115,7 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "\"customer\": order.customer.name",
         fault: "for tag in order.tags.all()",
-        named: "It does not batch ManyToMany",
+        named: "not for a many-to-many or a reverse relation, which still need `prefetch_related`",
     },
 ];
 

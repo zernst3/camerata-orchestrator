@@ -29,7 +29,7 @@ const EXPECTED: [Expected; 3] = [
             "The audit record of a privileged write is not such a log entry: the convention on audit records covers it.",
             // SeaORM is not on this list: its rule describes a choice and can't report a fault.
             "(GORM, sqlx, Entity Framework Core or Spring)",
-            "These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue).",
+            "These are correct and not a fault: a single write; writes that don't depend on each other; a nested write, a single save or a batch that the library or the database commits as one (`batch()` in Cloudflare D1, a batched write in Firestore); a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue).",
             // Tried with supabase-js 2.121.0: a refused row and a lost connection are both returned.
             "the Supabase client for JavaScript returns it unless `throwOnError()` is used",
         ],
@@ -38,8 +38,8 @@ const EXPECTED: [Expected; 3] = [
             "one database function",
             "Create it as `security invoker`, so that the table's policies still apply.",
             "check the caller inside it, take the right to call it from `public` and `anon` and set `search_path`",
-            "If only the server calls it, take that right from `authenticated` too.",
-            "Verify by making the second write fail on purpose",
+            "If only the server calls it, take that right from `authenticated` too and grant it to the server's own role, such as `service_role`",
+            "Verify in a test database by making the second write fail on purpose",
         ],
         sources: &["postgresql.org", "OWASP/ASVS", "PostgREST"],
     },
@@ -82,7 +82,7 @@ const EXPECTED: [Expected; 3] = [
             "one function that reads the current status and refuses a step that isn't listed",
             "a database trigger",
             "Name the status it comes from in the write itself",
-            "Verify by asking for a step that isn't allowed, such as refunded back to paid",
+            "ask for a step that isn't allowed, such as refunded back to paid, and confirm that it is refused",
         ],
         sources: &["OWASP/ASVS", "841.html"],
     },
@@ -161,7 +161,7 @@ async fn each_option_has_a_fix_that_ends_with_a_way_to_check_it() {
                 );
             }
             let last = fix.trim_end_matches('.').rsplit(". ").next().unwrap();
-            assert!(last.starts_with("Verify by"), "{} {}: {last}", e.id, o.id);
+            assert!(last.starts_with("Verify "), "{} {}: {last}", e.id, o.id);
             assert!(o.effort.is_some(), "{} {}", e.id, o.id);
         }
     }

@@ -6,6 +6,8 @@
 //! stands next to, `shared.deploy.yml` the workflow that pushes the settings and `shared.billing.sql`
 //! the migration beside the pair for the exposed schemas. The rules with a check in code have their
 //! planted code beside that check.
+//!
+//! The pairs in `SILENT` hold no fault. They show code that a rule leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;

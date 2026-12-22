@@ -1,5 +1,5 @@
 id = "SPIRIT-OPTIMIZE-1"
-version = 7
+version = 8
 title = "Costly work whose result is the same for every item is done once and not again in a loop"
 domain = "universal"
 layer = "universal"
@@ -13,7 +13,7 @@ default = true
 # resource use in a loop, many single data accesses); none of them says new code should be
 # built with parallel async, caching or indexing from day one. Only the owner sets `verified`.
 verification = "policy"
-qualifies = "A recommendation. Choosing the faster way at once and measuring first are both fine. The only thing pointed out is costly work that a loop repeats although one run would do. What has a rule of its own is reported there and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1)."
+qualifies = "A recommendation. Choosing the faster way at once and measuring first are both fine. The only thing pointed out is costly work that a loop repeats although one run would do. What has a rule of its own is reported there and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1, pointed out here only when that rule isn't on this list), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1)."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1050.html"

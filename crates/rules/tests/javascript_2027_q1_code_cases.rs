@@ -4,6 +4,8 @@
 //! names, that the correct case has the form that was reported before and not the fault, and that no
 //! case is left out. `versions.package.json` is the `package.json` both cases of a pair stand next
 //! to, because three rules depend on the version of TypeScript or Angular.
+//!
+//! The pairs in `SILENT` hold no fault. They show code that a rule leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
