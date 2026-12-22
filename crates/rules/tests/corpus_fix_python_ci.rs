@@ -444,6 +444,18 @@ const FIXES: &[Fix] = &[
             "request/response shape, status codes)",
         ],
     },
+    Fix {
+        rule: "PROCESS-ADO-LINK-1",
+        silent: &[
+            "Azure Boards creates the link from the commit message or the pull request description only",
+        ],
+        reported: &[
+            "contains a work-item reference of the form `<prefix>#<id>`",
+        ],
+        gone: &[
+            "A work-item reference in the commit subject and PR title is what lets the tracker",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.

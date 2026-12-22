@@ -1,5 +1,5 @@
 id = "PROCESS-ADO-LINK-1"
-version = 3
+version = 4
 title = "Commits and PRs reference a work-item / ticket id"
 domain = "process"
 layer = "universal"
@@ -29,14 +29,14 @@ linter = "commitlint"
 
 [decision]
 question = "Does the project require every commit subject and PR title to carry a work-item / ticket reference (e.g. AB#123), enforced over VCS metadata at the commit/PR gate and in CI?"
-why = "A work-item reference in the commit subject and PR title is what lets the tracker (Azure Boards, Jira, GitHub Issues) auto-link the code change to the work item that motivated it, giving a bidirectional traceability trail from requirement to commit. Because this is a contract over the commit SUBJECT and PR TITLE (metadata authored at commit/PR time, not the code diff), it cannot be enforced at the layer-2 code gate that inspects the diff. It is enforced at layer 4 (CI) and at Camerata's own VCS-action gate when Camerata authors the commit or opens the PR. The ticket prefix and the PR-title application are project-specific and live in project Settings (process_rule_config), not in this rule. Opting out lets commits/PRs land without a tracked-item link, which is faster but breaks the requirement-to-code traceability the tracker provides."
+why = "A work-item reference in the commit message is what lets the tracker (Azure Boards, Jira, GitHub Issues) auto-link the code change to the work item that motivated it, giving a bidirectional traceability trail from requirement to commit. On a pull request Azure Boards reads the reference from the description; `AB#` in the title or in a comment creates no link, so the title reference serves the people who read the list of pull requests. Because this is a contract over the commit SUBJECT and PR TITLE (metadata authored at commit/PR time, not the code diff), it cannot be enforced at the layer-2 code gate that inspects the diff. It is enforced at layer 4 (CI) and at Camerata's own VCS-action gate when Camerata authors the commit or opens the PR. The ticket prefix and the PR-title application are project-specific and live in project Settings (process_rule_config), not in this rule. Opting out lets commits/PRs land without a tracked-item link, which is faster but breaks the requirement-to-code traceability the tracker provides."
 
 [[option]]
 id = "require-work-item-reference"
 label = "Require a work-item reference in the commit subject / PR title"
-directive = "Every commit subject, and every PR title when PR coverage is in use, contains a work-item reference of the form `<prefix>#<id>` (for example `AB#123` for Azure Boards), linking the change to the ticket that motivated it. The prefix is the project's chosen convention."
+directive = "Every commit subject, and every PR title when PR coverage is in use, contains a work-item reference of the form `<prefix>#<id>` (for example `AB#123` for Azure Boards), naming the ticket that motivated the change. Azure Boards creates the link from the commit message or the pull request description only, so for `AB#` the description carries the reference as well as the title. The prefix is the project's chosen convention."
 remediation = """
-Add the project's configured ticket prefix (for example AB#123 for Azure Boards) to the end of the commit subject, and to the PR title when PR coverage is enabled. Verify by attempting to commit or open a PR without the reference and confirming the CI check rejects it.
+Add the project's configured ticket prefix (for example AB#123 for Azure Boards) to the end of the commit subject, and to the PR title and description when PR coverage is enabled. Verify by attempting to commit or open a PR without the reference and confirming the CI check rejects it.
 """
 effort = "medium"
 why = "A work-item reference auto-links the change to its tracked item, giving requirement-to-code traceability; enforcing it at the metadata gate (CI + the VCS-action gate) is the only place the subject/title is visible, since no code gate sees the commit or PR metadata."
