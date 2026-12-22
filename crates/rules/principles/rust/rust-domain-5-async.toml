@@ -1,5 +1,5 @@
 id = "RUST-DOMAIN-5"
-version = 5
+version = 6
 title = "Async all the way down"
 domain = "rust"
 layer = "language"
@@ -20,12 +20,12 @@ title = "Tokio Tutorial: async I/O and the requirement to avoid blocking calls i
 [decision]
 question = "Which functions in the Rust codebase are async, and where, if anywhere, does sync code call into async?"
 default = "async-all-the-way-down"
-why = "The Rust I/O ecosystem (SeaORM, Axum, tokio) is async-first; mixing sync wrappers around async runtimes is friction and a perf loss. Going sync-first and using block_on at the layer boundaries fights the ecosystem at every layer, produces measurable perf regressions, and creates the runtime-pinning bugs that block_on-inside-an-async-context is famous for. Maintaining dual sync and async APIs doubles the public surface and forces every consumer to choose which variant to call, which is a recurring point of confusion and a maintenance burden for very little gain in the Rust ecosystem."
+why = "The Rust I/O ecosystem (SeaORM, Axum, tokio) is async-first; mixing sync wrappers around async runtimes is friction and a perf loss. Going sync-first and using block_on at the layer boundaries fights the ecosystem at every layer, produces measurable perf regressions, and panics as soon as Tokio's block_on is called inside an async context. Maintaining dual sync and async APIs doubles the public surface and forces every consumer to choose which variant to call, which is a recurring point of confusion and a maintenance burden for very little gain in the Rust ecosystem."
 
 [[option]]
 id = "async-all-the-way-down"
 label = "Async all the way down"
-directive = "I/O functions, repo traits, service methods and handlers are async; no block_on in layered code."
+directive = "I/O functions, repo traits, service methods and handlers are async; no block_on in layered code. A repo trait that is used as `dyn` needs the async-trait macro or methods that return a boxed future."
 remediation = """
 Change the sync I/O function, repository trait method, service method or handler to async, removing any block_on call that bridges sync code to the async runtime at a layer boundary. Verify by confirming no block_on call remains in the layered code path and the function signature is async end to end.
 """
@@ -35,7 +35,7 @@ why = "The Rust I/O ecosystem (SeaORM, Axum, tokio) is async-first; mixing sync 
 id = "the-project-s-i-o-functions-repo-traits-service"
 label = "Sync I/O wrapped in block_on at boundaries"
 directive = "the project's I/O functions, repo traits, service methods and handlers are sync, and async runtime use is wrapped in block_on at the layer boundaries"
-why = "Fights the ecosystem at every layer: block_on inside an async context produces the runtime-pinning bugs the rule exists to prevent, and the sync wrappers add measurable perf regressions while providing no structural benefit over the async-native shape the I/O libraries already offer."
+why = "Fights the ecosystem at every layer: Tokio's block_on panics when it is called inside an async context, and the sync wrappers add measurable perf regressions while providing no structural benefit over the async-native shape the I/O libraries already offer."
 
 [[option]]
 id = "the-project-exposes-both-sync-and-async-variants"
