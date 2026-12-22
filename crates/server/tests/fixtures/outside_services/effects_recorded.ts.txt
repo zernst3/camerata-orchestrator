@@ -336,3 +336,21 @@ export async function saveCardPicture(gift: string, picture: Buffer) {
   await storage.put(key, picture);
   await gifts.setPicture(gift, key);
 }
+=== answer-asked-again | planted | src/poster.ts
+import { printShop } from "./print-shop";
+import { posters } from "./posters";
+
+export async function orderPoster(picture: string, address: string) {
+  const order = await printShop.order({ picture, address });
+  await posters.save({ picture, order: order.id });
+}
+=== answer-asked-again | right | src/poster.ts
+import OpenAI from "openai";
+import { posters } from "./posters";
+
+const openai = new OpenAI({ timeout: 60_000 });
+
+export async function drawPoster(prompt: string) {
+  const answer = await openai.images.generate({ prompt, n: 1 });
+  await posters.save({ prompt, picture: answer.data?.[0]?.url });
+}

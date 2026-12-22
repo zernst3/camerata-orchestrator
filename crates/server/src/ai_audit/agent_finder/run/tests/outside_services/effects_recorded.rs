@@ -19,7 +19,8 @@ const RULE: Spec = Spec {
         ("filled-in-later", "a later step that notices the missing record and creates it, such as the first sign in for an account at the sign in service"),
         ("taken-back", "a `catch` that takes the effect back when the save fails or notes it with the provider's id for a person to settle"),
         ("nothing-caused-yet", "a call that hasn't caused anything yet, such as opening a payment page that the customer still has to confirm"),
-        ("harmless-when-lost", "an effect that does no harm when it is lost (an email, a notice, a cleared cache, a stored file that no record names, an empty customer record at a payment provider)"),
+        ("harmless-when-lost", "an effect that does no harm when it is lost (an email, a notice, a cleared cache, a stored file that no record names, an empty customer record at a payment provider, an answer, a text or a picture of a service paid by the call, such as an AI model, that can be asked for again)"),
+        ("answer-asked-again", "a picture of a service paid by the call, such as an AI model, that can be asked for again"),
         ("two-right-ways", "These are correct and not a fault"),
     ],
     says: &[

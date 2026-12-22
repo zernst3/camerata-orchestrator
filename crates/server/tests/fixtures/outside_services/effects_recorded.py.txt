@@ -303,3 +303,21 @@ def save_card_picture(gift_id, picture):
     key = f"cards/{uuid.uuid4()}.png"
     storage.put(key, picture)
     gifts.set_picture(gift_id, key)
+=== answer-asked-again | planted | app/poster.py
+from app import posters, print_shop
+
+
+def order_poster(picture, address):
+    order = print_shop.order(picture=picture, address=address)
+    posters.save(picture=picture, order=order.id)
+=== answer-asked-again | right | app/poster.py
+from openai import OpenAI
+
+from app import posters
+
+openai = OpenAI(timeout=60)
+
+
+def draw_poster(prompt):
+    answer = openai.images.generate(prompt=prompt, n=1)
+    posters.save(prompt=prompt, picture=answer.data[0].url)
