@@ -131,6 +131,46 @@ fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
 }
 
 #[test]
+fn many_dropped_pieces_cannot_push_the_note_past_the_budget() {
+    // #1538: the note naming dropped pieces once listed every id, so with hundreds dropped it
+    // outgrew its reserve and the prompt went over the budget.
+    let mut r = Registry::new();
+    r.add_source(Source::new(
+        "technical",
+        "Technical reference",
+        true,
+        false,
+        split_markdown("technical", "TECHNICAL.md", &doc(400), MAX_PIECE_TOKENS),
+    ))
+    .unwrap();
+    let ids: Vec<String> = r
+        .sources()
+        .iter()
+        .flat_map(|s| s.pieces().iter().map(|p| p.id().to_string()))
+        .collect();
+    assert!(
+        ids.len() > 300,
+        "the fixture needs many pieces: {}",
+        ids.len()
+    );
+    let got = r.fetch(&ids, true);
+    for budget in [1_000_u64, 2_000, 5_000] {
+        let out = assemble("directory", "fixed", got.pieces(), budget);
+        assert!(
+            estimate_tokens(&out.system) <= budget,
+            "budget {budget}: {}",
+            estimate_tokens(&out.system)
+        );
+        assert!(out.dropped.len() > 100);
+        assert!(out.system.contains("not included"), "the note must stay");
+        assert!(
+            out.system.contains("more"),
+            "the note must count what it left out"
+        );
+    }
+}
+
+#[test]
 fn a_growing_doc_cannot_push_the_fixed_prompt_past_the_budget() {
     // The directory is the only thing always sent. A 2 MB doc adds directory lines, never body.
     let huge = doc(2_000);

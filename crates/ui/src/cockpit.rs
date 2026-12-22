@@ -74,6 +74,9 @@ pub(crate) mod scan_exclusions;
 pub(crate) mod schedule;
 pub(crate) mod site_detail;
 mod stack;
+/// Two decisions in quick succession never leave a review screen on the older answer.
+#[cfg(test)]
+mod stale_read_tests;
 pub mod table;
 #[cfg(test)]
 mod tour_targets;

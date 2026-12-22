@@ -615,6 +615,25 @@ fn op_key(op: &BridgeOp) -> &str {
     }
 }
 
+/// What the reviewer changed on the screen between `before` and `now`, in the shape of a queue's
+/// pending changes: a new or different decision as it stands, and an Unresolved entry for one that
+/// was taken back. A load that was out meanwhile puts these over what it read
+/// ([`overlay_pending`]), so its answer never undoes a decision made while it was being read.
+pub fn changes_since(
+    before: &HashMap<String, Disposition>,
+    now: &HashMap<String, Disposition>,
+) -> HashMap<String, Disposition> {
+    let made = now
+        .iter()
+        .filter(|(key, d)| before.get(*key) != Some(*d))
+        .map(|(key, d)| (key.clone(), d.clone()));
+    let taken_back = before
+        .keys()
+        .filter(|key| !now.contains_key(*key))
+        .map(|key| (key.clone(), Disposition::default()));
+    made.chain(taken_back).collect()
+}
+
 /// The map the review screen shows after a load: what the store holds with the draft's pending
 /// changes over it (an Unresolved entry removes the site).
 pub fn overlay_pending(
@@ -658,6 +677,39 @@ mod tests {
             replaces: None,
             revoked_at: None,
         }
+    }
+
+    /// A load that was out while the reviewer decided one row, changed another and took a third
+    /// back: all three stand over what it read, and a row nobody touched reads as stored.
+    #[test]
+    fn what_changed_during_a_load_goes_over_its_answer() {
+        let decided = |state: TriageState| Disposition {
+            state,
+            ..Disposition::default()
+        };
+        let before = HashMap::from([
+            ("changed".to_string(), decided(TriageState::Confirmed)),
+            ("taken back".to_string(), decided(TriageState::Confirmed)),
+            ("same".to_string(), decided(TriageState::Confirmed)),
+        ]);
+        let now = HashMap::from([
+            ("new".to_string(), decided(TriageState::Confirmed)),
+            ("changed".to_string(), decided(TriageState::TechDebt)),
+            ("same".to_string(), decided(TriageState::Confirmed)),
+        ]);
+        let made = changes_since(&before, &now);
+        assert!(!made.contains_key("same"), "nothing changed there");
+
+        let read = HashMap::from([
+            ("changed".to_string(), decided(TriageState::Confirmed)),
+            ("taken back".to_string(), decided(TriageState::Confirmed)),
+            ("same".to_string(), decided(TriageState::Ignored)),
+        ]);
+        let shown = overlay_pending(read, &made);
+        assert_eq!(shown["new"].state, TriageState::Confirmed);
+        assert_eq!(shown["changed"].state, TriageState::TechDebt);
+        assert!(!shown.contains_key("taken back"));
+        assert_eq!(shown["same"].state, TriageState::Ignored, "as stored");
     }
 
     #[test]
