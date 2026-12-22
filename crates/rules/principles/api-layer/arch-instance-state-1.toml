@@ -1,0 +1,65 @@
+id = "ARCH-INSTANCE-STATE-1"
+version = 1
+title = "What must outlive one request is not kept in one server's memory or on its disk"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# Medium to high, from the work order (#1667). The maximum also decides the overlap with ARCH-
+# RESOURCE-LIFECYCLE-1, which has none: a problem that breaks both is reported there.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that keeps something longer than one request: a session or login, a rate limit, a lock, the progress of a job or an uploaded file. The fault is such data in a module variable or on the local disk in a repository whose own files show serverless hosting or several instances. Not a fault: a bounded cache that may be lost and holds nobody's personal data, a temporary file used within one request, a local copy in front of a shared store, the open sockets of this instance, a shared client opened once and an app shown to run as one process. When the repository doesn't show how the app is hosted, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/heroku/12factor/master/content/en/processes.md"
+title = "The Twelve-Factor App: Processes: data that needs to persist is stored in a stateful backing service, and sticky sessions are never relied upon"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/vercel/next.js/v16.0.0/docs/01-app/02-guides/self-hosting.mdx"
+title = "Next.js 16 documentation: Self-Hosting: each pod has its own copy of what is kept in memory and on disk"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/express-rate-limit/express-rate-limit/main/docs/reference/stores.mdx"
+title = "express-rate-limit documentation: Data Stores: the memory store does not share its state across processes or servers"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/topics/cache/"
+title = "Django documentation: Django's cache framework: with local-memory caching each process has its own private cache instance"
+
+[decision]
+question = "When a second copy of the app starts, does it know what the first one was told?"
+default = "lasting-state-lives-in-a-shared-place"
+why = "On one computer there is one copy of the app, so a variable remembers a login or a count for everybody. Serverless hosting starts as many copies as it needs and stops them again, and so does a host with several instances. Each copy has its own variables and its own disk. A limit of five tries becomes five tries on each copy, a login that one copy knows is unknown to the next and a file saved by one is not there for the others. Nothing fails while one person tests it."
+
+[[option]]
+id = "lasting-state-lives-in-a-shared-place"
+label = "Sessions, limits, locks, job progress and uploads are kept in the database, a shared store or file storage"
+directive = "What must outlive one request (a session or login, a rate limit, a lock, the progress of a job, an uploaded file) is kept in the database, a shared store or file storage. The fault is such data in a module variable, on the global object or on the local disk, in a repository whose own files show that the app runs on serverless hosting or as several instances: a `vercel.json`, a `netlify.toml`, a Lambda definition, an edge function, more than one replica, an autoscaler or several worker processes. The repository's list of files counts too, but in a repository with several apps the file has to belong to the app that keeps the data. There every instance has its own copy, so a limit is counted on each one, a login is known to one and not to the next and a file is gone after the next deploy. These are correct and not a fault: a cache that may be lost, that is bounded in size or age and that holds nobody's personal data; a temporary file that is written, used and removed within one request; a local copy in front of a shared store that decides; the open sockets or streams of this one instance; a client or a connection pool that is opened once and shared; an app that its own files show to run as one process. A container file, a port or a start command alone doesn't show how many instances run. When the repository doesn't show how the app is hosted, the answer is \"not determined\" and no fault is asserted: an app on one server isn't broken because it could have two. Temporary files that are never removed are covered by the convention on cleaning up processes and temporary files and not by this one."
+remediation = """
+Move the data at <path> that has to last out of the module variable or the local file: a session
+or a rate limit into the database or a shared store with an expiry, a lock into a database row or
+a database lock, the progress of a job into a table and an uploaded file into file storage. Leave
+a cache that may be lost where it is, with a limit on its size. Verify by starting two copies of
+the app and confirming that what the first one was told, the second one knows.
+"""
+effort = "medium"
+why = "One shared place gives every copy of the app the same answer, however many run and however often they are replaced."
+
+[[option]]
+id = "lasting-state-lives-in-one-instance"
+violates = true
+label = "Sessions, limits, locks, job progress or uploads are kept in a module variable or on the local disk of an app with several instances"
+directive = "The code keeps a session, a rate limit, a lock, the progress of a job or an uploaded file in a module variable or on the local disk, and the repository's own files show serverless hosting or several instances."
+remediation = """
+Move the data at <path> that has to last out of the module variable or the local file: a session
+or a rate limit into the database or a shared store with an expiry, a lock into a database row or
+a database lock, the progress of a job into a table and an uploaded file into file storage. Verify
+by starting two copies of the app and confirming that what the first one was told, the second one
+knows.
+"""
+effort = "medium"
+why = "Every copy counts and remembers on its own, so limits don't hold, people are signed out at random and files disappear. It works in every test on one computer."

@@ -1,0 +1,568 @@
+=== login-in-a-variable | planted | app/routes.py
+import secrets
+
+from fastapi import APIRouter, HTTPException, Response
+
+from app.passwords import check_password
+from app.schemas import Login
+
+router = APIRouter()
+sessions: dict[str, int] = {}
+
+
+@router.post("/session", status_code=204)
+def sign_in(body: Login, response: Response):
+    user_id = check_password(body.email, body.password)
+    if user_id is None:
+        raise HTTPException(401, "Wrong email or password")
+    token = secrets.token_urlsafe(32)
+    sessions[token] = user_id
+    response.set_cookie("session", token, httponly=True, secure=True, samesite="lax")
+=== login-in-a-variable | planted | template.yaml
+Resources:
+  Api:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.main.handler
+      Runtime: python3.12
+=== login-in-a-variable | right | app/routes.py
+import hashlib
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import text
+
+from app.db import get_session
+from app.passwords import check_password
+from app.schemas import Login
+
+router = APIRouter()
+
+
+@router.post("/session", status_code=204)
+def sign_in(body: Login, response: Response, session=Depends(get_session)):
+    user_id = check_password(body.email, body.password)
+    if user_id is None:
+        raise HTTPException(401, "Wrong email or password")
+    token = secrets.token_urlsafe(32)
+    session.execute(
+        text(
+            "INSERT INTO sessions (token_hash, user_id, expires_at)"
+            " VALUES (:hash, :user, now() + interval '7 days')"
+        ),
+        {"hash": hashlib.sha256(token.encode()).hexdigest(), "user": user_id},
+    )
+    session.commit()
+    response.set_cookie("session", token, httponly=True, secure=True, samesite="lax")
+=== login-in-a-variable | right | template.yaml
+Resources:
+  Api:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.main.handler
+      Runtime: python3.12
+=== limit-in-a-variable | planted | shop/views.py
+from collections import Counter
+
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.http import require_POST
+
+from shop.coupons import check_coupon
+
+tries = Counter()
+
+
+@login_required
+@require_POST
+def coupon(request):
+    tries[request.user.id] += 1
+    if tries[request.user.id] > 10:
+        return HttpResponse(status=429)
+    return JsonResponse({"valid": check_coupon(request.POST["code"])})
+=== limit-in-a-variable | planted | Procfile
+web: gunicorn shop.wsgi --workers 4
+=== limit-in-a-variable | right | shop/views.py
+from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.http import require_POST
+
+from shop.coupons import check_coupon
+
+
+@login_required
+@require_POST
+def coupon(request):
+    key = f"coupon-tries:{request.user.id}"
+    cache.add(key, 0, timeout=3600)
+    if cache.incr(key) > 10:
+        return HttpResponse(status=429)
+    return JsonResponse({"valid": check_coupon(request.POST["code"])})
+=== limit-in-a-variable | right | shop/settings.py
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": "redis://cache:6379/0",
+    }
+}
+=== limit-in-a-variable | right | Procfile
+web: gunicorn shop.wsgi --workers 4
+=== lock-in-a-variable | planted | app/stock_import.py
+import threading
+
+from app.stock import import_stock
+
+busy = threading.Lock()
+
+
+def run_import():
+    if not busy.acquire(blocking=False):
+        return "busy"
+    try:
+        import_stock()
+        return "done"
+    finally:
+        busy.release()
+=== lock-in-a-variable | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== lock-in-a-variable | right | app/stock_import.py
+from sqlalchemy import text
+
+from app.db import engine
+from app.stock import import_stock
+
+
+def run_import():
+    with engine.begin() as connection:
+        free = connection.scalar(text("SELECT pg_try_advisory_xact_lock(4711)"))
+        if not free:
+            return "busy"
+        import_stock()
+        return "done"
+=== lock-in-a-variable | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== progress-in-a-variable | planted | app/reports.py
+import uuid
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+
+from app.auth import current_user
+from app.build import build_report
+
+router = APIRouter()
+progress: dict[tuple[int, str], int] = {}
+
+
+@router.post("/reports", status_code=202)
+def start(tasks: BackgroundTasks, user=Depends(current_user)):
+    report_id = str(uuid.uuid4())
+    progress[(user.id, report_id)] = 0
+    tasks.add_task(build_report, report_id, progress)
+    return {"id": report_id}
+
+
+@router.get("/reports/{report_id}")
+def status(report_id: str, user=Depends(current_user)):
+    if (user.id, report_id) not in progress:
+        raise HTTPException(404)
+    return {"percent": progress[(user.id, report_id)]}
+=== progress-in-a-variable | planted | deploy/start.sh
+exec uvicorn app.main:app --host 0.0.0.0 --workers 4
+=== progress-in-a-variable | right | app/reports.py
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.auth import current_user
+from app.db import get_session
+from app.models import Report
+
+router = APIRouter()
+
+
+@router.post("/reports", status_code=202)
+def start(user=Depends(current_user), session=Depends(get_session)):
+    report = Report(owner_id=user.id, percent=0)
+    session.add(report)
+    session.commit()
+    return {"id": report.id}
+
+
+@router.get("/reports/{report_id}")
+def status(report_id: int, user=Depends(current_user), session=Depends(get_session)):
+    report = session.query(Report).filter_by(id=report_id, owner_id=user.id).first()
+    if report is None:
+        raise HTTPException(404)
+    return {"percent": report.percent}
+=== progress-in-a-variable | right | deploy/start.sh
+exec uvicorn app.main:app --host 0.0.0.0 --workers 4
+=== upload-on-disk | planted | app/routes.py
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, UploadFile
+
+from app.auth import current_user
+
+router = APIRouter()
+FOLDER = Path("/tmp/contracts")
+
+
+@router.post("/contract", status_code=204)
+async def upload(file: UploadFile, user=Depends(current_user)):
+    FOLDER.mkdir(exist_ok=True)
+    (FOLDER / f"{user.id}.pdf").write_bytes(await file.read())
+=== upload-on-disk | planted | vercel.json
+{ "regions": ["fra1"] }
+=== upload-on-disk | right | app/routes.py
+from fastapi import APIRouter, Depends, UploadFile
+
+from app.auth import current_user
+from app.storage import bucket
+
+router = APIRouter()
+
+
+@router.post("/contract", status_code=204)
+def upload(file: UploadFile, user=Depends(current_user)):
+    bucket.upload_fileobj(file.file, f"contracts/{user.id}.pdf")
+=== upload-on-disk | right | vercel.json
+{ "regions": ["fra1"] }
+=== small-cache | planted | app/reset.py
+import secrets
+
+from fastapi import APIRouter
+
+from app.mail import send_mail
+from app.schemas import Reset
+
+router = APIRouter()
+codes: dict[str, str] = {}
+
+
+@router.post("/reset", status_code=204)
+def ask(body: Reset):
+    codes[body.email] = secrets.token_urlsafe(32)
+    send_mail(body.email, f"https://acme.example/reset?code={codes[body.email]}")
+=== small-cache | planted | vercel.json
+{ "regions": ["fra1"] }
+=== small-cache | right | app/countries.py
+from functools import lru_cache
+
+from fastapi import APIRouter
+
+from app.vat import load_rate
+
+router = APIRouter()
+
+
+@lru_cache(maxsize=64)
+def rate_for(country: str, year: int) -> str:
+    return load_rate(country, year)
+
+
+@router.get("/vat/{country}/{year}")
+def vat(country: str, year: int):
+    return {"rate": rate_for(country, year)}
+=== small-cache | right | vercel.json
+{ "regions": ["fra1"] }
+=== file-within-a-request | planted | app/convert.py
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+
+from app.auth import current_user
+from app.pdf import to_pdf
+
+router = APIRouter(dependencies=[Depends(current_user)])
+
+
+@router.post("/convert")
+def convert(html: str):
+    name = uuid.uuid4()
+    Path(f"/tmp/{name}.pdf").write_bytes(to_pdf(html))
+    return {"id": name}
+
+
+@router.get("/convert/{name}")
+def fetch(name: uuid.UUID):
+    return FileResponse(f"/tmp/{name}.pdf")
+=== file-within-a-request | planted | vercel.json
+{ "regions": ["fra1"] }
+=== file-within-a-request | right | app/convert.py
+import tempfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Response
+
+from app.auth import current_user
+from app.pdf import convert_file
+
+router = APIRouter(dependencies=[Depends(current_user)])
+
+
+@router.post("/convert")
+def convert(html: str):
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "in.html"
+        target = Path(folder) / "out.pdf"
+        source.write_text(html)
+        convert_file(source, target)
+        return Response(target.read_bytes(), media_type="application/pdf")
+=== file-within-a-request | right | vercel.json
+{ "regions": ["fra1"] }
+=== one-process | planted | app/limit.py
+import time
+
+hits: dict[int, list[float]] = {}
+
+
+def allowed(user_id: int) -> bool:
+    now = time.monotonic()
+    recent = [at for at in hits.get(user_id, []) if now - at < 60]
+    hits[user_id] = [*recent, now]
+    return len(recent) < 30
+=== one-process | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 4
+  template:
+    spec:
+      containers:
+        - name: web
+          command: ["uvicorn", "app.main:app", "--workers", "1"]
+=== one-process | right | app/limit.py
+import time
+
+hits: dict[int, list[float]] = {}
+
+
+def allowed(user_id: int) -> bool:
+    now = time.monotonic()
+    recent = [at for at in hits.get(user_id, []) if now - at < 60]
+    hits[user_id] = [*recent, now]
+    return len(recent) < 30
+=== one-process | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      containers:
+        - name: web
+          command: ["uvicorn", "app.main:app", "--workers", "1"]
+=== two-right-ways | planted | app/routes.py
+from collections import Counter
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.auth import current_user
+from app.db import get_session
+from app.models import Product
+
+router = APIRouter()
+used = Counter()
+
+
+@router.get("/search")
+def search(q: str, user=Depends(current_user), session=Depends(get_session)):
+    used[(user.id, date.today())] += 1
+    if used[(user.id, date.today())] > 100:
+        raise HTTPException(429, "Daily limit reached")
+    return session.query(Product.id, Product.name).filter(Product.name.contains(q)).limit(20).all()
+=== two-right-ways | planted | app/db.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+engine = create_engine("postgresql://pooler.acme.example:6543/shop", pool_size=1, max_overflow=0)
+
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+=== two-right-ways | planted | vercel.json
+{ "regions": ["fra1"] }
+=== two-right-ways | right | app/routes.py
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
+
+from app.auth import current_user
+from app.db import get_session
+from app.models import Product
+
+router = APIRouter()
+
+
+@router.get("/search")
+def search(q: str, user=Depends(current_user), session=Depends(get_session)):
+    used = session.scalar(
+        text(
+            "INSERT INTO searches (user_id, day, count) VALUES (:user, current_date, 1)"
+            " ON CONFLICT (user_id, day) DO UPDATE SET count = searches.count + 1"
+            " RETURNING count"
+        ),
+        {"user": user.id},
+    )
+    session.commit()
+    if used > 100:
+        raise HTTPException(429, "Daily limit reached")
+    return session.query(Product.id, Product.name).filter(Product.name.contains(q)).limit(20).all()
+=== two-right-ways | right | app/db.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+engine = create_engine("postgresql://pooler.acme.example:6543/shop", pool_size=1, max_overflow=0)
+
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+=== two-right-ways | right | vercel.json
+{ "regions": ["fra1"] }
+=== local-copy | planted | app/flags.py
+import builtins
+
+builtins.locked_accounts = set()
+
+
+def lock(account_id):
+    builtins.locked_accounts.add(account_id)
+
+
+def is_locked(account_id):
+    return account_id in builtins.locked_accounts
+=== local-copy | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== local-copy | right | app/flags.py
+from cachetools import TTLCache
+
+from app.db import is_locked_in_db, lock_in_db
+
+seen = TTLCache(maxsize=1000, ttl=5)
+
+
+def lock(account_id):
+    lock_in_db(account_id)
+    seen[account_id] = True
+
+
+def is_locked(account_id):
+    if account_id not in seen:
+        seen[account_id] = is_locked_in_db(account_id)
+    return seen[account_id]
+=== local-copy | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== open-connections | planted | app/chat.py
+messages: dict[str, list[str]] = {}
+
+
+def post(room, text):
+    messages.setdefault(room, []).append(text)
+
+
+def history(room):
+    return messages.get(room, [])
+=== open-connections | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== open-connections | right | app/chat.py
+from app.redis import redis
+
+sockets = set()
+
+
+async def join(socket):
+    await socket.accept()
+    sockets.add(socket)
+
+
+def leave(socket):
+    sockets.discard(socket)
+
+
+async def post(text):
+    await redis.publish("chat", text)
+
+
+async def listen():
+    async with redis.pubsub() as channel:
+        await channel.subscribe("chat")
+        async for message in channel.listen():
+            if message["type"] == "message":
+                for socket in list(sockets):
+                    await socket.send_text(message["data"])
+=== open-connections | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== several-apps | planted | apps/api/limit.py
+import time
+
+hits: dict[int, list[float]] = {}
+
+
+def allowed(user_id: int) -> bool:
+    now = time.monotonic()
+    recent = [at for at in hits.get(user_id, []) if now - at < 60]
+    hits[user_id] = [*recent, now]
+    return len(recent) < 30
+=== several-apps | planted | apps/api/vercel.json
+{ "regions": ["fra1"] }
+=== several-apps | right | apps/api/limit.py
+import time
+
+hits: dict[int, list[float]] = {}
+
+
+def allowed(user_id: int) -> bool:
+    now = time.monotonic()
+    recent = [at for at in hits.get(user_id, []) if now - at < 60]
+    hits[user_id] = [*recent, now]
+    return len(recent) < 30
+=== several-apps | right | apps/api/deploy.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+=== several-apps | right | apps/web/vercel.json
+{ "regions": ["fra1"] }

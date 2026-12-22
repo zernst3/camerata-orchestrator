@@ -1,0 +1,508 @@
+=== login-in-a-variable | planted | app/api/session/route.ts
+import { randomUUID } from "node:crypto";
+import { checkPassword } from "@/lib/password";
+
+const sessions = new Map<string, string>();
+
+export async function POST(request: Request) {
+  const { email, password } = await request.json();
+  const userId = await checkPassword(email, password);
+  if (!userId) return Response.json({ error: "Wrong email or password" }, { status: 401 });
+  const token = randomUUID();
+  sessions.set(token, userId);
+  const cookie = `session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+  return new Response(null, { status: 204, headers: { "Set-Cookie": cookie } });
+}
+
+export async function GET(request: Request) {
+  const token = request.headers.get("cookie")?.match(/session=([^;]+)/)?.[1] ?? "";
+  return Response.json({ signedIn: sessions.has(token) });
+}
+=== login-in-a-variable | planted | vercel.json
+{ "regions": ["fra1"] }
+=== login-in-a-variable | right | app/api/session/route.ts
+import { createHash, randomUUID } from "node:crypto";
+import { db } from "@/lib/db";
+import { checkPassword } from "@/lib/password";
+
+const hash = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export async function POST(request: Request) {
+  const { email, password } = await request.json();
+  const userId = await checkPassword(email, password);
+  if (!userId) return Response.json({ error: "Wrong email or password" }, { status: 401 });
+  const token = randomUUID();
+  await db.query(
+    "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '7 days')",
+    [hash(token), userId],
+  );
+  const cookie = `session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+  return new Response(null, { status: 204, headers: { "Set-Cookie": cookie } });
+}
+
+export async function GET(request: Request) {
+  const token = request.headers.get("cookie")?.match(/session=([^;]+)/)?.[1] ?? "";
+  const found = await db.query(
+    "SELECT 1 FROM sessions WHERE token_hash = $1 AND expires_at > now()",
+    [hash(token)],
+  );
+  return Response.json({ signedIn: found.rowCount === 1 });
+}
+=== login-in-a-variable | right | vercel.json
+{ "regions": ["fra1"] }
+=== limit-in-a-variable | planted | app/api/login/route.ts
+import { checkPassword } from "@/lib/password";
+import { startSession } from "@/lib/session";
+
+const LIMIT = 5;
+const attempts = new Map<string, { count: number; until: number }>();
+
+export async function POST(request: Request) {
+  const { email, password } = await request.json();
+  const now = Date.now();
+  const seen = attempts.get(email);
+  const entry = seen && seen.until > now ? seen : { count: 0, until: now + 60_000 };
+  entry.count += 1;
+  attempts.set(email, entry);
+  if (entry.count > LIMIT) return Response.json({ error: "Try again later" }, { status: 429 });
+  const userId = await checkPassword(email, password);
+  if (!userId) return Response.json({ error: "Wrong email or password" }, { status: 401 });
+  return startSession(userId);
+}
+=== limit-in-a-variable | planted | vercel.json
+{ "regions": ["fra1"] }
+=== limit-in-a-variable | right | app/api/login/route.ts
+import { db } from "@/lib/db";
+import { checkPassword } from "@/lib/password";
+import { startSession } from "@/lib/session";
+
+const LIMIT = 5;
+
+export async function POST(request: Request) {
+  const { email, password } = await request.json();
+  const { rows } = await db.query(
+    `INSERT INTO login_attempts (email, minute, count) VALUES ($1, date_trunc('minute', now()), 1)
+     ON CONFLICT (email, minute) DO UPDATE SET count = login_attempts.count + 1
+     RETURNING count`,
+    [email],
+  );
+  if (rows[0].count > LIMIT) return Response.json({ error: "Try again later" }, { status: 429 });
+  const userId = await checkPassword(email, password);
+  if (!userId) return Response.json({ error: "Wrong email or password" }, { status: 401 });
+  return startSession(userId);
+}
+=== limit-in-a-variable | right | vercel.json
+{ "regions": ["fra1"] }
+=== lock-in-a-variable | planted | src/jobs/import.ts
+import { importPrices } from "../prices";
+
+let running = false;
+
+export async function runImport() {
+  if (running) return "busy";
+  running = true;
+  try {
+    await importPrices();
+    return "done";
+  } finally {
+    running = false;
+  }
+}
+=== lock-in-a-variable | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== lock-in-a-variable | right | src/jobs/import.ts
+import { db } from "../db";
+import { importPrices } from "../prices";
+
+export async function runImport() {
+  const client = await db.connect();
+  try {
+    const { rows } = await client.query("SELECT pg_try_advisory_lock(4711) AS free");
+    if (!rows[0].free) return "busy";
+    try {
+      await importPrices();
+      return "done";
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(4711)");
+    }
+  } finally {
+    client.release();
+  }
+}
+=== lock-in-a-variable | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== progress-in-a-variable | planted | src/routes/exports.ts
+import { randomUUID } from "node:crypto";
+import { Router } from "express";
+import { requireUser } from "../auth";
+import { writeExport } from "../export";
+
+const progress = new Map<string, { owner: string; percent: number }>();
+export const exportsRouter = Router();
+
+exportsRouter.post("/exports", requireUser, (req, res) => {
+  const id = randomUUID();
+  const owner = res.locals.userId;
+  progress.set(id, { owner, percent: 0 });
+  void writeExport(id, (percent) => progress.set(id, { owner, percent }));
+  res.status(202).json({ id });
+});
+
+exportsRouter.get("/exports/:id", requireUser, (req, res) => {
+  const found = progress.get(req.params.id);
+  if (!found || found.owner !== res.locals.userId) return res.sendStatus(404);
+  res.json({ percent: found.percent });
+});
+=== progress-in-a-variable | planted | deploy/autoscale.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  minReplicas: 2
+  maxReplicas: 8
+=== progress-in-a-variable | right | src/routes/exports.ts
+import { Router } from "express";
+import { requireUser } from "../auth";
+import { addExport, progressOf } from "../export-progress";
+
+export const exportsRouter = Router();
+
+exportsRouter.post("/exports", requireUser, async (req, res) => {
+  res.status(202).json({ id: await addExport(res.locals.userId) });
+});
+
+exportsRouter.get("/exports/:id", requireUser, async (req, res) => {
+  const percent = await progressOf(req.params.id, res.locals.userId);
+  if (percent === undefined) return res.sendStatus(404);
+  res.json({ percent });
+});
+=== progress-in-a-variable | right | src/export-progress.ts
+import { db } from "./db";
+
+export async function addExport(owner: string): Promise<string> {
+  const { rows } = await db.query(
+    "INSERT INTO exports (owner, percent) VALUES ($1, 0) RETURNING id",
+    [owner],
+  );
+  return rows[0].id;
+}
+
+export async function progressOf(id: string, owner: string): Promise<number | undefined> {
+  const { rows } = await db.query("SELECT percent FROM exports WHERE id = $1 AND owner = $2", [
+    id,
+    owner,
+  ]);
+  return rows[0]?.percent;
+}
+=== progress-in-a-variable | right | deploy/autoscale.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  minReplicas: 2
+  maxReplicas: 8
+=== upload-on-disk | planted | app/api/avatar/route.ts
+import { writeFile } from "node:fs/promises";
+import { db } from "@/lib/db";
+import { requireUser } from "@/lib/session";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const path = `/tmp/avatars-${user.id}.png`;
+  await writeFile(path, Buffer.from(await request.arrayBuffer()));
+  await db.query("UPDATE users SET avatar = $1 WHERE id = $2", [path, user.id]);
+  return new Response(null, { status: 204 });
+}
+=== upload-on-disk | planted | netlify.toml
+[build]
+  command = "npm run build"
+=== upload-on-disk | right | app/api/avatar/route.ts
+import { bucket } from "@/lib/storage";
+import { db } from "@/lib/db";
+import { requireUser } from "@/lib/session";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const key = `avatars/${user.id}.png`;
+  await bucket.put(key, Buffer.from(await request.arrayBuffer()), { contentType: "image/png" });
+  await db.query("UPDATE users SET avatar = $1 WHERE id = $2", [key, user.id]);
+  return new Response(null, { status: 204 });
+}
+=== upload-on-disk | right | netlify.toml
+[build]
+  command = "npm run build"
+=== small-cache | planted | app/api/code/route.ts
+import { randomInt } from "node:crypto";
+import { sendMail } from "@/lib/mail";
+
+const codes = new Map<string, number>();
+
+export async function POST(request: Request) {
+  const { email } = await request.json();
+  const code = randomInt(100_000, 1_000_000);
+  codes.set(email, code);
+  await sendMail(email, `Your sign-in code is ${code}`);
+  return new Response(null, { status: 204 });
+}
+
+export async function PUT(request: Request) {
+  const { email, code } = await request.json();
+  const ok = codes.get(email) === code;
+  codes.delete(email);
+  return Response.json({ ok });
+}
+=== small-cache | planted | vercel.json
+{ "regions": ["fra1"] }
+=== small-cache | right | app/api/rates/route.ts
+import { loadRates } from "@/lib/rates";
+
+const MAX_AGE_MS = 60_000;
+let kept: { at: number; rates: Record<string, number> } | undefined;
+
+export async function GET() {
+  if (!kept || Date.now() - kept.at > MAX_AGE_MS) {
+    kept = { at: Date.now(), rates: await loadRates() };
+  }
+  return Response.json(kept.rates);
+}
+=== small-cache | right | vercel.json
+{ "regions": ["fra1"] }
+=== file-within-a-request | planted | app/api/convert/route.ts
+import { randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { toPdf } from "@/lib/pdf";
+import { requireUser } from "@/lib/session";
+
+export async function POST(request: Request) {
+  await requireUser(request);
+  const id = randomUUID();
+  await writeFile(`/tmp/${id}.pdf`, await toPdf(await request.text()));
+  return Response.json({ id });
+}
+
+export async function GET(request: Request) {
+  await requireUser(request);
+  const id = new URL(request.url).searchParams.get("id") ?? "";
+  if (!/^[0-9a-f-]{36}$/.test(id)) return new Response(null, { status: 404 });
+  return new Response(await readFile(`/tmp/${id}.pdf`));
+}
+=== file-within-a-request | planted | vercel.json
+{ "regions": ["fra1"] }
+=== file-within-a-request | right | app/api/convert/route.ts
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { convertFile } from "@/lib/pdf";
+import { requireUser } from "@/lib/session";
+
+export async function POST(request: Request) {
+  await requireUser(request);
+  const folder = await mkdtemp("/tmp/convert-");
+  try {
+    await writeFile(join(folder, "in.html"), await request.text());
+    await convertFile(join(folder, "in.html"), join(folder, "out.pdf"));
+    return new Response(await readFile(join(folder, "out.pdf")));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+=== file-within-a-request | right | vercel.json
+{ "regions": ["fra1"] }
+=== one-process | planted | src/limit.ts
+const hits = new Map<string, number>();
+
+setInterval(() => hits.clear(), 60_000).unref();
+
+export function allowed(userId: string) {
+  const count = (hits.get(userId) ?? 0) + 1;
+  hits.set(userId, count);
+  return count <= 30;
+}
+=== one-process | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 4
+=== one-process | right | src/limit.ts
+const hits = new Map<string, number>();
+
+setInterval(() => hits.clear(), 60_000).unref();
+
+export function allowed(userId: string) {
+  const count = (hits.get(userId) ?? 0) + 1;
+  hits.set(userId, count);
+  return count <= 30;
+}
+=== one-process | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+=== two-right-ways | planted | app/api/search/route.ts
+import { db } from "@/lib/db";
+import { requireUser } from "@/lib/session";
+
+const used = new Map<string, number>();
+
+export async function GET(request: Request) {
+  const user = await requireUser(request);
+  const today = `${user.id}:${new Date().toISOString().slice(0, 10)}`;
+  const count = (used.get(today) ?? 0) + 1;
+  used.set(today, count);
+  if (count > 100) return Response.json({ error: "Daily limit reached" }, { status: 429 });
+  const term = new URL(request.url).searchParams.get("q") ?? "";
+  const { rows } = await db.query("SELECT id, name FROM products WHERE name ILIKE $1 LIMIT 20", [
+    `%${term}%`,
+  ]);
+  return Response.json(rows);
+}
+=== two-right-ways | planted | lib/db.ts
+import { Pool } from "pg";
+
+export const db = new Pool({ host: "pooler.acme.example", port: 6543, max: 1 });
+=== two-right-ways | planted | vercel.json
+{ "regions": ["fra1"] }
+=== two-right-ways | right | app/api/search/route.ts
+import { db } from "@/lib/db";
+import { requireUser } from "@/lib/session";
+
+export async function GET(request: Request) {
+  const user = await requireUser(request);
+  const used = await db.query(
+    `INSERT INTO searches (user_id, day, count) VALUES ($1, current_date, 1)
+     ON CONFLICT (user_id, day) DO UPDATE SET count = searches.count + 1
+     RETURNING count`,
+    [user.id],
+  );
+  if (used.rows[0].count > 100) {
+    return Response.json({ error: "Daily limit reached" }, { status: 429 });
+  }
+  const term = new URL(request.url).searchParams.get("q") ?? "";
+  const { rows } = await db.query("SELECT id, name FROM products WHERE name ILIKE $1 LIMIT 20", [
+    `%${term}%`,
+  ]);
+  return Response.json(rows);
+}
+=== two-right-ways | right | lib/db.ts
+import { Pool } from "pg";
+
+export const db = new Pool({ host: "pooler.acme.example", port: 6543, max: 1 });
+=== two-right-ways | right | vercel.json
+{ "regions": ["fra1"] }
+=== local-copy | planted | lib/limit.ts
+const tries = ((globalThis as { tries?: Map<string, number> }).tries ??= new Map());
+
+export function allowed(userId: string) {
+  const count = (tries.get(userId) ?? 0) + 1;
+  tries.set(userId, count);
+  return count <= 20;
+}
+=== local-copy | planted | vercel.json
+{ "regions": ["fra1"] }
+=== local-copy | right | lib/limit.ts
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
+
+const limiter = new Ratelimit({
+  redis: Redis.fromEnv(),
+  limiter: Ratelimit.slidingWindow(20, "1 m"),
+  ephemeralCache: new Map(),
+});
+
+export async function allowed(userId: string) {
+  return (await limiter.limit(userId)).success;
+}
+=== local-copy | right | vercel.json
+{ "regions": ["fra1"] }
+=== open-connections | planted | src/chat.ts
+const messages: { room: string; text: string }[] = [];
+
+export function post(room: string, text: string) {
+  messages.push({ room, text });
+}
+
+export function history(room: string) {
+  return messages.filter((m) => m.room === room);
+}
+=== open-connections | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== open-connections | right | src/chat.ts
+import type { Response } from "express";
+import { redis, subscriber } from "./redis";
+
+const open = new Set<Response>();
+
+await subscriber.subscribe("chat", (text) => {
+  for (const response of open) response.write(`data: ${text}\n\n`);
+});
+
+export function join(response: Response) {
+  open.add(response);
+  response.on("close", () => open.delete(response));
+}
+
+export async function post(text: string) {
+  await redis.publish("chat", JSON.stringify({ text }));
+}
+=== open-connections | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== several-apps | planted | apps/api/src/limit.ts
+const hits = new Map<string, number>();
+
+setInterval(() => hits.clear(), 60_000).unref();
+
+export function allowed(userId: string) {
+  const count = (hits.get(userId) ?? 0) + 1;
+  hits.set(userId, count);
+  return count <= 30;
+}
+=== several-apps | planted | apps/api/vercel.json
+{ "regions": ["fra1"] }
+=== several-apps | right | apps/api/src/limit.ts
+const hits = new Map<string, number>();
+
+setInterval(() => hits.clear(), 60_000).unref();
+
+export function allowed(userId: string) {
+  const count = (hits.get(userId) ?? 0) + 1;
+  hits.set(userId, count);
+  return count <= 30;
+}
+=== several-apps | right | apps/api/deploy.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+=== several-apps | right | apps/web/vercel.json
+{ "regions": ["fra1"] }
