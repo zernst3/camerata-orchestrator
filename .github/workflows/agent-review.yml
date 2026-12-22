@@ -300,9 +300,10 @@ jobs:
           OWN_SECTIONS: ${{ github.workspace }}/trusted/scripts/agent-review-own-sections.sh
           SETTINGS_SCRIPT: ${{ github.workspace }}/trusted/scripts/agent-review-settings.sh
           SETTINGS_FILE: ${{ runner.temp }}/review-settings.json
+          SPEND_NUMBERS: ${{ github.workspace }}/trusted/scripts/agent-spend-numbers.sh
         run: |
           set +e
-          mkdir -p "$OUT"
+          mkdir -p "$OUT" "$OUT/spend"
           : > "$OUT/review.md"
           # A failure here means no settings and so no confined reviewer: no session starts.
           if ! "$SETTINGS_SCRIPT" "$INPUT_DIR" "$SETTINGS_FILE" > "$SETTINGS_FILE.tmp" || ! mv "$SETTINGS_FILE.tmp" "$SETTINGS_FILE"; then
@@ -358,6 +359,10 @@ jobs:
               echo 998 > "${RUNNER_TEMP}/agent-exit-code"
               exit 0
             fi
+            # The spend ledger's input (docs/AGENT_BUILDS.md, Spend cap): the session is listed and its numbers-only file is
+            # created EMPTY before claude starts, so a session killed or cancelled at any point has a file and is charged.
+            echo "review ${i}" >> "$OUT/spend/sessions.txt"
+            : > "$OUT/spend/review-${i}.json"
             HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in ${INPUT_DIR}/repo-rules/ first. Review pull request(s) #${unit// /, #}. The gathered data, the diff, the log and the merge result are under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
             timeout --signal=INT --kill-after=60 50m \
             env -i \
@@ -379,6 +384,8 @@ jobs:
                 < /dev/null > "$OUT/result-${i}.json" 2> "$OUT/stderr-${i}.txt"
             rc=$?
             echo "session ${i} (#${unit// /, #}): claude exited with ${rc}"
+            # Tokens only, no cost field; an empty file when the result is missing or cut short (the session is charged).
+            "$SPEND_NUMBERS" "$OUT/result-${i}.json" "$OUT/spend/review-${i}.json"
             if [ "$first_exit" -eq 0 ]; then first_exit=$rc; fi
             # The reply text is the review, cut to the sections of this session's own PRs. A missing
             # or odd result adds nothing, and publish then fails closed for the PRs with no section.
@@ -491,6 +498,9 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           DIR: ${{ runner.temp }}/spend-in
+          # Only to count the sessions when the artifact is missing or withheld.
+          PRS: ${{ needs.gate.outputs.prs }}
+          GROUP: ${{ inputs.group }}
           SUBSCRIPTION_AUTH_PRESENT: "false"
           SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
           AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}

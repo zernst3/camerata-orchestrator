@@ -25,7 +25,8 @@ spend_key_setup() {
   SPEND_KNOWN_HOSTS="${SPEND_KEY_DIR}/known_hosts"
   ( umask 077; printf '%s\n' "$SPEND_LEDGER_DEPLOY_KEY" > "$SPEND_KEY_FILE"; printf '%s\n' "$SPEND_GITHUB_HOST_KEY" > "$SPEND_KNOWN_HOSTS" ) || return 1
   chmod 600 "$SPEND_KEY_FILE" || return 1
-  export GIT_SSH_COMMAND="ssh -i ${SPEND_KEY_FILE} -o IdentitiesOnly=yes -o UserKnownHostsFile=${SPEND_KNOWN_HOSTS} -o StrictHostKeyChecking=yes -o BatchMode=yes"
+  # Both paths are single-quoted for the shell git runs the command in: a RUNNER_TEMP with a space must not split them.
+  export GIT_SSH_COMMAND="ssh -i '${SPEND_KEY_FILE}' -o IdentitiesOnly=yes -o UserKnownHostsFile='${SPEND_KNOWN_HOSTS}' -o StrictHostKeyChecking=yes -o BatchMode=yes"
   export GIT_TERMINAL_PROMPT=0
 }
 
@@ -68,10 +69,15 @@ spend_cap_cents() { # <value>
   echo "$cents"
 }
 
-# Every entry of a clone as one JSON array on stdout. Fails when a file is not JSON.
+# Every entry of a clone as one JSON array on stdout. A clone with no `entries/` folder at all is an EMPTY ledger (a brand new
+# ledger repository holds only a README; the append creates the folder). Fails when `entries` is not a folder, when an entry
+# cannot be read or when a file is not JSON: a malformed or unreadable entry is never skipped (that would undercount).
 spend_entries_json() { # <clone dir>
-  [ -d "$1/entries" ] || return 1
-  find "$1/entries" -name '*.json' -type f -exec cat {} + 2> /dev/null | jq -s '.' 2> /dev/null
+  local d="$1/entries" all
+  if [ ! -e "$d" ]; then echo '[]'; return 0; fi
+  [ -d "$d" ] || return 1
+  all="$(find "$d" -name '*.json' -type f -exec cat {} + 2> /dev/null)" || return 1
+  printf '%s' "$all" | jq -s '.' 2> /dev/null
 }
 
 # The window totals of a provider from the entries array on stdin (scripts/agent-spend-windows.jq).

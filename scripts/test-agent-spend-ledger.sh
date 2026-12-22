@@ -100,15 +100,16 @@ pass "a session on a model with no price row is charged and raises the alert"
 
 # a review: one entry per session result; pre-review is a DeepSeek run
 spend_fixture; export SPEND_PUSH_PAUSE=0
-d="$base/review-out"; mkdir -p "$d"
-echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":1000000,"outputTokens":100000}}}' > "$d/result-1.json"
-echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":1000000}}}' > "$d/result-2.json"
+d="$base/review-out"; mkdir -p "$d/spend"
+printf 'review 1\nreview 2\n' > "$d/spend/sessions.txt"
+echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":1000000,"outputTokens":100000}}}' > "$d/spend/review-1.json"
+echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":1000000}}}' > "$d/spend/review-2.json"
 echo 0 > "$d/exit-code.txt"
 run_append KIND=review PROVIDER=anthropic MODEL=claude-opus-5-5 RUN_ID=9020 RUN_ATTEMPT=1 DIR="$d" || fail "a review append failed: $(cat "$base/out")"
 # 1,000,000 input at 4 = 4.00 plus 100,000 output at 20 = 2.00: 600 cents; the second 400
 [ "$(entries | jq -r '[.[] | "\(.workflow) \(.cost_cents)"] | sort | join(",")')" = "paid-review 400,paid-review 600" ] || fail "review entries: $(entries | jq -c .)"
 spend_fixture; export SPEND_PUSH_PAUSE=0
-echo '{"modelUsage":{"deepseek/deepseek-v4.1-flash-1214":{"inputTokens":1000000}}}' > "$d/result-1.json"; rm -f "$d/result-2.json"
+echo '{"modelUsage":{"deepseek/deepseek-v4.1-flash-1214":{"inputTokens":1000000}}}' > "$d/spend/review-1.json"; printf 'review 1\n' > "$d/spend/sessions.txt"; rm -f "$d/spend/review-2.json"
 run_append KIND=review PROVIDER=openrouter MODEL=deepseek/deepseek-v4.1-flash-1214 RUN_ID=9021 RUN_ATTEMPT=1 DIR="$d" || fail "a pre-review append failed: $(cat "$base/out")"
 # 1,000,000 input at 0.034 = 0.034 dollars, rounded up to 4 cents
 [ "$(entries | jq -r '.[0] | "\(.workflow) \(.provider) \(.cost_cents)"')" = "pre-review openrouter 4" ] || fail "pre-review entry: $(entries | jq -c .)"
@@ -189,6 +190,100 @@ grep -rqiE 'cost|9\.99|SECRET_TEXT' "$c/out/spend" && fail "collect: a cost figu
 run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9300 RUN_ATTEMPT=1 DIR="$c/out" PAID=true || fail "$(cat "$base/out")"
 [ "$(entries | jq -r '[.[] | "\(.workflow)-\(.basis)"] | sort | join(",")')" = "build-charged-cap,build-computed,critic-computed" ] || fail "collect to append: $(entries | jq -c .)"
 pass "collect writes numbers-only session files and the append reads them"
+
+# a review session that died at any point is charged: the review job lists it and creates its numbers-only file BEFORE the session
+# starts, so there is always a file. Each case below is one review run with history (largest single run 3000 cents).
+rv_fixture() { # <name> <sessions...>: a review-out folder with a spend file per session number given, all empty
+  spend_fixture; export SPEND_PUSH_PAUSE=0; add_entry anthropic api 3000 3600 800
+  rv="$base/review-out-$1"; shift; rm -rf "$rv"; mkdir -p "$rv/spend"; echo 0 > "$rv/exit-code.txt"
+  for n in "$@"; do echo "review $n" >> "$rv/spend/sessions.txt"; : > "$rv/spend/review-$n.json"; done
+}
+rv_append() { run_append KIND=review PROVIDER=anthropic MODEL=claude-opus-5-5 RUN_ID="$1" RUN_ATTEMPT=1 DIR="$rv" || fail "$2: the append failed: $(cat "$base/out")"; }
+rv_charged() { # <run> <label>: exactly one entry of the run, charged the largest single run
+  [ "$(entries | jq -r "[.[] | select(.run_id == $1)] | map(\"\(.workflow) \(.cost_cents) \(.basis)\") | join(\",\")")" = "paid-review 3000 charged-max" ] \
+    || fail "$2: the session was not charged: $(entries | jq -c "[.[] | select(.run_id == $1)]")"
+}
+# result missing: the session was listed, its file is empty, and result-1.json never existed
+rv_fixture miss 1; rv_append 9400 "a review whose result is missing"; rv_charged 9400 "a review whose result is missing"
+# result deleted: the strip removed a truncated result from the artifact; the numbers-only file is empty
+rv_fixture trunc 1; "$here/agent-spend-numbers.sh" /nonexistent "$rv/spend/review-1.json"; rv_append 9401 "a review whose result was deleted"; rv_charged 9401 "a review whose result was deleted"
+# result truncated mid-write: the numbers script leaves the spend file empty
+rv_fixture trunc2 1; printf '{"type":"result","total_cost_usd":0.4,"modelUsage":{"claude-opus-5-5":{"inputTokens":1000' > "$base/cut.json"
+"$here/agent-spend-numbers.sh" "$base/cut.json" "$rv/spend/review-1.json"
+[ -f "$rv/spend/review-1.json" ] && [ ! -s "$rv/spend/review-1.json" ] || fail "numbers script: a truncated result left something in the spend file: $(cat "$rv/spend/review-1.json")"
+rv_append 9402 "a review whose result is cut short"; rv_charged 9402 "a review whose result is cut short"
+# result unreadable: the spend file is not a readable file (a folder stands in), the session is still charged
+rv_fixture unread 1; rm -f "$rv/spend/review-1.json"; mkdir "$rv/spend/review-1.json"; rv_append 9403 "a review whose spend file is unreadable"; rv_charged 9403 "a review whose spend file is unreadable"
+# the session was killed before any output: listed, file empty, no stderr, no exit code file
+rv_fixture early 1; rm -f "$rv/exit-code.txt"; rv_append 9404 "a review killed before any output"; rv_charged 9404 "a review killed before any output"
+# several sessions in one run, one of them dead: the live ones are priced from their tokens, the dead one is charged
+rv_fixture many 1 2 3
+echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":1000000,"outputTokens":100000}}}' > "$rv/spend/review-1.json"
+echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":500000}}}' > "$rv/spend/review-3.json"
+rv_append 9405 "several sessions with one dead"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9405)] | map("\(.workflow)-\(.cost_cents)-\(.basis)") | sort | join(",")')" = "paid-review-200-computed,paid-review-3000-charged-max,paid-review-600-computed" ] \
+  || fail "several sessions with one dead: $(entries | jq -c '[.[] | select(.run_id == 9405)]')"
+# the result files of the artifact are never read: a clean result-1.json beside an empty spend file does not price the session
+rv_fixture ignore 1; echo '{"modelUsage":{"claude-opus-5-5":{"inputTokens":1}}}' > "$rv/result-1.json"; rv_append 9406 "result files are ignored"; rv_charged 9406 "result files are ignored"
+# an artifact that did not arrive: one charged session per unit of the run (one session per PR, or one for a group)
+rv_fixture gone 1; rv="$base/nonexistent-review-out"
+run_append KIND=review PROVIDER=anthropic MODEL=claude-opus-5-5 RUN_ID=9407 RUN_ATTEMPT=1 DIR="$rv" PRS="11 12 13" GROUP=false || fail "$(cat "$base/out")"
+[ "$(entries | jq '[.[] | select(.run_id == 9407)] | length')" = 3 ] || fail "a missing review artifact is charged one session per PR: $(entries | jq -c '[.[] | select(.run_id == 9407)]')"
+run_append KIND=review PROVIDER=anthropic MODEL=claude-opus-5-5 RUN_ID=9408 RUN_ATTEMPT=1 DIR="$rv" PRS="11 12 13" GROUP=true || fail "$(cat "$base/out")"
+[ "$(entries | jq '[.[] | select(.run_id == 9408)] | length')" = 1 ] || fail "a missing grouped review artifact is charged one session"
+# a withheld review (the key scan emptied the folder) is charged the same way; a review that listed no session is not charged
+d="$base/review-withheld"; mkdir -p "$d"; echo found > "$d/withheld.txt"
+run_append KIND=review PROVIDER=anthropic MODEL=claude-opus-5-5 RUN_ID=9409 RUN_ATTEMPT=1 DIR="$d" PRS="21 22" GROUP=false || fail "$(cat "$base/out")"
+[ "$(entries | jq '[.[] | select(.run_id == 9409)] | length')" = 2 ] || fail "a withheld review is charged one session per PR"
+d="$base/review-none"; mkdir -p "$d"; echo 998 > "$d/exit-code.txt"
+run_append KIND=review PROVIDER=anthropic MODEL=claude-opus-5-5 RUN_ID=9410 RUN_ATTEMPT=1 DIR="$d" PRS="21" GROUP=false || fail "$(cat "$base/out")"
+[ "$(entries | jq '[.[] | select(.run_id == 9410)] | length')" = 0 ] || fail "a review that never started a session was charged"
+pass "a review session that died at any point is charged"
+
+# the same holes on the build path: a pass killed mid-write, a critic that never answered, a job cancelled before collect
+# (no artifact), and a withheld output are all charged, and the number of sessions is the most the loop can start
+spend_fixture; export SPEND_PUSH_PAUSE=0; add_entry anthropic api 3000 3600 810
+printf '{"type":"result","total_cost_usd":0.4,"modelUsage":{"claude-sonnet-5-5":{"inputTokens":1' > "$base/cut-build.json"
+d="$base/agent-out-cut"; mkdir -p "$d/spend"; printf 'build 1\ncritic 1\nbuild 2\n' > "$d/spend/sessions.txt"
+"$here/agent-spend-numbers.sh" "$base/cut-build.json" "$d/spend/build-1.json"; : > "$d/spend/critic-1.json"
+echo '{"modelUsage":{"claude-sonnet-5-5":{"inputTokens":1000000}}}' > "$d/spend/build-2.json"
+run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9500 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9500)] | map("\(.workflow)-\(.cost_cents)-\(.basis)") | sort | join(",")')" = "build-200-computed,build-3000-charged-max,critic-3000-charged-max" ] \
+  || fail "a pass killed mid-write and a silent critic are charged: $(entries | jq -c '[.[] | select(.run_id == 9500)]')"
+run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9501 RUN_ATTEMPT=1 DIR="$base/nonexistent-build-out" PAID=true || fail "$(cat "$base/out")"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9501)] | map(.workflow) | sort | join(",")')" = "build,build,build,critic,critic,critic" ] \
+  || fail "a build whose artifact never arrived is charged the most sessions the loop can start: $(entries | jq -c '[.[] | select(.run_id == 9501)]')"
+d="$base/agent-out-withheld2"; mkdir -p "$d"; echo found > "$d/withheld.txt"
+run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9502 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
+[ "$(entries | jq '[.[] | select(.run_id == 9502)] | length')" = 6 ] || fail "a withheld build is charged the most sessions the loop can start"
+pass "a build session that died at any point is charged"
+
+# a brand new ledger repository holds only a README: no entries folder. The check passes, the append creates the folder, the
+# check counts the entry. An entry that is not valid JSON still refuses.
+spend_fixture
+rm -rf "$ledger" "$base/seed2"; git init -q --bare -b main "$ledger"; git clone -q "$ledger" "$base/seed2" 2> /dev/null
+( cd "$base/seed2" && git config user.name t && git config user.email t@e.invalid && echo "# ledger" > README.md && git add -A && git commit -q -m readme && git push -q origin HEAD:main )
+git -C "$base/seed2" ls-tree --name-only HEAD | grep -qx entries && fail "the fixture ledger has an entries folder"
+( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 || fail "a ledger with only a README refused: $(cat "$base/out")"
+mk_build_dir fresh
+run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9600 RUN_ATTEMPT=1 DIR="$base/agent-out-fresh" PAID=true || fail "the first append to a ledger with only a README failed: $(cat "$base/out")"
+[ "$(entries | jq 'length')" = 2 ] || fail "the first append created no entries: $(cat "$base/out")"
+# 410 + 300 cents so far, the largest run 710: day cap 7.00 dollars is passed (710 + 710 > 700), 20 dollars is not
+( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 AGENT_SPEND_CAP_ANTHROPIC_DAY=14.19 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 && fail "the check did not count the first entry"
+( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 AGENT_SPEND_CAP_ANTHROPIC_DAY=14.20 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 || fail "the check counted too much: $(cat "$base/out")"
+# an entries path that is not a folder, and an entry that is not JSON, still refuse
+spend_fixture; git clone -q "$ledger" "$base/bad" 2> /dev/null; echo '{"ts":' > "$base/bad/entries/broken.json"
+( cd "$base/bad" && git config user.name t && git config user.email t@e.invalid && git add -A && git commit -q -m bad && git push -q origin HEAD:main )
+( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 && fail "a malformed entry did not refuse"
+pass "a ledger with only a README is an empty ledger, the append creates the folder, a malformed entry still refuses"
+
+# the key path is quoted in GIT_SSH_COMMAND: a RUNNER_TEMP with a space reaches ssh as one argument
+spend_fixture; export RUNNER_TEMP="$base/runner temp"; mkdir -p "$RUNNER_TEMP"
+mkdir "$base/fakebin"; printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done > "%s/ssh-args"\nexit 1\n' "$base" > "$base/fakebin/ssh"; chmod +x "$base/fakebin/ssh"
+( . "$LIB"; spend_key_setup && PATH="$base/fakebin:$PATH" git ls-remote ssh://git@example.invalid/x.git > /dev/null 2>&1; spend_key_cleanup ) || true
+grep -q "^$RUNNER_TEMP/spend-key\\.[A-Za-z0-9]*/key\$" "$base/ssh-args" || fail "the key path with a space was split: $(cat "$base/ssh-args" 2>&1)"
+grep -q "^UserKnownHostsFile=$RUNNER_TEMP/spend-key\\.[A-Za-z0-9]*/known_hosts\$" "$base/ssh-args" || fail "the known hosts path with a space was split: $(cat "$base/ssh-args")"
+pass "a key path with a space is one ssh argument"
 
 # the owner report is read-only, prints dollars to the owner's terminal and is never run by a workflow
 spend_fixture

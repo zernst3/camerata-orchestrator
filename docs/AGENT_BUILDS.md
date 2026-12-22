@@ -1107,12 +1107,18 @@ repository. One file per session, `entries/<run id>-<attempt>-<workflow>-<n>.jso
 run_id, attempt, tokens {input, output, cache_read, cache_write}, cost_cents, basis}`. `basis` is `computed`, or
 `charged-max` or `charged-cap` when the session is charged instead of priced. Names no other run uses mean a rebase never
 conflicts and never rewrites another run's entry; a repeat of the append step adds nothing. Entries are never deleted by the
-pipeline (the clone is shallow and reads the whole `entries/` folder; prune old months by hand if it grows).
+pipeline (the clone is shallow and reads the whole `entries/` folder; prune old months by hand if it grows). A brand new
+ledger repository holds only a README and has no `entries/` folder: a clone without the folder is an empty ledger (the gate
+passes), and the first append creates the folder. An entry that is not valid JSON, or cannot be read, still refuses.
 
 - **Charged, not skipped (ruling 4).** A session whose tokens cannot be read (killed, timed out, no result JSON), an output
   withheld by the key scan, a model with no price row, and a job that died before it uploaded anything are charged: the
   largest single run's cost for that provider in the last 7 days, or the day cap when there is none. Spend that happened is
-  never left out.
+  never left out. When the artifact cannot say how many sessions ran (it never arrived, or the key scan withheld it), the run
+  is charged the most sessions it could have started: a build three builder passes and three critic runs (`LOOP_MAX_PASSES`), a
+  review one session per PR (at most four), or one for a group. Overcounting is accepted in three places and never the other
+  way: a missing artifact when no session had started, a workflow re-run at attempt 2 (it writes new entries for sessions the
+  attempt 1 already recorded, since the file names carry the attempt), and the worst-case session count above.
 - **The key.** `SPEND_LEDGER_DEPLOY_KEY` is written to a mode 600 file under `RUNNER_TEMP`, used through `GIT_SSH_COMMAND`
   with `IdentitiesOnly=yes`, `StrictHostKeyChecking=yes` and a pinned GitHub host key (`scripts/agent-spend-lib.sh`), and removed
   when the script exits. It is never printed. It exists only in the gate step and the spend job (a job of its own after the
@@ -1121,7 +1127,11 @@ pipeline (the clone is shallow and reads the whole `entries/` folder; prune old 
 - **Append.** The `spend` job of `agent-build.yml` and `agent-review.yml` runs after the agent job whatever its result, a
   timeout included (`always()`), downloads the output artifact and runs `scripts/agent-spend-append.sh`. The warm loop lists
   every claude call before it runs (`build N`, `critic N`); the collect step writes a numbers-only file per call (no cost
-  figure, no text), an empty file for a call that left no result. Commit, push to `main`; a rejected push (another run wrote first)
+  figure, no text), an empty file for a call that left no result. The review job does the same inside its own step: for each
+  session it appends `review N` to `spend/sessions.txt` and creates `spend/review-N.json` EMPTY before claude starts, then fills
+  it with the token counts after the session (`scripts/agent-spend-numbers.sh`, the one script both paths use). A session that
+  dies at any point after it was listed, a kill, a cancel or a truncated result included, therefore has a file and is charged.
+  The review ledger never reads `result-N.json`: the strip may have deleted it. Commit, push to `main`; a rejected push (another run wrote first)
   fetches, rebases and pushes again, at most 8 attempts, then fails the run red.
 - **Overshoot bound.** Runs that pass the gate at the same moment do not see each other's spend. The most the caps can be
   exceeded by is the number of runs that can be in flight at once times the largest run (the gate and the append are not one
@@ -1137,7 +1147,8 @@ pipeline (the clone is shallow and reads the whole `entries/` folder; prune old 
 | A model with no price row | The gate refuses before any session. A session that reports one is charged and alerts. |
 | The cap would be passed | The gate refuses with the cap and the reset time; one alert per cap. |
 | The append cannot push after 8 attempts, or cannot clone | The run fails red, `Spend ledger write failed`: unlogged spend undercounts the cap. |
-| The job died before it uploaded | The spend job charges one session. |
+| The job died before it uploaded | The spend job charges the most sessions the run could have started (see "Charged, not skipped"). |
+| The ledger repository has no `entries/` folder | An empty ledger; the append creates the folder. |
 | Another run pushed first | Fetch, rebase, push again. |
 
 **The alert.** One open issue per cap, titled `Spend cap reached: <provider> <day|week>` (or `subscription count`), and
@@ -1148,15 +1159,23 @@ A refusal writes nothing else (no ledger entry, no PR, no label).
 
 **Artifacts carry no cost either.** Before the upload step of both workflows, `scripts/agent-spend-strip.sh` deletes every JSON key with
 "cost" in its name (`total_cost_usd`, `costUSD`, at any depth, in plain JSON and one-value-per-line files) from the `agent-out`
-and `review-out` copy. The files the warm loop budget and the ledger read inside the job are untouched. It fails closed: a file that is not
-JSON but names a cost field is deleted, not uploaded, and the step fails red naming the file. The key scan's withheld `result.json` has
-no cost field either. `scripts/test-agent-spend-strip.sh` proves it.
+and `review-out` copy. The warm loop budget reads its pass files inside the job, before the strip, and the ledger reads only the numbers-only
+files of the `spend/` folder (token counts, no cost field and no dollar amount, so the strip leaves them as they are). Only `*.json`,
+`*.jsonl` and `*.json.pass<N>` files are ever parsed and rewritten. For any other file the rule depends on the name:
+prose a reviewer or developer writes (`review*.md`, `reply-*.md`, `pr-summary.md`, `loop-notes.md`) is never deleted: a
+cost field with a value (a name with "cost" in it, a colon or an equals sign, then a number, quoted or not) and every dollar
+amount (`$` then a number) are replaced by `[amount removed]` and the file is kept, so a plain price in a review of product code is
+masked too (the stripper cannot tell it from a run's cost, and a masked figure costs less than a lost review). A file that only
+names a field, with no value, is left alone. Any other non-JSON file (stderr, notes) that shows a cost field with a value or a dollar
+amount is deleted, not uploaded, and the step fails red naming the file. What is not detected: an amount written in words
+(the model never sees the run's cost, so this is a second line, not the first). The key scan's withheld `result.json` has no
+cost field either. `scripts/test-agent-spend-strip.sh` proves it.
 
 **The owner's view.** `scripts/spend-ledger-report.sh`, read-only, run on the owner's machine with their own GitHub login
 (`gh auth login`); it clones the private repository into a temp folder, prints the 24 hour and 7 day totals per provider and
 the subscription count, and deletes the clone. It never runs in a workflow.
 
-Tests: `scripts/test-agent-spend-cost.sh`, `-check.sh`, `-ledger.sh` and `-workflow.sh` (each header `# script-test-runner: linux`;
+Tests: `scripts/test-agent-spend-cost.sh`, `-check.sh`, `-ledger.sh`, `-workflow.sh` and `-strip.sh` (each header `# script-test-runner: linux`;
 they use a local bare repository for the ledger and made-up caps), and the spend cases in `test-agent-build-gate.sh` and
 `test-agent-review.sh`.
 

@@ -10,10 +10,13 @@
 #   PAID                         build only: `true` when the agent job marked that a paid session may have started
 #   SUBSCRIPTION_AUTH_PRESENT    true: the sessions are subscription sessions (auth subscription, no dollars)
 #   SPEND_LEDGER_DEPLOY_KEY      the key of the private ledger; AGENT_SPEND_CAP_<P>_DAY for a charge with no history
+#   PRS GROUP                    review only: the PRs and the group flag, to count the sessions when the artifact is missing
 #   GITHUB_OUTPUT                optional: receives spend_alerts=<title;title>
 #
-# Sessions: a build lists them in DIR/spend/sessions.txt (`build N` and `critic N`, one per claude call the warm loop
-# started, numbers-only results in DIR/spend/<kind>-<N>.json); a review has one DIR/result-<i>.json per session.
+# Sessions: both kinds list them in DIR/spend/sessions.txt, written BEFORE each claude call starts (`build N` and `critic N` for
+# a build, `review N` for a review) with a numbers-only file DIR/spend/<kind>-<N>.json that is created empty before the call and
+# filled after it by scripts/agent-spend-numbers.sh (tokens only, no cost). A session killed at any point after it was listed
+# keeps its empty or partial file and is charged. The review's result-<i>.json is never read here: the strip may delete it.
 # A session whose tokens cannot be read (killed, timed out, no result JSON), an output withheld by the key scan, and a
 # missing output folder after a paid start are STILL charged: the largest single run's cost for the provider in the
 # last 7 days (basis charged-max), or the day cap when there is none (charged-cap). A session that reports a model with
@@ -52,32 +55,51 @@ if [ "${SUBSCRIPTION_AUTH_PRESENT:-false}" = true ] && [ "$PROVIDER" = anthropic
 sessions=""
 add_session() { sessions="${sessions}$1 $2 $3 $4"$'\n'; }
 dir_empty() { [ ! -d "$DIR" ] || [ -z "$(ls -A "$DIR" 2> /dev/null)" ]; }
+critic_model() { if [ "$PROVIDER" = anthropic ] && [ -n "$CRITIC_MODEL" ]; then echo "$CRITIC_MODEL"; else echo "$MODEL"; fi; }
+# How many sessions the run could have started when the artifact cannot say (missing, or withheld by the key scan): a build
+# runs at most BUILD_MAX_PASSES builder passes (LOOP_MAX_PASSES of scripts/agent-build-loop.sh) and one critic after each; a
+# review runs one session per unit (all the PRs in one session with GROUP=true, else one per PR, at most four). Every one of
+# them is charged: an overcount is safe, a session left out fails open.
+BUILD_MAX_PASSES=3
+unknown_build() { local k=1; while [ "$k" -le "$BUILD_MAX_PASSES" ]; do add_session build "$k" - "$MODEL"; add_session critic "$k" - "$(critic_model)"; k=$((k + 1)); done; }
+review_units() {
+  local n=1 w
+  if [ "${GROUP:-}" != true ] && [[ "${PRS:-}" =~ ^[0-9\ ]{1,40}$ ]]; then
+    n=0; for w in $PRS; do n=$((n + 1)); done
+    [ "$n" -ge 1 ] || n=1
+    [ "$n" -le 4 ] || n=4
+  fi
+  echo "$n"
+}
+unknown_review() { local k=1 u; u="$(review_units)"; while [ "$k" -le "$u" ]; do add_session "$rw" "$k" - "$MODEL"; k=$((k + 1)); done; }
 if [ "$KIND" = build ]; then
   if [ -e "${DIR}/withheld.txt" ]; then
-    add_session build 1 - "$MODEL"
+    unknown_build
   elif [ -f "${DIR}/spend/sessions.txt" ]; then
     while IFS= read -r line; do
       [[ "$line" =~ ^(build|critic)\ ([0-9]{1,3})$ ]] || continue
       w="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
-      m="$MODEL"
-      if [ "$w" = critic ] && [ "$PROVIDER" = anthropic ] && [ -n "$CRITIC_MODEL" ]; then m="$CRITIC_MODEL"; fi
-      add_session "$w" "$n" "${DIR}/spend/${w}-${n}.json" "$m"
+      add_session "$w" "$n" "${DIR}/spend/${w}-${n}.json" "$([ "$w" = critic ] && critic_model || echo "$MODEL")"
     done < "${DIR}/spend/sessions.txt"
+  elif [ "$PAID" = true ] && dir_empty; then
+    unknown_build
   elif [ "$PAID" = true ] || dir_empty; then
     add_session build 1 - "$MODEL"
   fi
 else
   rw=paid-review; [ "$PROVIDER" != openrouter ] || rw=pre-review
   if [ -e "${DIR}/withheld.txt" ]; then
-    add_session "$rw" 1 - "$MODEL"
-  else
-    for f in "$DIR"/result-*.json; do
-      [ -f "$f" ] || continue
-      n="${f##*/result-}"; n="${n%.json}"
-      [[ "$n" =~ ^[0-9]{1,3}$ ]] || continue
-      add_session "$rw" "$n" "$f" "$MODEL"
-    done
-    if [ -z "$sessions" ] && dir_empty; then add_session "$rw" 1 - "$MODEL"; fi
+    unknown_review
+  elif [ -f "${DIR}/spend/sessions.txt" ]; then
+    # One numbers-only file per session, written by the review job before the session started (empty until it ended): a
+    # session that died at any point has a file and is charged. The result-<i>.json of the artifact is never read.
+    while IFS= read -r line; do
+      [[ "$line" =~ ^review\ ([0-9]{1,3})$ ]] || continue
+      n="${BASH_REMATCH[1]}"
+      add_session "$rw" "$n" "${DIR}/spend/review-${n}.json" "$MODEL"
+    done < "${DIR}/spend/sessions.txt"
+  elif dir_empty; then
+    unknown_review
   fi
 fi
 if [ -z "$sessions" ]; then echo "agent-spend-append: no paid session to record"; exit 0; fi
@@ -101,6 +123,8 @@ else
   if charge_cents="$(spend_cap_cents "${!var-}")"; then charge_basis=charged-cap; else charge_cents=""; fi
 fi
 
+# A brand new ledger repository has no entries folder (git keeps no empty folder): create it.
+mkdir -p "${ledger}/entries" || die "could not create the entries folder"
 written=0
 while IFS=' ' read -r w n file m; do
   [ -n "$w" ] || continue

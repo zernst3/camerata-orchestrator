@@ -54,6 +54,47 @@ if "$STRIP" "$base/nonexistent" > /dev/null 2>&1; then fail "a missing folder pa
 mkdir "$base/empty"; "$STRIP" "$base/empty" > /dev/null 2>&1 || fail "an empty folder failed"
 pass "a file that cannot be cleaned is removed and the run says so"
 
+# a text file that only NAMES a cost field is kept as it is, and so is a review that does (it is never lost)
+f="$base/names"; mkdir -p "$f"
+echo "the gate no longer reads total_cost_usd, costUSD or cost_usd from result.json" > "$f/review.md"
+echo "Renamed the cost_usd column handling." > "$f/pr-summary.md"
+echo "the stderr mentions total_cost_usd" > "$f/stderr-1.txt"
+cp -R "$f" "$base/names-before"
+"$STRIP" "$f" > "$base/strip.out" 2>&1 || fail "a file that only names a cost field failed the strip: $(cat "$base/strip.out")"
+diff -r "$base/names-before" "$f" > /dev/null || fail "a file that only names a cost field was changed or deleted"
+pass "a text file that only names a cost field is kept untouched"
+
+# prose a reviewer or developer writes: a cost field with a value or a dollar amount is masked in place, the file and the rest of
+# its text stay, and the step does not fail (a review is never lost). A product price in a review is masked too.
+f="$base/prose"; mkdir -p "$f"
+printf 'VERDICT: APPROVE\nThe test asserts the price is $19.99 and then $1,250 for the pack.\nNote: total_cost_usd: 0.4321 was seen, "costUSD": "7.89" and cost_usd=3 too.\nTotal cost: 12 is not a field of the run but is masked.\nThe field total_cost_usd stays named.\n' > "$f/review.md"
+cp "$f/review.md" "$f/review-2.md"; cp "$f/review.md" "$f/reply-1.md"; cp "$f/review.md" "$f/pr-summary.md"; cp "$f/review.md" "$f/loop-notes.md"
+"$STRIP" "$f" > "$base/strip.out" 2>&1 || fail "masking prose failed the step: $(cat "$base/strip.out")"
+for n in review.md review-2.md reply-1.md pr-summary.md loop-notes.md; do
+  [ -f "$f/$n" ] || fail "prose file $n was deleted"
+  grep -q 'VERDICT: APPROVE' "$f/$n" || fail "prose file $n lost its text"
+  grep -q 'The field total_cost_usd stays named' "$f/$n" || fail "prose file $n lost a name-only sentence: $(cat "$f/$n")"
+  grep -Eq '19\.99|1,250|0\.4321|7\.89|cost_usd=3|cost: 12' "$f/$n" && fail "prose file $n still carries an amount: $(cat "$f/$n")"
+  grep -q '\[amount removed\]' "$f/$n" || fail "prose file $n was not masked: $(cat "$f/$n")"
+done
+grep -q '^::error::' "$base/strip.out" && fail "masking prose raised an error: $(cat "$base/strip.out")"
+pass "prose is masked in place and never deleted, a product price included"
+
+# a stderr or other file with a cost value is still deleted (it cannot be masked safely) and the step fails red
+f="$base/other"; mkdir -p "$f"; echo "api said cost_usd: 0.5" > "$f/stderr-1.txt"; echo "price \$4" > "$f/notes.txt"; echo ok > "$f/exit-code.txt"
+if "$STRIP" "$f" > "$base/strip.out" 2>&1; then fail "files with a cost value passed"; fi
+[ ! -e "$f/stderr-1.txt" ] && [ ! -e "$f/notes.txt" ] || fail "a non-prose file with a cost value was uploaded"
+[ -f "$f/exit-code.txt" ] || fail "a clean file was removed"
+grep -q '0\.5' "$base/strip.out" && fail "the message carries the value"
+pass "a non-prose file with a cost value is removed and the run says so"
+
+# only *.json and *.jsonl are ever parsed and rewritten: an all digit sha is not turned into a number
+f="$base/shas"; mkdir -p "$f"; echo 1234567890123456789012345678901234567890 > "$f/start-sha.txt"; echo 0 > "$f/exit-code.txt"; echo '{"a":1, "total_cost_usd": 2}' > "$f/x.json"
+"$STRIP" "$f" > /dev/null 2>&1 || fail "the strip failed on a sha file"
+[ "$(cat "$f/start-sha.txt")" = 1234567890123456789012345678901234567890 ] || fail "a sha file was reparsed as JSON: $(cat "$f/start-sha.txt")"
+[ "$(cat "$f/x.json")" = '{"a":1}' ] || fail "a json file was not stripped"
+pass "only json and jsonl files are rewritten"
+
 # the in-job readers keep their cost: the warm loop budget reads the pass result before the strip, and the collect output is what is stripped
 c="$base/collect"; mkdir -p "$c/loop" "$c/work"
 printf 'build 1\n' > "$c/loop/sessions.txt"; printf '%s\n' "$COSTY" > "$c/agent-result.json.pass1"; printf '%s\n' "$COSTY" > "$c/agent-result.json"

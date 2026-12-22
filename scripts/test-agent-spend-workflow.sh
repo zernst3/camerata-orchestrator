@@ -54,6 +54,17 @@ for f in "$WB" "$WR"; do
 done
 pass "the key and the caps are only in the gate and the spend job"
 
+# the review job lists each session and creates its numbers-only spend file BEFORE claude starts, and fills it after the session
+rs="$(step_text_with "$WR" agent 'claude --bare')"
+l_list="$(printf '%s\n' "$rs" | grep -n 'echo "review ${i}" >> "$OUT/spend/sessions.txt"' | head -n 1 | cut -d: -f1)"
+l_file="$(printf '%s\n' "$rs" | grep -n ': > "$OUT/spend/review-${i}.json"' | head -n 1 | cut -d: -f1)"
+l_run="$(printf '%s\n' "$rs" | grep -n 'claude --bare' | head -n 1 | cut -d: -f1)"
+l_fill="$(printf '%s\n' "$rs" | grep -n 'SPEND_NUMBERS" "$OUT/result-${i}.json" "$OUT/spend/review-${i}.json"' | head -n 1 | cut -d: -f1)"
+[ -n "$l_list" ] && [ -n "$l_file" ] && [ -n "$l_run" ] && [ -n "$l_fill" ] || fail "the review job does not write a spend file per session ($l_list $l_file $l_run $l_fill)"
+[ "$l_list" -lt "$l_run" ] && [ "$l_file" -lt "$l_run" ] && [ "$l_run" -lt "$l_fill" ] || fail "the review spend file is not created before the session and filled after it ($l_list $l_file $l_run $l_fill)"
+job_text "$WR" spend | grep -q 'PRS: ' || fail "the review spend job does not pass the PRs to count the sessions of a missing artifact"
+pass "the review job writes a numbers-only spend file per session before the session starts"
+
 # the subscription path is built and tested but no run uses it yet: the workflows say so and pass false
 for f in "$WB" "$WR"; do
   grep -q 'SUBSCRIPTION_AUTH_PRESENT: "false"' "$f" || fail "$f does not pass SUBSCRIPTION_AUTH_PRESENT explicitly"

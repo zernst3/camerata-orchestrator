@@ -14,6 +14,7 @@
 set -uo pipefail
 
 : "${ISSUE:?}" "${RUN_ID:?}" "${START_SHA:?}" "${OUT:?}"
+here="$(cd "$(dirname "$0")" && pwd)"
 cd "${BRANCH_DIR:-.}"
 branch="refs/heads/agent/${ISSUE}-${RUN_ID}"
 mkdir -p "$OUT"
@@ -41,14 +42,7 @@ if [ -n "${LOOP_DIR:-}" ] && [ -s "$LOOP_DIR/sessions.txt" ]; then
     [[ "$line" =~ ^(build|critic)\ ([0-9]{1,3})$ ]] || continue
     kind="${BASH_REMATCH[1]}"; num="${BASH_REMATCH[2]}"
     if [ "$kind" = build ]; then src="${RESULT_JSON:-/nonexistent}.pass${num}"; else src="${LOOP_DIR}/critic-result-${num}.json"; fi
-    : > "$OUT/spend/${kind}-${num}.json"
-    if [ -s "$src" ]; then
-      jq -c '(if type == "object" then . else {} end)
-        | {modelUsage: ((.modelUsage? // {}) | if type == "object" and length > 0
-                         then map_values(if type == "object" then {inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens} else {} end) else null end),
-           usage: ((.usage? // null) | if type == "object" then {input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens} else null end)}
-        | with_entries(select(.value != null)) | select(length > 0)' "$src" > "$OUT/spend/${kind}-${num}.json" 2> /dev/null || : > "$OUT/spend/${kind}-${num}.json"
-    fi
+    "${here}/agent-spend-numbers.sh" "$src" "$OUT/spend/${kind}-${num}.json"
     echo "${kind} ${num}" >> "$OUT/spend/sessions.txt"
   done < "$LOOP_DIR/sessions.txt"
 fi
