@@ -294,7 +294,7 @@ pub(super) async fn mount_job(server: &MockServer, status: &str) {
         .await;
 }
 
-fn the_report() -> ScanReportView {
+pub(super) fn the_report() -> ScanReportView {
     serde_json::from_value(json!({
         "repos": ["me/api"], "files_scanned": 10, "code_chars": 4000, "findings": [],
         "gated": false,

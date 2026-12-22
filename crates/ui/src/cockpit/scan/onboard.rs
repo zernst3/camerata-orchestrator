@@ -182,6 +182,12 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
 }
 
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
+/// How often the saved inspections are read again while one lists as live and no job is in flight
+/// on this screen (a Stop's worker still winding down), and how many times at most per run that
+/// ended: three minutes, then the next read is the operator's own (a restart or a new run).
+const LIVE_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const LIVE_REREADS: u32 = 90;
+
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
 #[component]
@@ -195,6 +201,36 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
     let mut scan = use_context::<Signal<Option<ScanReportView>>>();
     let mut scanning = use_signal(|| false);
+    // Why the last Propose rules attempt failed (#1187), until the next attempt starts. The scan
+    // above and the saved draft are left exactly as they were by a failure, so every rule the
+    // operator chose before it is still chosen.
+    let propose_failure =
+        use_signal(|| Option::<camerata_ui_core::propose_failure::ProposeFailure>::None);
+    // Set when a proposal left some of the repositories out: names them and why (#1187).
+    let propose_partial = use_signal(|| Option::<String>::None);
+    let propose_state = super::propose::ProposeState {
+        scan,
+        failure: propose_failure,
+        partial: propose_partial,
+    };
+    // Propose rules, from the button and from Retry: one path. A press that follows a failure is a
+    // Retry, so the saved draft (which holds the rules chosen before the failure) is kept; a failure
+    // leaves the scan on screen and the draft as they were.
+    let start_propose = EventHandler::new(move |repos: Vec<String>| {
+        let retry = propose_failure.peek().is_some();
+        let mut state = propose_state;
+        state.failure.set(None);
+        state.partial.set(None);
+        scanning.set(true);
+        spawn(async move {
+            let result = super::propose::propose_rules(&repos).await;
+            if result.is_ok() && !retry {
+                clear_onboarding_draft().await;
+            }
+            state.show(result, &repos);
+            scanning.set(false);
+        });
+    });
     let connected = connection.as_ref().map(|c| c.live).unwrap_or(false);
     // The part of the project's deleted-source block that touches the repos listed to scan.
     let scan_scope: Vec<String> = repo()
@@ -226,6 +262,30 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut saved_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
     let mut saved_busy = use_signal(|| false);
     let mut saved_error = use_signal(|| Option::<String>::None);
+    // Why proposing the rules failed after Run what remains (#1188): the repositories asked for and
+    // the failure, shown with a Retry. The job keeps running while it is up; the results appear
+    // once a proposal succeeds. `resume_retrying` is true while the Retry's request is out.
+    let mut resume_failure = use_signal(|| {
+        Option::<(
+            Vec<String>,
+            camerata_ui_core::propose_failure::ProposeFailure,
+        )>::None
+    });
+    let mut resume_retrying = use_signal(|| false);
+    // The job a failed proposal left with nobody to follow it: `resume_job` is its id while no
+    // results are mounted to poll it, and `resume_job_over` is true once it has ended.
+    let mut resume_job = use_signal(|| Option::<String>::None);
+    let mut resume_job_over = use_signal(|| false);
+    // Where the resume path's own proposal attempts report a failure through 1198's `ProposeState`
+    // (#1187), so the Propose rules notice under the button is not the one drawn for them: this
+    // path has its own notice and Retry (`resume_failure`), which also hand the job back.
+    let resume_attempt =
+        use_signal(|| Option::<camerata_ui_core::propose_failure::ProposeFailure>::None);
+    let resume_state = super::propose::ProposeState {
+        scan,
+        failure: resume_attempt,
+        partial: propose_partial,
+    };
     let mut active_audit_job = use_context::<Signal<Option<String>>>();
     // Captured here, in the render body, as `poll_job` requires (see BOMBE-SILENT-MISS there).
     let loading_count = use_context::<crate::loading::LoadingCount>();
@@ -254,6 +314,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             .unwrap_or_default();
         saved_plan.set(None);
         saved_error.set(None);
+        resume_failure.set(None);
+        resume_job.set(None);
+        resume_job_over.set(false);
         saved_busy.set(true);
         spawn(async move {
             // The Bombe runs from the start request to the end of the job; the scan results
@@ -271,10 +334,25 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 |jid| async move {
                     active_audit_job.set(Some(jid.clone()));
                     repo.set(repos.join("\n"));
-                    if let Some(report) = scan_repos(&repos).await {
-                        scan.set(Some(report));
+                    // The results pick a running job up when they mount, so they are taken down
+                    // first: with a restored draft open they are already mounted and would never
+                    // follow this job (#1188).
+                    scan.set(None);
+                    // The rules the results are drawn over, fetched the way PR 1198's resume path
+                    // does (`show_resumed_report`, so a proposal that left repositories out gets
+                    // its note too). A failure lands in `resume_attempt` and is said below, with
+                    // its Retry, and never dropped: the job still runs and ends in the saved
+                    // inspection.
+                    let mut attempt = resume_attempt;
+                    attempt.set(None);
+                    super::propose::show_resumed_report(&repos, resume_state).await;
+                    let failed = attempt.peek().clone();
+                    if let Some(failure) = failed {
+                        resume_failure.set(Some((repos.clone(), failure)));
+                        attempt.set(None);
                     }
                     super::saved_inspections::wait_for_audit_job(&jid).await;
+                    resume_job_over.set(true);
                 },
             )
             .await;
@@ -290,6 +368,50 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             }
         });
     };
+    // Retry after a failed proposal on the resume path: the same request again, for the same
+    // repositories. The saved draft is not touched by either try.
+    let on_resume_retry = EventHandler::new(move |_: ()| {
+        let Some((repos, _)) = resume_failure.peek().clone() else {
+            return;
+        };
+        resume_failure.set(None);
+        resume_retrying.set(true);
+        spawn(async move {
+            let mut state = resume_state;
+            state.failure.set(None);
+            let result = super::propose::propose_rules(&repos).await;
+            // The results mount and pick the job up from `active_audit_job`: give it back (before
+            // the report goes up) if it was let go while the failure was up.
+            if result.is_ok() {
+                let let_go = resume_job.peek().clone();
+                if let Some(jid) = let_go {
+                    active_audit_job.set(Some(jid));
+                    resume_job.set(None);
+                }
+            }
+            if !state.show(result, &repos) {
+                let failed = state.failure.peek().clone();
+                if let Some(failure) = failed {
+                    resume_failure.set(Some((repos, failure)));
+                }
+                state.failure.set(None);
+            }
+            resume_retrying.set(false);
+        });
+    });
+    // A failed proposal leaves no results mounted, and the results are what clear the running job
+    // when it ends. Once the job is over with the failure still up, nothing follows it: let it go
+    // here, so the screen is not left "running" for good if Retry is never pressed. Retry gives it
+    // back to the results it brings.
+    use_effect(move || {
+        let failing = resume_failure().is_some();
+        let over = resume_job_over();
+        let running = active_audit_job.peek().clone();
+        if job_to_let_go(failing, over, running.as_deref()) {
+            resume_job.set(running);
+            active_audit_job.set(None);
+        }
+    });
     let on_saved_resume = {
         let mut start = start_saved_job.clone();
         EventHandler::new(move |run_id: String| start(run_id, false))
@@ -352,6 +474,56 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     use_context_provider(|| LiveProject(live_project));
     use_context_provider(|| InspectionPanelOnScreen);
     let run_in_flight = active_audit_job.read().is_some();
+    // Read the saved inspections again when a run ends (#1188). A run the operator stopped, or one
+    // that failed, is listed as unfinished from then on; the list read when the screen opened
+    // does not know it, so without this the offer would wait for a restart. A Stop's worker may
+    // still hold the run's lock then, so the run lists as live: see `LIVE_REREADS` below.
+    let mut had_run = use_signal(|| false);
+    use_effect(move || {
+        let running = active_audit_job.read().is_some();
+        let was_running = *had_run.peek();
+        if was_running != running {
+            had_run.set(running);
+            if was_running {
+                saved_epoch += 1;
+            }
+        }
+    });
+    // After a Stop the job is marked stopped at once, but the worker holds the run's lock until its
+    // piece winds down, so the list read just above lists the run as live and no offer is drawn.
+    // While a run lists as live and no job is in flight on this screen, read the list again every
+    // few seconds, so the offer appears in the same session. At most `LIVE_REREADS` reads per run
+    // that ended, so a run another process really works on costs a bounded number of requests.
+    let mut live_rereads = use_signal(|| 0u32);
+    let a_run_lists_as_live = saved
+        .iter()
+        .any(|r| r.status == camerata_ui_core::saved_inspections::SavedStatus::Live);
+    use_effect(move || {
+        if active_audit_job.read().is_some() {
+            live_rereads.set(0);
+        }
+    });
+    let read_number = *saved_epoch.read();
+    use_effect(use_reactive!(|a_run_lists_as_live,
+                              run_in_flight,
+                              read_number| {
+        let _ = read_number;
+        if !a_run_lists_as_live || run_in_flight || *live_rereads.peek() >= LIVE_REREADS {
+            return;
+        }
+        spawn(async move {
+            tokio::time::sleep(LIVE_REREAD_EVERY).await;
+            if active_audit_job.peek().is_none() {
+                live_rereads += 1;
+                saved_epoch += 1;
+            }
+        });
+    }));
+    // Whether the results below hold an inspection's report (#1188): then its own banner offers
+    // Run what remains for it. A restored draft holds the proposed rules and no report, so the
+    // saved inspection the crash cut short is offered above them.
+    let result_on_screen = use_signal(|| false);
+    use_context_provider(|| ResultOnScreen(result_on_screen));
 
     let brownfield_cls = if path() == OnboardPath::Brownfield {
         "onboard-path on"
@@ -450,8 +622,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
 
             // ── Brownfield path: browse existing repos + scan ─────────────────
             if path() == OnboardPath::Brownfield {
-                // A saved inspection to finish comes before starting another.
-                if scan().is_none() {
+                // A saved inspection to finish comes before starting another. It is offered with
+                // the restored draft open too (#1188): the draft holds the rules proposed before
+                // the crash, and the run the crash cut short is what the operator finishes first.
+                if scan().is_none() || (!result_on_screen() && !run_in_flight) {
                     super::saved_inspections::SavedInspectionsPanel {
                         saved: saved.clone(),
                         plan: saved_plan(),
@@ -462,6 +636,13 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         on_restart: Some(on_saved_restart),
                         state_folder: state_folder.clone(),
                         project_id: saved_project.clone(),
+                    }
+                }
+                if let Some((_, failure)) = resume_failure() {
+                    ProposeFailureNotice {
+                        failure,
+                        busy: resume_retrying(),
+                        on_retry: move |_| on_resume_retry.call(()),
                     }
                 }
                 div { class: "onboard-repo-block",
@@ -515,14 +696,20 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         repos: scan_scope.clone(),
                         scanning: scanning(),
                         blocked: scan_blocked.clone(),
-                        on_scan: move |repos: Vec<String>| {
-                            scanning.set(true);
-                            spawn(async move {
-                                clear_onboarding_draft().await;
-                                scan.set(scan_repos(&repos).await);
-                                scanning.set(false);
-                            });
-                        },
+                        on_scan: start_propose,
+                    }
+                    if let Some(said) = propose_partial() {
+                        ProposePartialNotice { said }
+                    }
+                    if let Some(failure) = propose_failure() {
+                        ProposeFailureNotice {
+                            failure,
+                            busy: scanning(),
+                            on_retry: {
+                                let repos = scan_scope.clone();
+                                move |_| start_propose.call(repos.clone())
+                            },
+                        }
                     }
                 }
             }
@@ -545,24 +732,18 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 // Scan results: the audit findings + proposed-rules tables (chorale).
                 if let Some(report) = scan() {
                     {
-                        // Prefer the explicit server-set `blocked` flag; the shape heuristic is
-                        // kept only as a back-compat fallback for any report serialized before the
-                        // flag existed (it never sets `blocked`, so `false || heuristic`).
-                        let looks_blocked = report.blocked || scan_report_looks_blocked(&report);
+                        // Only the GitHub-connect gate is drawn as a banner here. A blocked report
+                        // (the server refused before it read anything) never reaches this screen:
+                        // Propose rules and the resume path turn it into a failure with a Retry
+                        // (#1187), and the draft is saved only from the result view below, so a
+                        // blocked report is never restored from it either.
                         rsx! {
-                            if report.gated || looks_blocked {
+                            if report.gated {
                                 div { class: "onboard-gate",
                                     span { class: "onboard-gate-dot" }
                                     div {
-                                        p { class: "onboard-gate-h",
-                                            if report.gated { "Scan not run" } else { "Scan blocked" }
-                                        }
+                                        p { class: "onboard-gate-h", "Scan not run" }
                                         p { class: "onboard-gate-b", "{report.message.clone().unwrap_or_default()}" }
-                                        if looks_blocked {
-                                            p { class: "onboard-gate-hint",
-                                                "Add an Anthropic API key in Settings, or enable \u{201c}Allow Claude CLI (personal subscription)\u{201d} for this project, to run this scan."
-                                            }
-                                        }
                                     }
                                 }
                             } else {
@@ -642,6 +823,48 @@ pub(super) fn ScanReposButton(
                 }
             },
             if scanning { "Proposing rules\u{2026}" } else { "Propose rules" }
+        }
+    }
+}
+
+/// The note under Propose rules when the proposal left some repositories out (#1187). It is not a
+/// failure: the rules shown are real, so there is no Retry, only what to fix.
+#[component]
+pub(super) fn ProposePartialNotice(said: String) -> Element {
+    rsx! {
+        div { class: "propose-partial", role: "status",
+            p { class: "propose-partial-text", "{said}" }
+        }
+    }
+}
+
+/// Why Propose rules failed, in plain words, with a Retry (#1187). Never shown for a success, and
+/// shown for every failure: a cause the desktop cannot place still has its sentence and its Retry.
+/// Whether the running job is let go of by the screen (#1188): a failed proposal is up, so no
+/// results are mounted to follow the job, and the job is over, so nothing will end it either.
+/// Letting it go stops the screen reading as running for good when Retry is never pressed.
+fn job_to_let_go(failing: bool, job_over: bool, running: Option<&str>) -> bool {
+    failing && job_over && running.is_some()
+}
+
+#[component]
+pub(super) fn ProposeFailureNotice(
+    failure: camerata_ui_core::propose_failure::ProposeFailure,
+    busy: bool,
+    on_retry: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div {
+            class: "propose-failure",
+            role: "alert",
+            "data-cause": failure.cause(),
+            p { class: "propose-failure-text", "{failure.message()}" }
+            button {
+                class: "btn-edit-sm propose-retry",
+                disabled: busy,
+                onclick: move |_| on_retry.call(()),
+                "Retry"
+            }
         }
     }
 }
