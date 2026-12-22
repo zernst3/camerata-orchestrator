@@ -573,6 +573,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Pydantic) and a `build.sbt` naming Spring shows **Spring**. They are read for the stack only:
    not inspected, billed or counted, and Coverage lists them as before.
 
+   **Database libraries of JavaScript apps.** Prisma (also a `.prisma` schema alone), Drizzle, TypeORM,
+   Sequelize, Knex, Kysely, MikroORM, node-postgres, Postgres.js, mysql2 and better-sqlite3 show as a
+   chip and bring the database rules, with no SQL file needed. Mongoose, the MongoDB driver and Prisma
+   or MikroORM on MongoDB bring only the rules that make sense without tables. The library has to be a
+   dependency of the app or be used in its code: a comment, a lock file, a test or a development
+   dependency that no code uses is not enough. A project saved before keeps its choices. The next
+   inspection then names the rules that are offered now and are not part of it, and the operator adds
+   them in **Rules**.
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
    example "Blockchain client (ethers)". The libraries are `ethers`, `viem`, `web3`, `wagmi`,

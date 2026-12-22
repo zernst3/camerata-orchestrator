@@ -11,6 +11,9 @@ mod ai_detect_tests;
 mod ai_reader_tests;
 #[cfg(test)]
 mod ai_signal_tests;
+mod db_libraries;
+#[cfg(test)]
+mod db_library_tests;
 #[cfg(test)]
 mod general_rules_tests;
 
@@ -280,6 +283,11 @@ fn detect_frameworks_and_ai(
         add("AI app");
         ai.extend(signals);
     }
+    // A JavaScript database library (#1735): named in a `package.json`, used in the code or behind a
+    // Prisma schema. See `db_libraries` for what counts.
+    for label in db_libraries::labels_in(path, content) {
+        add(label);
+    }
     // A blockchain client library in a manifest (#856 story 1). The libraries themselves go to
     // `RepoStack::chain_libraries` through `detect_stack_with_ai_manifests`.
     if !chain_client_libraries(file, &lc).is_empty() {
@@ -465,6 +473,7 @@ pub fn detect_stack_with_ai_manifests(
             chain_libraries.extend(chain);
         }
     }
+    db_libraries::settle_prisma(&mut frameworks, files);
     // The order the inspection setup lists them in: by kind (dependencies first), then file,
     // then library; one entry for each.
     ai_signals.sort_by(|a, b| (a.kind, &a.file, &a.library).cmp(&(b.kind, &b.file, &b.library)));
@@ -676,6 +685,26 @@ const FRAMEWORK_DOMAINS: &[(&str, &[&str])] = &[
     ("Svelte", &["ui", "fullstack"]),
     ("Express", &["javascript:express", "api-layer"]),
     ("NestJS", &["javascript:nest", "api-layer"]),
+    // Database libraries (#1735), found by `db_libraries`: the ones over tables get the database
+    // rules, as SeaORM, SQLAlchemy and GORM do. A document database gets only the rules that make
+    // sense without tables.
+    ("Prisma", &["sql"]),
+    ("Drizzle", &["sql"]),
+    ("TypeORM", &["sql"]),
+    ("Sequelize", &["sql"]),
+    ("Knex", &["sql"]),
+    ("Kysely", &["sql"]),
+    ("MikroORM", &["sql"]),
+    ("node-postgres", &["sql"]),
+    ("Postgres.js", &["sql"]),
+    ("mysql2", &["sql"]),
+    ("better-sqlite3", &["sql"]),
+    ("Prisma on MongoDB", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("MikroORM on MongoDB", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("Mongoose", &[db_libraries::DOCUMENT_DOMAIN]),
+    ("MongoDB driver", &[db_libraries::DOCUMENT_DOMAIN]),
+    // No rules yet, so Coverage names it.
+    ("Neo4j driver", &[]),
     // ── Python ──────────────────────────────────────────────────────────────────────────────
     // Each web framework maps to its `python:*` child domain (which pulls in the `python`
     // baseline via the child → parent expansion) plus the cross-language `api-layer` rules.
@@ -933,6 +962,64 @@ pub fn domains_for_stack(s: &RepoStack) -> Vec<String> {
     domains.extend(ALWAYS_ON_DOMAINS.iter().copied());
     expand_parent_domains(&mut domains);
     domains.into_iter().map(String::from).collect()
+}
+
+/// One line for the operator when a JavaScript database library brings `stack` rules that
+/// `selected` (upper-case rule ids) does not hold (#1735). A project saved before the library was
+/// recognized keeps its choices, so without this line nothing would say that rules are missing.
+/// `None` when every such rule is selected, or when the repository was offered the same group
+/// before (it holds SQL files, say): then leaving a rule out was the operator's own choice.
+pub(crate) fn newly_offered_database_rules(
+    stack: &RepoStack,
+    selected: &std::collections::BTreeSet<String>,
+    corpus: &camerata_rules::RuleSet,
+) -> Option<String> {
+    let (found, others): (Vec<String>, Vec<String>) = stack
+        .frameworks
+        .iter()
+        .cloned()
+        .partition(|f| db_libraries::is_db_library(f));
+    let before = domains_for_stack(&RepoStack {
+        frameworks: others,
+        ..stack.clone()
+    });
+    let new: Vec<String> = domains_for_stack(stack)
+        .into_iter()
+        .filter(|d| !before.contains(d))
+        .collect();
+    let mut missing: Vec<&str> = corpus
+        .iter()
+        .filter(|r| {
+            r.is_auto_recommended()
+                && !r.is_opt_in_only()
+                && r.is_inspectable()
+                && std::iter::once(&r.domain)
+                    .chain(&r.extra_domains)
+                    .any(|d| new.contains(d))
+                && !std::iter::once(&r.domain)
+                    .chain(&r.extra_domains)
+                    .any(|d| before.contains(d))
+        })
+        .map(|r| r.id.0.as_str())
+        .filter(|id| !selected.contains(*id))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    missing.sort_unstable();
+    let (rules, are) = if missing.len() == 1 {
+        ("rule", "is")
+    } else {
+        ("rules", "are")
+    };
+    Some(format!(
+        "{}: this app uses {}, so {} database {rules} {are} offered now and not part of this \
+         inspection: {}. Its saved choices are unchanged. Add them in Rules.",
+        stack.repo,
+        found.join(" and "),
+        missing.len(),
+        missing.join(", "),
+    ))
 }
 
 /// Propose the starter ruleset from the audit, classified at ALL levels so
@@ -1837,6 +1924,86 @@ mod tests {
             "AI app",
             "package.json",
             r#"{"dependencies":{"openai":"4.0.0"}}"#,
+        ),
+        (
+            "Prisma",
+            "prisma/schema.prisma",
+            "datasource db {\n  provider = \"sqlite\"\n}\n",
+        ),
+        (
+            "Prisma on MongoDB",
+            "prisma/schema.prisma",
+            "datasource db {\n  provider = \"mongodb\"\n}\n",
+        ),
+        (
+            "Drizzle",
+            "package.json",
+            r#"{"dependencies":{"drizzle-orm":"0.45.0"}}"#,
+        ),
+        (
+            "TypeORM",
+            "package.json",
+            r#"{"dependencies":{"typeorm":"0.3.0"}}"#,
+        ),
+        (
+            "Sequelize",
+            "package.json",
+            r#"{"dependencies":{"sequelize":"6.0.0"}}"#,
+        ),
+        (
+            "Knex",
+            "package.json",
+            r#"{"dependencies":{"knex":"3.0.0"}}"#,
+        ),
+        (
+            "Kysely",
+            "package.json",
+            r#"{"dependencies":{"kysely":"0.28.0"}}"#,
+        ),
+        (
+            "MikroORM",
+            "package.json",
+            r#"{"dependencies":{"@mikro-orm/mysql":"6.0.0"}}"#,
+        ),
+        (
+            "MikroORM on MongoDB",
+            "package.json",
+            r#"{"dependencies":{"@mikro-orm/mongodb":"6.0.0"}}"#,
+        ),
+        (
+            "Mongoose",
+            "package.json",
+            r#"{"dependencies":{"mongoose":"8.0.0"}}"#,
+        ),
+        (
+            "MongoDB driver",
+            "package.json",
+            r#"{"dependencies":{"mongodb":"7.0.0"}}"#,
+        ),
+        (
+            "node-postgres",
+            "package.json",
+            r#"{"dependencies":{"pg":"8.0.0"}}"#,
+        ),
+        (
+            "Postgres.js",
+            "package.json",
+            r#"{"dependencies":{"postgres":"3.0.0"}}"#,
+        ),
+        (
+            "mysql2",
+            "package.json",
+            r#"{"dependencies":{"mysql2":"3.0.0"}}"#,
+        ),
+        (
+            "better-sqlite3",
+            "package.json",
+            r#"{"dependencies":{"better-sqlite3":"12.0.0"}}"#,
+        ),
+        (
+            "Neo4j driver",
+            "package.json",
+            r#"{"dependencies":{"neo4j-driver":"6.0.0"}}"#,
         ),
     ];
 

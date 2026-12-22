@@ -268,8 +268,8 @@ fn the_line_follows_the_tables() {
         })
         .map(|(fw, _)| *fw)
         .collect();
-    // The frameworks whose rows name only the shared groups (api-layer, ui, fullstack).
-    assert_eq!(general_only, ["Leptos", "Actix", "Svelte"]);
+    // The frameworks whose rows name only the shared groups (api-layer, ui, fullstack) or none.
+    assert_eq!(general_only, ["Leptos", "Actix", "Svelte", "Neo4j driver"]);
 }
 
 /// Review round 3: AI app has its first rule (#371), so its own `ai-app` group has rules and a
