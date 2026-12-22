@@ -9,8 +9,9 @@
 //! # Why this cannot let a file through
 //!
 //! - An answer is kept for the SHA-256 of the exact bytes read, the file's name, the sweep and what
-//!   the sweep held the file against (the operator's folders, the key values of the run). A file
-//!   that changed in any of these after the first pass has no answer and is swept.
+//!   the sweep held the file against (the operator's folders, the key values of the run, the
+//!   client's own names). A file that changed in any of these after the first pass has no answer
+//!   and is swept.
 //! - The whole answer is kept: every problem, in order. A file that was refused in the first pass
 //!   is refused in the second with the same words. A file that could not be read has a problem as
 //!   its answer, never an empty one.
@@ -35,6 +36,7 @@ pub(super) enum Sweep {
     OperatorOnly,
     OperatorPaths,
     KeyValues,
+    FrameworkClaims,
 }
 
 /// One file as a pass read it: its bytes and their digest.
@@ -127,7 +129,9 @@ pub(super) struct Sweeps {
 
 impl Sweeps {
     /// What `sweep` finds in `member`, held against `against`: `read` runs unless this package has
-    /// the answer for these exact bytes. A PDF is always read.
+    /// the answer for these exact bytes. A PDF is always read. A sweep whose answer depends on
+    /// anything beside the file and its name has to put all of it into `against`: an answer found
+    /// against something else would stand for this one.
     pub fn of(
         &self,
         sweep: Sweep,
