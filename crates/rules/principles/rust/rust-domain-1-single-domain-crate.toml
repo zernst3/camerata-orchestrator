@@ -1,5 +1,5 @@
 id = "RUST-DOMAIN-1"
-version = 4
+version = 5
 title = "How the domain is crated: one crate with modules by context, a crate per context or one flat crate"
 domain = "rust"
 layer = "language"
@@ -28,7 +28,7 @@ directive = "One domain crate. Bounded contexts are internal modules, not separa
 remediation = """
 Consolidate the bounded context back into the single domain crate as an internal module, rather than a separate sibling crate or a flat undivided structure. Verify by confirming the domain crate has one Cargo.toml with the bounded context expressed as a module, not a separate published crate.
 """
-why = "Keeps the whole domain in one compilation unit while giving each context a named module home: cross-context refactors are module moves rather than crate-boundary changes, and there are no inter-crate cycles to manage. The strongest fit at small/medium scale (tens of entities) where no hard bounded-context seam has emerged; its trade-off is that the compiler does not enforce the context boundaries, so they hold by convention rather than by build structure."
+why = "Keeps the whole domain in one compilation unit while giving each context a named module home: cross-context refactors are module moves rather than crate-boundary changes, and there are no inter-crate cycles to manage. The strongest fit at small/medium scale (tens of entities) where no hard bounded-context seam has emerged; its trade-off is that the compiler enforces only item privacy between the contexts: any context may use what another one makes visible in the crate, so the direction of dependencies holds by convention."
 
 [[option]]
 id = "the-project-starts-with-a-separate-crate-per-bou"
