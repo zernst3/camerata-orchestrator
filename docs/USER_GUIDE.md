@@ -2165,9 +2165,13 @@ not in the figure, and the screen says so: their work is known only once the fin
 findings. A stage the app cannot price (its model has no list price, or a repository's rules are not
 chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
-command line's pre-flight prints the same figure ("finder: agent. Estimated cost: about $5.20. The
-finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about $0.40, the
-fix stage about $0.60"); its range is the finder stage's. The finder stage is priced for the Finder
+command line's pre-flight prints the whole figure ("finder: agent. Estimated cost: about $6.00.
+The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
+$0.40, the rule fit judge about $0.30, the duplicate check about $0.50, the fix stage about
+$0.60"). It prices the rule fit judge and the duplicate check from the problems a run of that size
+usually finds, one invented id for the rule fit judge and one call for the duplicate check per
+problem, at each stage's own model and call token sizes. Its range is the finder stage's. The
+finder stage is priced for the Finder
 model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
 model. When few recorded inspections used the model, the figure is fitted on the inspections of every

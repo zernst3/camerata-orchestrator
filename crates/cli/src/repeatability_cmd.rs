@@ -440,8 +440,10 @@ pub async fn run_repeatability_with(
             calibration_model,
             &audit_model,
         ),
-        // The measurement runs the scan and stage 1 only, not the group reviewer.
+        // The measurement runs the scan and stage 1 only, not the later stages.
         group_review_model: String::new(),
+        rule_fit_model: String::new(),
+        duplicate_check_model: String::new(),
         model: audit_model,
         repos: &facts,
         incremental: false,
