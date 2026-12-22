@@ -1,0 +1,75 @@
+//! The 2027-Q1 corpus review found universal, api-layer, sql and ui rules whose text called
+//! correct code a fault, or let a real fault pass.
+//!
+//! The AI finder is sent the title and the DEFAULT option's directive, so that text decides what
+//! gets reported. No model runs here. Each case pins three things about the text that is sent:
+//! - `correct_code`: the words that keep correct code silent;
+//! - `still_a_fault`: the words that keep the unsafe case reported, so an exception cannot
+//!   quietly grow into a hole;
+//! - `gone`: the wrong statement, which must not come back.
+//!
+//! The reasons and the sources are in `docs/corpus-reviews/2027-Q1/fixes/architecture.md`.
+
+use camerata_rules::{corpus_path, load_corpus_lenient, RuleSet};
+
+struct Case {
+    rule: &'static str,
+    correct_code: &'static [&'static str],
+    still_a_fault: &'static [&'static str],
+    gone: &'static [&'static str],
+}
+
+async fn corpus() -> RuleSet {
+    let (corpus, errors) = load_corpus_lenient(&corpus_path()).await;
+    assert!(errors.is_empty(), "corpus must load cleanly: {errors:?}");
+    corpus
+}
+
+/// The title and the default directive of `rule`: what the finder is sent.
+fn sent_to_the_finder(corpus: &RuleSet, rule: &str) -> String {
+    let r = corpus
+        .get_by_id(rule)
+        .unwrap_or_else(|| panic!("{rule} must be in the corpus"));
+    let option = r
+        .resolved_option(None)
+        .or_else(|| r.options.first())
+        .unwrap_or_else(|| panic!("{rule} must have an option"));
+    format!("{}\n{}", r.title, option.directive)
+}
+
+async fn check(cases: &[Case]) {
+    let corpus = corpus().await;
+    let mut wrong: Vec<String> = Vec::new();
+    for case in cases {
+        let text = sent_to_the_finder(&corpus, case.rule);
+        for (what, words) in [
+            ("correct code is not named as correct", case.correct_code),
+            ("the unsafe case is no longer named", case.still_a_fault),
+        ] {
+            for w in words.iter().filter(|w| !text.contains(**w)) {
+                wrong.push(format!("{}: {what}: missing `{w}`", case.rule));
+            }
+        }
+        for w in case.gone.iter().filter(|w| text.contains(**w)) {
+            wrong.push(format!("{}: the wrong statement is back: `{w}`", case.rule));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn a_put_or_delete_that_repeats_safely_needs_no_idempotency_key() {
+    check(&[Case {
+        rule: "ARCH-IDEMPOTENCY-KEYS-1",
+        correct_code: &[
+            "PUT and DELETE are idempotent by definition",
+            "needs a key only when each repeated call triggers a new external effect",
+        ],
+        still_a_fault: &[
+            "POST and PATCH endpoints that produce external side effects",
+            "require an Idempotency-Key header",
+        ],
+        gone: &["POST, PUT, PATCH and DELETE", "Non-GET"],
+    }])
+    .await;
+}
