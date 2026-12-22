@@ -1,5 +1,5 @@
 id = "JAVA-PACKAGE-BY-FEATURE-1"
-version = 4
+version = 5
 title = "Java package organization: by feature (domain), by layer or a flat namespace"
 domain = "java"
 layer = "architecture"
@@ -7,7 +7,7 @@ enforcement = "prose"
 kind = "decision"
 inspectable = true
 default = false
-qualifies = "Enforced by package structure conventions and code review. The directory structure reflects feature boundaries (users, organizations, projects) not horizontal layers."
+qualifies = "Enforced by package structure conventions and code review. The directory structure reflects the feature boundaries (users, organizations, projects) or the layers, whichever the project chose."
 verification = "grounded"
 
 [decision]
