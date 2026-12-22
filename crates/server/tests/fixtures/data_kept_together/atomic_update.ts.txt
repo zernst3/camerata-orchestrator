@@ -262,3 +262,120 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (changed.length === 0) return Response.json({ error: "Please try again" }, { status: 409 });
   return new Response(null, { status: 204 });
 }
+=== condition-that-misses | planted | src/app/api/tickets/[id]/buy/route.ts
+import { requireUser } from "@/lib/session";
+import { admin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireUser(request);
+  const { id } = await params;
+  const { data } = await admin.from("tickets").select("stock").eq("id", id).single().throwOnError();
+  const { data: changed } = await admin
+    .from("tickets")
+    .update({ stock: data.stock - 1 })
+    .eq("id", id)
+    .gte("stock", 1)
+    .select("id")
+    .throwOnError();
+  return new Response(null, { status: changed.length === 1 ? 204 : 409 });
+}
+=== condition-that-misses | right | src/app/api/tickets/[id]/buy/route.ts
+import { requireUser } from "@/lib/session";
+import { admin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireUser(request);
+  const { id } = await params;
+  const { data } = await admin.from("tickets").select("stock").eq("id", id).single().throwOnError();
+  if (data.stock < 1) return new Response(null, { status: 409 });
+  const { data: changed } = await admin
+    .from("tickets")
+    .update({ stock: data.stock - 1 })
+    .eq("id", id)
+    .eq("stock", data.stock)
+    .select("id")
+    .throwOnError();
+  return new Response(null, { status: changed.length === 1 ? 204 : 409 });
+}
+=== rows-not-looked-at | planted | src/shop/order-one.ts
+import type { Pool } from "pg";
+
+export async function orderOne(db: Pool, productId: string, userId: string) {
+  await db.query("UPDATE products SET stock = stock - 1 WHERE id = $1 AND stock > 0", [productId]);
+  await db.query("INSERT INTO orders (product_id, user_id) VALUES ($1, $2)", [productId, userId]);
+}
+=== rows-not-looked-at | right | src/shop/order-one.ts
+import type { Pool } from "pg";
+
+export async function orderOne(db: Pool, productId: string, userId: string) {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const taken = await client.query(
+      "UPDATE products SET stock = stock - 1 WHERE id = $1 AND stock > 0",
+      [productId],
+    );
+    if (taken.rowCount === 0) throw new Error("Sold out");
+    await client.query("INSERT INTO orders (product_id, user_id) VALUES ($1, $2)", [productId, userId]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+=== weaker-isolation | planted | src/events/reserve-seat.ts
+import { Prisma } from "@prisma/client";
+import { prisma } from "../db";
+
+export async function reserveSeat(eventId: string, userId: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const event = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
+          const taken = await tx.seat.count({ where: { eventId } });
+          if (taken >= event.capacity) throw new Error("Full");
+          return tx.seat.create({ data: { eventId, userId } });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
+    } catch (error) {
+      const conflict = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+      if (!conflict || attempt === 5) throw error;
+    }
+  }
+}
+=== weaker-isolation | planted | prisma/schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+=== weaker-isolation | right | src/events/reserve-seat.ts
+import { Prisma } from "@prisma/client";
+import { prisma } from "../db";
+
+export async function reserveSeat(eventId: string, userId: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const event = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
+          if (event.seatsLeft < 1) throw new Error("Full");
+          await tx.event.update({ where: { id: eventId }, data: { seatsLeft: event.seatsLeft - 1 } });
+          return tx.seat.create({ data: { eventId, userId } });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
+    } catch (error) {
+      const conflict = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+      if (!conflict || attempt === 5) throw error;
+    }
+  }
+}
+=== weaker-isolation | right | prisma/schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}

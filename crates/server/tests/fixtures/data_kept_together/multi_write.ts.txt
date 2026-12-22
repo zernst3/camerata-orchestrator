@@ -361,3 +361,69 @@ end;
 $$;
 revoke execute on function public.save_recipe(text, text[]) from public, anon;
 grant execute on function public.save_recipe(text, text[]) to authenticated;
+=== repeated-until-saved | planted | src/app/api/payments/webhook/route.ts
+import { admin } from "@/lib/supabase-admin";
+import { currentSubscription, paymentOf, verified } from "@/lib/payments";
+
+export async function POST(request: Request) {
+  const event = await verified(request);
+  if (!event) return new Response(null, { status: 400 });
+  const payment = paymentOf(event);
+  const subscription = await currentSubscription(event);
+  const { error: a } = await admin.from("payments").upsert(payment, { onConflict: "event_id" });
+  const { error: b } = await admin.from("subscriptions").upsert(subscription, { onConflict: "user_id" });
+  if (a || b) console.error("payment event was not saved", a, b);
+  return new Response("ok", { status: 200 });
+}
+=== repeated-until-saved | right | src/app/api/payments/webhook/route.ts
+import { admin } from "@/lib/supabase-admin";
+import { currentSubscription, paymentOf, verified } from "@/lib/payments";
+
+export async function POST(request: Request) {
+  const event = await verified(request);
+  if (!event) return new Response(null, { status: 400 });
+  const payment = paymentOf(event);
+  const subscription = await currentSubscription(event);
+  const { error: a } = await admin.from("payments").upsert(payment, { onConflict: "event_id" });
+  const { error: b } = await admin.from("subscriptions").upsert(subscription, { onConflict: "user_id" });
+  if (a || b) return new Response("retry", { status: 500 });
+  return new Response("ok", { status: 200 });
+}
+=== repair-never-runs | planted | src/app/api/orders/route.ts
+import { orderRows } from "@/lib/orders";
+import { requireUser } from "@/lib/session";
+import { admin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const { items } = await request.json();
+  const { data: order } = await admin.from("orders").insert({ user_id: user.id }).select().single();
+  try {
+    await admin.from("order_items").insert(orderRows(order.id, items));
+  } catch {
+    await admin.from("orders").delete().eq("id", order.id);
+    return new Response(null, { status: 500 });
+  }
+  return Response.json({ id: order.id });
+}
+=== repair-never-runs | right | src/app/api/orders/route.ts
+import { orderRows } from "@/lib/orders";
+import { requireUser } from "@/lib/session";
+import { admin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request) {
+  const user = await requireUser(request);
+  const { items } = await request.json();
+  const { data: order } = await admin
+    .from("orders")
+    .insert({ user_id: user.id })
+    .select()
+    .single()
+    .throwOnError();
+  const { error } = await admin.from("order_items").insert(orderRows(order.id, items));
+  if (error) {
+    await admin.from("orders").delete().eq("id", order.id).throwOnError();
+    return new Response(null, { status: 500 });
+  }
+  return Response.json({ id: order.id });
+}

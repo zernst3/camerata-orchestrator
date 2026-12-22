@@ -310,3 +310,112 @@ end;
 $$;
 revoke execute on function public.save_recipe(text, text[]) from public, anon;
 grant execute on function public.save_recipe(text, text[]) to authenticated;
+=== repeated-until-saved | planted | app/payments.py
+import logging
+
+from fastapi import APIRouter, Depends, Response
+
+from app.provider import current_subscription, payment_of, verified_event
+from app.saving import save_payment, save_subscription
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+@router.post("/payments/webhook")
+def payment_event(event=Depends(verified_event)):
+    try:
+        save_payment(payment_of(event))
+        save_subscription(current_subscription(event))
+    except Exception:
+        log.exception("payment event was not saved")
+    return Response(status_code=200)
+=== repeated-until-saved | planted | app/saving.py
+from sqlalchemy.dialects.postgresql import insert
+
+from app.db import engine
+from app.tables import payments, subscriptions
+
+
+def save_payment(row):
+    change = insert(payments).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["event_id"], set_=row))
+
+
+def save_subscription(row):
+    change = insert(subscriptions).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["user_id"], set_=row))
+=== repeated-until-saved | right | app/payments.py
+import logging
+
+from fastapi import APIRouter, Depends, Response
+
+from app.provider import current_subscription, payment_of, verified_event
+from app.saving import save_payment, save_subscription
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+@router.post("/payments/webhook")
+def payment_event(event=Depends(verified_event)):
+    try:
+        save_payment(payment_of(event))
+        save_subscription(current_subscription(event))
+    except Exception:
+        log.exception("payment event was not saved, the provider sends it again")
+        return Response(status_code=500)
+    return Response(status_code=200)
+=== repeated-until-saved | right | app/saving.py
+from sqlalchemy.dialects.postgresql import insert
+
+from app.db import engine
+from app.tables import payments, subscriptions
+
+
+def save_payment(row):
+    change = insert(payments).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["event_id"], set_=row))
+
+
+def save_subscription(row):
+    change = insert(subscriptions).values(row)
+    with engine.begin() as connection:
+        connection.execute(change.on_conflict_do_update(index_elements=["user_id"], set_=row))
+=== repair-never-runs | planted | app/orders.py
+import httpx
+
+from app.settings import API, HEADERS
+
+
+def create_order(user_id, items):
+    made = httpx.post(f"{API}/orders", json={"user_id": user_id}, headers=HEADERS)
+    made.raise_for_status()
+    order_id = made.json()[0]["id"]
+    rows = [{"order_id": order_id, **item} for item in items]
+    try:
+        httpx.post(f"{API}/order_items", json=rows, headers=HEADERS)
+    except httpx.HTTPStatusError:
+        httpx.delete(f"{API}/orders?id=eq.{order_id}", headers=HEADERS)
+        raise
+    return order_id
+=== repair-never-runs | right | app/orders.py
+import httpx
+
+from app.settings import API, HEADERS
+
+
+def create_order(user_id, items):
+    made = httpx.post(f"{API}/orders", json={"user_id": user_id}, headers=HEADERS)
+    made.raise_for_status()
+    order_id = made.json()[0]["id"]
+    rows = [{"order_id": order_id, **item} for item in items]
+    try:
+        httpx.post(f"{API}/order_items", json=rows, headers=HEADERS).raise_for_status()
+    except httpx.HTTPError:
+        httpx.delete(f"{API}/orders?id=eq.{order_id}", headers=HEADERS).raise_for_status()
+        raise
+    return order_id

@@ -276,3 +276,105 @@ def reserve(product_id: UUID):
     )
     if not changed:
         raise HTTPException(status_code=409, detail="Please try again")
+=== condition-that-misses | planted | app/tickets.py
+from app.models import Ticket
+
+
+def buy(ticket_id):
+    stock = Ticket.objects.get(id=ticket_id).stock
+    changed = Ticket.objects.filter(id=ticket_id, stock__gte=1).update(stock=stock - 1)
+    if changed == 0:
+        raise ValueError("Sold out")
+=== condition-that-misses | right | app/tickets.py
+from app.models import Ticket
+
+
+def buy(ticket_id):
+    stock = Ticket.objects.get(id=ticket_id).stock
+    if stock < 1:
+        raise ValueError("Sold out")
+    changed = Ticket.objects.filter(id=ticket_id, stock=stock).update(stock=stock - 1)
+    if changed == 0:
+        raise ValueError("Someone else was faster, please try again")
+=== rows-not-looked-at | planted | app/order_one.py
+from django.db import transaction
+from django.db.models import F
+
+from app.models import Order, Product
+
+
+@transaction.atomic
+def order_one(product_id, user_id):
+    Product.objects.filter(id=product_id, stock__gt=0).update(stock=F("stock") - 1)
+    Order.objects.create(product_id=product_id, user_id=user_id)
+=== rows-not-looked-at | right | app/order_one.py
+from django.db import transaction
+from django.db.models import F
+
+from app.models import Order, Product
+
+
+@transaction.atomic
+def order_one(product_id, user_id):
+    taken = Product.objects.filter(id=product_id, stock__gt=0).update(stock=F("stock") - 1)
+    if taken == 0:
+        raise ValueError("Sold out")
+    Order.objects.create(product_id=product_id, user_id=user_id)
+=== weaker-isolation | planted | app/events.py
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.exc import OperationalError
+
+from app.settings import PASSWORD
+from app.tables import events, seats
+
+engine = create_engine(
+    "postgresql+psycopg://db.acme.example/shop",
+    connect_args={"password": PASSWORD},
+    isolation_level="REPEATABLE READ",
+)
+
+
+def reserve_seat(event_id, user_id, attempts=5):
+    for attempt in range(attempts):
+        try:
+            with engine.begin() as connection:
+                capacity = connection.scalar(
+                    select(events.c.capacity).where(events.c.id == event_id)
+                )
+                taken = connection.scalar(select(func.count()).where(seats.c.event_id == event_id))
+                if taken >= capacity:
+                    raise ValueError("Full")
+                connection.execute(seats.insert().values(event_id=event_id, user_id=user_id))
+            return
+        except OperationalError:
+            if attempt == attempts - 1:
+                raise
+=== weaker-isolation | right | app/events.py
+from sqlalchemy import create_engine, select, update
+from sqlalchemy.exc import OperationalError
+
+from app.settings import PASSWORD
+from app.tables import events, seats
+
+engine = create_engine(
+    "postgresql+psycopg://db.acme.example/shop",
+    connect_args={"password": PASSWORD},
+    isolation_level="REPEATABLE READ",
+)
+
+
+def reserve_seat(event_id, user_id, attempts=5):
+    for attempt in range(attempts):
+        try:
+            with engine.begin() as connection:
+                left = connection.scalar(select(events.c.seats_left).where(events.c.id == event_id))
+                if left < 1:
+                    raise ValueError("Full")
+                connection.execute(
+                    update(events).where(events.c.id == event_id).values(seats_left=left - 1)
+                )
+                connection.execute(seats.insert().values(event_id=event_id, user_id=user_id))
+            return
+        except OperationalError:
+            if attempt == attempts - 1:
+                raise

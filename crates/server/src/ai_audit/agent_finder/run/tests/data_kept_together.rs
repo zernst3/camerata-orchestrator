@@ -47,6 +47,8 @@ const SAMPLES: [Samples; 3] = [
             ("nested-write", "a nested write or a single save that the library runs in one transaction"),
             ("log-or-counter", "a second write that is only a log entry or a counter"),
             ("repair-step", "a repair step that really runs"),
+            ("repeated-until-saved", "writes that can run twice without harm in work that is repeated until all of them are saved"),
+            ("repair-never-runs", "A `catch` around calls that return their error instead of throwing it never runs"),
             ("unrelated-writes", "writes that don't depend on each other"),
             ("passed-transaction", "handed to each call"),
             ("surrounding-transaction", "held in the surrounding context"),
@@ -60,11 +62,14 @@ const SAMPLES: [Samples; 3] = [
         settled_by: &[
             ("read-then-write", "reads such a value, decides in the app and writes the result in a separate step"),
             ("look-then-create", "looks whether a record exists and then creates it with no unique constraint behind it"),
-            ("conditional-update", "one conditional update"),
+            ("conditional-update", "one conditional update that checks and computes the value in the database"),
+            ("condition-that-misses", "A condition such as `stock >= 1` around a value that the app computed doesn't close the gap"),
+            ("rows-not-looked-at", "with the number of changed rows looked at"),
             ("row-lock", "a row lock held from the read to the write"),
             ("version-check", "a version check in the write"),
             ("unique-constraint", "a unique constraint whose error is handled"),
-            ("isolation-level", "a transaction at an isolation level that stops the conflict and is retried when it fails"),
+            ("isolation-level", "a serializable transaction that is retried when it fails"),
+            ("weaker-isolation", "neither does repeatable read around a count of records"),
             ("value-in-condition", "a write whose condition names the value that was read"),
             ("owner-field", "a field that only its owner edits, where the last change may win"),
         ],
@@ -76,6 +81,8 @@ const SAMPLES: [Samples; 3] = [
             ("from-the-request", "a status written straight from the request"),
             ("several-places", "written from several places, with no check of the status it comes from"),
             ("two-values", "a status with two values and no order between them"),
+            ("free-status", "a status that people set freely and on which no money, access or delivery depends"),
+            ("job-progress", "the progress of a background job, written by the job itself"),
             ("database-check", "a check in the database"),
             ("one-function", "one function that every change goes through"),
             ("first-status", "the first status of a new record when the server sets it"),
@@ -184,9 +191,11 @@ fn problem_in(files: &Files) -> Value {
         .lines()
         .enumerate()
         .filter(|(_, l)| {
-            ["update", "insert", "create", "add(", "save(", "status ="]
-                .iter()
-                .any(|w| l.to_lowercase().contains(w))
+            [
+                "update", "insert", "upsert", "create", "add(", "save(", "save_", "status =",
+            ]
+            .iter()
+            .any(|w| l.to_lowercase().contains(w))
         })
         .last()
         .unwrap_or_else(|| panic!("{path} has a write"));
@@ -531,6 +540,59 @@ async fn the_code_after_our_fix_is_silent_with_every_rule_on() {
         }
     }
     assert_eq!(functions, 4, "each function was looked at");
+}
+
+/// `files` with a start file that loads each of them, as the whole app would: a sample is an
+/// excerpt.
+pub(super) fn with_an_entry(mut files: Files) -> Files {
+    let of = |ending: &str| -> Vec<String> {
+        let paths = files.iter().map(|(path, _)| path);
+        paths
+            .filter_map(|path| path.strip_suffix(ending))
+            .map(str::to_string)
+            .collect()
+    };
+    let (ts, py) = (of(".ts"), of(".py"));
+    if !ts.is_empty() {
+        let text = ts.iter().map(|p| format!("import \"./{p}\";\n")).collect();
+        files.push(("index.ts".to_string(), text));
+    }
+    if !py.is_empty() {
+        let line = |p: &String| format!("import {}\n", p.replace('/', "."));
+        files.push(("main.py".to_string(), py.iter().map(line).collect()));
+    }
+    files
+}
+
+/// The right twins of the review's counterexamples are right under every rule that needs no model.
+#[test]
+fn no_checker_reports_the_right_twins_of_the_counterexamples() {
+    let mut found = Vec::new();
+    for (samples, names) in [
+        (
+            &SAMPLES[0],
+            &["repeated-until-saved", "repair-never-runs"][..],
+        ),
+        (
+            &SAMPLES[1],
+            &[
+                "condition-that-misses",
+                "rows-not-looked-at",
+                "weaker-isolation",
+            ],
+        ),
+        (&SAMPLES[2], &["free-status", "job-progress"]),
+    ] {
+        for bundle in samples.bundles {
+            let mut all = cases(bundle);
+            for case in names {
+                let [_, right] = all.remove(*case).unwrap();
+                let said = checked_by_code(&with_an_entry(right));
+                found.extend(said.into_iter().map(|f| format!("{case}: {f}")));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// The silence above means something: the same function without what our fix asks for is reported.

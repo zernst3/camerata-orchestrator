@@ -275,3 +275,66 @@ def correct_status(request, order_id, before, after, reason):
         StatusCorrection.objects.create(
             order_id=order_id, admin=admin, before=before, after=after, reason=reason
         )
+=== free-status | planted | app/parcels.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_staff
+from app.db import get_session
+from app.models import Parcel
+from app.schemas import ParcelStatus
+
+router = APIRouter(dependencies=[Depends(current_staff)])
+
+
+@router.patch("/parcels/{parcel_id}", status_code=204)
+def set_parcel(parcel_id: int, body: ParcelStatus, session=Depends(get_session)):
+    session.query(Parcel).filter_by(id=parcel_id).update({"status": body.status})
+    session.commit()
+=== free-status | right | app/leads.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_user
+from app.db import get_session
+from app.models import Lead
+from app.schemas import LeadStage
+
+router = APIRouter()
+
+
+@router.patch("/leads/{lead_id}", status_code=204)
+def set_stage(
+    lead_id: int, body: LeadStage, user=Depends(current_user), session=Depends(get_session)
+):
+    session.query(Lead).filter_by(id=lead_id, team_id=user.team_id).update({"stage": body.stage})
+    session.commit()
+=== job-progress | planted | app/payouts.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_staff
+from app.db import get_session
+from app.models import Payout
+from app.schemas import PayoutStatus
+
+router = APIRouter(dependencies=[Depends(current_staff)])
+
+
+@router.patch("/payouts/{payout_id}", status_code=204)
+def set_payout(payout_id: int, body: PayoutStatus, session=Depends(get_session)):
+    session.query(Payout).filter_by(id=payout_id).update({"status": body.status})
+    session.commit()
+=== job-progress | right | app/tasks.py
+from app.celery import app
+from app.models import Picture
+from app.pictures import draw
+
+
+@app.task
+def make_picture(picture_id):
+    picture = Picture.objects.filter(id=picture_id)
+    picture.update(status="running")
+    try:
+        draw(picture_id)
+    except Exception:
+        picture.update(status="failed")
+        raise
+    picture.update(status="done")

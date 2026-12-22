@@ -252,3 +252,61 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!corrected) return Response.json({ error: "The status changed" }, { status: 409 });
   return new Response(null, { status: 204 });
 }
+=== free-status | planted | src/app/api/parcels/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireStaff } from "@/lib/session";
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = await request.json();
+  if (!["paid", "packed", "sent", "returned"].includes(status)) {
+    return new Response(null, { status: 400 });
+  }
+  await prisma.parcel.update({ where: { id }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== free-status | right | src/app/api/cards/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/session";
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser(request);
+  const { id } = await params;
+  const { status } = await request.json();
+  if (!["todo", "doing", "done"].includes(status)) return new Response(null, { status: 400 });
+  await prisma.card.update({ where: { id, teamId: user.teamId }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== job-progress | planted | src/app/api/payouts/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireStaff } from "@/lib/session";
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = await request.json();
+  await prisma.payout.update({ where: { id }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== job-progress | right | src/worker.ts
+import { Worker } from "bullmq";
+import { prisma } from "./db";
+import { writeExport } from "./exports";
+import { redis } from "./redis";
+
+new Worker(
+  "exports",
+  async (job) => {
+    const where = { id: job.data.exportId };
+    await prisma.export.update({ where, data: { status: "running" } });
+    try {
+      await writeExport(job.data.exportId);
+      await prisma.export.update({ where, data: { status: "done" } });
+    } catch (error) {
+      await prisma.export.update({ where, data: { status: "failed" } });
+      throw error;
+    }
+  },
+  { connection: redis },
+);

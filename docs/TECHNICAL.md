@@ -6471,6 +6471,16 @@ only the server calls is closed to `authenticated` too. The test
 `the_code_after_our_fix_is_silent_with_every_rule_on` runs the repository's own checkers over that
 code.
 
+Every sentence of the texts about a transaction, an isolation level, a lock or a condition was tried
+on PostgreSQL 16 with two sessions, each one first in turn. Three results are easy to get wrong:
+
+* a condition such as `stock >= 1` around a value the app computed lets both writes through, and the
+  value that was read in the condition (`stock = 10`) stops the second one;
+* repeatable read stops two changes of the same row, and lets two requests that each count the seats
+  and add one both through. Only serializable stops those. The texts name PostgreSQL there, because
+  that is the database it was tried on;
+* a count inside the `INSERT` doesn't help either. The row the seats belong to has to be locked first.
+
 A problem cited only to the new rule is kept under it, in every stack, so no problem is lost
 because an older rule might have covered it. If the model writes one fault as two problems, one for
 each rule, both rows exist and the group review is where they meet.

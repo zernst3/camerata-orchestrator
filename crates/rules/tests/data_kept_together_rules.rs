@@ -29,7 +29,9 @@ const EXPECTED: [Expected; 3] = [
             "The audit record of a privileged write is not such a log entry: the convention on audit records covers it.",
             // SeaORM is not on this list: its rule describes a choice and can't report a fault.
             "(GORM, sqlx, Entity Framework Core or Spring)",
-            "These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs.",
+            "These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs; writes that can run twice without harm in work that is repeated until all of them are saved (a payment event answered with an error so that it is sent again, a job in a queue).",
+            // Tried with supabase-js 2.121.0: a refused row and a lost connection are both returned.
+            "the Supabase client for JavaScript returns it unless `throwOnError()` is used",
         ],
         fix: &[
             "one transaction",
@@ -47,11 +49,13 @@ const EXPECTED: [Expected; 3] = [
         min_severity: "medium",
         directive: &[
             "is checked and changed in one step in the database",
-            "These are correct and not a fault: one conditional update that checks and changes the value; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s)`) and that treats zero changed rows as a refusal; a unique constraint whose error is handled; a transaction at an isolation level that stops the conflict and is retried when it fails (repeatable read or serializable); a field that only its owner edits, where the last change may win.",
+            // Tried on PostgreSQL 16 with two sessions in both orders.
+            "A condition such as `stock >= 1` around a value that the app computed doesn't close the gap, and neither does repeatable read around a count of records.",
+            "These are correct and not a fault: one conditional update that checks and computes the value in the database (`SET stock = stock - 1 WHERE stock > 0`), with the number of changed rows looked at; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s)`) and that treats zero changed rows as a refusal; a unique constraint whose error is handled; a serializable transaction that is retried when it fails, or on PostgreSQL a repeatable read one when both requests change the same row; a field that only its owner edits, where the last change may win.",
         ],
         fix: &[
-            "use one conditional update",
-            "lock the row first",
+            "For stock, credits or a limit kept in one row, use one conditional update",
+            "or counts other records, such as the seats taken, first lock the row they belong to",
             "add a unique constraint and handle its error",
             "The Supabase client can't write `stock = stock - 1`.",
             "(`.eq('stock', s)`)",
@@ -66,7 +70,7 @@ const EXPECTED: [Expected; 3] = [
         min_severity: "low",
         directive: &[
             "changes only along the allowed steps",
-            "These are correct and not a fault: a status with two values and no order between them (such as visible and hidden); a check in the database",
+            "These are correct and not a fault: a status with two values and no order between them (such as visible and hidden); a status that people set freely and on which no money, access or delivery depends (a card on a task board, the stage of a lead); the progress of a background job, written by the job itself; a check in the database",
             "It is the same fault when a new record takes its first status from the request.",
             "the first status of a new record when the server sets it",
             "a correction by an administrator in a path of its own that checks their role and leaves a record",
@@ -77,6 +81,7 @@ const EXPECTED: [Expected; 3] = [
         fix: &[
             "one function that reads the current status and refuses a step that isn't listed",
             "a database trigger",
+            "Name the status it comes from in the write itself",
             "Verify by asking for a step that isn't allowed, such as refunded back to paid",
         ],
         sources: &["OWASP/ASVS", "841.html"],
