@@ -298,7 +298,8 @@ Work through them in family order.
 | `ARCH-IAC-1` | iac | prose | docs/decisions/2026-06-15_credential_delegated_scope_and_build_targets.md |
 | `ARCH-MONOLITH-FIRST-1` | fullstack | structured | docs/decisions/2026-06-14_persistence_sqlite_event_sourced_versioning.md |
 | `ARCH-NO-SECRETS-IN-URL-1` | * | structured | docs/ENFORCEMENT.md |
-| `ARCH-PARALLEL-INDEPENDENT-1` | fullstack | structured | docs/decisions/2026-06-16_scan_execution_modes.md |
+| `ARCH-PARALLEL-INDEPENDENT-1` | fullstack | structured | https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function |
+| `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` | api-layer | structured | https://nextjs.org/docs/app/guides/background-jobs |
 | `ARCH-FETCH-THEN-AUTHORIZE-1` | permissions | structured | CONVENTIONS.md |
 | `ARCH-HANDLER-NO-DB-1` | api-layer | architectural | docs/decisions/2026-06-19_ast_architectural_rule_tier.md |
 | `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` | api-layer | architectural | docs/decisions/2026-06-19_ast_architectural_rule_tier.md |

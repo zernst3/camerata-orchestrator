@@ -170,8 +170,9 @@ fn req_w17_layer_is_untouched_on_every_corpus_rule() {
         // SEC-NO-AI-REVIEWER-INSTRUCTIONS-1 (prompt-injection defense), SEC-NO-END-OF-LIFE-RUNTIME-1
         // and SEC-NO-KNOWN-VULNERABLE-RUNTIME-1 (runtime end of life and runtime vulnerabilities),
         // ARCH-BOUNDED-LIST-READS-1 (unbounded list reads) and AI-APP-NO-BROWSER-PROVIDER-CALLS-1
-        // (#371, the first ai-app rule), new rules, not re-labelled ones.
-        ("universal", 144),
+        // (#371, the first ai-app rule) and ARCH-SLOW-WORK-OUT-OF-REQUEST-1 (#1642), new rules,
+        // not re-labelled ones.
+        ("universal", 145),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))

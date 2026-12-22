@@ -2454,6 +2454,68 @@ mod tests {
         }
     }
 
+    /// #1642: slow work inside a request and calls that wait in line are problems on every stack,
+    /// so both rules are suggested and pre-checked for a server in any language. The parallel rule
+    /// lives in `fullstack` (JavaScript stacks only) and reaches the others through its
+    /// `extra_domains`. On Rails the Rails rule is suggested beside them; the general slow work
+    /// rule is then not sent the Ruby files (`tests/applies_to_corpus.rs`).
+    #[tokio::test]
+    async fn the_waiting_rules_are_proposed_for_every_server_stack() {
+        for (repo, path, manifest, manifest_body) in [
+            (
+                "acme/next-app",
+                "app/api/orders/route.ts",
+                "package.json",
+                r#"{"dependencies":{"next":"15.0.0","react":"19.0.0"}}"#,
+            ),
+            (
+                "acme/express-api",
+                "server.js",
+                "package.json",
+                r#"{"dependencies":{"express":"4.19.0"}}"#,
+            ),
+            (
+                "acme/fastapi-app",
+                "app/main.py",
+                "requirements.txt",
+                "fastapi==0.115\n",
+            ),
+            (
+                "acme/go-svc",
+                "internal/http/orders.go",
+                "go.mod",
+                "module acme/svc\n",
+            ),
+            (
+                "acme/rails-app",
+                "app/controllers/orders_controller.rb",
+                "Gemfile",
+                "gem 'rails', '~> 8.0'\n",
+            ),
+        ] {
+            let repo_files = files(&[(path, ""), (manifest, manifest_body)]);
+            let domains = domains_for_stack(&detect_stack(repo, &repo_files));
+            let proposed = propose_corpus_rules(&[(repo.to_string(), domains)]).await;
+            for id in [
+                "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
+                "ARCH-PARALLEL-INDEPENDENT-1",
+            ] {
+                let rule = proposed
+                    .iter()
+                    .find(|r| r.id == id)
+                    .unwrap_or_else(|| panic!("{id} must be proposed for {repo}"));
+                assert!(rule.recommended, "{repo}: {id} is suggested");
+                assert!(rule.is_auto_recommended, "{repo}: {id} is pre-checked");
+                assert_eq!(rule.repos, vec![repo.to_string()], "{id}");
+            }
+            let rails = proposed
+                .iter()
+                .find(|r| r.id == "RUBY-RAILS-BACKGROUND-JOBS-1")
+                .expect("in the library");
+            assert_eq!(rails.recommended, repo == "acme/rails-app", "{repo}");
+        }
+    }
+
     /// `JAVASCRIPT-REACT-EFFECT-CLEANUP-1` lives in the `javascript:react` domain, which any repo
     /// whose manifest depends on React arms (a Next.js app included), so no `domains_for_stack`
     /// edit is needed. A Python-only repo is not handed it.

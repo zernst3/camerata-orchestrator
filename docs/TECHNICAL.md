@@ -6404,6 +6404,23 @@ the project's chosen option (else the default), the corpus severity range as a s
 options. A directive's severity orders are turned into guidance, because the engine no longer holds
 an agent's row to a rule's minimum ("Report at high severity when" becomes "Usually high when").
 
+**A saved choice the library no longer offers (#1642).** A rule can lose an option. A project that
+had chosen it keeps the option id in its ruleset, and that choice is read as no choice:
+`build_rule_alternatives` (`onboard/audit.rs`) takes the rule's default, so the finder's convention
+record never names an option that is gone. `saved_choice_notes` (same file) writes one line for it
+on the run (`ScanReport::message`, operator only), and one for a choice the rule now counts as a
+problem, whose directive is still the one sent. The rule drift notice shows the old directive beside
+the default option's.
+
+**The two waiting rules (#1642).** `ARCH-SLOW-WORK-OUT-OF-REQUEST-1` (`api-layer`) and
+`ARCH-PARALLEL-INDEPENDENT-1` (`fullstack`, with `extra_domains = ["api-layer"]`) are offered to every
+server stack. Both are judged by the finder; there is no checker. The first is routed away from Ruby
+files unless they name a web framework other than Rails or a Lambda handler, so on a Rails code base
+only `RUBY-RAILS-BACKGROUND-JOBS-1` is asked. In a Rails repository that holds other server code too
+both are asked, and the general rule's directive hands the Rails work over. The planted cases and
+their twins are `crates/server/tests/fixtures/waiting_rules/`, read by
+`agent_finder/run/tests/waiting_rules.rs` with a scripted agent.
+
 The checklist asks the agent to do three things, then write `_camerata/out/checklist.json`:
 
 1. **Cite.** For each problem it already reported that breaks a rule on the list, record the

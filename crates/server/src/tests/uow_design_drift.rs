@@ -1361,6 +1361,24 @@ fn a_changed_option_directive_is_reported_as_drift() {
     assert!(in_sync.is_empty(), "{in_sync:?}");
 }
 
+/// A project whose chosen option the rule no longer offers (#1642 removed two): the notice shows
+/// the directive the project now gets, which is the default option's (what a re-emit writes and an
+/// inspection uses), beside the one it had. Not the rule's summary, which is not a directive.
+#[test]
+fn a_removed_option_shows_the_default_directive_beside_the_old_one() {
+    let before = drift_corpus("Do the thing the old way.", Some(1));
+    let baseline = corpus_rule(&before).content_hash();
+    let mut project = project_with_baseline(Some(&baseline), Some(1));
+    project.ruleset.selections[0].chosen_option = Some("gone".to_string());
+
+    let after = drift_corpus("Do the thing the default way.", Some(2));
+    let drift = drift_for_projects(&[project], None, &after);
+    assert_eq!(drift.len(), 1, "{drift:?}");
+    assert_eq!(drift[0]["changed"], true);
+    assert_eq!(drift[0]["applied_directive"], "the directive as baselined");
+    assert_eq!(drift[0]["corpus_directive"], "Do the thing the default way.");
+}
+
 /// The second defect: an upgrade must not report every applied rule as changed.
 #[test]
 fn a_legacy_baseline_is_reported_as_unknown_never_as_changed() {

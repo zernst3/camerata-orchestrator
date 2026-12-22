@@ -26,6 +26,9 @@ enum Family {
     AsyncCode,
     /// Terraform and OpenTofu configuration files.
     Terraform,
+    /// Code that can answer a user over the web, in any server language. Ruby on Rails is left
+    /// out: its own rule reports there.
+    ServerCode,
 }
 
 impl Family {
@@ -170,6 +173,31 @@ impl Family {
                 ("envs/prod.tfvars", "env = \"prod\""),
                 ("envs/prod.auto.tfvars.json", "{}"),
             ],
+            Family::ServerCode => vec![
+                ("app/api/signup/route.ts", ""),
+                ("pages/api/signup.jsx", ""),
+                ("server/index.mjs", ""),
+                ("server/legacy.cjs", ""),
+                ("supabase/functions/signup/index.ts", ""),
+                ("src/routes/signup/+page.server.js", ""),
+                ("src/pages/signup.astro", ""),
+                ("app/main.py", ""),
+                ("internal/http/signup.go", ""),
+                ("src/routes/signup.rs", ""),
+                ("src/main/java/SignupController.java", ""),
+                ("src/main/kotlin/SignupController.kt", ""),
+                ("app/controllers/SignupController.scala", ""),
+                ("Controllers/SignupController.cs", ""),
+                ("app/Http/Controllers/SignupController.php", ""),
+                ("lib/web/signup_controller.ex", ""),
+                ("Sources/App/routes.swift", ""),
+                // Ruby that is not Rails has no rule of its own.
+                ("app.rb", "require 'sinatra/base'"),
+                ("Gemfile", "gem \"sinatra\""),
+                ("api/signup.rb", "class Signup < Grape::API; end"),
+                ("actions/signup.rb", "class Signup < Hanami::Action; end"),
+                ("handler.rb", "def lambda_handler(event:, context:)\nend"),
+            ],
             Family::AsyncCode => vec![
                 (
                     "src/components/SaveButton.tsx",
@@ -200,6 +228,11 @@ impl Family {
             Family::AsyncCode => (
                 "src/components/Badge.tsx",
                 "export const Badge = ({ n }) => <b>{n}</b>;",
+            ),
+            // A Rails controller belongs to RUBY-RAILS-BACKGROUND-JOBS-1.
+            Family::ServerCode => (
+                "app/controllers/signups_controller.rb",
+                "class SignupsController < ApplicationController\n  def create\n    WelcomeMailer.welcome.deliver_now\n  end\nend\n",
             ),
             _ => (
                 "src/lib/format.ts",
@@ -242,6 +275,7 @@ const REVIEWED: &[(&str, Family)] = &[
     ("CICD-LEAST-PRIVILEGE-TOKEN-1", Family::CiPipelines),
     ("CICD-NO-SECRETS-ON-FORK-PR-1", Family::CiPipelines),
     ("ARCH-BOUNDED-LIST-READS-1", Family::ListQueries),
+    ("ARCH-SLOW-WORK-OUT-OF-REQUEST-1", Family::ServerCode),
     ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", Family::ReactEffects),
     ("JAVASCRIPT-ASYNC-REJECTION-HANDLED-1", Family::AsyncCode),
     ("IAC-TERRAFORM-ENCRYPTION-AT-REST-1", Family::Terraform),

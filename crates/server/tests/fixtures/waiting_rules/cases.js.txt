@@ -1,0 +1,155 @@
+//// app/api/signup/route.js | slow | planted | Sending email or messages | await mailer.sendMail(welcome(user.email));
+export async function POST(request) {
+  const input = await request.json();
+  const user = await db.user.create({ data: input });
+  await mailer.sendMail(welcome(user.email));
+  return Response.json({ id: user.id }, { status: 201 });
+}
+//// app/api/signup-queued/route.js | slow | clean | Sending email or messages | await emailQueue.add('welcome', { userId: user.id });
+export async function POST(request) {
+  const input = await request.json();
+  const user = await db.user.create({ data: input });
+  await emailQueue.add('welcome', { userId: user.id });
+  return Response.json({ id: user.id }, { status: 201 });
+}
+//// app/api/avatar/route.js | slow | planted | processing an image or another file | const small = await sharp(bytes).resize(200, 200).toBuffer();
+export async function POST(request) {
+  const bytes = Buffer.from(await request.arrayBuffer());
+  const small = await sharp(bytes).resize(200, 200).toBuffer();
+  await storage.put('avatars/me.png', small);
+  return new Response(null, { status: 204 });
+}
+//// app/api/avatar-queued/route.js | slow | clean | processing an image or another file | await imageQueue.add('resize', { key });
+export async function POST(request) {
+  const key = await storage.putStream('uploads', request.body);
+  await imageQueue.add('resize', { key });
+  return Response.json({ key }, { status: 202 });
+}
+//// app/api/orders/route.js | slow | planted | making a PDF or a report | const pdf = await renderInvoicePdf(order);
+export async function POST(request) {
+  const order = await db.order.create({ data: await request.json() });
+  const pdf = await renderInvoicePdf(order);
+  await storage.put(`invoices/${order.id}.pdf`, pdf);
+  return Response.json({ id: order.id }, { status: 201 });
+}
+//// app/api/orders-queued/route.js | slow | clean | making a PDF or a report | await invoiceQueue.add('render', { orderId: order.id });
+export async function POST(request) {
+  const order = await db.order.create({ data: await request.json() });
+  await invoiceQueue.add('render', { orderId: order.id });
+  return Response.json({ id: order.id }, { status: 201 });
+}
+//// server/import.js | slow | planted | bulk import | for (const row of parseCsv(req.body)) {
+app.post('/contacts/import', async (req, res) => {
+  for (const row of parseCsv(req.body)) {
+    await db.contact.upsert(row);
+  }
+  res.json({ ok: true });
+});
+//// server/import_queued.js | slow | clean | bulk import | const job = await importQueue.add('contacts', { fileKey });
+app.post('/contacts/import', async (req, res) => {
+  const fileKey = await storage.put('imports', req.body);
+  const job = await importQueue.add('contacts', { fileKey });
+  res.status(202).json({ jobId: job.id });
+});
+//// server/lead.js | slow | planted | chain of calls to outside services | const contact = await crm.createContact(lead);
+app.post('/leads', async (req, res) => {
+  const lead = await db.lead.create(req.body);
+  const contact = await crm.createContact(lead);
+  const deal = await crm.createDeal(contact.id);
+  await chat.postMessage(`New deal ${deal.id}`);
+  res.status(201).json({ id: lead.id });
+});
+//// server/lead_background.js | slow | clean | chain of calls to outside services | ctx.waitUntil(syncLead(lead));
+export default {
+  async fetch(request, env, ctx) {
+    const lead = await env.DB.saveLead(await request.json());
+    ctx.waitUntil(syncLead(lead));
+    return Response.json({ id: lead.id }, { status: 201 });
+  },
+};
+//// server/checkout.js | slow | clean | a payment | const charge = await payments.charge(req.body.token, total);
+app.post('/checkout', async (req, res) => {
+  const total = await priceOf(req.body.cartId);
+  const charge = await payments.charge(req.body.token, total);
+  res.json({ paid: charge.paid });
+});
+//// server/login.js | slow | clean | a sign in | const session = await identity.signIn(req.body.email, req.body.password);
+app.post('/login', async (req, res) => {
+  const session = await identity.signIn(req.body.email, req.body.password);
+  res.json({ expires: session.expires });
+});
+//// server/search.js | slow | clean | a search | const hits = await searchService.query(req.query.q, { limit: 20 });
+app.get('/search', async (req, res) => {
+  const hits = await searchService.query(req.query.q, { limit: 20 });
+  res.json(hits);
+});
+//// server/ask.js | slow | clean | streamed | for await (const part of model.stream(req.body.question)) {
+app.post('/ask', async (req, res) => {
+  for await (const part of model.stream(req.body.question)) {
+    res.write(part.text);
+  }
+  res.end();
+});
+//// server/ping.js | slow | clean | short and fails safely | await metrics.increment('ping').catch(() => {});
+app.get('/ping', async (req, res) => {
+  await metrics.increment('ping').catch(() => {});
+  res.send('ok');
+});
+//// bin/export.js | slow | clean | ommand line tools | await writeFile(process.argv[2], await renderReportPdf());
+#!/usr/bin/env node
+await writeFile(process.argv[2], await renderReportPdf());
+//// jobs/nightly.js | slow | clean | scheduled jobs | await mailer.sendMail(digest(user));
+cron.schedule('0 3 * * *', async () => {
+  for (const user of await db.user.wantingDigest()) {
+    await mailer.sendMail(digest(user));
+  }
+});
+//// app/dashboard/page.js | parallel | planted | A page | const user = await getUser(id);
+export default async function Page({ params: { id } }) {
+  const user = await getUser(id);
+  const news = await getNews();
+  const weather = await getWeather();
+  return <Dashboard user={user} news={news} weather={weather} />;
+}
+//// app/dashboard-together/page.js | parallel | clean | A page | const [user, news, weather] = await Promise.all([getUser(id), getNews(), getWeather()]);
+export default async function Page({ params: { id } }) {
+  const [user, news, weather] = await Promise.all([getUser(id), getNews(), getWeather()]);
+  return <Dashboard user={user} news={news} weather={weather} />;
+}
+//// server/summary.js | parallel | planted | a request handler | const orders = await db.order.countToday();
+app.get('/summary', async (req, res) => {
+  const orders = await db.order.countToday();
+  const refunds = await db.refund.countToday();
+  const visits = await analytics.visitsToday();
+  res.json({ orders, refunds, visits });
+});
+//// server/profile.js | parallel | clean | needs the result of an earlier one | const team = await db.team.find(user.teamId);
+app.get('/profile', async (req, res) => {
+  const user = await db.user.find(req.userId);
+  const team = await db.team.find(user.teamId);
+  res.json({ user, team });
+});
+//// server/prices.js | parallel | planted | a loop | prices.push(await fetchPrice(shop));
+app.get('/prices', async (req, res) => {
+  const prices = [];
+  for (const shop of SHOPS) {
+    prices.push(await fetchPrice(shop));
+  }
+  res.json(prices);
+});
+//// server/transfer.js | parallel | clean | same transaction | await tx.account.debit(from, amount);
+app.post('/transfer', async (req, res) => {
+  const { from, to, amount } = req.body;
+  await db.transaction(async (tx) => {
+    await tx.account.debit(from, amount);
+    await tx.account.credit(to, amount);
+  });
+  res.json({ ok: true });
+});
+//// server/publish.js | parallel | clean | order | await storage.put('page.html', html);
+app.post('/publish', async (req, res) => {
+  const html = render(req.body);
+  await storage.put('page.html', html);
+  await cdn.purge('page.html');
+  res.json({ ok: true });
+});

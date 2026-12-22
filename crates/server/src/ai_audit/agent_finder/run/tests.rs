@@ -258,6 +258,7 @@ mod setup;
 mod severity;
 mod switch;
 mod vocabulary;
+mod waiting_rules;
 
 pub(super) fn kinds_of(rows: &[crate::onboard::Finding], rule: &str) -> Vec<&'static str> {
     rows.iter()
