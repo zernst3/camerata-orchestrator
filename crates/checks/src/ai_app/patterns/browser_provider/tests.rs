@@ -891,3 +891,17 @@ fn a_model_host_fetch_in_a_vite_package_beside_an_app_router_package_is_a_defect
     assert_eq!(v[0].grade, ViolationGrade::Defect);
     assert_eq!(v[0].file, "kiosk/src/components/Ask.tsx");
 }
+
+/// A model gateway is a model host like any other (#723): a key sent to it from the browser ships
+/// to every visitor.
+#[test]
+fn a_key_sent_to_an_app_builders_gateway_from_the_browser_is_a_finding() {
+    let page = "\"use client\";\nexport const ask = (m) => fetch(\"https://ai.gateway.lovable.dev/v1/chat/completions\", { method: \"POST\", headers: { Authorization: `Bearer ${KEY}` }, body: JSON.stringify({ model: \"google/gemini-2.5-flash\", messages: m }) });\n";
+    let files = vec![("src/components/Ask.tsx".to_string(), page.to_string())];
+    let found = BrowserProviderChecker.check(&RepoView {
+        spec: "acme/acme-shop",
+        files: &files,
+    });
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].line, found[0].grade), (2, ViolationGrade::Defect));
+}

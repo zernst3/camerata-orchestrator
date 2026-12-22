@@ -94,7 +94,8 @@ fn the_entry_point_and_the_registry_give_the_same_map_and_unread_files() {
     let via_entry = model_call_inventory(&repo, AiAppDomain::Armed).unwrap();
     assert_eq!(via_entry.map, via_registry);
     assert_eq!(via_entry.unread, via_entry.map.unread().to_vec());
-    assert_eq!(via_entry.unread.len(), 1, "{:?}", via_entry.unread);
+    // The unreadable file, and the sample's planted call through an unknown service (#723).
+    assert_eq!(via_entry.unread.len(), 2, "{:?}", via_entry.unread);
     assert!(via_entry.map.call_sites().len() > 20);
 }
 

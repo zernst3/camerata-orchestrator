@@ -3,7 +3,7 @@
 //! `global` in a function) and a write into its keys or attributes (`SETTINGS["k"] = ...`,
 //! `Config.MODEL = ...`, `SETTINGS.update(...)`) both count.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -123,13 +123,14 @@ fn declared(body: Node<'_>, statement: &str, source: &str) -> Vec<String> {
     out
 }
 
-/// Whether `function` (a `def` or a `lambda`) has a parameter called `name`.
-pub(super) fn has_parameter(function: Node<'_>, name: &str, source: &str) -> bool {
-    let Some(params) = function.child_by_field_name("parameters") else {
-        return false;
-    };
-    named_children(params).into_iter().any(|p| {
-        let id = match p.kind() {
+/// The parameters of `function` (a `def` or a `lambda`).
+fn parameters<'t>(function: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+    function
+        .child_by_field_name("parameters")
+        .map(named_children)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| match p.kind() {
             "identifier" => Some(p),
             "default_parameter" | "typed_default_parameter" => p.child_by_field_name("name"),
             "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
@@ -138,23 +139,71 @@ pub(super) fn has_parameter(function: Node<'_>, name: &str, source: &str) -> boo
                     .find(|c| c.kind() == "identifier")
             }
             _ => None,
-        };
-        id.is_some_and(|id| text(id, source) == name)
-    })
+        })
 }
 
-/// Whether the function `function` binds `name` itself: a parameter, or a write of the name in
+/// Whether `function` (a `def` or a `lambda`) has a parameter called `name`.
+pub(super) fn has_parameter(function: Node<'_>, name: &str, source: &str) -> bool {
+    parameters(function).any(|id| text(id, source) == name)
+}
+
+/// The names the function `function` binds itself: its parameters, and the imports and writes in
 /// its body outside the functions and classes nested in it.
-pub(super) fn binds_name(function: Node<'_>, name: &str, source: &str) -> bool {
-    if has_parameter(function, name, source) {
-        return true;
+pub(super) fn bound_names(function: Node<'_>, source: &str) -> HashSet<String> {
+    let mut names: HashSet<String> = parameters(function)
+        .map(|id| text(id, source).to_string())
+        .collect();
+    if let Some(body) = function.child_by_field_name("body") {
+        imported_names(body, source, &mut names);
+        let mut writes = HashMap::new();
+        record_writes(body, source, &mut writes);
+        names.extend(writes.into_keys());
     }
-    let Some(body) = function.child_by_field_name("body") else {
-        return false;
+    names
+}
+
+/// Whether the function `function` binds `name` itself ([`bound_names`]).
+pub(super) fn binds_name(function: Node<'_>, name: &str, source: &str) -> bool {
+    bound_names(function, source).contains(name)
+}
+
+/// The names `scope` imports (an `import` or a `from ... import`) outside the functions, classes
+/// and lambdas nested in it. An import binds a local name in Python.
+fn imported_names(scope: Node<'_>, source: &str, into: &mut HashSet<String>) {
+    let mut bind = |item: Node<'_>, dotted: fn(&str) -> &str| match item.kind() {
+        "dotted_name" => {
+            into.insert(dotted(text(item, source)).to_string());
+        }
+        "aliased_import" => {
+            into.extend(
+                item.child_by_field_name("alias")
+                    .map(|a| text(a, source).to_string()),
+            );
+        }
+        _ => {}
     };
-    let mut writes = HashMap::new();
-    record_writes(body, source, &mut writes);
-    writes.contains_key(name)
+    let mut inner = Vec::new();
+    for child in named_children(scope) {
+        match child.kind() {
+            "function_definition" | "class_definition" | "lambda" => continue,
+            // `import a.b` binds `a`.
+            "import_statement" => {
+                for item in named_children(child) {
+                    bind(item, |name| name.split('.').next().unwrap_or(name));
+                }
+            }
+            "import_from_statement" => {
+                let mut cursor = child.walk();
+                for item in child.children_by_field_name("name", &mut cursor) {
+                    bind(item, |name| name);
+                }
+            }
+            _ => inner.push(child),
+        }
+    }
+    for child in inner {
+        imported_names(child, source, into);
+    }
 }
 
 /// The methods of a dict that change its entries.

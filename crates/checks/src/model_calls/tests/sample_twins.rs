@@ -96,5 +96,5 @@ fn every_no_entry_twin_gives_no_entry_in_the_map() {
             twin.file
         );
     }
-    assert!(inv.unread.is_empty(), "{:?}", inv.unread);
+    crate::ai_app::sample_tests::only_planted_is_unread(&inv.unread);
 }

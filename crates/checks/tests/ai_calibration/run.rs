@@ -157,11 +157,26 @@ pub fn map_rows(root: &Path, corpus_ids: &BTreeSet<String>) -> Result<Vec<Row>, 
     let Some(inventory) = model_call_inventory(&view, ai_app_domain(&files)) else {
         return Ok(Vec::new());
     };
-    if !inventory.unread.is_empty() {
+    // A planted call through an unknown service is named there on purpose (#723).
+    let planted: Vec<String> = if root.join("planted").is_dir() {
+        super::planted_cases(root)
+            .into_iter()
+            .filter(|c| c.expect == Expect::NotChecked)
+            .map(|c| c.file)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let left_out: Vec<_> = inventory
+        .unread
+        .iter()
+        .filter(|u| !planted.contains(&u.file))
+        .collect();
+    if !left_out.is_empty() {
         return Err(format!(
             "the AI surface map of {} left files unread: {:?}",
             root.display(),
-            inventory.unread
+            left_out
         ));
     }
     let map = inventory.map;
@@ -346,7 +361,7 @@ pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row])
                     );
                 }
             }
-            Expect::Entry | Expect::NoEntry => {}
+            Expect::Entry | Expect::NoEntry | Expect::NotChecked => {}
         }
     }
 

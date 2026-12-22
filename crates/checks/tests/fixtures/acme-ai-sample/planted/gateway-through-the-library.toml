@@ -1,0 +1,6 @@
+# The same gateway through the OpenAI library with a changed address.
+id = "gateway-through-the-library"
+issue = 723
+file = "supabase/functions/lovable-library/index.ts"
+marker = "planted: gateway-through-the-library"
+expect = "entry"

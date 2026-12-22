@@ -146,6 +146,12 @@ pub fn scan_stores(repo: &RepoView<'_>) -> StoreScan {
 /// Fill each call site's tools and the stores it retrieves from. `scan` is what
 /// [`scan_stores`] returned for the same repository, whose entries the map was built with.
 pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
+    fill_counted(repo, map, scan);
+}
+
+/// [`fill`], with the number of steps the tool reader took.
+fn fill_counted(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) -> usize {
+    let steps = std::cell::Cell::new(0);
     let ids = store_ids(map, scan);
     let reach = StoreReach::of(map, scan);
     map.set_vector_stores_status(match &reach.unread {
@@ -172,9 +178,11 @@ pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
                 let sites: Vec<&CallSite> = indexes.iter().map(|i| &map.call_sites()[*i]).collect();
                 let results = match sites.first().map(|s| s.language) {
                     Some(Language::Python) => {
-                        fill_file::<Py>(repo, &path, source, &sites, scan, &ids, &reach)
+                        fill_file::<Py>(repo, &path, source, &sites, scan, &ids, &reach, &steps)
                     }
-                    Some(_) => fill_file::<Ecma>(repo, &path, source, &sites, scan, &ids, &reach),
+                    Some(_) => {
+                        fill_file::<Ecma>(repo, &path, source, &sites, scan, &ids, &reach, &steps)
+                    }
                     None => Vec::new(),
                 };
                 indexes
@@ -203,6 +211,7 @@ pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
         }
     }
     map.normalize();
+    steps.get()
 }
 
 /// The map id of each scanned entry, by its index in `scan.entries`.
@@ -222,7 +231,9 @@ fn store_ids(map: &AiInventory, scan: &StoreScan) -> Vec<Option<EntryId>> {
         .collect()
 }
 
-/// The tools and stores of the call sites of one file, in the order of `sites`.
+/// The tools and stores of the call sites of one file, in the order of `sites`. The steps the
+/// tool reader took are added to `steps`.
+#[allow(clippy::too_many_arguments)] // one call's worth of context, used in one place
 fn fill_file<S: Syntax>(
     repo: &RepoView<'_>,
     path: &str,
@@ -231,6 +242,7 @@ fn fill_file<S: Syntax>(
     scan: &StoreScan,
     ids: &[Option<EntryId>],
     reach: &StoreReach,
+    steps: &std::cell::Cell<usize>,
 ) -> Vec<(Traced<ToolRef>, Traced<EntryId>)> {
     let unreadable = |reason: Reason| {
         sites
@@ -265,7 +277,7 @@ fn fill_file<S: Syntax>(
         .collect();
     let model_calls = nodes.iter().flatten().map(|n| n.id()).collect();
     let reader = tools::ToolReader::<S>::new(path, source, &names, repo.files, file, model_calls);
-    sites
+    let filled = sites
         .iter()
         .zip(nodes)
         .map(|(site, node)| {
@@ -284,7 +296,9 @@ fn fill_file<S: Syntax>(
             let stores = linked_stores::<S>(node, path, &site.operation, scan, ids, reach);
             (tools, stores)
         })
-        .collect()
+        .collect();
+    steps.set(steps.get() + reader.steps());
+    filled
 }
 
 /// The stores a call retrieves from: those read in the call's own function.

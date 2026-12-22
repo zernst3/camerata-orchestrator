@@ -87,7 +87,7 @@ fn every_planted_460_case_holds_in_the_sample_app() {
         files: &files,
     };
     let inv = model_call_inventory(&repo, AiAppDomain::Armed).expect("armed gives a map");
-    assert!(inv.unread.is_empty(), "{:?}", inv.unread);
+    crate::ai_app::sample_tests::only_planted_is_unread(&inv.unread);
     let map = &inv.map;
     let cases: Vec<PlantedCase> = planted_cases()
         .into_iter()

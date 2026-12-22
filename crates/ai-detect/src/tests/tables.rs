@@ -261,7 +261,7 @@ fn a_jsr_look_alike_or_an_unscoped_name_does_not_arm() {
 
 #[test]
 fn every_jsr_table_row_arms_ai_app() {
-    for name in JSR_PACKAGES {
+    for (name, _) in JSR_PACKAGES {
         let content = format!("import x from \"jsr:{name}@1\";\n");
         assert_eq!(
             signals(&[("supabase/functions/x/index.ts", &content)]),
@@ -576,14 +576,19 @@ fn provider_url(needle: &str, kind: HostMatch) -> (String, String) {
             let host = format!("{needle}eu-west-2{tail}");
             (format!("https://{host}/model/x"), host)
         }
+        HostMatch::Path(tail) => (
+            format!("https://{needle}acme-1{tail}/x"),
+            needle.split('/').next().unwrap_or(needle).to_string(),
+        ),
     }
 }
 
 #[test]
 fn every_provider_host_arms_ai_app_and_cites_its_source() {
-    for (needle, kind, source) in PROVIDER_HOSTS {
+    for row in PROVIDER_HOSTS {
+        let (needle, kind, source) = (row.needle, row.matches, row.source);
         assert!(source.starts_with("https://"), "{needle}: {source}");
-        let (url, host) = provider_url(needle, *kind);
+        let (url, host) = provider_url(needle, kind);
         let content = format!("const r = await fetch(\"{url}\");\n");
         assert_eq!(
             signals(&[("src/ai.ts", &content)]),

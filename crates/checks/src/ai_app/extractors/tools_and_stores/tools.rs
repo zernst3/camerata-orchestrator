@@ -17,6 +17,7 @@ mod bound;
 mod elements;
 mod uses;
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
@@ -40,14 +41,41 @@ pub const RUNTIME: &str = "tools set at runtime, not enumerated";
 /// How many names deep a list or a tool is followed before the reader stops.
 const MAX_HOPS: usize = 8;
 
+/// What a node is read as, so a node read as one thing can still be read as another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ReadAs {
+    Options,
+    List,
+    ToolSet,
+}
+
 /// What a read found: the tools, and why the list may not be whole.
 #[derive(Default)]
 struct Found {
     items: Vec<ToolRef>,
     reasons: BTreeSet<String>,
+    /// The nodes read for this call, each with the fewest names it was reached through.
+    seen: HashMap<(usize, ReadAs), usize>,
 }
 
 impl Found {
+    /// Whether `node` still has to be read: it was not reached before, or only through more names.
+    /// Constants that spread each other twice would otherwise be read once for every way to them,
+    /// which doubles at each level. A second read gives the same tools, so none is lost.
+    fn is_new(&mut self, node: Node<'_>, read_as: ReadAs, hops: usize) -> bool {
+        match self.seen.get_mut(&(node.id(), read_as)) {
+            Some(before) if *before <= hops => false,
+            Some(before) => {
+                *before = hops;
+                true
+            }
+            None => {
+                self.seen.insert((node.id(), read_as), hops);
+                true
+            }
+        }
+    }
+
     fn not_whole(&mut self, reason: impl Into<String>) {
         self.reasons.insert(reason.into());
     }
@@ -67,6 +95,13 @@ pub(super) struct ToolReader<'a, 't, S: Syntax> {
     by_value: HashMap<usize, usize>,
     /// The node ids of this file's model call sites.
     model_calls: HashSet<usize>,
+    /// The members, elements and uses looked at so far.
+    steps: Cell<usize>,
+    /// Whether each name's value may change, asked once per name ([`uses`]).
+    changes: RefCell<HashMap<(usize, Held), Option<String>>>,
+    /// Whether every use of a name that holds a request, or a list, is one the reader follows.
+    /// `None` while it is being answered, which ends a circle.
+    followed: RefCell<HashMap<(usize, Held), Option<bool>>>,
     _syntax: std::marker::PhantomData<S>,
 }
 
@@ -94,8 +129,20 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             file,
             by_value,
             model_calls,
+            steps: Cell::new(0),
+            changes: RefCell::new(HashMap::new()),
+            followed: RefCell::new(HashMap::new()),
             _syntax: std::marker::PhantomData,
         }
+    }
+
+    /// The steps this reader took.
+    pub(super) fn steps(&self) -> usize {
+        self.steps.get()
+    }
+
+    pub(super) fn step(&self) {
+        self.steps.set(self.steps.get().saturating_add(1));
     }
 
     /// The tools of the model call at `call`.
@@ -158,7 +205,11 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
 
     /// The members of an options object.
     fn options(&self, object: Node<'t>, found: &mut Found, hops: usize) {
+        if !found.is_new(object, ReadAs::Options, hops) {
+            return;
+        }
         for member in S::members(object, self.source) {
+            self.step();
             match member {
                 Member::Pair { key, value, .. } => self.option(key, value, found),
                 Member::Spread(inner) => match self.object_of(inner, hops + 1) {
@@ -260,8 +311,12 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             found.runtime(value);
             return;
         }
+        if !found.is_new(value, ReadAs::List, hops) {
+            return;
+        }
         if S::is_list(value) {
             for element in S::elements(value) {
+                self.step();
                 match element {
                     Member::Spread(inner) => self.list(inner, kind, found, hops + 1),
                     Member::Other(e) | Member::Pair { value: e, .. } => {
@@ -304,6 +359,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
         {
             // Python `base_tools + [extra]`.
             for side in ["left", "right"] {
+                self.step();
                 if let Some(part) = value.child_by_field_name(side) {
                     self.list(part, kind, found, hops + 1);
                 }
@@ -315,7 +371,11 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
 
     /// A Vercel AI SDK tool set: `{ weather: tool({...}), search }`, each key a tool's name.
     fn keyed(&self, object: Node<'t>, found: &mut Found, hops: usize) {
+        if !found.is_new(object, ReadAs::ToolSet, hops) {
+            return;
+        }
         for member in S::members(object, self.source) {
+            self.step();
             match member {
                 Member::Pair {
                     key,

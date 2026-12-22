@@ -1,0 +1,7 @@
+# A list of the models beside the call: no model call.
+id = "no-entry-twin-of-gateway-through-the-library"
+issue = 835
+file = "supabase/functions/lovable-library/index.ts"
+marker = "planted: no-entry-twin-of-gateway-through-the-library"
+expect = "no entry"
+twin_of = "gateway-through-the-library"

@@ -1,6 +1,7 @@
 //! Tests for the tools and stores extractor (#460). Every test goes through the production entry
 //! point, [`model_call_inventory`], with the domain armed, as the scan and the report read it.
 
+mod bounded_work;
 mod kinds;
 mod links;
 mod pgvector;

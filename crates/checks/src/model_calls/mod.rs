@@ -48,7 +48,12 @@
 //! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
 //!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`). A function the table
 //!   does not list, exported by a listed SDK module and called with a `model` key, is still an
-//!   entry with the operation not determined (#1025);
+//!   entry with the operation not determined (#1025). A class the table does not list, imported
+//!   from a listed SDK module and constructed with a model (`new ChatAcmeNext({ model: "..." })`
+//!   or `ChatAcmeNext({ model: "..." })` in JavaScript, `ChatAcmeNext(model="...")` in Python),
+//!   is an entry with the operation and the provider not determined (#1065). An unlisted class
+//!   reads `model` plus every key the row's listed constructors read, so LangChain rows read
+//!   `modelName` and `model_name` too;
 //! - a method whose path is a table method but whose client is made in another file
 //!   (`import { openai } from "./lib/openai"`), when the call names a model. The entry names the
 //!   library by the call's shape and says the provider is not determined, because imports are
@@ -56,9 +61,12 @@
 //!
 //! Test code ([`crate::extract::paths::is_test_path`]) and vendored or built code are not read.
 //!
-//! Not read at all, so a model call there has no entry: plain HTTP calls to a model API with no
-//! SDK (#723 owns them), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter
-//! notebook cells (`.ipynb`).
+//! Plain HTTP calls to a model API with no SDK (#723) are read beside the SDK calls, from the
+//! host in the reviewed provider table: see [`http`], which says where each host is listed. A
+//! request to a service the table does not know is named as not checked ([`unknown_service`]).
+//!
+//! Not read at all, so a model call there has no entry: the script blocks of `.vue`, `.svelte`
+//! and `.astro` files, Jupyter notebook cells (`.ipynb`).
 //!
 //! A call on what a function imported from another file returns is never followed into that
 //! file: in both languages it is read by the call's shape (in Python since the EM ruling on
@@ -99,13 +107,19 @@ mod ecma;
 mod ecma_returns;
 mod ecma_values;
 mod ecma_writes;
+mod http;
+mod http_ecma;
+mod http_names;
+mod http_python;
 mod python;
 mod python_values;
 mod python_writes;
 mod receiver;
 mod resolve;
 mod scoped;
+mod specifier;
 pub(crate) mod table;
+mod unknown_service;
 
 #[cfg(test)]
 mod tests;
@@ -120,6 +134,11 @@ use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
 pub use resolve::MAX_MODEL_ID_CHARS;
+
+/// The library of a plain HTTP entry whose request this extractor does not read (#723): a model
+/// API host passed to a function it does not know as a request, or named where no request in the
+/// file uses it.
+pub const PLAIN_HTTP: &str = "plain HTTP";
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
 /// does not decide this itself: the caller passes the decision the inspection already made.
@@ -287,7 +306,13 @@ fn read_files(files: &[&(String, String)]) -> (Vec<CallSite>, Vec<UnreadFile>) {
     let mut unread = Vec::new();
     for (path, content) in files {
         match read_file(path, content) {
-            Ok(found) => sites.extend(found),
+            Ok((found, not_checked)) => {
+                sites.extend(found);
+                unread.extend(not_checked.into_iter().map(|reason| UnreadFile {
+                    file: path.clone(),
+                    reason,
+                }));
+            }
             Err(reason) => unread.push(UnreadFile {
                 file: path.clone(),
                 reason,
@@ -297,22 +322,27 @@ fn read_files(files: &[&(String, String)]) -> (Vec<CallSite>, Vec<UnreadFile>) {
     (sites, unread)
 }
 
-/// The call sites in one file. `Err` with the reason when the file may hold a call but cannot
-/// be read.
-fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
+/// The call sites in one file, and what looks like a model call and is none the map reads
+/// ([`unknown_service`]). `Err` with the reason when the file may hold a call but cannot be read.
+fn read_file(path: &str, content: &str) -> Result<(Vec<CallSite>, Vec<Reason>), Reason> {
     let Some(language) = source_language(path) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let recognized = match language {
-        Language::Python => python::calls(content)?,
-        Language::JavaScript | Language::TypeScript => ecma::calls(path, content)?,
+        Language::Python => http::merge(python::calls(content)?, http_python::calls(content)?),
+        Language::JavaScript | Language::TypeScript => http::merge(
+            ecma::calls(path, content)?,
+            http_ecma::calls(path, content)?,
+        ),
     };
+    let not_checked =
+        unknown_service::not_checked(language, path, content, !recognized.is_empty())?;
     if recognized.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), not_checked));
     }
     let file = RepoPath::new(path)
         .map_err(|e| resolve::because(format!("the path cannot be used as a repo path ({e})")))?;
-    Ok(recognized
+    let sites = recognized
         .into_iter()
         .map(|r| {
             let location = Location {
@@ -327,7 +357,8 @@ fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
             site.model = r.model;
             site
         })
-        .collect())
+        .collect();
+    Ok((sites, not_checked))
 }
 
 /// The map's language for a path, for the three languages the extractor reads.

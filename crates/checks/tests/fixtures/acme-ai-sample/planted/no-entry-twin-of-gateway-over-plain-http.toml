@@ -1,0 +1,7 @@
+# The app's own log endpoint beside the gateway call: no model call.
+id = "no-entry-twin-of-gateway-over-plain-http"
+issue = 835
+file = "supabase/functions/lovable-chat/index.ts"
+marker = "planted: no-entry-twin-of-gateway-over-plain-http"
+expect = "no entry"
+twin_of = "gateway-over-plain-http"

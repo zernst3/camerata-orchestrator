@@ -19,6 +19,11 @@ pub(super) fn importer(files: &[(String, String)], path: &str, name: &str) -> Op
         .iter()
         .filter(|(other, _)| other != path && !skipped(other))
         .find(|(other, source)| {
+            // An import names the module and the name, or everything (`*`). Most files do not, and
+            // are not parsed.
+            if !source.contains(&stem) || !(source.contains(name) || source.contains('*')) {
+                return false;
+            }
             if python_file {
                 other.ends_with(".py") && python_imports(source, &stem, name)
             } else {
