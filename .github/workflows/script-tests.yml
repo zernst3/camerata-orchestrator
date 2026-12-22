@@ -121,6 +121,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Script test (agent review)
+        # The test builds a fake runner tree with mktemp and expects the reviewer's settings to deny
+        # //tmp/**; the settings script rightly leaves that rule out when the input folder is inside
+        # /tmp, which is where mktemp puts the tree on Linux. The real reviewer works under the
+        # runner's temp folder, so the test does too (the check itself is unchanged).
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: ./scripts/ci-gate.sh "Script test (agent review)" ./scripts/ci-script-tests.sh
 
   # The isolation test with the real Claude Code of the pin (#1531). Linux: part B is a local fake
