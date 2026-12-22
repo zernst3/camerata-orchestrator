@@ -280,7 +280,7 @@ pass "a ledger with only a README is an empty ledger, the append creates the fol
 # the key path is quoted in GIT_SSH_COMMAND: a RUNNER_TEMP with a space reaches ssh as one argument
 spend_fixture; export RUNNER_TEMP="$base/runner temp"; mkdir -p "$RUNNER_TEMP"
 mkdir "$base/fakebin"; printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done > "%s/ssh-args"\nexit 1\n' "$base" > "$base/fakebin/ssh"; chmod +x "$base/fakebin/ssh"
-( . "$LIB"; spend_key_setup && PATH="$base/fakebin:$PATH" git ls-remote ssh://git@example.invalid/x.git > /dev/null 2>&1; spend_key_cleanup ) || true
+( . "$LIB"; cd "$base"; spend_key_setup && PATH="$base/fakebin:$PATH" git ls-remote ssh://git@example.invalid/x.git > /dev/null 2>&1; spend_key_cleanup ) || true
 grep -q "^$RUNNER_TEMP/spend-key\\.[A-Za-z0-9]*/key\$" "$base/ssh-args" || fail "the key path with a space was split: $(cat "$base/ssh-args" 2>&1)"
 grep -q "^UserKnownHostsFile=$RUNNER_TEMP/spend-key\\.[A-Za-z0-9]*/known_hosts\$" "$base/ssh-args" || fail "the known hosts path with a space was split: $(cat "$base/ssh-args")"
 pass "a key path with a space is one ssh argument"

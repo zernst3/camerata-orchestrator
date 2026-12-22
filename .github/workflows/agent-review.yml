@@ -300,7 +300,6 @@ jobs:
           OWN_SECTIONS: ${{ github.workspace }}/trusted/scripts/agent-review-own-sections.sh
           SETTINGS_SCRIPT: ${{ github.workspace }}/trusted/scripts/agent-review-settings.sh
           SETTINGS_FILE: ${{ runner.temp }}/review-settings.json
-          SPEND_NUMBERS: ${{ github.workspace }}/trusted/scripts/agent-spend-numbers.sh
         run: |
           set +e
           mkdir -p "$OUT" "$OUT/spend"
@@ -385,7 +384,7 @@ jobs:
             rc=$?
             echo "session ${i} (#${unit// /, #}): claude exited with ${rc}"
             # Tokens only, no cost field; an empty file when the result is missing or cut short (the session is charged).
-            "$SPEND_NUMBERS" "$OUT/result-${i}.json" "$OUT/spend/review-${i}.json"
+            "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-numbers.sh" "$OUT/result-${i}.json" "$OUT/spend/review-${i}.json"
             if [ "$first_exit" -eq 0 ]; then first_exit=$rc; fi
             # The reply text is the review, cut to the sections of this session's own PRs. A missing
             # or odd result adds nothing, and publish then fails closed for the PRs with no section.
