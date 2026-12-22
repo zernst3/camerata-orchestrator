@@ -16,15 +16,26 @@ How the fixes are tested:
   `INTEGRATION-API-CONTRACT-1` (`crates/checks/src/integration/engine.rs`). Both have planted code
   that must be found and correct code that must stay silent.
 
-17 rules change what is reported. A wave holds 15 of them, so the two marked "next wave" are proposed
-for the wave after this one: they need Django 6.1 or SQLAlchemy 2.1 with Python 3.14, which few small
-web apps use yet. Each rule has its own commit, so either can be left out. The order is class 1, class
-2 and class 3, each by how common the code is.
+The whole area is done, in two waves. A wave holds at most 40 rules and at most 15 that change what is
+reported. Wave 1 has 33 rules, 15 of them change what is reported. Wave 2 has the 2 rules that go over
+that limit: they need Django 6.1 or SQLAlchemy 2.1 with Python 3.14, which few small web apps use yet.
+Within a wave the order is class 1, class 2 and class 3, each by how common the code is. Each rule has
+its own commit. The commits of wave 2 are 57e00f47 and 6fcbce0f, so wave 1 is the branch without them.
 
 `CORPUS_LOCK.toml` and the generated files are not in these commits. They were remade locally to run the
 gates.
 
+For the session that combines the areas: `crates/server/tests/fixtures/count_surfaces/before.json` has to be
+written again together with the lock (`CAMERATA_WRITE_COUNT_SURFACES=1`, see the head of
+`crates/server/src/report_export/count_surfaces_drift_tests.rs`). It holds the fingerprint of the whole rule
+library, so any change to a rule makes that test fail. Every entry was compared with the same run on the old
+rules. No count moved. What moved is the fingerprint (`corpus_version`) and, in the workbook of
+`rehearsal_full`, three source titles that were corrected here: ARCH-SERVER-CLIENT-PROJECTION-1,
+PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
+
 ## Fixed
+
+### Wave 1
 
 | No. | Rule | Before | After | Source | Opened | Does it change what is reported |
 |---|---|---|---|---|---|---|
@@ -41,28 +52,37 @@ gates.
 | 11 | PYTHON-SERVICE-LAYER-1 | All business rules live in service functions. | A rule about one domain object may live on that object; the service layer orchestrates. Rules in a handler stay a fault. | https://www.cosmicpython.com/book/chapter_04_service_layer<br>https://docs.djangoproject.com/en/6.1/misc/design-philosophies/ | 2026-12-22 | 1, correct code is no longer reported |
 | 12 | PYTHON-TESTING-FILE-NAMING-1 | Every test file is named test_*.py or *_test.py, because pytest collects nothing else. | A project whose tests run with Django's own runner may use any name that starts with `test`, which is the pattern that runner collects. | https://docs.djangoproject.com/en/6.1/topics/testing/overview/<br>https://docs.pytest.org/en/stable/explanation/goodpractices.html<br>https://docs.pytest.org/en/stable/reference/reference.html | 2026-12-22 | 1, correct code is no longer reported |
 | 13 | TESTING-DETERMINISTIC-1 | Every quarantine of a flaky test is a fault. | A flaky test may leave the blocking suite when a bug names an owner and a date; quarantine without them and blind retries stay faults. | https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops | 2026-12-22 | 1, correct code is no longer reported |
-| 14 | PYTHON-DJANGO-SELECT-RELATED-1 | Every traversal of a related object needs `select_related` or `prefetch_related`. | `fetch_mode(models.FETCH_PEERS)` (Django 6.1) meets the rule as well, for ForeignKey and OneToOne traversals only. | https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/<br>https://docs.djangoproject.com/en/6.1/topics/db/optimization/ | 2026-12-22 | 1, correct code is no longer reported (next wave) |
-| 15 | PYTHON-FLASK-PARAMETERIZED-SQL-1 | Raw SQL is allowed only through `text()` with named parameters. | SQLAlchemy 2.1 `tstring(t"...")` is allowed too, because it binds each Python value. | https://docs.sqlalchemy.org/en/21/changelog/migration_21.html<br>https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/ | 2026-12-22 | 1, correct code is no longer reported (next wave) |
-| 16 | CICD-NO-SECRETS-ON-FORK-PR-1 | Only a checkout step that names the head ref counts, and a `workflow_run` job may read the artifact without a warning. | Every way to fetch and run fork code counts (`git fetch`, `gh pr checkout`, a `repository:` set to the fork, a downloaded artifact), on every trigger that holds secrets, and a `workflow_run` job treats the artifact as untrusted data. | https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target | 2026-12-22 | 2, a real problem is now reported |
-| 17 | IAC-TERRAFORM-DATABASE-EXPOSURE-1 | An unset `publicly_accessible` is never a fault. | An unset value on `aws_redshift_cluster` is a fault with an AWS provider older than version 6, where the default is `true`. | https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown (read as the raw file)<br>https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown (read as the raw file) | 2026-12-22 | 2, a real problem is now reported |
-| 18 | PYTHON-TYPE-HINTS-1 | The rule cites PEP 484 without saying that PEP 484 keeps type hints optional. | The rule says that mandatory hints on public functions are its own stance; Ruff names are current. | https://peps.python.org/pep-0484/<br>https://docs.astral.sh/ruff/rules/unannotated-parameter/<br>https://docs.astral.sh/ruff/rules/missing-return-annotation-for-public-function/ | 2026-12-22 | 3, nothing changes |
-| 19 | PYTHON-DJANGO-ORM-PARAMETERIZED-1 | Bandit B608 and Ruff S608 cover `.raw()`, `.extra()` and `cursor.execute()`. | `.extra()` and `RawSQL` have lints of their own (Bandit B610 and B611, Ruff S610 and S611), and Ruff has none of these on by default. | https://bandit.readthedocs.io/en/latest/plugins/b610_django_extra_used.html<br>https://docs.astral.sh/ruff/rules/django-extra/<br>https://docs.astral.sh/ruff/rules/django-raw-sql/<br>https://docs.astral.sh/ruff/default-rules/ | 2026-12-22 | 3, nothing changes |
-| 20 | PYTHON-FLASK-CONFIG-FROM-ENV-1 | `app.config.from_envvar()` reads settings from environment variables. | `from_envvar()` loads a file whose path is in the variable; `from_prefixed_env()` reads the values themselves. | https://flask.palletsprojects.com/en/stable/config/ | 2026-12-22 | 3, nothing changes |
-| 21 | PYTHON-DJANGO-FAT-MODEL-SERVICE-1 | "Fat model / thin view" is the convention, and Django says that views are simple. | Django asks for the domain logic of an object in its model; the service layer for work across models is this rule's own addition. | https://docs.djangoproject.com/en/6.1/misc/design-philosophies/ | 2026-12-22 | 3, nothing changes |
-| 22 | PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1 | `makemigrations --check` exists since Django 3.1. | `makemigrations --check` exists since Django 1.10 and writes no files since 4.2; 3.1 added `migrate --check`. | https://docs.djangoproject.com/en/6.1/releases/1.10/<br>https://docs.djangoproject.com/en/6.1/releases/3.1/<br>https://docs.djangoproject.com/en/6.1/releases/4.2/ | 2026-12-22 | 3, nothing changes |
-| 23 | PYTHON-FLASK-SERVICE-LAYER-1 | The source is the Flask page on application factories, which does not speak of a service layer. | The source is Cosmic Python chapter 4; the rule says that Flask itself takes no position. | https://www.cosmicpython.com/book/chapter_04_service_layer<br>https://flask.palletsprojects.com/en/stable/patterns/appfactories/ | 2026-12-22 | 3, nothing changes |
-| 24 | PYTHON-TESTING-PARAMETRIZE-1 | Several parameters are written as one comma-separated string, and PT006 is only about single parameters. | Several parameters are written as a tuple of names, which is what PT006 asks for by default. | https://docs.astral.sh/ruff/rules/pytest-parametrize-names-wrong-type/<br>https://docs.astral.sh/ruff/settings/ | 2026-12-22 | 3, nothing changes |
-| 25 | ARCH-SERVER-CLIENT-PROJECTION-1 | The payload never appears in the network tab as a traditional XHR. | The payload is part of the page's HTML on the first load and is fetched on client-side navigations. | https://nextjs.org/docs/app/getting-started/server-and-client-components | 2026-12-22 | 3, nothing changes |
-| 26 | AI-APP-NO-BROWSER-PROVIDER-CALLS-1 | OWASP LLM02 and LLM10 (2025 edition). | OWASP LLM02:2026 and LLM06:2026 (2026 edition). | https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/<br>https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
-| 27 | CICD-DEPENDENCY-AUDIT-1 | The sample workflows use `actions/checkout@v4` by tag, set no token permissions and call `osv-scanner -r .`. | The samples pin the action to a full commit SHA, give the token read access only and call `osv-scanner scan source -r .`. | https://docs.github.com/en/actions/reference/security/secure-use<br>osv-scanner v2.8.0 documentation in the module on proxy.golang.org (github.com/google/osv-scanner/v2, docs/usage.md) | 2026-12-22 | 3, nothing changes |
-| 28 | CICD-CODEQL-SECURITY-SCAN-1 | CodeQL on private code needs GitHub Advanced Security, and CodeQL must compile the code. | The product is called GitHub Code Security (Team or Enterprise plan); several compiled languages can be analyzed without a build. | https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security<br>https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-build-options-and-steps-for-compiled-languages | 2026-12-22 | 3, nothing changes |
-| 29 | CICD-SEMGREP-SECURITY-SCAN-1 | Community Edition runs on any repository at no cost; nothing is said about the license of the registry rules. | The engine is LGPL-2.1, but the registry rules have the Semgrep Rules License, which allows use inside one's own business only. | https://pypi.org/pypi/semgrep/json (engine license)<br>Semgrep Rules License: named by the task; semgrep.dev could not be reached from this session | 2026-12-22 | 3, nothing changes |
-| 30 | ARCH-TRIGGER-ENV-1 | A hotfix branches from the broken tag, never from trunk. | A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag, as the cited Release Flow does. | https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops | 2026-12-22 | 3, nothing changes |
-| 31 | INTEGRATION-API-CONTRACT-1 | A consumer that handles a status code the producer never returns breaks the contract. | Status codes are not compared, because a gateway or proxy between the two sides answers 502 and 504 itself. | https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502 | 2026-12-22 | 3, nothing changes |
-| 32 | PROCESS-ADO-LINK-1 | A reference in the pull request title links the change to the Azure Boards work item. | Azure Boards makes the link from the commit message or the pull request description; a reference in the title alone creates none. | https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github | 2026-12-22 | 3, nothing changes |
-| 33 | ORCH-BUDGET-MONITOR-1 | OWASP LLM10:2025 Unbounded Consumption. | OWASP LLM06:2026 Unbounded Consumption. | https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
-| 34 | ORCH-AUTOCALLS-LEDGER-1 | OWASP LLM06:2025 Excessive Agency. | OWASP LLM03:2026 Excessive Agency. | https://genai.owasp.org/llm2026/llm032026-excessive-agency/ | 2026-12-22 | 3, nothing changes |
-| 35 | ORCH-TRAINING-CUTOFF-1 | OWASP LLM09:2025 Misinformation, with the address of the list. | OWASP LLM07:2026 Misinformation, with the address of the entry. | https://genai.owasp.org/llm2026/llm072026-misinformation/ | 2026-12-22 | 3, nothing changes |
+| 14 | CICD-NO-SECRETS-ON-FORK-PR-1 | Only a checkout step that names the head ref counts, and a `workflow_run` job may read the artifact without a warning. | Every way to fetch and run fork code counts (`git fetch`, `gh pr checkout`, a `repository:` set to the fork, a downloaded artifact), on every trigger that holds secrets, and a `workflow_run` job treats the artifact as untrusted data. | https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target | 2026-12-22 | 2, a real problem is now reported |
+| 15 | IAC-TERRAFORM-DATABASE-EXPOSURE-1 | An unset `publicly_accessible` is never a fault. | An unset value on `aws_redshift_cluster` is a fault with an AWS provider older than version 6, where the default is `true`. | https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown (read as the raw file)<br>https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown (read as the raw file) | 2026-12-22 | 2, a real problem is now reported |
+| 16 | PYTHON-TYPE-HINTS-1 | The rule cites PEP 484 without saying that PEP 484 keeps type hints optional. | The rule says that mandatory hints on public functions are its own stance; Ruff names are current. | https://peps.python.org/pep-0484/<br>https://docs.astral.sh/ruff/rules/unannotated-parameter/<br>https://docs.astral.sh/ruff/rules/missing-return-annotation-for-public-function/ | 2026-12-22 | 3, nothing changes |
+| 17 | PYTHON-DJANGO-ORM-PARAMETERIZED-1 | Bandit B608 and Ruff S608 cover `.raw()`, `.extra()` and `cursor.execute()`. | `.extra()` and `RawSQL` have lints of their own (Bandit B610 and B611, Ruff S610 and S611), and Ruff has none of these on by default. | https://bandit.readthedocs.io/en/latest/plugins/b610_django_extra_used.html<br>https://docs.astral.sh/ruff/rules/django-extra/<br>https://docs.astral.sh/ruff/rules/django-raw-sql/<br>https://docs.astral.sh/ruff/default-rules/ | 2026-12-22 | 3, nothing changes |
+| 18 | PYTHON-FLASK-CONFIG-FROM-ENV-1 | `app.config.from_envvar()` reads settings from environment variables. | `from_envvar()` loads a file whose path is in the variable; `from_prefixed_env()` reads the values themselves. | https://flask.palletsprojects.com/en/stable/config/ | 2026-12-22 | 3, nothing changes |
+| 19 | PYTHON-DJANGO-FAT-MODEL-SERVICE-1 | "Fat model / thin view" is the convention, and Django says that views are simple. | Django asks for the domain logic of an object in its model; the service layer for work across models is this rule's own addition. | https://docs.djangoproject.com/en/6.1/misc/design-philosophies/ | 2026-12-22 | 3, nothing changes |
+| 20 | PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1 | `makemigrations --check` exists since Django 3.1. | `makemigrations --check` exists since Django 1.10 and writes no files since 4.2; 3.1 added `migrate --check`. | https://docs.djangoproject.com/en/6.1/releases/1.10/<br>https://docs.djangoproject.com/en/6.1/releases/3.1/<br>https://docs.djangoproject.com/en/6.1/releases/4.2/ | 2026-12-22 | 3, nothing changes |
+| 21 | PYTHON-FLASK-SERVICE-LAYER-1 | The source is the Flask page on application factories, which does not speak of a service layer. | The source is Cosmic Python chapter 4; the rule says that Flask itself takes no position. | https://www.cosmicpython.com/book/chapter_04_service_layer<br>https://flask.palletsprojects.com/en/stable/patterns/appfactories/ | 2026-12-22 | 3, nothing changes |
+| 22 | PYTHON-TESTING-PARAMETRIZE-1 | Several parameters are written as one comma-separated string, and PT006 is only about single parameters. | Several parameters are written as a tuple of names, which is what PT006 asks for by default. | https://docs.astral.sh/ruff/rules/pytest-parametrize-names-wrong-type/<br>https://docs.astral.sh/ruff/settings/ | 2026-12-22 | 3, nothing changes |
+| 23 | ARCH-SERVER-CLIENT-PROJECTION-1 | The payload never appears in the network tab as a traditional XHR. | The payload is part of the page's HTML on the first load and is fetched on client-side navigations. | https://nextjs.org/docs/app/getting-started/server-and-client-components | 2026-12-22 | 3, nothing changes |
+| 24 | AI-APP-NO-BROWSER-PROVIDER-CALLS-1 | OWASP LLM02 and LLM10 (2025 edition). | OWASP LLM02:2026 and LLM06:2026 (2026 edition). | https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/<br>https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
+| 25 | CICD-DEPENDENCY-AUDIT-1 | The sample workflows use `actions/checkout@v4` by tag, set no token permissions and call `osv-scanner -r .`. | The samples pin the action to a full commit SHA, give the token read access only and call `osv-scanner scan source -r .`. | https://docs.github.com/en/actions/reference/security/secure-use<br>osv-scanner v2.8.0 documentation in the module on proxy.golang.org (github.com/google/osv-scanner/v2, docs/usage.md) | 2026-12-22 | 3, nothing changes |
+| 26 | CICD-CODEQL-SECURITY-SCAN-1 | CodeQL on private code needs GitHub Advanced Security, and CodeQL must compile the code. | The product is called GitHub Code Security (Team or Enterprise plan); several compiled languages can be analyzed without a build. | https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security<br>https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-build-options-and-steps-for-compiled-languages | 2026-12-22 | 3, nothing changes |
+| 27 | CICD-SEMGREP-SECURITY-SCAN-1 | Community Edition runs on any repository at no cost; nothing is said about the license of the registry rules. | The engine is LGPL-2.1, but the registry rules have the Semgrep Rules License, which allows use inside one's own business only. | https://pypi.org/pypi/semgrep/json (engine license)<br>Semgrep Rules License: named by the task; semgrep.dev could not be reached from this session | 2026-12-22 | 3, nothing changes |
+| 28 | ARCH-TRIGGER-ENV-1 | A hotfix branches from the broken tag, never from trunk. | A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag, as the cited Release Flow does. | https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops | 2026-12-22 | 3, nothing changes |
+| 29 | INTEGRATION-API-CONTRACT-1 | A consumer that handles a status code the producer never returns breaks the contract. | Status codes are not compared, because a gateway or proxy between the two sides answers 502 and 504 itself. | https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502 | 2026-12-22 | 3, nothing changes |
+| 30 | PROCESS-ADO-LINK-1 | A reference in the pull request title links the change to the Azure Boards work item. | Azure Boards makes the link from the commit message or the pull request description; a reference in the title alone creates none. | https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github | 2026-12-22 | 3, nothing changes |
+| 31 | ORCH-BUDGET-MONITOR-1 | OWASP LLM10:2025 Unbounded Consumption. | OWASP LLM06:2026 Unbounded Consumption. | https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/ | 2026-12-22 | 3, nothing changes |
+| 32 | ORCH-AUTOCALLS-LEDGER-1 | OWASP LLM06:2025 Excessive Agency. | OWASP LLM03:2026 Excessive Agency. | https://genai.owasp.org/llm2026/llm032026-excessive-agency/ | 2026-12-22 | 3, nothing changes |
+| 33 | ORCH-TRAINING-CUTOFF-1 | OWASP LLM09:2025 Misinformation, with the address of the list. | OWASP LLM07:2026 Misinformation, with the address of the entry. | https://genai.owasp.org/llm2026/llm072026-misinformation/ | 2026-12-22 | 3, nothing changes |
+
+**Wave 1 ends here: 33 rules, 15 change what is reported.**
+
+### Wave 2
+
+| No. | Rule | Before | After | Source | Opened | Does it change what is reported |
+|---|---|---|---|---|---|---|
+| 34 | PYTHON-DJANGO-SELECT-RELATED-1 | Every traversal of a related object needs `select_related` or `prefetch_related`. | `fetch_mode(models.FETCH_PEERS)` (Django 6.1) meets the rule as well, for ForeignKey and OneToOne traversals only. | https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/<br>https://docs.djangoproject.com/en/6.1/topics/db/optimization/ | 2026-12-22 | 1, correct code is no longer reported |
+| 35 | PYTHON-FLASK-PARAMETERIZED-SQL-1 | Raw SQL is allowed only through `text()` with named parameters. | SQLAlchemy 2.1 `tstring(t"...")` is allowed too, because it binds each Python value. | https://docs.sqlalchemy.org/en/21/changelog/migration_21.html<br>https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/ | 2026-12-22 | 1, correct code is no longer reported |
+
+**Wave 2 ends here: 2 rules, both change what is reported. Nothing of the area is left for a third wave.**
 
 ## Choices for the owner
 
@@ -108,7 +128,8 @@ gates.
 
 ## Addresses that could not be reached
 
-The network of this session refused them on 2026-12-22. No text was changed on their word. Where a publisher
+The network of this session refused them on 2026-12-22. No text was changed on their word, except the
+sentence on the Semgrep Rules License (CICD-SEMGREP-SECURITY-SCAN-1, see "Left out"). Where a publisher
 keeps an official copy elsewhere (PyPI, the Go module proxy, raw files of the project) that copy was read.
 
 semgrep.dev, docs.semgrep.dev, slsa.dev, docs.aws.amazon.com, www.cisecurity.org, martinfowler.com,
@@ -428,46 +449,7 @@ Sentences that did not change are not repeated. The version of each rule went up
 - **Sources**
   - After: Microsoft: Manage flaky tests (marking a test as flaky so it does not fail the pipeline, with a bug to resolve it) (https://learn.microsoft.com/en-us/azure/devops/pipelines/test/flaky-test-management?view=azure-devops)
 
-### 14. PYTHON-DJANGO-SELECT-RELATED-1
-
-- **Title**
-  - Before: select_related and prefetch_related are used to avoid N+1 queries on related objects
-  - After: Related objects are loaded in batches (select_related, prefetch_related) to avoid N+1 queries
-- **Decision why**
-  - Before: Django's lazy-loading default means that accessing `order.customer.name` inside a loop fires one query per loop iteration.
-  - After: Django's default fetch mode loads a missing related object for one instance at a time, which means that accessing `order.customer.name` inside a loop fires one query per loop iteration.
-- **Decision why**
-  - After: Django 6.1 adds fetch modes: `fetch_mode(models.FETCH_PEERS)` fetches a missing ForeignKey or OneToOne object for all instances of the queryset in one query, but does not affect the queries of related managers.
-- **Option `select-related-or-prefetch-related`, directive**
-  - After: On Django 6.1 or newer, `.fetch_mode(models.FETCH_PEERS)` on the queryset or its manager also meets this for ForeignKey and OneToOne traversals (and their reverse OneToOne accessors), because the related objects of the whole queryset are fetched in one query. It does not batch ManyToMany or reverse ForeignKey managers, which still need `prefetch_related`.
-- **Option `select-related-or-prefetch-related`, directive**
-  - Before: Accessing a related object attribute on each item in a queryset loop without a corresponding `select_related` or `prefetch_related` is the antipattern.
-  - After: Accessing a related object attribute on each item in a queryset loop without any of these is the antipattern.
-- **Option `lazy-loading-accepted`, directive**
-  - Before: Related objects are accessed via attribute traversal as needed, with no `select_related` or `prefetch_related`; the resulting N+1 queries are accepted.
-  - After: Related objects are accessed via attribute traversal as needed, with no `select_related`, `prefetch_related` or batching fetch mode; the resulting N+1 queries are accepted.
-- **Sources**
-  - After: Django docs: Fetch modes (FETCH_ONE, FETCH_PEERS and the fields they apply to) (https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/)
-
-### 15. PYTHON-FLASK-PARAMETERIZED-SQL-1
-
-- **Title**
-  - Before: Database queries use SQLAlchemy ORM or parameterized text() expressions; f-strings in SQL are forbidden
-  - After: Database queries use the SQLAlchemy ORM or bound parameters; f-strings in SQL are forbidden
-- **Qualifies**
-  - Before: Enforced by Bandit (B608), Semgrep, or Ruff (S608) flagging f-strings, `%`-formatting, `.format()` or string concatenation inside `session.execute()`, `connection.execute()`, `cursor.execute()` or `db.engine.execute()`.
-  - After: Enforced by Bandit (B608), Semgrep, or Ruff (S608) flagging f-strings, `%`-formatting, `.format()` or string concatenation inside `session.execute()`, `connection.execute()`, `cursor.execute()` or, before SQLAlchemy 2.0, `db.engine.execute()`.
-- **Decision why**
-  - After: SQLAlchemy 2.1 adds `tstring()`, which takes a Python 3.14 template string and turns each interpolated Python value into a bound value.
-- **Option `orm-or-text-with-bindparams`, directive**
-  - Before: All database queries use the SQLAlchemy ORM query API (`.filter()`, `.filter_by()`, `select()` with `.where()`, etc.) or, when raw SQL is required, `sqlalchemy.text(sql_string)` with bind parameters passed as a dict (`:named` style) to `session.execute()` or `connection.execute()`. f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden.
-  - After: All database queries use the SQLAlchemy ORM query API (`.filter()`, `.filter_by()`, `select()` with `.where()`, etc.) or, when raw SQL is required, `sqlalchemy.text(sql_string)` with bind parameters passed as a dict (`:named` style) to `session.execute()` or `connection.execute()`, or `sqlalchemy.tstring(t"...")` (SQLAlchemy 2.1 with Python 3.14), which binds each interpolated Python value. A t-string is safe only inside `tstring()`; the `t` prefix is what separates it from a forbidden f-string. f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden.
-- **Sources**
-  - Before: Ruff S608: hardcoded-sql-expression (https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/)
-  - After: Ruff S608: suspicious-sql-string-construction (https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/)
-  - After: SQLAlchemy 2.1: What's New (tstring() binds the values of a template string) (https://docs.sqlalchemy.org/en/21/changelog/migration_21.html)
-
-### 16. CICD-NO-SECRETS-ON-FORK-PR-1
+### 14. CICD-NO-SECRETS-ON-FORK-PR-1
 
 - **Qualifies**
   - Before: Enforced by a scan over workflows triggered on `pull_request_target` (or, on platforms with an equivalent 'runs with base-repo context/secrets even for fork PRs' trigger) for a checkout step that checks out the PR's HEAD ref (`ref: ${{ github.event.pull_request.head.sha }}` or equivalent) followed by a build/test/install step that executes code from that checkout, in a workflow that also has repository/environment secrets available to it.
@@ -486,7 +468,7 @@ Sentences that did not change are not repeated. The version of each rule went up
 - **Sources**
   - After: GitHub docs: Securely using pull_request_target (other ways to fetch untrusted code, artifacts as untrusted data) (https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
 
-### 17. IAC-TERRAFORM-DATABASE-EXPOSURE-1
+### 15. IAC-TERRAFORM-DATABASE-EXPOSURE-1
 
 - **Qualifies**
   - Before: An unset `publicly_accessible` argument is not a fault.
@@ -501,7 +483,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: Terraform AWS provider 5.100.0: aws_redshift_cluster (publicly_accessible defaults to true) (https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/website/docs/r/redshift_cluster.html.markdown)
   - After: Terraform AWS provider: version 6 upgrade guide (publicly_accessible on aws_redshift_cluster now defaults to false) (https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown)
 
-### 18. PYTHON-TYPE-HINTS-1
+### 16. PYTHON-TYPE-HINTS-1
 
 - **Decision why**
   - After: PEP 484 keeps type hints optional and states that its authors have no desire to make them mandatory, even by convention, so asking for them on public functions is this rule's own stance.
@@ -511,7 +493,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: Ruff ANN001: unannotated-parameter (https://docs.astral.sh/ruff/rules/unannotated-parameter/)
   - After: Ruff ANN201: missing-return-annotation-for-public-function (https://docs.astral.sh/ruff/rules/missing-return-annotation-for-public-function/)
 
-### 19. PYTHON-DJANGO-ORM-PARAMETERIZED-1
+### 17. PYTHON-DJANGO-ORM-PARAMETERIZED-1
 
 - **Qualifies**
   - Before: Enforced by Bandit (B608), Semgrep, or Ruff (S608) scanning for f-strings, `%`-formatting, `.format()`, or string concatenation feeding a value into `.raw(...)`, `.extra(...)` or `cursor.execute(...)`.
@@ -523,7 +505,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: Ruff S611: django-raw-sql (https://docs.astral.sh/ruff/rules/django-raw-sql/)
   - After: Bandit B610: django_extra_used (https://bandit.readthedocs.io/en/latest/plugins/b610_django_extra_used.html)
 
-### 20. PYTHON-FLASK-CONFIG-FROM-ENV-1
+### 18. PYTHON-FLASK-CONFIG-FROM-ENV-1
 
 - **Decision why**
   - Before: Flask configuration is typically set on `app.config` from a Python config object or `app.config.from_envvar`.
@@ -535,7 +517,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Move the hardcoded secret or committed .env value out of source and into an environment variable read through the config object (os.environ.get or app.config.from_envvar()).
   - After: Move the hardcoded secret or committed .env value out of source and into an environment variable read through the config object (os.environ.get or app.config.from_prefixed_env()).
 
-### 21. PYTHON-DJANGO-FAT-MODEL-SERVICE-1
+### 19. PYTHON-DJANGO-FAT-MODEL-SERVICE-1
 
 - **Decision why**
   - Before: The Django community convention is the 'fat model / thin view' pattern: domain logic for a single model lives as model methods; cross-model orchestration that does not belong to one model lives in a service layer (`services/`, plain Python modules or classes with no HTTP dependencies).
@@ -544,7 +526,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Django Design Philosophies: Models include domain logic; views are simple (https://docs.djangoproject.com/en/6.0/misc/design-philosophies/)
   - After: Django Design Philosophies: Include all relevant domain logic (models) (https://docs.djangoproject.com/en/6.0/misc/design-philosophies/)
 
-### 22. PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1
+### 20. PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1
 
 - **Decision why**
   - Before: CI verifies no migration was left ungenerated by running `python manage.py makemigrations --check --dry-run`, which exits nonzero if Django detects model changes that do not yet have a corresponding migration file; this is distinct from `migrate --check`, which instead detects migrations that exist but have not yet been applied to the target database.
@@ -557,7 +539,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: Django docs: Migrations (makemigrations, migrate, commit migration files) (https://docs.djangoproject.com/en/6.0/topics/migrations/)
   - After: Django docs: django-admin (makemigrations --check, migrate --check) (https://docs.djangoproject.com/en/6.1/ref/django-admin/#cmdoption-makemigrations-check)
 
-### 23. PYTHON-FLASK-SERVICE-LAYER-1
+### 21. PYTHON-FLASK-SERVICE-LAYER-1
 
 - **Decision why**
   - After: Flask itself takes no position on where business logic goes; the split comes from the service layer pattern, which Cosmic Python shows on a Flask application.
@@ -565,7 +547,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Flask docs: Application Factories (separating concerns, testability) (https://flask.palletsprojects.com/en/stable/patterns/appfactories/)
   - After: Cosmic Python (Percival & Gregory): Chapter 4 (Our First Use Case: Flask API and Service Layer) (https://www.cosmicpython.com/book/chapter_04_service_layer.html)
 
-### 24. PYTHON-TESTING-PARAMETRIZE-1
+### 22. PYTHON-TESTING-PARAMETRIZE-1
 
 - **Qualifies**
   - Before: PT006 flags a wrong argnames type (a tuple used where a plain string is expected for a single parameter) and PT007 flags a wrong values-list element type.
@@ -577,7 +559,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: When the same test logic must run with multiple different inputs and expected outputs, express it as a single test function decorated with @pytest.mark.parametrize('arg1,arg2,...', [...]) where each element of the list is a (input, expected) tuple or a pytest.param().
   - After: When the same test logic must run with multiple different inputs and expected outputs, express it as a single test function decorated with @pytest.mark.parametrize(('arg1', 'arg2'), [...]) where each element of the list is a (input, expected) tuple or a pytest.param().
 
-### 25. ARCH-SERVER-CLIENT-PROJECTION-1
+### 23. ARCH-SERVER-CLIENT-PROJECTION-1
 
 - **Decision why**
   - Before: This is the same discipline ARCH-API-DTOS-1 and ARCH-RESPONSE-FIELD-PROJECTION-1 apply to a conventional JSON API response, generalized to the SSR/RSC hydration channel, which carries data to the browser just as surely as a fetch response does even though it never appears in the network tab as a traditional XHR.
@@ -586,7 +568,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Next.js docs: Server and Client Components: props passed from a Server Component to a Client Component must be serializable, and are included in the client bundle's hydration payload (https://nextjs.org/docs/app/getting-started/server-and-client-components#how-do-server-and-client-components-work-in-nextjs)
   - After: Next.js docs: Server and Client Components: props passed from a Server Component to a Client Component are serialized into the RSC Payload, which is inlined in the page's HTML on the initial load (https://nextjs.org/docs/app/getting-started/server-and-client-components#how-do-server-and-client-components-work-in-nextjs)
 
-### 26. AI-APP-NO-BROWSER-PROVIDER-CALLS-1
+### 24. AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 
 - **Decision why**
   - Before: A model provider key used from the browser is readable by anyone who opens the developer tools, and with it a visitor can spend on the app's account, run up usage until the provider cuts the app off or call the model as the app (OWASP LLM02 and LLM10).
@@ -597,7 +579,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: OWASP Top 10 for LLM Applications: LLM02:2026 Sensitive Information Disclosure (https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/)
   - After: OWASP Top 10 for LLM Applications: LLM06:2026 Unbounded Consumption (Denial of Wallet) (https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/)
 
-### 27. CICD-DEPENDENCY-AUDIT-1
+### 25. CICD-DEPENDENCY-AUDIT-1
 
 - **Qualifies**
   - Before: No ranges install = "curl -sSfL https://github.com/google/osv-scanner/releases/download/v<x.y.z>/osv-scanner_linux_amd64 -o osv-scanner && chmod +x osv-scanner && sudo mv osv-scanner /usr/local/bin/" command = "osv-scanner -r ." severity = "high" in_loop = false # CI-only cadences (weekly, per-PR, manual); set true for the every-pass option
@@ -627,7 +609,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Scan dependencies run: osv-scanner -r . 2>&1 || exit 1 ``` Replace `<x.y.z>` with an exact pinned osv-scanner version.
   - After: Scan dependencies run: osv-scanner scan source -r . 2>&1 || exit 1 ``` Replace `<x.y.z>` with an exact pinned osv-scanner version and `<full commit SHA>` with the commit of the actions/checkout release.
 
-### 28. CICD-CODEQL-SECURITY-SCAN-1
+### 26. CICD-CODEQL-SECURITY-SCAN-1
 
 - **Decision question**
   - Before: How does the project run the CodeQL security suite in CI: on a public/open-source repository where CodeQL is free, or via paid GitHub Advanced Security for a private/closed-source repository?
@@ -661,7 +643,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - After: GitHub docs: About GitHub Advanced Security (GitHub Code Security and GitHub Secret Protection) (https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security)
   - After: GitHub docs: CodeQL build options and steps for compiled languages (build modes none, autobuild and manual) (https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-build-options-and-steps-for-compiled-languages)
 
-### 29. CICD-SEMGREP-SECURITY-SCAN-1
+### 27. CICD-SEMGREP-SECURITY-SCAN-1
 
 - **Option `semgrep-community-edition`, directive**
   - Before: Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry ships roughly 3,000 community rules across languages).
@@ -670,7 +652,7 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) without a license.
   - After: Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) at no cost, with the registry rules limited to internal business use by the Semgrep Rules License.
 
-### 30. ARCH-TRIGGER-ENV-1
+### 28. ARCH-TRIGGER-ENV-1
 
 - **Option `git-ref-environment-immutable-prod-tags`, directive**
   - Before: Hotfixes branch from the broken tag.
@@ -681,7 +663,7 @@ Sentences that did not change are not repeated. The version of each rule went up
 - **Sources**
   - After: Microsoft: How Microsoft develops with DevOps (release hotfixes start in main and are cherry-picked) (https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops)
 
-### 31. INTEGRATION-API-CONTRACT-1
+### 29. INTEGRATION-API-CONTRACT-1
 
 - **Qualifies**
   - Before: Checked across the whole assembled system rather than per-component: a per-stack extractor normalizes each repo into produced routes (method, normalized path, request/response shape, status codes) and consumed calls, matched by method and normalized path with field names compared case-insensitively so only genuine drift fails; a stack with no extractor is reported review-tier for human QA, never a faked pass.
@@ -692,7 +674,7 @@ Sentences that did not change are not repeated. The version of each rule went up
 - **Sources**
   - After: MDN: 502 Bad Gateway (sent by a server that acts as a gateway or proxy) (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502)
 
-### 32. PROCESS-ADO-LINK-1
+### 30. PROCESS-ADO-LINK-1
 
 - **Decision why**
   - Before: A work-item reference in the commit subject and PR title is what lets the tracker (Azure Boards, Jira, GitHub Issues) auto-link the code change to the work item that motivated it, giving a bidirectional traceability trail from requirement to commit.
@@ -704,20 +686,59 @@ Sentences that did not change are not repeated. The version of each rule went up
   - Before: Add the project's configured ticket prefix (for example AB#123 for Azure Boards) to the end of the commit subject, and to the PR title when PR coverage is enabled.
   - After: Add the project's configured ticket prefix (for example AB#123 for Azure Boards) to the end of the commit subject, and to the PR title and description when PR coverage is enabled.
 
-### 33. ORCH-BUDGET-MONITOR-1
+### 31. ORCH-BUDGET-MONITOR-1
 
 - **Sources**
   - Before: OWASP Top 10 for LLM Applications, LLM10:2025 Unbounded Consumption (quotas, resource limits and timeouts keep model use from running up unbounded cost) (https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/)
   - After: OWASP Top 10 for LLM Applications, LLM06:2026 Unbounded Consumption (budget ceilings that halt inference; step, time and per-run cost limits on agents) (https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/)
 
-### 34. ORCH-AUTOCALLS-LEDGER-1
+### 32. ORCH-AUTOCALLS-LEDGER-1
 
 - **Sources**
   - Before: OWASP Top 10 for LLM Applications, LLM06:2025 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions) (https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
   - After: OWASP Top 10 for LLM Applications, LLM03:2026 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions) (https://genai.owasp.org/llm2026/llm032026-excessive-agency/)
 
-### 35. ORCH-TRAINING-CUTOFF-1
+### 33. ORCH-TRAINING-CUTOFF-1
 
 - **Sources**
   - Before: OWASP Top 10 for LLM Applications: LLM09:2025 Misinformation (https://genai.owasp.org/llm-top-10/)
   - After: OWASP Top 10 for LLM Applications: LLM07:2026 Misinformation (https://genai.owasp.org/llm2026/llm072026-misinformation/)
+
+### 34. PYTHON-DJANGO-SELECT-RELATED-1
+
+- **Title**
+  - Before: select_related and prefetch_related are used to avoid N+1 queries on related objects
+  - After: Related objects are loaded in batches (select_related, prefetch_related) to avoid N+1 queries
+- **Decision why**
+  - Before: Django's lazy-loading default means that accessing `order.customer.name` inside a loop fires one query per loop iteration.
+  - After: Django's default fetch mode loads a missing related object for one instance at a time, which means that accessing `order.customer.name` inside a loop fires one query per loop iteration.
+- **Decision why**
+  - After: Django 6.1 adds fetch modes: `fetch_mode(models.FETCH_PEERS)` fetches a missing ForeignKey or OneToOne object for all instances of the queryset in one query, but does not affect the queries of related managers.
+- **Option `select-related-or-prefetch-related`, directive**
+  - After: On Django 6.1 or newer, `.fetch_mode(models.FETCH_PEERS)` on the queryset or its manager also meets this for ForeignKey and OneToOne traversals (and their reverse OneToOne accessors), because the related objects of the whole queryset are fetched in one query. It does not batch ManyToMany or reverse ForeignKey managers, which still need `prefetch_related`.
+- **Option `select-related-or-prefetch-related`, directive**
+  - Before: Accessing a related object attribute on each item in a queryset loop without a corresponding `select_related` or `prefetch_related` is the antipattern.
+  - After: Accessing a related object attribute on each item in a queryset loop without any of these is the antipattern.
+- **Option `lazy-loading-accepted`, directive**
+  - Before: Related objects are accessed via attribute traversal as needed, with no `select_related` or `prefetch_related`; the resulting N+1 queries are accepted.
+  - After: Related objects are accessed via attribute traversal as needed, with no `select_related`, `prefetch_related` or batching fetch mode; the resulting N+1 queries are accepted.
+- **Sources**
+  - After: Django docs: Fetch modes (FETCH_ONE, FETCH_PEERS and the fields they apply to) (https://docs.djangoproject.com/en/6.1/topics/db/fetch-modes/)
+
+### 35. PYTHON-FLASK-PARAMETERIZED-SQL-1
+
+- **Title**
+  - Before: Database queries use SQLAlchemy ORM or parameterized text() expressions; f-strings in SQL are forbidden
+  - After: Database queries use the SQLAlchemy ORM or bound parameters; f-strings in SQL are forbidden
+- **Qualifies**
+  - Before: Enforced by Bandit (B608), Semgrep, or Ruff (S608) flagging f-strings, `%`-formatting, `.format()` or string concatenation inside `session.execute()`, `connection.execute()`, `cursor.execute()` or `db.engine.execute()`.
+  - After: Enforced by Bandit (B608), Semgrep, or Ruff (S608) flagging f-strings, `%`-formatting, `.format()` or string concatenation inside `session.execute()`, `connection.execute()`, `cursor.execute()` or, before SQLAlchemy 2.0, `db.engine.execute()`.
+- **Decision why**
+  - After: SQLAlchemy 2.1 adds `tstring()`, which takes a Python 3.14 template string and turns each interpolated Python value into a bound value.
+- **Option `orm-or-text-with-bindparams`, directive**
+  - Before: All database queries use the SQLAlchemy ORM query API (`.filter()`, `.filter_by()`, `select()` with `.where()`, etc.) or, when raw SQL is required, `sqlalchemy.text(sql_string)` with bind parameters passed as a dict (`:named` style) to `session.execute()` or `connection.execute()`. f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden.
+  - After: All database queries use the SQLAlchemy ORM query API (`.filter()`, `.filter_by()`, `select()` with `.where()`, etc.) or, when raw SQL is required, `sqlalchemy.text(sql_string)` with bind parameters passed as a dict (`:named` style) to `session.execute()` or `connection.execute()`, or `sqlalchemy.tstring(t"...")` (SQLAlchemy 2.1 with Python 3.14), which binds each interpolated Python value. A t-string is safe only inside `tstring()`; the `t` prefix is what separates it from a forbidden f-string. f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden.
+- **Sources**
+  - Before: Ruff S608: hardcoded-sql-expression (https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/)
+  - After: Ruff S608: suspicious-sql-string-construction (https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/)
+  - After: SQLAlchemy 2.1: What's New (tstring() binds the values of a template string) (https://docs.sqlalchemy.org/en/21/changelog/migration_21.html)
