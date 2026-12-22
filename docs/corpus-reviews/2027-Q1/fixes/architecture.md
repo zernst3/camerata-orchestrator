@@ -116,6 +116,40 @@ built here because no other branch had it.
 The bar of #1663 (found and silent in three runs of three with a real model) is **not met yet**: no
 model was run here. The planted apps and files are ready for it.
 
+## The code cases for the run with a real model
+
+Eighteen rules change what is reported. Each has a correct and an unsafe case:
+
+- 12 are in `crates/rules/tests/fixtures/corpus_fix_architecture/`, named `<case>_right` and
+  `<case>_unsafe`. `crates/rules/tests/architecture_2027_q1_code_cases.rs` holds that every unsafe case
+  has a fault its rule names and that its correct twin does not. Put `shared.requirements.txt` beside a
+  Python case as `requirements.txt`: the answer for `yaml.load` depends on the version of PyYAML.
+- ARCH-EXACT-DECIMALS-1 (`yen_*`), UI-AUTH-TOKEN-STORAGE-1 (`login_*`) and
+  ARCH-TOKEN-REFRESH-ROTATION-1 (`rotation_*`) have the pairs that `corpus_fix_architecture.rs` reads,
+  in the same folder. Put a `rotation_*` file in place as `supabase/config.toml`.
+- ARCH-STRICT-LAYERING-1, ARCH-HANDLER-NO-DB-1 and ARCH-REPO-PER-AGGREGATE-1 are about a whole app. Their
+  cases are the three small apps in `crates/checks/tests/fixtures/database_layer_apps/`: `no_layer` and
+  `layer_kept` are silent, `layer_gone_around` is one problem.
+
+UI-UTC-DATES-1, ARCH-UTC-TIMESTAMPS-1 and UI-QUERY-LIBRARY-1 are of the kind `decision`. Their unsafe
+case is reported when the project chose the option the library recommends. **No model has judged the
+cases yet.**
+
+| Rule | Correct case | Expected | Unsafe case | Expected |
+|---|---|---|---|---|
+| ARCH-IDEMPOTENCY-KEYS-1 | `idempotency_right.ts` | silent | `idempotency_unsafe.ts` | reported: a POST that charges and a PUT that sends an email, both without a key |
+| ARCH-STRUCTURED-ERRORS-1 | `structured_errors_right.ts` | silent | `structured_errors_unsafe.ts` | reported: one route answers with a plain string and another with a shape of its own |
+| ARCH-NO-LEAKY-ERROR-DETAILS-1 | `error_details_right.cs` | silent | `error_details_unsafe.cs` | reported: the message and the stack trace go into every error response |
+| SQL-DB-INDEX-1 | `fk_index_right.sql` | silent | `fk_index_unsafe.sql` | reported: two foreign keys and no index or key that starts with either |
+| UI-UTC-DATES-1 | `dates_right.tsx` | silent | `dates_unsafe.tsx` | reported: dates formatted in the component with no time zone |
+| ARCH-UTC-TIMESTAMPS-1 | `timestamps_right.py` | silent | `timestamps_unsafe.py` | reported: `datetime.now()` without a zone for a moment that has happened |
+| ARCH-BOUNDARY-VALIDATION-1 | `boundary_validation_right.ts` | silent | `boundary_validation_unsafe.ts` | reported: the body is cast to a type and nothing checks it |
+| UI-QUERY-LIBRARY-1 | `query_library_right.tsx` | silent | `query_library_unsafe.tsx` | reported: the browser fetches in an effect and stores the answer by hand |
+| ARCH-NO-STORE-SENSITIVE-RESPONSES-1 | `no_store_right.ts` | silent | `no_store_unsafe.ts` | reported: the token response says `private, no-cache, max-age=0` and not `no-store` |
+| SEC-NO-UNSAFE-DESERIALIZATION-1 | `yaml_loader_right.py` | silent | `yaml_loader_unsafe.py` | reported: `yaml.load` with `FullLoader` on a request body, and the project pins PyYAML 5.3.1 |
+| ARCH-REPO-RETURNS-DOMAIN-1 | `repo_returns_right.cs` | silent | `repo_returns_unsafe.cs` | reported: the repository hands out a `DataRow` |
+| ARCH-SERVICE-DI-1 | `service_di_right.ts` | silent | `service_di_unsafe.ts` | reported: the service builds its own repository and its own connection pool |
+
 ## Choices for the owner
 
 Nothing in this table is built. The most urgent come first.
