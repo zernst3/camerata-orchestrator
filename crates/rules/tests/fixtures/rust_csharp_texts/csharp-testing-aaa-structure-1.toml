@@ -1,0 +1,25 @@
+rule = "CSHARP-TESTING-AAA-STRUCTURE-1"
+gone = [
+    "mandated by Microsoft",
+    "three labeled sections",
+]
+
+[[silent]]
+code = "var calc = new Calculator(); var sum = calc.Add(\"0,1\"); Assert.Equal(1, sum); // no comments"
+because = "Comments that name them are optional"
+
+[[silent]]
+code = "Assert.Throws<OverflowException>(() => calc.Add(MaximumPlusOne));"
+because = "An assertion that runs the action itself, such as Assert.Throws, may hold the Act"
+
+[[silent]]
+code = "Assert.Equal(200, reply.Code); Assert.Equal(\"Ana\", reply.Name);"
+because = "Several assertions on the same outcome are fine"
+
+[[reported]]
+code = "cart.Add(book); Assert.Equal(1, cart.Count); cart.Remove(book); Assert.Equal(0, cart.Count);"
+because = "A test can invoke the system under test multiple times in sequence and assert after each call"
+
+[[reported]]
+code = "foreach (var c in cases) Assert.Equal(c.Sum, calc.Add(c.Input));"
+because = "Test methods use foreach or if/else to cover multiple inputs"
