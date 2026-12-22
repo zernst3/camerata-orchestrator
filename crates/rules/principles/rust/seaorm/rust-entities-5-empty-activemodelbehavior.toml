@@ -1,5 +1,5 @@
 id = "RUST-ENTITIES-5"
-version = 3
+version = 4
 title = "Empty ActiveModelBehavior unless a hook is genuinely needed"
 domain = "rust:seaorm"
 layer = "library"
@@ -33,7 +33,7 @@ why = "Trades the empty-by-default rule's silence for visual uniformity but spen
 id = "entities-without-hooks-omit-the-activemodelbehav"
 label = "Omit ActiveModelBehavior impl for hookless entities"
 directive = "entities without hooks omit the ActiveModelBehavior impl block on their ActiveModel entirely instead of keeping an empty one"
-why = "Contradicts SeaORM's official entity-format guidance, which explicitly directs entity authors not to delete the impl block even when it is empty: omitting it may cause compilation issues on future framework versions that expect the impl to be present."
+why = "Contradicts SeaORM's official entity-format guidance, which explicitly directs entity authors not to delete the impl block even when it is empty: omitting it does not compile, because the Entity trait requires the impl. The `DeriveActiveModelBehavior` derive counts as the impl."
 
 [[sources]]
 url = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
