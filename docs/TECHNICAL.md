@@ -13114,18 +13114,19 @@ The cockpit's top-level state machine is `CockpitScreen` (Projects / InProject).
 `CockpitShell` renders `ProjectGate` until a project is opened, then `CockpitApp`.
 
 Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects
-the active tab. The nav order is: **Onboard repos · Governed Development · Rules ·
-Routines · Repository Workspace · Settings · Docs.**
+the active tab. The nav order is: **Inspection · Governed Development · Rules ·
+Routines · Repository Workspace · Design Canvas · Docs · Settings.**
 
 | Variant | Nav label | What it shows |
 |---|---|---|
-| `Onboard` | "Onboard repos" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
+| `Onboard` | "Inspection" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
 | `Stories` | "Governed Development" (the default landing tab) | The Issue Management + WorkItem table + UoW cards + dev-controls surface. Renders `GovernedDevPage`. No settings gear or popup on this page. |
 | `Rules` | "Rules" | Active project ruleset management after onboarding. Rule tables grouped by domain (corpus folder), collapsed by default; clicking a row opens a rule-detail modal. Rules-only: model config is in Settings. |
 | `Routines` | "Routines" | Scheduled-routine dashboard. |
 | `Workspace` | "Repository Workspace" | Local workspace: clone repos, checkout status, ship (push + PR). |
-| `Settings` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
+| `Design` | "Design Canvas" | AI-assisted design canvas: create and navigate a draft work-hierarchy tree, author each node with AI, materialize proposed children and batch-publish. Renders `DesignCanvasView`. |
 | `Docs` | "Docs" | In-app documentation viewer: `USER_GUIDE.md` and `TECHNICAL.md` rendered as markdown. |
+| `Credentials` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
 
 `CockpitNav` (`fn CockpitNav(view: Signal<CockpitView>)`) renders the tab bar;
 clicking sets `view.set(...)`.
