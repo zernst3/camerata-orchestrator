@@ -33,10 +33,15 @@ folder first, then run each inspect line once, in a new empty folder each time: 
 its own `CAMERATA_DATA_DIR` and `CAMERATA_STATE_DIR` inside that folder.
 
 What a run writes: its data and state under its folder (`data/` and `state/`, with the saved
-run and its `report.json` under `state/runs/`). It writes `inspection.zip` only when the release
-gate lets the package out. A planted case rated high has no reviewer decision on the command
-line, so the gate usually holds the run for decisions and writes no package; the saved run is
-what the compare reads either way.
+run and its `report.json` under `state/camerata/runs/<run id>/`). It writes `inspection.zip`
+only when the release gate lets the package out. A planted case rated high has no reviewer
+decision on the command line, so the gate usually holds the run for decisions and writes no
+package; the saved run is what the compare reads either way. To compare the package too, bring
+the run into the app (`camerata run import --run <run id>` with the same two folders), decide
+the held rows, export and save the package as `inspection.zip` in the run's folder, beside
+`state/`: the export writes no run id, so the compare takes the package's id and whether its run
+finished from the saved run beside it. A package given without its saved run is told apart from
+other runs by the minute it started and the commits it read, and is named as not proven.
 
 Then run the printed compare line, which reads the three state folders:
 

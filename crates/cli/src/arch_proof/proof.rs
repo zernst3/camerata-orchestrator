@@ -3,16 +3,23 @@
 //! The bar asks for three different runs. A run is known by what its own form records: a saved
 //! run by its record (`run.json`: its id, when it started, whether it finished, the rule library
 //! it loaded) and its report's provenance (the commit of each repository it read); a client
-//! package by its provenance (when the inspection started, the commits, the rule library). A
-//! findings file on its own records none of it and is known by its rows only.
+//! package by what the export writes in `json/inspection.json` (`provenance`): the minute the
+//! inspection started (`generated_at`), the commits (`audited_refs`), the rule library
+//! (`scanned_with`) and, on the operator's own package of a run that did not finish, why
+//! (`internal_incomplete`). The export writes no run id, so a package takes its id and whether
+//! its run finished from the saved inspection beside it (`state` in the folder of the package,
+//! the layout `camerata arch-proof build` prints), never from a field added to what a client
+//! gets. A findings file on its own records none of it and is known by its rows only.
 //!
-//! Two runs are one run when they share an id, or the same start on the same commits, or, when
-//! either of them proves neither, the same rows: a state folder, its `report.json` and its package
-//! are one run in three forms. A run that did not finish, that loaded another rule library than
+//! Two runs are one run when they share an id, or the same start on the same commits (to the
+//! minute when one of them is a package that knows its start only to the minute), or, when either
+//! of them proves neither, the same rows: a state folder, its `report.json` and its package are
+//! one run in three forms. A run that did not finish, that loaded another rule library than
 //! the compare reads or that read another version of an app than the other runs (or than this
 //! checkout builds) is refused, naming the run and the reason.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -60,6 +67,33 @@ pub struct RunProof {
     pub finished: Finished,
     /// A saved report without its `run.json` beside it.
     pub no_record: bool,
+    /// For a package: the saved inspection beside it that it was matched to, which gave it its id
+    /// and whether it finished. `None` for a package without one, which proves less.
+    pub saved_beside: Option<PathBuf>,
+}
+
+/// How the export writes the start of an inspection (`generated_at`; the export's own
+/// `GENERATED_AT_FORMAT`).
+pub const PACKAGE_START_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
+
+/// The folder beside a package that holds its saved inspection, as the printed lines lay a run
+/// out (`run/inspection.zip`, `run/state`).
+pub const STATE_BESIDE: &str = "state";
+
+/// A start to the minute, as the export writes it: from a saved run's RFC 3339 start or from a
+/// package's `generated_at`. `None` when it reads as neither.
+pub fn start_minute(start: &str) -> Option<String> {
+    let start = start.trim();
+    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(start) {
+        return Some(
+            at.with_timezone(&chrono::Utc)
+                .format(PACKAGE_START_FORMAT)
+                .to_string(),
+        );
+    }
+    chrono::NaiveDateTime::parse_from_str(start, PACKAGE_START_FORMAT)
+        .ok()
+        .map(|at| at.format(PACKAGE_START_FORMAT).to_string())
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -89,14 +123,63 @@ impl RunProof {
             started,
             commits,
             corpus_version,
-            // A package is written only for a run that finished.
-            finished: if form == Form::Package {
-                Finished::Yes
-            } else {
-                Finished::NotKnown
-            },
+            finished: Finished::NotKnown,
             no_record: false,
+            saved_beside: None,
         }
+    }
+
+    /// From a package's `json/inspection.json` provenance and its `manifest.json`: the start to
+    /// the minute, the commits, the rule library, and whether it finished (a package records why
+    /// a run did not finish only on the operator's own package of such a run). A package whose
+    /// start does not read is refused: it cannot be told apart from another run.
+    pub fn from_package(provenance: &Value, manifest: &Value) -> Result<Self, String> {
+        let mut proof = Self::from_provenance(Form::Package, provenance);
+        let written = text(&provenance["generated_at"]).or_else(|| text(&manifest["generated_at"]));
+        proof.started = Some(written.as_deref().and_then(start_minute).ok_or_else(|| {
+            format!(
+                "its {} gives no start that reads ({}): which run it is cannot be proven, give \
+                 the run folder",
+                camerata_api_types::package_paths::INSPECTION_JSON,
+                written.as_deref().unwrap_or("none")
+            )
+        })?);
+        let mut reasons: Vec<String> = text(&provenance["internal_incomplete"])
+            .into_iter()
+            .collect();
+        for reason in manifest["inspection"]["incomplete"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(text)
+        {
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        proof.finished = if reasons.is_empty() {
+            Finished::Yes
+        } else {
+            Finished::No(reasons.join("; "))
+        };
+        Ok(proof)
+    }
+
+    /// The package's run as the saved inspection beside it records it: its id, its start and
+    /// whether it finished. The package keeps its own commits and rule library.
+    pub fn with_saved_beside(mut self, saved: &RunProof, at: &Path) -> Self {
+        self.run_id.clone_from(&saved.run_id);
+        self.started.clone_from(&saved.started);
+        self.finished = saved.finished.clone();
+        self.saved_beside = Some(at.to_path_buf());
+        self
+    }
+
+    /// Whether a saved run is the run this package was exported from: the same start to the
+    /// minute on the same commits.
+    pub fn exported_from(&self, saved: &RunProof) -> bool {
+        let minute = |p: &RunProof| p.started.as_deref().and_then(start_minute);
+        minute(self).is_some() && minute(self) == minute(saved) && self.commits == saved.commits
     }
 
     /// Add what the run's own record (`run.json`) says: its id, its start, the rule library it
@@ -158,11 +241,24 @@ fn rows_key(input: &RunInput) -> (Vec<String>, Vec<String>) {
 pub fn same_run(a: &RunInput, b: &RunInput) -> Option<String> {
     let (pa, pb) = (&a.proof, &b.proof);
     if let (Some(x), Some(y)) = (&pa.run_id, &pb.run_id) {
-        if x == y {
-            return Some(format!("the same run id {x}"));
-        }
+        // Two ids decide: a run id is never shared by two runs.
+        return (x == y).then(|| format!("the same run id {x}"));
     }
     if let (Some(x), Some(y)) = (&pa.started, &pb.started) {
+        // A package without its saved run knows its start to the minute only, so the two are
+        // compared to the minute then: two runs that start in one minute on the same commits read
+        // as one, which errs on the safe side (their run folders tell them apart).
+        let coarse = [pa, pb]
+            .iter()
+            .any(|p| p.form == Form::Package && p.saved_beside.is_none());
+        let (x, y) = if coarse {
+            (
+                start_minute(x).unwrap_or_else(|| x.clone()),
+                start_minute(y).unwrap_or_else(|| y.clone()),
+            )
+        } else {
+            (x.clone(), y.clone())
+        };
         if x == y && pa.commits == pb.commits {
             return Some(format!("the same start {x} on the same commits"));
         }
@@ -252,6 +348,12 @@ pub fn check_runs(
             not_proven.push(format!(
                 "{short} is a findings file on its own: which run it is, what it read and \
                  whether it finished are not proven"
+            ));
+        } else if proof.form == Form::Package && proof.saved_beside.is_none() {
+            not_proven.push(format!(
+                "{short} is a package without its saved inspection beside it ({STATE_BESIDE} in \
+                 its folder): its run id is not proven, and it is told apart from other runs by \
+                 its start to the minute and its commits"
             ));
         } else if proof.no_record {
             not_proven.push(format!(

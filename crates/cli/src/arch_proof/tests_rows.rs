@@ -157,8 +157,11 @@ fn a_package_is_read_whole() {
             ),
             (
                 "json/inspection.json",
-                json!({ "provenance": { "repos": ["acme/acme-x", "acme/acme-x-right"] } })
-                    .to_string(),
+                json!({ "provenance": {
+                    "repos": ["acme/acme-x", "acme/acme-x-right"],
+                    "generated_at": "2026-12-20 10:00 UTC",
+                } })
+                .to_string(),
             ),
         ],
     );
@@ -353,6 +356,23 @@ fn a_state_folder_with_one_saved_run_is_read_as_that_run() {
     std::fs::write(second.join("report.json"), saved_report(vec![])).unwrap();
     let problem = run_problem(run_from_path(state.path()));
     assert!(problem.contains("2 saved runs"), "{problem}");
+}
+
+#[test]
+fn a_state_folder_as_camerata_inspect_leaves_it_is_read_as_its_run() {
+    // `CAMERATA_STATE_DIR=run/state` keeps the runs under `camerata/runs/<id>`: the folder the
+    // printed compare line names.
+    let state = tempfile::tempdir().unwrap();
+    let run = camerata_api_types::state_dir::dir_from(Some(state.path().as_os_str()), None, None)
+        .join("runs")
+        .join("20261222T090000Z-abc123");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(
+        run.join("report.json"),
+        saved_report(vec![finding("ARCH-EXAMPLE-1", "high")]),
+    )
+    .unwrap();
+    assert_eq!(run_from_path(state.path()).unwrap().rows.len(), 1);
 }
 
 // ── Edges and damage (#1661 points 1 and 5) ───────────────────────────────────────────────────

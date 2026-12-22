@@ -7,18 +7,23 @@
 //!
 //! A planted case rated high has no reviewer decision on the command line, so the gate holds the
 //! run for decisions, as it holds a real run: the test checks that this is the gate's only
-//! refusal (every other check of the client package passed) and compares the saved run, which
-//! is what the real runs are compared from.
+//! refusal (every other check of the client package passed). It then exports the package the way
+//! the reviewer's export goes once every held row is decided: the saved report through the one
+//! assembly and the one release gate every export takes. Each run is laid out as the printed
+//! lines lay a real run out (`run/state`, the state folder, and `run/inspection.zip`), and the
+//! compare reads exactly what the export wrote: which run a package is, whether it finished, when
+//! it started and with which rules and commits (review of PR 1702).
 #![allow(clippy::unwrap_used)]
 
 mod arch_proof_kit;
 mod rehearsal;
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use camerata::arch_proof::build::built_commits;
-use camerata::arch_proof::cli::{compare, compare_built};
+use camerata::arch_proof::cli::compare_built;
 use camerata::arch_proof::key::load_keys;
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
 
@@ -42,66 +47,176 @@ async fn corpus() -> camerata_rules::RuleSet {
         .unwrap()
 }
 
+/// One run of `app` and `twin` laid out under `root` as the printed lines lay a run out: its state
+/// folder `root/state` (the saved inspection) and, once the held rows are decided, its package
+/// `root/inspection.zip`. Returns the state folder and the package.
+async fn one_run(
+    app: &str,
+    twin: &str,
+    root: &Path,
+    corpus: &camerata_rules::RuleSet,
+) -> (PathBuf, PathBuf) {
+    let state = root.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let _guards = rehearsal::zero_token_env(&state);
+    let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+
+    let answers = arch_proof_kit::load_answers(&fixtures_root().join("answers"));
+    let answers: Vec<_> = answers.into_iter().filter(|a| a.app == app).collect();
+    assert!(!answers.is_empty(), "{app} has saved answers");
+    let played = arch_proof_kit::play(&apps_root(), app, twin, answers).await;
+    if let Some(outcome) = &played.outcome {
+        assert!(
+            outcome.incomplete_reasons.is_empty(),
+            "the inspection finished: {:?}",
+            outcome.incomplete_reasons
+        );
+    }
+    if let Some(held) = &played.held {
+        assert!(held.contains("reviewer decision"), "{held}");
+    }
+
+    // No text of a key went to any model call: not the finder, not a stand-in, not a batch.
+    let mut sent: Vec<String> = played.seen.bodies.lock().unwrap().clone();
+    sent.extend(played.batch_prompts.iter().cloned());
+    assert!(!sent.is_empty(), "the model calls were recorded");
+    for text in key_only_texts() {
+        for body in &sent {
+            assert!(
+                !body.contains(&text),
+                "a model call was sent key text `{text}`"
+            );
+        }
+    }
+
+    let package = root.join("inspection.zip");
+    match &played.export {
+        Some(written) => {
+            std::fs::copy(written, &package).unwrap();
+        }
+        None => export_decided(&played.run, corpus, &package, false).await,
+    }
+    (state, package)
+}
+
+/// The package of a saved run once the reviewer has decided every held row (each confirmed): the
+/// saved report sealed as the recheck seals it, through the one assembly
+/// (`release_gate::build_product_package`) and the one gate every export takes, with the options
+/// the command line's export sets. `unfinished` adds a failed part and exports it as the
+/// operator's own package of a run that did not finish (`release_internal`).
+async fn export_decided(run: &Path, corpus: &camerata_rules::RuleSet, to: &Path, unfinished: bool) {
+    use camerata_server::report_export::{
+        finding_key, DispositionWire, ReportOptions, ReviewedReport,
+    };
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(run.join("report.json")).unwrap()).unwrap();
+    if unfinished {
+        saved["failed_passes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "repo": format!("{}/acme-arch-shop-right", camerata::arch_proof::cli::OWNER),
+                "pass": "finder",
+                "reason": "the model provider could not be reached",
+                "files_not_reviewed": 4,
+            }));
+    }
+    let report: camerata_server::onboard::ScanReport = serde_json::from_value(saved).unwrap();
+    let sealed = report.seal();
+    let decided: HashMap<String, DispositionWire> = sealed
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                finding_key(f),
+                DispositionWire {
+                    state: "Confirmed".to_string(),
+                    ..DispositionWire::default()
+                },
+            )
+        })
+        .collect();
+    let mut options = ReportOptions::default();
+    options.apply_env_defaults();
+    options.client_name = "Acme Proof".to_string();
+    options.internal = unfinished;
+    let package = camerata_server::release_gate::build_product_package(
+        &ReviewedReport::unreviewed(&sealed, &decided),
+        Some(corpus),
+        &options,
+    )
+    .await
+    .expect("the package assembles");
+    let released = if unfinished {
+        camerata_server::release_gate::release_internal(package)
+    } else {
+        camerata_server::release_gate::release(package)
+    };
+    std::fs::write(
+        to,
+        released
+            .expect("the release gate lets the decided package out")
+            .bytes,
+    )
+    .unwrap();
+}
+
+/// The saved run folder in a state folder: its one run.
+fn run_folder_in(state: &Path) -> PathBuf {
+    let runs =
+        camerata_api_types::state_dir::dir_from(Some(state.as_os_str()), None, None).join("runs");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&runs)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(found.len(), 1, "one saved run in {}", runs.display());
+    found.remove(0)
+}
+
+fn refusal(
+    result: Result<camerata::arch_proof::cli::Compared, camerata::arch_proof::ProofError>,
+) -> String {
+    match result {
+        Ok(done) => panic!("the compare ran: {}", done.text),
+        Err(e) => e.to_string(),
+    }
+}
+
 fn play_and_compare(app: &'static str, twin: &'static str) {
     rehearsal::on_a_big_stack(async move {
         if !rehearsal::typst_available(app) {
             return;
         }
-        let state = tempfile::tempdir().unwrap();
-        let _guards = rehearsal::zero_token_env(state.path());
-        let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
-
-        let answers = arch_proof_kit::load_answers(&fixtures_root().join("answers"));
-        let answers: Vec<_> = answers.into_iter().filter(|a| a.app == app).collect();
-        assert!(!answers.is_empty(), "{app} has saved answers");
-        let played = arch_proof_kit::play(&apps_root(), app, twin, answers).await;
-        if let Some(outcome) = &played.outcome {
-            assert!(
-                outcome.incomplete_reasons.is_empty(),
-                "the inspection finished: {:?}",
-                outcome.incomplete_reasons
-            );
-        }
-        if let Some(held) = &played.held {
-            assert!(held.contains("reviewer decision"), "{held}");
-        }
-        let mut forms = vec![played.run.clone()];
-        forms.extend(played.export.clone());
-
-        // One run judged at a bar of one: every planted case found, nothing wrongly reported.
+        let corpus = corpus().await;
         let keys = load_keys(&keys_root(), &apps_root()).unwrap();
         let key = keys.iter().find(|k| k.app == app).unwrap();
-        let corpus = corpus().await;
-        // The commits this checkout's apps build to: the saved run read exactly these, so the
-        // compare the command line makes holds.
+        // The commits this checkout's apps build to: the runs read exactly these, so the compare
+        // the command line makes holds.
         let built = built_commits(&apps_root()).await.unwrap();
-        // Each form the run left (its saved run, and its package when the gate let it out) is
-        // compared on its own: together they are one run, which the compare refuses.
-        if forms.len() > 1 {
-            let refused = compare(
-                &forms,
+        let compare_at = |runs: &[PathBuf], bar: usize| {
+            compare_built(
+                runs,
                 &keys_root(),
                 &apps_root(),
                 &corpus,
-                1,
-                DEFAULT_SLACK,
-            )
-            .map(|c| c.text)
-            .unwrap_err()
-            .to_string();
-            assert!(refused.contains("is run-1 again"), "{refused}");
-        }
-        for form in &forms {
-            let compared = compare_built(
-                std::slice::from_ref(form),
-                &keys_root(),
-                &apps_root(),
-                &corpus,
-                1,
+                bar,
                 DEFAULT_SLACK,
                 &built,
             )
-            .unwrap();
+        };
+
+        // Two runs, each laid out as the printed lines lay a real run out.
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let (state_1, package_1) = one_run(app, twin, first.path(), &corpus).await;
+        let (state_2, package_2) = one_run(app, twin, second.path(), &corpus).await;
+
+        // Each form a run leaves, judged on its own at a bar of one: its state folder (what the
+        // printed compare line names) and its package. Every planted case found, nothing wrongly
+        // reported, and the package proves which run it is from the saved inspection beside it.
+        for form in [&state_1, &package_1] {
+            let compared = compare_at(std::slice::from_ref(form), 1).unwrap();
             let verdicts = &compared.json["rules"];
             for rule in &key.rules {
                 assert_eq!(
@@ -128,18 +243,55 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
             }
         }
 
-        // No text of a key went to any model call: not the finder, not a stand-in, not a batch.
-        let mut sent: Vec<String> = played.seen.bodies.lock().unwrap().clone();
-        sent.extend(played.batch_prompts.iter().cloned());
-        assert!(!sent.is_empty(), "the model calls were recorded");
-        for text in key_only_texts() {
-            for body in &sent {
-                assert!(
-                    !body.contains(&text),
-                    "a model call was sent key text `{text}`"
-                );
-            }
-        }
+        // A run's state folder and its own package are one run, known by the run id the saved
+        // inspection beside the package gives it.
+        let id_1 = run_folder_in(&state_1)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let out = refusal(compare_at(&[state_1.clone(), package_1.clone()], 1));
+        assert!(
+            out.contains("is run-1 (") && out.contains(&format!("again (the same run id {id_1})")),
+            "{out}"
+        );
+
+        // The packages of two different runs that found the same rows are two runs, and two runs
+        // pass a bar of two; one run given twice never does.
+        let two = compare_at(&[package_1.clone(), package_2.clone()], 2).unwrap();
+        assert!(two.all_pass, "{}", two.text);
+        let two = compare_at(&[state_1.clone(), state_2.clone()], 2).unwrap();
+        assert!(two.all_pass, "{}", two.text);
+        let out = refusal(compare_at(&[package_1.clone(), package_1.clone()], 2));
+        assert!(out.contains("is run-1 (") && out.contains("again"), "{out}");
+
+        // The package moved away from its saved inspection: it is told apart by its start to the
+        // minute and its commits, so beside its own run's state folder it is still that run, and
+        // on its own it is named as not proven.
+        let away = tempfile::tempdir().unwrap();
+        let moved = away.path().join("inspection.zip");
+        std::fs::copy(&package_1, &moved).unwrap();
+        let out = refusal(compare_at(&[state_1.clone(), moved.clone()], 1));
+        assert!(
+            out.contains("the same start") && out.contains("on the same commits"),
+            "{out}"
+        );
+        let alone = compare_at(std::slice::from_ref(&moved), 1).unwrap();
+        assert!(
+            alone
+                .text
+                .contains("is a package without its saved inspection beside it"),
+            "{}",
+            alone.text
+        );
+
+        // The operator's own package of a run that did not finish is refused, as the export marks
+        // it.
+        let stopped = tempfile::tempdir().unwrap();
+        let unfinished = stopped.path().join("inspection.zip");
+        export_decided(&run_folder_in(&state_1), &corpus, &unfinished, true).await;
+        let out = refusal(compare_at(std::slice::from_ref(&unfinished), 1));
+        assert!(out.contains("did not finish"), "{out}");
     });
 }
 

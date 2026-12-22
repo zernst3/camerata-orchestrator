@@ -6,7 +6,7 @@
 //! compare needs, so a field a later version adds does not break it. A row that lacks one of
 //! them fails the read, naming the row.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
 use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
@@ -14,7 +14,7 @@ use camerata_server::onboard::Finding;
 use camerata_server::run_store::REPORT_FILE;
 use serde_json::Value;
 
-use super::proof::{Form, RunProof};
+use super::proof::{Form, RunProof, STATE_BESIDE};
 use super::ProofError;
 
 /// The mark the export puts before a rule the finder named itself, one the library does not
@@ -214,11 +214,45 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
     let provenance = serde_json::from_str::<Value>(&inspection)
         .map(|v| v["provenance"].clone())
         .unwrap_or(Value::Null);
-    Ok(RunInput {
-        rows,
-        repos,
-        proof: RunProof::from_provenance(Form::Package, &provenance),
-    })
+    let manifest = entries
+        .get("manifest.json")
+        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+        .unwrap_or(Value::Null);
+    let mut proof = RunProof::from_package(&provenance, &manifest).map_err(&fail)?;
+    if let Some((saved, at)) = saved_beside(path, &proof)? {
+        proof = proof.with_saved_beside(&saved, &at);
+    }
+    Ok(RunInput { rows, repos, proof })
+}
+
+/// The saved inspection a package was exported from, when the folder of the package holds it
+/// under `state` (the layout the printed lines make): the saved run that started in the same
+/// minute on the same commits. A saved run there that does not read fails, naming it.
+fn saved_beside(
+    package: &Path,
+    proof: &RunProof,
+) -> Result<Option<(RunProof, PathBuf)>, ProofError> {
+    let Some(state) = package.parent().map(|p| p.join(STATE_BESIDE)) else {
+        return Ok(None);
+    };
+    for report in saved_reports_under(&state) {
+        let run = report.display().to_string();
+        let text = std::fs::read_to_string(&report).map_err(|e| ProofError::Run {
+            run: run.clone(),
+            problem: e.to_string(),
+        })?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| ProofError::Run {
+            run: run.clone(),
+            problem: format!("{REPORT_FILE} is not JSON: {e}"),
+        })?;
+        let saved = RunProof::from_provenance(Form::SavedRun, &value["provenance"]);
+        let saved = with_record(saved, &report, &run)?;
+        if proof.exported_from(&saved) {
+            let folder = report.parent().map_or(report.clone(), Path::to_path_buf);
+            return Ok(Some((saved, folder)));
+        }
+    }
+    Ok(None)
 }
 
 /// The record (`run.json`) beside a saved report, read into its proof. A report without one
@@ -336,13 +370,7 @@ fn saved_report_in(dir: &Path) -> Result<std::path::PathBuf, String> {
     if own.is_file() {
         return Ok(own);
     }
-    let mut runs: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("runs"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path().join(REPORT_FILE))
-        .filter(|p| p.is_file())
-        .collect();
+    let mut runs = saved_reports_under(dir);
     match runs.len() {
         1 => Ok(runs.remove(0)),
         0 => Err(format!(
@@ -352,6 +380,22 @@ fn saved_report_in(dir: &Path) -> Result<std::path::PathBuf, String> {
             "{n} saved runs under its runs folder: name the run folder"
         )),
     }
+}
+
+/// The saved reports of the runs a state folder holds: under `camerata/runs/<id>` as a run with
+/// `CAMERATA_STATE_DIR` set to the folder leaves them (the state folder of the printed lines), or
+/// under `runs/<id>` when the folder given is that `camerata` folder itself. Sorted.
+fn saved_reports_under(dir: &Path) -> Vec<PathBuf> {
+    let app_folder = camerata_api_types::state_dir::dir_from(Some(dir.as_os_str()), None, None);
+    let mut reports: Vec<PathBuf> = [app_folder.join("runs"), dir.join("runs")]
+        .iter()
+        .flat_map(|runs| std::fs::read_dir(runs).into_iter().flatten().flatten())
+        .map(|e| e.path().join(REPORT_FILE))
+        .filter(|p| p.is_file())
+        .collect();
+    reports.sort();
+    reports.dedup();
+    reports
 }
 
 /// The app a repository name belongs to: its last part.

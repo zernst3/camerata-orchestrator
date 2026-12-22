@@ -57,6 +57,7 @@ fn run_folder(dir: &Path, name: &str, s: &Saved) -> PathBuf {
         .collect();
     let provenance = json!({
         "started_at": s.started,
+        "inspection_started_at": s.started,
         "audited_refs": [
             { "repo": "acme/acme-x", "sha": s.commit },
             { "repo": "acme/acme-x-right", "sha": "beef" },
@@ -72,6 +73,7 @@ fn run_folder(dir: &Path, name: &str, s: &Saved) -> PathBuf {
     let record = json!({
         "run_id": s.id,
         "created_at": s.started,
+        "inspection_started_at": s.started,
         "status": s.status,
         "export_held": s.held,
         "incomplete_reasons": if s.status == "incomplete" && !s.held {
@@ -85,20 +87,103 @@ fn run_folder(dir: &Path, name: &str, s: &Saved) -> PathBuf {
     folder
 }
 
-/// The client package of a run: its findings and its inspection document with the provenance.
+/// The client package of a run, its inspection document written by the exporter itself (the
+/// cover the export builds, as `json/inspection.json` carries it), so a key the exporter renames
+/// turns these tests red. `failed` marks a part that failed, exported as the operator's own
+/// (internal) package of a run that did not finish.
 fn package_of(dir: &Path, name: &str, s: &Saved) -> PathBuf {
+    exported_package(dir, name, s, false)
+}
+
+fn exported_package(dir: &Path, name: &str, s: &Saved, failed: bool) -> PathBuf {
+    use camerata_server::onboard::{AuditedRef, ScanProvenance, ScanReport};
+    use camerata_server::report_export::{build_report_json, ReportOptions, ReviewedReport};
     use std::io::Write as _;
+    let audited = |repo: &str, sha: &str| AuditedRef {
+        repo: repo.to_string(),
+        sha: Some(sha.to_string()),
+        ..Default::default()
+    };
+    let repos = vec!["acme/acme-x".to_string(), "acme/acme-x-right".to_string()];
+    let mut report = ScanReport::gated(&repos);
+    report.gated = false;
+    report.message = None;
+    report.provenance = ScanProvenance {
+        audited_refs: vec![
+            audited("acme/acme-x", s.commit),
+            audited("acme/acme-x-right", "beef"),
+        ],
+        started_at: s.started.to_string(),
+        inspection_started_at: Some(s.started.to_string()),
+        scanned_with: s.corpus.clone().map(|corpus| {
+            camerata_server::run_store::engine_pin::ScanBuild {
+                version: "0.0.0".into(),
+                commit: None,
+                dirty: false,
+                corpus_version: Some(corpus),
+            }
+        }),
+        ..Default::default()
+    };
+    if failed {
+        report.failed_passes.push(
+            serde_json::from_value(json!({
+                "repo": "acme/acme-x-right",
+                "pass": "finder",
+                "reason": "the model provider could not be reached",
+                "files_not_reviewed": 3,
+            }))
+            .unwrap(),
+        );
+    }
+    let sealed = report.seal();
+    let options = ReportOptions {
+        client_name: "Acme Proof".into(),
+        internal: failed,
+        ..Default::default()
+    };
+    let reviewed = ReviewedReport::unreviewed(&sealed, &Default::default());
+    let report_json = build_report_json(&reviewed, None, &options);
+    let inspection = camerata_server::xlsx_export::build_findings_export(
+        &reviewed,
+        None,
+        &report_json,
+        &options.chosen_options,
+    );
     let path = dir.join(name);
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for (entry, text) in [
+        (
+            camerata_api_types::package_paths::ALL_FINDINGS_JSON,
+            planted_rows().to_string(),
+        ),
+        (
+            camerata_api_types::package_paths::INSPECTION_JSON,
+            serde_json::to_string(&inspection).unwrap(),
+        ),
+    ] {
+        zip.start_file(entry, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    path
+}
+
+/// A package whose inspection document gives no start the compare can read.
+fn package_without_a_start(dir: &Path, name: &str) -> PathBuf {
+    use std::io::Write as _;
+    let path = dir.join(name);
     let inspection = json!({ "provenance": {
         "repos": ["acme/acme-x", "acme/acme-x-right"],
-        "started_at": s.started,
         "audited_refs": [
-            { "repo": "acme/acme-x", "sha": s.commit },
+            { "repo": "acme/acme-x", "sha": "c0ffee" },
             { "repo": "acme/acme-x-right", "sha": "beef" },
         ],
-        "scanned_with": { "corpus_version": s.corpus },
+        "scanned_with": { "corpus_version": current() },
+        "generated_at": "soon",
     }});
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
     for (entry, text) in [
         (
             camerata_api_types::package_paths::ALL_FINDINGS_JSON,
@@ -117,6 +202,19 @@ fn package_of(dir: &Path, name: &str, s: &Saved) -> PathBuf {
     path
 }
 
+/// The layout the printed lines make: `run/inspection.zip` beside `run/state`, which holds the
+/// saved inspection under `runs/<id>`.
+fn run_with_package(dir: &Path, name: &str, s: &Saved) -> (PathBuf, PathBuf) {
+    let root = dir.join(name);
+    let runs =
+        camerata_api_types::state_dir::dir_from(Some(root.join("state").as_os_str()), None, None)
+            .join("runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    let folder = run_folder(&runs, s.id, s);
+    let zip = package_of(&root, "inspection.zip", s);
+    (folder, zip)
+}
+
 fn refusal(result: Result<super::cli::Compared, ProofError>) -> String {
     match result {
         Ok(done) => panic!("the compare ran: {}", done.text),
@@ -125,7 +223,11 @@ fn refusal(result: Result<super::cli::Compared, ProofError>) -> String {
 }
 
 fn run(runs: &[PathBuf], bar: usize) -> Result<super::cli::Compared, ProofError> {
-    let dir = runs[0].parent().unwrap();
+    // The fixture folder: the nearest folder above the first run that holds the keys.
+    let dir = runs[0]
+        .ancestors()
+        .find(|d| d.join("keys").is_dir())
+        .unwrap();
     let (apps, keys) = (dir.join("apps"), dir.join("keys"));
     compare(runs, &keys, &apps, &rule_set(&[]), bar, 3)
 }
@@ -165,11 +267,151 @@ fn a_run_folder_and_its_report_file_are_one_run() {
 fn a_package_and_the_saved_run_it_came_from_are_one_run() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
-    let s = saved("run-a", "2026-12-20T10:00:00Z");
+    let s = saved("run-a", "2026-12-20T10:00:17Z");
     let folder = run_folder(dir.path(), "r1", &s);
+    // The export writes the start to the minute (`generated_at`), so a package with no saved run
+    // beside it is the run that started in that minute on the same commits.
     let zip = package_of(dir.path(), "r1.zip", &s);
     let out = refusal(run(&[folder, zip], 2));
-    assert!(out.contains("the same start 2026-12-20T10:00:00Z"), "{out}");
+    assert!(
+        out.contains("the same start 2026-12-20 10:00 UTC on the same commits"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_package_beside_its_saved_inspection_is_that_run_by_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let (folder, zip) =
+        run_with_package(dir.path(), "one", &saved("run-a", "2026-12-20T10:00:17Z"));
+    let out = refusal(run(&[zip.clone(), folder], 2));
+    assert!(out.contains("the same run id run-a"), "{out}");
+    // On its own it proves which run it is, so nothing is named as not proven.
+    let done = run(&[zip], 1).unwrap();
+    assert!(done.all_pass, "{}", done.text);
+    assert!(!done.text.contains("not proven"), "{}", done.text);
+}
+
+#[test]
+fn packages_of_two_runs_with_the_same_findings_are_two_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    // Beside their saved runs, and moved away from them: either way two runs, never "the same
+    // findings", because a rule that works finds the same rows each time.
+    let (_, one) = run_with_package(dir.path(), "one", &saved("run-a", "2026-12-20T10:00:17Z"));
+    let (_, two) = run_with_package(dir.path(), "two", &saved("run-b", "2026-12-20T10:00:41Z"));
+    let done = run(&[one, two], 2).unwrap();
+    assert!(done.all_pass, "{}", done.text);
+    let three = package_of(
+        dir.path(),
+        "three.zip",
+        &saved("run-c", "2026-12-20T11:05:00Z"),
+    );
+    let four = package_of(
+        dir.path(),
+        "four.zip",
+        &saved("run-d", "2026-12-20T12:30:00Z"),
+    );
+    let done = run(&[three, four], 2).unwrap();
+    assert!(done.all_pass, "{}", done.text);
+}
+
+#[test]
+fn two_packages_without_their_runs_that_started_in_one_minute_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let one = package_of(
+        dir.path(),
+        "one.zip",
+        &saved("run-a", "2026-12-20T10:00:17Z"),
+    );
+    let two = package_of(
+        dir.path(),
+        "two.zip",
+        &saved("run-b", "2026-12-20T10:00:41Z"),
+    );
+    let out = refusal(run(&[one, two], 2));
+    assert!(out.contains("the same start 2026-12-20 10:00 UTC"), "{out}");
+}
+
+#[test]
+fn a_package_away_from_its_saved_inspection_is_named_as_not_proven() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let zip = package_of(
+        dir.path(),
+        "r1.zip",
+        &saved("run-a", "2026-12-20T10:00:17Z"),
+    );
+    let done = run(&[zip], 1).unwrap();
+    assert!(
+        done.text
+            .contains("run-1 is a package without its saved inspection beside it"),
+        "{}",
+        done.text
+    );
+    // A saved inspection beside it that is another run lends it nothing.
+    let (_, zip) = run_with_package(dir.path(), "moved", &saved("run-b", "2026-12-20T11:00:00Z"));
+    let other = camerata_api_types::state_dir::dir_from(
+        Some(dir.path().join("moved").join("state").as_os_str()),
+        None,
+        None,
+    )
+    .join("runs")
+    .join("run-b");
+    std::fs::rename(&other, other.with_file_name("run-x")).unwrap();
+    for file in ["report.json", "run.json"] {
+        let path = other.with_file_name("run-x").join(file);
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("2026-12-20T11:00:00Z", "2026-12-20T09:00:00Z");
+        std::fs::write(&path, text).unwrap();
+    }
+    let done = run(&[zip], 1).unwrap();
+    assert!(
+        done.text
+            .contains("is a package without its saved inspection beside it"),
+        "{}",
+        done.text
+    );
+}
+
+#[test]
+fn an_internal_package_of_a_run_that_did_not_finish_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let zip = exported_package(
+        dir.path(),
+        "r1.zip",
+        &saved("run-a", "2026-12-20T10:00:17Z"),
+        true,
+    );
+    let out = refusal(run(&[zip], 1));
+    assert!(out.contains("did not finish"), "{out}");
+}
+
+#[test]
+fn a_package_beside_a_saved_run_that_did_not_finish_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let mut s = saved("run-a", "2026-12-20T10:00:17Z");
+    s.status = "incomplete";
+    let (_, zip) = run_with_package(dir.path(), "one", &s);
+    let out = refusal(run(&[zip], 1));
+    assert!(
+        out.contains("did not finish: the finder of acme-x-right failed"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_package_with_no_start_it_can_read_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let zip = package_without_a_start(dir.path(), "r1.zip");
+    let out = refusal(run(&[zip], 1));
+    assert!(out.contains("give the run folder"), "{out}");
 }
 
 #[test]
