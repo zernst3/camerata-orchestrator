@@ -9,7 +9,8 @@
 use camerata_api_types::project::{ProjectBackend, ProjectFinder};
 use camerata_ui_core::help::inspection as help_text;
 use camerata_ui_core::scan::inspection_run::{
-    full_inspection, ChecksToRun, AGENT_FULL_INSPECTION_LINE, RUN_MODES, RUN_MODE_INLINE_LINE,
+    full_inspection, makes_model_calls, run_mode_label, spend_limit_field, ChecksToRun,
+    AGENT_FULL_INSPECTION_LINE, NO_MODEL_CALLS_LINE, RUN_MODES, RUN_MODE_INLINE_LINE,
 };
 use dioxus::prelude::*;
 
@@ -53,6 +54,8 @@ pub(crate) struct RunControlsProps {
     pub on_full: EventHandler<bool>,
     pub spend_limit: String,
     pub on_spend_limit: EventHandler<String>,
+    /// A client engagement cannot start without a spend limit, so its field is never off.
+    pub client_engagement: bool,
     /// The deep compliance tier: shown only when its feature flag is on and the run uses a model.
     pub deep_available: bool,
     pub deep: bool,
@@ -71,6 +74,8 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
     let on_full = props.on_full;
     let on_spend = props.on_spend_limit;
     let on_deep = props.on_deep;
+    let model_calls = makes_model_calls(props.checks, props.deep);
+    let limit = spend_limit_field(model_calls, props.client_engagement, &props.spend_limit);
     rsx! {
         div { id: RUN_BLOCK_ID, class: "audit-run",
             p { class: "audit-run-h",
@@ -113,7 +118,11 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                             value: "{props.run_mode}",
                             onchange: move |e| on_mode.call(e.value()),
                             for (value , label) in RUN_MODES {
-                                option { value, selected: value == props.run_mode.as_str(), "{label}" }
+                                option {
+                                    value,
+                                    selected: value == props.run_mode.as_str(),
+                                    "{run_mode_label(value, label, model_calls)}"
+                                }
                             }
                         }
                         if props.run_mode == props.recommended_mode {
@@ -155,10 +164,13 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                         r#type: "text",
                         placeholder: "no limit",
                         value: "{props.spend_limit}",
-                        disabled: props.busy,
+                        disabled: props.busy || limit.disabled,
                         oninput: move |e| on_spend.call(e.value()),
                     }
                     HelpButton { topic: help_text::spend_limit_topic() }
+                }
+                if let Some(hint) = limit.hint {
+                    span { class: "audit-model-hint", "{hint}" }
                 }
             }
             // Deep compliance and security: opt-in, advisory and the most expensive tier.
@@ -267,10 +279,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                     }
                 },
                 EstimateBlock::DeterministicOnly => rsx! {
-                    div { class: "audit-cost-main",
-                        span { class: "audit-cost-label", "Estimated cost" }
-                        span { class: "audit-cost-val", "{camerata_ui_core::scan::inspection_run::DETERMINISTIC_ONLY_ESTIMATE}" }
-                    }
+                    p { class: "audit-cost-note", "{NO_MODEL_CALLS_LINE}" }
                 },
             }
         }

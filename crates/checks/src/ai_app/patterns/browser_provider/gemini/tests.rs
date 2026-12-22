@@ -1058,3 +1058,137 @@ fn the_shape_check_refuses_each_malformed_text_on_its_own() {
         assert!(shown(text), "{text}");
     }
 }
+
+// ── #925: alias, interop and line-break forms ───────────────────────────────────────────────
+
+/// A component whose line 2 binds the package and whose later lines are `body`.
+fn with_package(binding: &str, body: &str) -> String {
+    format!("\"use client\";\n{binding}\n{body}\n")
+}
+
+const NAMESPACE: &str = "import * as genai from \"@google/genai\";";
+
+#[test]
+fn a_member_alias_of_the_class_is_read() {
+    for body in [
+        "const G = genai.GoogleGenAI;\nconst ai = new G({ apiKey: k });",
+        "let G: typeof genai.GoogleGenAI = genai.GoogleGenAI\nconst ai = new G({ apiKey: k });",
+        "var G = genai.default.GoogleGenAI;\nconst ai = new G({ apiKey: k });",
+    ] {
+        assert_one_defect(&one(COMPONENT, &with_package(NAMESPACE, body)), 4, body);
+    }
+    // A call of the member is not an alias of the class.
+    let src = with_package(
+        NAMESPACE,
+        "const G = genai.GoogleGenAI.make();\nconst ai = new G({ apiKey: k });",
+    );
+    assert!(one(COMPONENT, &src).is_empty());
+}
+
+#[test]
+fn the_class_through_a_commonjs_default_is_read() {
+    let body = "const ai = new genai.default.GoogleGenAI({ apiKey: k });";
+    for binding in [NAMESPACE, "const genai = require(\"@google/genai\");"] {
+        assert_one_defect(&one(COMPONENT, &with_package(binding, body)), 3, binding);
+    }
+    // Through a receiver bound to no import the namespace is not shown.
+    not_assessed_at(
+        &with_package(
+            "import { GoogleGenAI } from \"@google/genai\";",
+            "const ai = new acme.default.GoogleGenAI({ apiKey: k });",
+        ),
+        3,
+        "an unbound receiver through default",
+    );
+}
+
+#[test]
+fn a_class_destructured_from_a_bound_module_name_is_read() {
+    for body in [
+        "const { GoogleGenAI: G } = genai;\nconst ai = new G({ apiKey: k });",
+        "const {\n  GoogleGenAI: G,\n} = genai.default;\nconst ai = new G({ apiKey: k });",
+    ] {
+        let line = body.lines().count() + 2;
+        assert_one_defect(&one(COMPONENT, &with_package(NAMESPACE, body)), line, body);
+    }
+    // From another package's module the alias is not a Gemini client.
+    let src = with_package(
+        NAMESPACE,
+        "import * as other from \"acme-sdk\";\nconst { GoogleGenAI: G } = other;\n\
+         const ai = new G({ apiKey: k });",
+    );
+    assert!(one(COMPONENT, &src).is_empty());
+}
+
+#[test]
+fn an_exported_options_binding_is_settled_like_a_plain_one() {
+    for declared in ["const", "export const", "export let"] {
+        let src = with_package(
+            "import { GoogleGenAI } from \"@google/genai\";",
+            &format!(
+                "{declared} opts = {{ httpOptions: {{ baseUrl: \"/api\" }} }};\n\
+                 const ai = new GoogleGenAI(opts);"
+            ),
+        );
+        assert!(one(COMPONENT, &src).is_empty(), "{declared}");
+    }
+}
+
+/// A literal whose next line carries on the statement is not the value the binding holds.
+#[test]
+fn a_literal_continued_on_the_next_line_is_not_a_shown_object() {
+    for next in [
+        "[mode];",
+        "  [mode];",
+        ".current;",
+        "?.current;",
+        "|| fallback;",
+        "?? fallback;",
+        "? a : b;",
+        "// pick one\n[mode];",
+    ] {
+        let src = with_package(
+            "import { GoogleGenAI } from \"@google/genai\";",
+            &format!("const opts = {{ a: {{}} }}\n{next}\nconst ai = new GoogleGenAI(opts);"),
+        );
+        let line = src.lines().count();
+        not_assessed_at(&src, line, next);
+    }
+    // A new statement on the next line leaves the literal settled.
+    for next in ["export const x = 1;", ";[a].forEach(run);", "run();", ""] {
+        let src = with_package(
+            "import { GoogleGenAI } from \"@google/genai\";",
+            &format!("const opts = {{ a: 1 }}\n{next}\nconst ai = new GoogleGenAI(opts);"),
+        );
+        assert!(one(COMPONENT, &src).is_empty(), "{next}");
+    }
+}
+
+#[test]
+fn an_unbound_receiver_row_says_the_namespace_is_not_shown() {
+    let said = "The namespace this client comes from is not shown in this file.";
+    let body = "import { GoogleGenAI } from \"@google/genai\";\n\
+                const o = new acme.GoogleGenAI({ apiKey: k });\n";
+    for (path, src) in [
+        (COMPONENT, format!("\"use client\";\n{body}")),
+        ("src/lib/acme-gemini.ts", body.to_string()),
+    ] {
+        let v = one(path, &src);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed);
+        assert!(v[0].message.contains(said), "{}", v[0].message);
+        assert!(!v[0].message.contains("options"), "{}", v[0].message);
+    }
+}
+
+/// The module doc's claim: a cast on a keyless literal errs closed.
+#[test]
+fn a_keyless_literal_with_a_cast_is_not_assessed() {
+    for cast in ["as const", "satisfies Options"] {
+        let src = with_package(
+            "import { GoogleGenAI } from \"@google/genai\";",
+            &format!("const ai = new GoogleGenAI({{}} {cast});"),
+        );
+        not_assessed_at(&src, 3, cast);
+    }
+}

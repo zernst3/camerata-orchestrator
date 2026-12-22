@@ -275,7 +275,7 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     choose(&stack, "#inspection-checks", "deterministic");
     stack.wait_for(
         "the estimate to say no model is called",
-        "T.has('.audit-cost', 'Estimated cost')",
+        "T.has('.audit-cost', 'makes no model calls')",
     );
     stack.type_into("#inspection-spend-limit", "", "1");
     stack.click(
