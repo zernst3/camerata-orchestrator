@@ -1279,7 +1279,7 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::save_onboarding_draft(&draft).await;
+    assert!(super::save_onboarding_draft(&draft).await);
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
 }
 

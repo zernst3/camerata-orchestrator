@@ -1106,32 +1106,34 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
     }
 }
 
-/// Persist the current onboarding draft (best-effort; failure is non-fatal).
-pub(in crate::cockpit) async fn save_onboarding_draft(draft: &OnboardingDraft) {
-    let _ = reqwest::Client::new()
+/// Persist the current onboarding draft (best-effort; failure is non-fatal). Returns whether the
+/// server took it, so nothing says it is saved when it is not.
+pub(in crate::cockpit) async fn save_onboarding_draft(draft: &OnboardingDraft) -> bool {
+    reqwest::Client::new()
         .post(format!("{}/api/onboard/draft", crate::bff_base()))
         .json(draft)
         .send()
-        .await;
+        .await
+        .is_ok_and(|answer| answer.status().is_success())
 }
 
 /// Save the draft through `queue` so saves cannot cross: the server replaces the whole blob on
 /// every save, so with two in flight an older draft could land after a newer one and undo a
 /// decision. Only one save is out at a time; a draft submitted while one is out replaces any
 /// older one waiting, and the newest is sent when the save finishes. `after_each` runs after each
-/// completed request. THE one way the draft is auto-saved.
+/// completed request, with whether the server took it. THE one way the draft is auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     queue: &std::rc::Rc<
         std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>,
     >,
     draft: OnboardingDraft,
-    mut after_each: impl FnMut(),
+    mut after_each: impl FnMut(bool),
 ) {
     let first = queue.borrow_mut().submit(draft);
     let Some(mut next) = first else { return };
     loop {
-        save_onboarding_draft(&next).await;
-        after_each();
+        let saved = save_onboarding_draft(&next).await;
+        after_each(saved);
         let following = queue.borrow_mut().complete();
         match following {
             Some(newer) => next = newer,

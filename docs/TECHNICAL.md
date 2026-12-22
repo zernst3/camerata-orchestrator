@@ -13097,6 +13097,38 @@ Routines · Repository Workspace · Settings · Docs.**
 `CockpitNav` (`fn CockpitNav(view: Signal<CockpitView>)`) renders the tab bar;
 clicking sets `view.set(...)`.
 
+### The inspection run session (#1513)
+
+A running inspection keeps running and keeps reporting while the operator is on another tab.
+A component's signals and tasks end when it unmounts, so the run belongs to `RunSession`
+(`crates/ui/src/cockpit/scan/run_session.rs`), which `CockpitApp` makes once with
+`use_run_session()`. It lives as long as the open project.
+
+- **What it holds:** the job in flight, its progress and the deterministic pass's, the running
+  flag, the idle time, the cost checkpoint and where the operator stands on approving a pause, the
+  failure with the rule file it names, the inspection's report and the run choices (checks to run,
+  run mode, full inspection, spend limit, deep compliance).
+- **One poll loop.** `poll_job` is the only one, for a start, a resume, an approved pause and a job
+  picked up again. `RunSession::spawn` runs it in the owner's scope, so it outlives the screen
+  that started it, and a loop that finds the session on another job ends. The session also follows
+  a job another part of the app put in the shared job signal (Saved inspections), before a results
+  screen for it exists. No signal borrow is held across an `await`.
+- **Which scan it belongs to.** `ScanResults` calls `show_scan` when it mounts. The same scan
+  (`scan_key`: its repositories and its number of proposed rules) finds everything as it was.
+  Another scan starts clean, unless a run is going. When the scan is discarded or finished its
+  results go too, and a run still going is kept for the next results screen.
+- **The report and the saved draft.** `ScanResults` still restores the draft when it mounts. The
+  session counts every change a run makes to the report and notes the last one a saved draft
+  holds: the draft's report is taken only when it holds the latest, so an older draft never
+  replaces a report that landed while the results were off screen. A save the server refused
+  counts for nothing, and the page then says no "Auto-saved" for it.
+- **One press, one run.** `start` and `resume` do nothing while a run is going, so two presses
+  before the page has redrawn start one.
+- A screen mounted alone (tests) gets a session of its own from the same hook.
+
+Tests: `run_session_tests.rs` mounts the real results screen, takes it off and puts it back over a
+job that moves on with every poll.
+
 ### The Governed Development page
 
 `GovernedDevPage` (`crates/ui/src/cockpit/uow.rs`) is the work-item / UoW surface

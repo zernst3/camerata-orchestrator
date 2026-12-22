@@ -1212,74 +1212,46 @@ pub(in crate::cockpit) async fn audit_job_poll(job_id: &str) -> Option<JobStatus
     }
 }
 
-/// Drive an async audit job to completion: poll every ~1.5s, update progress + (on done) the
-/// final report, clearing the shared `active_audit_job` so a later mount doesn't re-resume.
-/// Shared by the manual start AND the resume-on-mount path. Gives up after a few misses (the
-/// job vanished, e.g. the server restarted) so it can't spin forever.
+/// Drive an async audit job to completion: poll every ~1.5s, update the session's progress and
+/// (on done) its report, and clear its job so nothing picks an ended one up again. THE one poll
+/// loop of a run: a start, a resume and a job picked up again all come here. Gives up after a few
+/// misses (contact was lost) so it can't spin forever, and when the session follows another job.
 ///
-/// SILENT-DEATH FIX: `failed` used to clear the spinner and stop, with nothing else — the
-/// job's `message` (the server's `jobs.fail` reason) was read off the wire but never shown
-/// anywhere, so a failed background scan looked EXACTLY like nothing had happened. Same gap
-/// on the "job vanished" (misses >= 3) path: no report, no message, no signal it even ran.
-/// Both paths now set `job_failed_message`, which `ScanJobFailedBanner` renders
-/// unconditionally (not gated on a report existing, since a failed/vanished job never
-/// produces one).
+/// SILENT-DEATH FIX: a job that `failed`, that the server no longer knows or that cannot be
+/// reached sets the session's `failure`, which `ScanJobFailedBanner` renders unconditionally (not
+/// gated on a report existing, since such a job never produces one).
 ///
-/// BOMBE-SILENT-MISS FIX: this used to take its guard via `LoadingGuard::new()`, resolving the
-/// `LoadingCount` context from WITHIN this function's own body — which runs inside a detached
-/// `spawn`ed task (both call sites `.await` this from inside `spawn(async move { .. })` / a
-/// `use_future`). Context resolution there is not reliable (see the pitfall note on
-/// `LoadingGuard::new`), so the guard could silently no-op and the Bombe would never animate for
-/// a running scan. `loading_count` is now REQUIRED and must be captured by the caller in its own
-/// render-scope body (`use_context::<LoadingCount>()`) before the `spawn`/`use_future`, then
-/// passed straight through here.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::cockpit) async fn poll_job(
-    jid: String,
-    mut audit: Signal<Option<ScanReportView>>,
-    mut auditing: Signal<bool>,
-    mut job_progress: Signal<Option<(usize, usize, usize, usize)>>,
-    // Live DETERMINISTIC-pass progress (floor + preview tools), rendered by the
-    // "Deterministic scan" component above the AI agent-activity drawer. `None` clears it.
-    mut det_progress: Signal<Option<DetProgressView>>,
-    // The run's cost checkpoint as of the latest poll. Kept after the job ends so the panel
-    // shows a pause the run stopped on; a poll without one leaves the last in place.
-    mut cost_checkpoint: Signal<Option<camerata_api_types::cost_checkpoint::CostCheckpoint>>,
-    mut active_audit_job: Signal<Option<String>>,
-    mut scan_idle_ms: Signal<Option<u128>>,
-    // Set on `failed` (with the server's reason) or when the job vanishes mid-poll; cleared
-    // by the caller when a fresh scan starts. `None` renders nothing (`ScanJobFailedBanner`).
-    mut job_failed_message: Signal<Option<String>>,
-    // The rule file a refused start names (#816), set beside the message on `failed` (and
-    // cleared on every other end), for the banner's Show.
-    mut job_failed_rule_file: Signal<Option<RuleFileProblemView>>,
-    // Captured by the CALLER in its component render scope (never resolved from context in
-    // here) — see the BOMBE-SILENT-MISS note above.
-    loading_count: crate::loading::LoadingCount,
-) {
+/// BOMBE-SILENT-MISS FIX: the guard is built from the session's own `LoadingCount`, which was
+/// read in a component's render body. This function's body runs inside a detached task, where
+/// resolving a context is not reliable (see the pitfall note on `LoadingGuard::new`), so the
+/// guard could silently no-op and the Bombe would never animate for a running scan.
+///
+/// No borrow of a session signal is held across an `await`: the end of the job writes them.
+pub(in crate::cockpit) async fn poll_job(jid: String, mut session: RunSession) {
+    session.polling.set(Some(jid.clone()));
     // Loading guard held for the ENTIRE poll loop so the Bombe machine stays
     // active until the background job reports done/failed/cancelled.
-    let _guard = crate::loading::LoadingGuard::from_count(loading_count);
+    let _guard = crate::loading::LoadingGuard::from_count(session.loading);
     let mut misses = 0u32;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         let answer = audit_job_poll_answer(&jid).await;
+        if session.polling.peek().as_ref() != Some(&jid) {
+            break;
+        }
         match answer {
             PollAnswer::Unknown => {
                 // The server answered, and it does not know the job: it restarted, so the job is
                 // certainly not running. Nothing to wait for and nothing to keep.
-                job_failed_message.set(Some(JOB_GONE_MESSAGE.to_string()));
-                job_failed_rule_file.set(None);
-                auditing.set(false);
-                job_progress.set(None);
-                det_progress.set(None);
-                active_audit_job.set(None);
+                session.failure.set(Some(JOB_GONE_MESSAGE.to_string()));
+                session.failure_file.set(None);
+                session.poll_ended(false);
                 break;
             }
             PollAnswer::Status(js) => {
                 misses = 0;
-                scan_idle_ms.set(js.idle_ms);
-                job_progress.set(Some((
+                session.idle_ms.set(js.idle_ms);
+                session.progress.set(Some((
                     js.job.done,
                     js.job.total,
                     js.job.findings.len(),
@@ -1288,36 +1260,30 @@ pub(in crate::cockpit) async fn poll_job(
                 // Surface the deterministic progress whenever any tool has registered, so the
                 // component appears the moment the floor starts (not only once findings land).
                 if js.job.deterministic.total > 0 {
-                    det_progress.set(Some(js.job.deterministic.clone()));
+                    session.det_progress.set(Some(js.job.deterministic.clone()));
                 }
+                // A poll without a checkpoint leaves the last one in place.
                 if js.job.cost_checkpoint.is_some() {
-                    cost_checkpoint.set(js.job.cost_checkpoint.clone());
+                    session.checkpoint.set(js.job.cost_checkpoint.clone());
                 }
                 match js.job.status.as_str() {
                     "done" => {
-                        audit.set(js.job.report);
-                        auditing.set(false);
-                        job_progress.set(None);
-                        det_progress.set(None);
-                        active_audit_job.set(None);
+                        session.set_report(js.job.report);
+                        session.poll_ended(false);
                         break;
                     }
                     "failed" => {
-                        job_failed_message.set(Some(js.job.message.clone().unwrap_or_else(|| {
-                            "The scan failed for an unspecified reason.".to_string()
-                        })));
-                        job_failed_rule_file.set(js.job.rule_file.clone());
-                        auditing.set(false);
-                        job_progress.set(None);
-                        det_progress.set(None);
-                        active_audit_job.set(None);
+                        session
+                            .failure
+                            .set(Some(js.job.message.clone().unwrap_or_else(|| {
+                                "The scan failed for an unspecified reason.".to_string()
+                            })));
+                        session.failure_file.set(js.job.rule_file.clone());
+                        session.poll_ended(false);
                         break;
                     }
                     "cancelled" => {
-                        auditing.set(false);
-                        job_progress.set(None);
-                        det_progress.set(None);
-                        active_audit_job.set(None);
+                        session.poll_ended(false);
                         break;
                     }
                     _ => {}
@@ -1330,11 +1296,9 @@ pub(in crate::cockpit) async fn poll_job(
                     // job: it may well still be running (and paying) on the server. The job id is
                     // KEPT (a later mount picks the job up from it) and the message never invites
                     // a second paid run.
-                    job_failed_message.set(Some(LOST_CONTACT_MESSAGE.to_string()));
-                    job_failed_rule_file.set(None);
-                    auditing.set(false);
-                    job_progress.set(None);
-                    det_progress.set(None);
+                    session.failure.set(Some(LOST_CONTACT_MESSAGE.to_string()));
+                    session.failure_file.set(None);
+                    session.poll_ended(true);
                     break;
                 }
             }

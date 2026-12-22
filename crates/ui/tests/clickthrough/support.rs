@@ -1246,6 +1246,40 @@ impl Stack {
         self.click(PREFLIGHT_START, "Start inspection");
     }
 
+    /// Press **Start inspection** twice before the page can redraw, as a double click does.
+    #[allow(dead_code)]
+    pub fn press_start_twice(&self) {
+        assert!(
+            self.js_bool(&format!(
+                "(() => {{ const start = document.querySelector({}); \
+                 start.click(); start.click(); return true; }})()",
+                js_str(PREFLIGHT_START)
+            )),
+            "Start is there to press"
+        );
+    }
+
+    /// Reach the first element matching `selector` (that contains `text`) with the Tab key alone
+    /// and press Enter on it, as a person without a mouse does.
+    #[allow(dead_code)]
+    pub fn tab_to_and_enter(&self, selector: &str, text: &str) {
+        let there = format!(
+            "(() => {{ const at = document.activeElement; return !!at && at.matches({}) && \
+             at.textContent.includes({}); }})()",
+            js_str(selector),
+            js_str(text)
+        );
+        self.wait_text(selector, text);
+        for _ in 0..400 {
+            if self.js_bool(&there) {
+                self.key("Enter");
+                return;
+            }
+            self.key("Tab");
+        }
+        panic!("the Tab key never reached {selector} {text:?}");
+    }
+
     /// Wait for the run to end with **Review** offered on its results; when it never is, the
     /// failure ends with `report` ([`Self::wait_for_reporting`]).
     #[allow(dead_code)]

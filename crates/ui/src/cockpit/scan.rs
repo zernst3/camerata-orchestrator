@@ -114,6 +114,7 @@ pub(crate) mod repo_picker;
 mod rescan;
 mod rule_options;
 mod run_figures_panel;
+mod run_session;
 mod scan_results;
 mod wire;
 pub use audit_calls::*;
@@ -130,6 +131,7 @@ pub use repo_health::*;
 pub use rescan::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
+pub(in crate::cockpit) use run_session::*;
 pub use scan_results::*;
 pub(super) use wire::*;
 
@@ -236,6 +238,10 @@ mod order_preset_followup_tests;
 /// enables the button and a click fetches the plan.
 #[cfg(test)]
 mod resume_button_tests;
+
+/// The run and its poll outlive the results screen (#1513).
+#[cfg(test)]
+mod run_session_tests;
 
 /// A failed part offers the diagnostic bundle: the click asks the server to make it and the
 /// banner shows where it was saved and its preview, or the server's reason.

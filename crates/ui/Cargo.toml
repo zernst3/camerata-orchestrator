@@ -103,6 +103,13 @@ name = "clickthrough_det_only_no_key"
 path = "tests/clickthrough_det_only_no_key.rs"
 required-features = ["liveview-review"]
 
+# #1513: a run goes on, and keeps reporting, behind another tab. Its own binary, so it adds no lines
+# to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_run_session"
+path = "tests/clickthrough_run_session.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"
