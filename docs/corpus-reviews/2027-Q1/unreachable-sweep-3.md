@@ -1,6 +1,6 @@
 # Addresses that sweep 3 could not reach, Q1 2027
 
-From the third sweep of issue #1221 on 2026-12-22: 192 addresses on 50 hosts. **None of them is called dead.** The
+From the third sweep of issue #1221 on 2026-12-22: 197 addresses on 52 hosts. **None of them is called dead.** The
 session's network settings refuse the host, so nothing is known about the page itself. For most rules a
 released package of the same publisher was read instead and is named in the rule's record.
 
@@ -13,7 +13,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 | docs.rs | 25 | 23 |
 | doc.rust-lang.org | 17 | 13 |
 | go.dev | 15 | 18 |
-| github.com | 12 | 8 |
+| github.com | 13 | 9 |
 | guides.rubyonrails.org | 11 | 12 |
 | dioxuslabs.com | 9 | 8 |
 | docs.spring.io | 7 | 9 |
@@ -30,6 +30,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 | find-sec-bugs.github.io | 3 | 2 |
 | grpc.io | 3 | 4 |
 | maven.apache.org | 3 | 2 |
+| rules.sonarsource.com | 3 | 2 |
 | docs.junit.org | 2 | 4 |
 | docs.rubocop.org | 2 | 4 |
 | gin-gonic.com | 2 | 2 |
@@ -60,6 +61,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 | www.codewithjason.com | 1 | 1 |
 | www.gobeyond.dev | 1 | 1 |
 | www.rfc-editor.org | 1 | 1 |
+| xunit.net | 1 | 2 |
 
 ## Addresses and the rules that cite them
 
@@ -145,6 +147,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://gin-gonic.com/en/docs/middleware/using-middleware/>: GO-WEB-MIDDLEWARE-CROSS-CUTTING-1
 - <https://github.blog/engineering/architecture-optimization/delivering-octicons-with-svg/>: RUST-DIOXUS-12
 - <https://github.com/anthropics/anthropic-sdk-typescript>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
+- <https://github.com/devlooped/moq>: CSHARP-TESTING-MOCK-AT-BOUNDARY-1
 - <https://github.com/flyerhzm/bullet>: RUBY-RAILS-EAGER-LOAD-1
 - <https://github.com/gitleaks/gitleaks>: RUBY-RAILS-NO-SECRETS-IN-CODE-1
 - <https://github.com/go-playground/validator>: GO-WEB-REQUEST-BINDING-VALIDATION-1
@@ -221,6 +224,9 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://rspec.rubystyle.guide/>: RUBY-TESTING-AAA-STRUCTURE-1, RUBY-TESTING-DESCRIBE-NAMING-1
 - <https://rubystyle.guide/#magic-comments>: RUBY-FROZEN-STRING-LITERAL-1
 - <https://rubystyle.guide/#short-methods>: RUBY-SMALL-METHODS-1
+- <https://rules.sonarsource.com/csharp/RSPEC-2068/>: CSHARP-NO-HARDCODED-SECRETS-1
+- <https://rules.sonarsource.com/csharp/RSPEC-2486/>: CSHARP-NO-SWALLOWED-EXCEPTIONS-1
+- <https://rules.sonarsource.com/csharp/rspec-2068/>: CSHARP-NO-HARDCODED-SECRETS-1
 - <https://rust-lang.github.io/api-guidelines/dependability.html>: RUST-DOMAIN-3
 - <https://rust-lang.github.io/api-guidelines/interoperability.html>: RUST-DOMAIN-4, RUST-DOMAIN-6
 - <https://rust-lang.github.io/api-guidelines/naming.html>: RUST-TESTING-3
@@ -255,3 +261,4 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/>: RUST-ENTITIES-11, RUST-ENTITIES-9
 - <https://www.sea-ql.org/SeaORM/docs/relation/one-to-many/>: RUST-ENTITIES-10, RUST-ENTITIES-4
 - <https://www.sea-ql.org/SeaORM/docs/relation/one-to-one/>: RUST-ENTITIES-4
+- <https://xunit.net/docs/shared-context>: CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1, CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1

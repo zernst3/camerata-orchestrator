@@ -1,0 +1,1220 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: csharp.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
+#
+# Counts: 31 rules. CURRENT 0, SHIFTED 31, UNCERTAIN 0.
+#
+# SHIFTED (31); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1 [Fact, high, changes what is reported]
+#   Change the five texts so that a fallback policy satisfies the rule.
+# - CSHARP-ASPNETCORE-MIDDLEWARE-ORDERING-1 [Fact, high, changes what is reported]
+#   Change the texts so that only a wrong order of calls that exist is a defect.
+# - CSHARP-ASPNETCORE-MODEL-VALIDATION-1 [Fact, high, changes what is reported]
+#   Limit the rule to API endpoints and accept AddValidation() as a second way to meet it.
+# - CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1 [Fact, high, changes what is reported]
+#   Add the exception for own scopes first, because background services are common in client code.
+# - CSHARP-EFCORE-ASNOTRACKING-1 [Fact, high, changes what is reported]
+#   Limit the directive to queries that return entity instances.
+# - CSHARP-EFCORE-DBCONTEXT-SCOPED-1 [Fact, high, changes what is reported]
+#   Keep the singleton as the only plain fault and limit the transient option as shown.
+# - CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1 [Fact, high, changes what is reported]
+#   Add the execution strategy to the directive and the remediation before anyone follows them.
+# - CSHARP-IDISPOSABLE-USING-1 [Fact, high, changes what is reported]
+#   Limit the fault to objects that stay in the method and add the three cases.
+# - CSHARP-NO-HARDCODED-SECRETS-1 [Fact, high, changes what is reported]
+#   Change the texts and stop reporting placeholders.
+# - CSHARP-NO-SWALLOWED-EXCEPTIONS-1 [Fact, high, changes what is reported]
+#   Add the exception for cancellation, because every hosted service copied from the docs has it.
+# - CSHARP-SQL-PARAMETERIZED-1 [Fact, high, changes what is reported]
+#   Name the safe EF Core methods, so that correct code is not reported as an injection.
+# - CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1 [Fact, high, changes what is reported]
+#   Limit the fault to xUnit projects, so that MSTest and NUnit projects get no wrong finding.
+# - CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 [Fact, medium, changes what is reported]
+#   Change the four texts and keep the default option as it is.
+# - CSHARP-ASPNETCORE-CORS-EXPLICIT-1 [Fact, medium, changes what is reported]
+#   Add the second insecure form to both options and correct the two claims.
+# - CSHARP-ASPNETCORE-OPTIONS-PATTERN-1 [Fact, medium, changes what is reported]
+#   Correct the code in the directive and limit the fallback option to required settings.
+# - CSHARP-NULLABLE-REFERENCE-TYPES-1 [Fact, medium, changes what is reported]
+#   Remove WarningLevel and let a planned migration pass.
+# - CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1 [Fact, medium, changes what is reported]
+#   Name TimeProvider first and keep an own interface as valid.
+# - CSHARP-TESTING-INTEGRATION-WEBAPPLICATIONFACTORY-1 [Fact, medium, changes what is reported]
+#   Point the rule at a real test database and drop the wrong quote.
+# - CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1 [Choice, medium]
+#   Keep it a decision, but name Minimal APIs as the publisher's recommendation for new services.
+# - CSHARP-EFCORE-NO-LAZY-LOADING-1 [Choice, medium, changes what is reported]
+#   Make it a default with exceptions and drop the part on virtual.
+# - CSHARP-TESTING-AAA-STRUCTURE-1 [Choice, medium, changes what is reported]
+#   Ask for the order and for one Act, not for comments.
+# - CSHARP-EFCORE-MIGRATIONS-CHECKED-IN-1 [Wording or source, medium]
+#   Change the five texts. Default option and fault stay.
+# - CSHARP-EFCORE-NO-NPLUS1-1 [Wording or source, medium]
+#   Correct the history and add split queries. Faults stay.
+# - CSHARP-RECORDS-IMMUTABILITY-1 [Wording or source, medium]
+#   Correct the facts. The preference for immutable data stays.
+# - CSHARP-TESTING-MOCK-AT-BOUNDARY-1 [Wording or source, medium]
+#   Name TimeProvider and drop "interfaces only".
+# - CSHARP-ASPNETCORE-THIN-CONTROLLERS-1 [Wording or source, low]
+#   Correct the three texts. Title, default option and faults stay.
+# - CSHARP-EFCORE-PARAMETERIZED-LINQ-1 [Wording or source, low]
+#   Change the names. CSHARP-SQL-PARAMETERIZED-1 has to accept the same methods.
+# - CSHARP-IENUMERABLE-COLLECTIONS-1 [Wording or source, low]
+#   Change the three texts. The default option already says the right thing.
+# - CSHARP-SMALL-FOCUSED-INTERFACES-1 [Wording or source, low]
+#   Change the four texts. The rule stays a decision without faults.
+# - CSHARP-TESTING-NAMING-METHOD-SCENARIO-RESULT-1 [Wording or source, low]
+#   Change the three phrases. The rule itself stands.
+# - CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1 [Wording or source, low]
+#   Change the two sentences. The rule itself stands.
+#
+# Across this domain:
+# - Nearly every cited C# page opened. No rule came out CURRENT because each has at least one statement
+#   that its page does not carry or contradicts.
+# - CSHARP-SQL-PARAMETERIZED-1 forbids the interpolated EF Core calls that
+#   CSHARP-EFCORE-PARAMETERIZED-LINQ-1 recommends.
+# - CSHARP-ASPNETCORE-THIN-CONTROLLERS-1 and CSHARP-TESTING-INTEGRATION-WEBAPPLICATIONFACTORY-1 name the
+#   in-memory provider, which the EF Core docs advise against.
+# - CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1 and CSHARP-TESTING-MOCK-AT-BOUNDARY-1 ask for an own clock
+#   interface. .NET has TimeProvider since version 8.
+# - Severity: CSHARP-EFCORE-NO-LAZY-LOADING-1 has kind defect for a documented feature.
+#   CSHARP-ASPNETCORE-MIDDLEWARE-ORDERING-1 has kind defect and reports a missing call that
+#   WebApplication adds by itself.
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-ASYNC-ACTIONS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The option `sync-actions-no-async-dependencies` is not a fault, yet its directive describes async data access that is wrapped synchronously, which Microsoft's page forbids. The qualifier also gives AsyncFixer a check it does not have: AsyncFixer02 looks inside async methods only."
+since = "unknown"
+should_say = "In the directive of `sync-actions-no-async-dependencies` replace \"async is introduced only at the data-access layer and wrapped synchronously before crossing the service boundary\" with \"neither the action nor anything it calls performs I/O or waits on a Task\". In the why of `sync-actions-no-async-dependencies` replace \"Avoids async complexity at the cost of blocking threads for every I/O call; scales poorly beyond low concurrency. Acceptable for truly CPU-only endpoints with no I/O dependency.\" with \"Right for endpoints that only compute. An action that performs I/O synchronously blocks a thread on every call and is a finding under this rule.\". In `qualifies` replace \"that flag synchronous action methods whose bodies call async code via .Result or .Wait()\" with \"that flag blocking calls inside async methods (AsyncFixer02), async void methods (AsyncFixer03) and synchronous waits on tasks (VSTHRD002)\". In the why of `async-task-actions` replace \"and avoid the deadlock risk of sync-over-async in ASP.NET's synchronization context\" with \"and avoid thread pool starvation\"."
+seriousness = "medium"
+recommend = "Fact. Change the four texts and keep the default option as it is."
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core Best Practices"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/best-practices?view=aspnetcore-10.0"
+version = "2025-12-29"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "NuGet Gallery: AsyncFixer"
+address = "https://www.nuget.org/packages/AsyncFixer"
+version = "2.1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft: released package Microsoft.VisualStudio.Threading.Analyzers"
+address = "https://api.nuget.org/v3-flatcontainer/microsoft.visualstudio.threading.analyzers/18.13.4/microsoft.visualstudio.threading.analyzers.18.13.4.nupkg"
+version = "18.13.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule does not know the fallback policy, which Microsoft now names as the preferred way to require sign in everywhere. An app that sets one and puts [Authorize] on single actions would be told that its other actions are public, which is wrong."
+since = "ASP.NET Core 3.0"
+should_say = "In the label of `global-authorize-filter` replace \"Global authorization filter applied to all routes via AddControllers options\" with \"Fallback policy that requires an authenticated user on every endpoint\". In the directive of `global-authorize-filter` replace \"A global authorization filter is registered via builder.Services.AddControllers(options => options.Filters.Add(new AuthorizeFilter())), making all routes require authentication by default.\" with \"A fallback policy that requires an authenticated user is set with SetFallbackPolicy or AuthorizationOptions.FallbackPolicy, so every endpoint without authorization metadata requires sign in. A global AuthorizeFilter in AddControllers is the older form and Microsoft recommends to replace it.\". In the directive of `authorize-per-action` replace \"No [Authorize] appears at the controller class level.\" with \"No [Authorize] appears at the controller class level and the app sets no fallback policy that requires an authenticated user.\". In the remediation of the default option replace \"Verify by removing all per-action [Authorize] attributes and confirming every endpoint in the controller still requires authentication except the ones explicitly marked [AllowAnonymous].\" with \"Verify by sending an anonymous request to every endpoint and confirming that only those marked [AllowAnonymous] answer. Keep every [Authorize] that carries a role or a policy.\". In `why` replace \"A forgotten [AllowAnonymous] produces a 401\" with \"A forgotten [AllowAnonymous] produces a 401 from an API or a login redirect from a web page\"."
+seriousness = "high"
+recommend = "Fact. Change the five texts so that a fallback policy satisfies the rule."
+
+[[entry.sources]]
+title = "Microsoft Learn: Simple authorization in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/simple?view=aspnetcore-10.0"
+version = "2026-09-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Policy-based authorization in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies?view=aspnetcore-11.0"
+version = "2026-11-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Create an ASP.NET Core app with user data protected by authorization"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/secure-data?view=aspnetcore-11.0"
+version = "2026-11-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Migrate from ASP.NET Core 2.2 to 3.0"
+address = "https://learn.microsoft.com/en-us/previous-versions/aspnet/core/migration/22-to-30?view=aspnetcore-9.0&viewFallbackFrom=aspnetcore-11.0"
+version = "2026-09-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Simple authorization in ASP.NET Core MVC"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/security/authorization/simple?view=aspnetcore-11.0"
+version = "2026-09-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: API endpoint authentication behavior in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authentication/api-endpoint-auth?view=aspnetcore-11.0"
+version = "2026-09-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-CORS-EXPLICIT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule forbids AllowAnyOrigin with AllowCredentials but not SetIsOriginAllowed(_ => true) with AllowCredentials, which the cited page also calls insecure and which browsers do not refuse. The claim that a misconfiguration is a startup error is wrong: the page describes missing headers and an invalid response at run time."
+since = "unknown"
+should_say = "In the directive of `explicit-named-origins` replace \"AllowAnyOrigin().AllowCredentials() is forbidden unconditionally.\" with \"AllowAnyOrigin() or SetIsOriginAllowed(_ => true) together with AllowCredentials() is forbidden unconditionally.\". In the directive of `allow-any-origin` replace \"CORS is configured via policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader() and applied globally.\" with \"CORS is configured via policy.AllowAnyOrigin() or via SetIsOriginAllowed(_ => true) with AllowCredentials() and applied globally.\". In `why` replace \"a misconfiguration is a startup error rather than a silent policy gap\" with \"a misconfigured origin shows up as a blocked request in the browser and not at startup\". In the why of `allow-any-origin` replace \"On endpoints that authenticate with cookies or credential headers the browser rejects the combination outright and the API simply breaks; where it does not, the same-origin protection that stops a hostile page from reading a logged-in user's data is gone.\" with \"AllowAnyOrigin() with AllowCredentials() gives an invalid CORS response, so sign in by cookie breaks. SetIsOriginAllowed(_ => true) with AllowCredentials() works for every origin, so a hostile page can read the data of a user who is signed in.\"."
+seriousness = "medium"
+recommend = "Fact. Add the second insecure form to both options and correct the two claims."
+
+[[entry.sources]]
+title = "Microsoft Learn: Enable Cross-Origin Requests (CORS) in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/cors?view=aspnetcore-10.0"
+version = "2026-05-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-MIDDLEWARE-ORDERING-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. WebApplication adds UseRouting, UseAuthentication and UseAuthorization itself when the app does not call them and the page allows other orders in some cases. The rule has kind defect and asks for every call in one fixed order, so a correct app without those calls can get a finding. UseAntiforgery is missing."
+since = "unknown"
+should_say = "In the directive of `canonical-middleware-order` replace \"Middleware is registered in this order: UseExceptionHandler\" with \"The middleware that the app registers itself follows this order. WebApplication adds UseRouting, UseAuthentication and UseAuthorization when the app does not call them, so a missing call is not a fault. The order: UseExceptionHandler\". In the directive of `canonical-middleware-order` replace \"finally MapControllers / MapEndpoints (or the equivalent endpoint registration)\" with \"finally the Map calls such as MapControllers and MapStaticAssets\". In the directive of `canonical-middleware-order` replace \"No authorization middleware is registered before UseRouting.\" with \"UseAuthorization does not come before an explicit call to UseRouting, unless it is meant to apply only the fallback policy. UseAntiforgery comes after UseAuthentication and UseAuthorization. Forwarded headers may run before the exception handler.\". In the why of `canonical-middleware-order` replace \"the canonical order is the only order where all inter-middleware dependencies are satisfied\" with \"another order is valid where the page of that middleware allows it, for example for static files with CORS, caching, compression and forwarded headers\". In `why` replace \"must appear first so it can catch exceptions from every layer beneath it\" with \"must appear early so it can catch exceptions from every layer beneath it\"."
+seriousness = "high"
+recommend = "Fact. Change the texts so that only a wrong order of calls that exist is a defect."
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core middleware"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-10.0"
+version = "2026-08-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP0001: Authorization middleware is incorrectly configured"
+address = "https://learn.microsoft.com/en-us/aspnet/core/diagnostics/asp0001?view=aspnetcore-10.0"
+version = "2025-03-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Enable Cross-Origin Requests (CORS) in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/cors?view=aspnetcore-10.0"
+version = "2026-05-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "The rule says there is no presumed winner, but the cited page now recommends Minimal APIs for most projects and lists four specific reasons for controllers. The directive for Minimal APIs also misses the built-in validation of ASP.NET Core 10."
+since = "ASP.NET Core 10.0"
+should_say = "In `why` replace \"the right one follows from the kind of service being built and the investment the project already has, not from a presumed winner\" with \"the publisher recommends to start with Minimal APIs for most projects and to take controllers for model binding extensibility, IModelValidator, application parts or OData. A large controller codebase is our own reason to stay with controllers\". In the directive of `minimal-apis-throughout` replace \"Validation occurs via the filter pipeline (AddEndpointFilter) or via a service-layer contract, not scattered per-handler.\" with \"Validation uses the built-in AddValidation() (ASP.NET Core 10 and later), the filter pipeline (AddEndpointFilter) or a service-layer contract and is not scattered over the handlers.\"."
+seriousness = "medium"
+recommend = "Choice. Keep it a decision, but name Minimal APIs as the publisher's recommendation for new services."
+
+[[entry.sources]]
+title = "Microsoft Learn: APIs overview"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/apis?view=aspnetcore-11.0&viewFallbackFrom=aspnetcore-9.0"
+cited = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/apis?view=aspnetcore-9.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: What's new in ASP.NET Core in .NET 10"
+address = "https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-10.0?view=aspnetcore-11.0"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-MODEL-VALIDATION-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule knows only [ApiController]. Minimal APIs have built-in validation since ASP.NET Core 10 and controllers that return views have to check ModelState.IsValid themselves, so both can get a wrong finding. The package that ran FluentValidation automatically in MVC is no longer maintained."
+since = "ASP.NET Core 10.0"
+should_say = "In `title` replace \"[ApiController] automatic 400 responses are active; validation errors never reach business logic\" with \"API requests with invalid data get an automatic 400 through [ApiController] or AddValidation(); validation errors never reach business logic\". In the directive of `apicontroller-auto-400` replace \"Every controller class carries the [ApiController] attribute (or inherits from a base class that does).\" with \"Every API controller carries the [ApiController] attribute (on the class, on a base class or on the assembly). Minimal APIs call AddValidation() (ASP.NET Core 10 and later) or use an endpoint filter that returns 400. Controllers and pages that return HTML check ModelState.IsValid themselves.\". In the directive of `apicontroller-auto-400` replace \"Request DTOs declare Data Annotation or FluentValidation constraints that express the valid input shape.\" with \"Request DTOs declare Data Annotation constraints that express the valid input shape. FluentValidation validators need a call or a filter of the app's own.\". In the directive of `apicontroller-auto-400` replace \"Manual ModelState.IsValid guards inside action methods are forbidden:\" with \"Manual ModelState.IsValid guards inside API action methods are forbidden:\". In the remediation of `apicontroller-auto-400` replace \"add Data Annotation or FluentValidation constraints to the request DTO\" with \"add Data Annotation constraints to the request DTO\". In the directive of `manual-modelstate-guards` replace \"Controllers do not carry [ApiController].\" with \"API controllers do not carry [ApiController]. Controllers that return views are not part of this option.\". In the directive of `no-model-validation` replace \"Request parameters are accepted without Data Annotations or ModelState checks.\" with \"Request parameters are accepted without Data Annotations, ModelState checks, AddValidation() or a validation filter.\"."
+seriousness = "high"
+recommend = "Fact. Limit the rule to API endpoints and accept AddValidation() as a second way to meet it."
+
+[[entry.sources]]
+title = "Microsoft Learn: Create web APIs with ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/web-api/?view=aspnetcore-10.0"
+version = "2026-05-06"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: What's new in ASP.NET Core in .NET 10"
+address = "https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-10.0?view=aspnetcore-11.0"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Model validation in ASP.NET Core MVC"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/models/validation?view=aspnetcore-11.0"
+version = "2026-10-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "NuGet Gallery: FluentValidation.AspNetCore"
+address = "https://www.nuget.org/packages/FluentValidation.AspNetCore"
+version = "11.3.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-OPTIONS-PATTERN-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The directive chains ValidateOnStart() or ValidateDataAnnotations() to services.Configure, but the page says that validation is only available through OptionsBuilder. It also treats the two calls as alternatives, while ValidateDataAnnotations alone runs only when the options are first used."
+since = "unknown"
+should_say = "In the directive of `options-pattern-ioptionst` replace \"builder.Services.Configure<MyOptions>(builder.Configuration.GetSection('MySection')) and startup validation is enabled via .ValidateOnStart() or ValidateDataAnnotations()\" with \"builder.Services.AddOptions<MyOptions>().Bind(builder.Configuration.GetSection('MySection')).ValidateDataAnnotations().ValidateOnStart(). ValidateDataAnnotations() sets the checks and ValidateOnStart() runs them at startup, so both are needed\". In the remediation of `options-pattern-ioptionst` replace \"bind it with builder.Services.Configure for that options type against builder.Configuration.GetSection(\"SectionName\") and enable startup validation with ValidateOnStart() or ValidateDataAnnotations()\" with \"register it with builder.Services.AddOptions for that type, then call Bind on builder.Configuration.GetSection(\"SectionName\"), ValidateDataAnnotations() and ValidateOnStart()\". In `why` replace \"validated at startup (via ValidateOnStart or DataAnnotations)\" with \"validated at startup (via ValidateOnStart, which runs the declared checks)\". In the directive of `hardcoded-fallbacks` replace \"with hardcoded fallbacks, so missing keys silently resolve to the default rather than failing\" with \"with hardcoded fallbacks for settings that the service cannot run without, so missing keys silently resolve to the default rather than failing. A documented default for an optional setting is no fault\"."
+seriousness = "medium"
+recommend = "Fact. Correct the code in the directive and limit the fallback option to required settings."
+
+[[entry.sources]]
+title = "Microsoft Learn: Options pattern in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/options?view=aspnetcore-10.0"
+version = "2026-12-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Configuration in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/?view=aspnetcore-11.0"
+version = "2026-10-09"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-ASPNETCORE-THIN-CONTROLLERS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Microsoft's pages still support thin controllers. Two side claims are wrong: a controller can be unit tested without the framework and the EF Core docs advise against the in-memory provider that `no-repository-over-ef-core` offers as the replacement for a repository."
+since = "unknown"
+should_say = "In the why of `no-repository-over-ef-core` replace \"(tests use an in-memory or SQLite provider instead)\" with \"(tests run against the real database engine instead, which the EF Core docs prefer to a SQLite or in-memory stand-in)\". In `why` replace \"so it cannot be unit-tested without wiring up an HTTP context, spinning up the framework or using integration-test infrastructure\" with \"so every test of a rule has to go through the controller and its HTTP result types\". In the why of `fat-controllers-inline-logic` replace \"so it cannot be unit-tested without framework infrastructure and cannot be reused from a background job or a second endpoint without being copied\" with \"so every test of a rule has to go through the controller and a background job or a second endpoint cannot reuse it without a copy\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the three texts. Title, default option and faults stay."
+
+[[entry.sources]]
+title = "Microsoft Learn: Common web application architectures: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2021-12-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Handle requests with controllers in ASP.NET Core MVC"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/controllers/actions?view=aspnetcore-11.0"
+version = "2026-04-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Test controller logic in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/controllers/testing?view=aspnetcore-11.0"
+version = "2020-07-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Choosing a testing strategy: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy"
+version = "2021-11-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The fault `service-locator` has no exception for code that creates its own scope, although Microsoft shows IServiceScopeFactory with GetRequiredService for background work. The claims on Blazor and on primary constructor parameters are wrong too: components support constructor injection and the parameters can be reassigned."
+since = ".NET 9 for Blazor, unknown for the rest"
+should_say = "In the directive of `service-locator` replace \"Dependencies are resolved on-demand from IServiceProvider.GetRequiredService<T>() within the method or constructor.\" with \"A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>() in a method or constructor. Not part of this option: Program.cs, registration factories and code that creates its own scope with IServiceScopeFactory in a hosted service or in work that outlives the request.\". In `why` replace \"a razor component's constructor runs before the framework has a chance to supply parameters and cascading values the way a normal DI-resolved class does, so Blazor's own component model uses\" with \"since .NET 9 a component may take services through its constructor and it may also use\". In `why` replace \"behave like private readonly fields as long as they are referenced somewhere in the class body\" with \"can be reassigned inside the class, so assign them to a private readonly field where that matters\". In `why` replace \"Constructor injection also makes circular dependencies obvious at compile time (circular constructor parameters cause compiler errors) rather than hidden at runtime.\" with \"A long constructor also shows that a class may have too many responsibilities.\". In the why of `constructor-injection` replace \"testable and makes circular dependencies obvious; Blazor components are the one place the framework itself requires property injection instead\" with \"testable and shows when a class has too many dependencies; Blazor components may use constructor injection or property injection\"."
+seriousness = "high"
+recommend = "Fact. Add the exception for own scopes first, because background services are common in client code."
+
+[[entry.sources]]
+title = "Microsoft Learn: Dependency injection guidelines: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/guidelines"
+version = "2026-01-14"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Dependency injection: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/overview"
+version = "2026-01-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core Best Practices"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/best-practices?view=aspnetcore-10.0"
+version = "2025-12-29"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core Blazor dependency injection"
+address = "https://learn.microsoft.com/en-us/aspnet/core/blazor/fundamentals/dependency-injection?view=aspnetcore-11.0"
+version = "2025-11-11"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: What's new in ASP.NET Core in .NET 9"
+address = "https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-9.0?view=aspnetcore-11.0"
+version = "2026-10-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Declare C# primary constructors: classes, structs"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/tutorials/primary-constructors"
+version = "2025-03-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-EFCORE-ASNOTRACKING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The directive asks for AsNoTracking on every read query. The cited page says that a result without entity types is never tracked, so a Select projection needs no call. It also documents the context default as a second way."
+since = "unknown"
+should_say = "In the directive of `asnotracking-for-read-only` replace \"Every LINQ query whose result is not subsequently passed to SaveChanges calls .AsNoTracking() before execution.\" with \"Every LINQ query that returns entity instances which are only read calls .AsNoTracking() before execution unless the context sets NoTracking as its default. A Select projection that contains no entity instance needs no call, because EF Core does not track it.\". In the directive of `always-track` replace \"No AsNoTracking calls appear.\" with \"Queries that return entity instances only for reading have no AsNoTracking call and the context does not set NoTracking as its default.\". In the why of `asnotracking-for-read-only` replace \"Read-only queries gain lower memory use, faster execution\" with \"Read-only queries usually gain lower memory use, faster execution\". In the remediation of `asnotracking-for-read-only` replace \"reserving change tracking for methods whose result is passed to SaveChanges.\" with \"reserving change tracking for methods whose result is passed to SaveChanges. Use AsNoTrackingWithIdentityResolution when the same entity appears many times in the result.\"."
+seriousness = "high"
+recommend = "Fact. Limit the directive to queries that return entity instances."
+
+[[entry.sources]]
+title = "Microsoft Learn: Tracking vs. No-Tracking Queries: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/querying/tracking"
+version = "2023-03-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core Best Practices"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/best-practices?view=aspnetcore-10.0"
+version = "2025-12-29"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CSHARP-EFCORE-DBCONTEXT-SCOPED-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule calls a transient DbContext a fault and forbids IDbContextFactory in request handlers. The cited page documents both: transient for parallel work and a factory for several units of work in one request, shown in a controller."
+since = "unknown"
+should_say = "In the directive of `scoped-per-request` replace \"No AddSingleton<AppDbContext> or AddTransient<AppDbContext> call appears.\" with \"No AddSingleton<AppDbContext> call appears and a transient registration has a stated reason such as parallel work.\". In the directive of `scoped-per-request` replace \"(which is registered as Singleton and creates Scoped or Transient contexts on demand) may be used for background services and Blazor Server components that have non-request lifetimes, but never as a replacement for direct Scoped injection in HTTP request handlers.\" with \"(which creates contexts that the calling code has to dispose) may be used for background services, for Blazor Server components and for request handlers that need more than one unit of work.\". In the directive of `transient-dbcontext` replace \"DbContext is registered via AddTransient<AppDbContext>(), creating a new instance per injection site within a request.\" with \"DbContext is registered as transient although services in one request share work through it. A transient registration that gives parallel operations their own context is documented and no fault.\"."
+seriousness = "high"
+recommend = "Fact. Keep the singleton as the only plain fault and limit the transient option as shown."
+
+[[entry.sources]]
+title = "Microsoft Learn: DbContext Lifetime, Configuration and Initialization: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/dbcontext-configuration/"
+version = "2026-12-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. With connection retries on, BeginTransactionAsync throws unless the block runs inside CreateExecutionStrategy().ExecuteAsync, so following the directive breaks an app that uses EnableRetryOnFailure. The code should also use await using. The page documents shared transactions and TransactionScope as other valid ways."
+since = "unknown"
+should_say = "In the directive of `explicit-transaction-for-multi-write` replace \"wraps both calls in using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync() (with the full async/await pattern for rollback on exception).\" with \"wraps both calls in await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync(). Disposing the transaction without a commit rolls it back. With a retrying execution strategy (EnableRetryOnFailure) the whole block runs inside context.Database.CreateExecutionStrategy().ExecuteAsync(...), because BeginTransactionAsync throws otherwise. ExecuteUpdate and ExecuteDelete start no transaction, so each counts as a write of its own.\". In the remediation of `explicit-transaction-for-multi-write` replace \"(using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync())\" with \"(await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync(), inside CreateExecutionStrategy().ExecuteAsync(...) when retries are on)\". In the directive of `multiple-saveschanges-no-transaction` replace \"without wrapping them in an explicit transaction.\" with \"without an explicit transaction, a shared DbTransaction or a TransactionScope around them.\"."
+seriousness = "high"
+recommend = "Fact. Add the execution strategy to the directive and the remediation before anyone follows them."
+
+[[entry.sources]]
+title = "Microsoft Learn: Transactions: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/saving/transactions"
+version = "2026-08-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Connection Resiliency: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/miscellaneous/connection-resiliency"
+version = "2016-11-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: ExecuteUpdate and ExecuteDelete: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/saving/execute-insert-update-delete"
+version = "2023-04-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-EFCORE-MIGRATIONS-CHECKED-IN-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The why says that two instances that start together apply a migration twice. Since EF Core 9 a database-wide lock prevents that. The page also moves `dotnet ef database update` to local development and names bundles and SQL scripts for deployment."
+since = "EF Core 9.0"
+should_say = "In `why` replace \"two instances starting simultaneously both attempt to apply the same migration, producing locking contention or a double-apply error\" with \"before EF Core 9 two instances could apply the same migration at the same time. Since EF Core 9 a database-wide lock prevents that, but the app still needs rights to change the schema and the SQL runs without a review\". In `why` replace \"or a CI/CD pipeline step that runs dotnet ef database update before the new binary is deployed\" with \"or a reviewed SQL script that is applied before the new binary is deployed\". In the why of `migrations-in-source-control` replace \"a pre-deploy runner avoids startup-time migration races under horizontal scaling\" with \"a pre-deploy bundle or SQL script keeps the right to change the schema out of the running app\". In the directive of `migrations-in-source-control` replace \"(migration runner job, EF Bundle or pipeline step)\" with \"(an EF Core migration bundle for automation or a SQL script where someone reviews the SQL)\". In the why of `migrate-on-startup` replace \"races under concurrent restarts can cause locking errors on the migration history table. Acceptable for single-instance deployments where startup races do not occur.\" with \"EF Core 9 and later take a database-wide lock, so concurrent starts no longer race on most databases. Acceptable when the app may hold rights to change the schema and nobody has to review the SQL first.\"."
+seriousness = "medium"
+recommend = "Wording or source. Change the five texts. Default option and fault stay."
+
+[[entry.sources]]
+title = "Microsoft Learn: Applying Migrations: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying"
+version = "2026-08-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-EFCORE-NO-LAZY-LOADING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The cited page documents lazy loading as a supported feature with a warning to take care and the performance page recommends to avoid it. That carries a default with exceptions but not a defect in every app. A virtual property alone does nothing, so asking to remove it is not justified."
+since = "unknown"
+should_say = "In `kind` replace \"defect\" with \"default_with_exceptions\". In the directive of `lazy-loading-disabled` replace \"Navigation properties on entity classes are not declared virtual (removing the proxy interception point).\" with \"A virtual navigation property alone is no fault, because the proxies load it only after UseLazyLoadingProxies() is called.\". In the remediation of `lazy-loading-disabled` replace \"Remove the UseLazyLoadingProxies() call and the virtual modifier from navigation properties\" with \"Remove the UseLazyLoadingProxies() call\". In `why` replace \"return null or an empty collection, which is a loud, immediate signal that the relationship was not loaded. The failure mode that surfaces the missing Include in a test or in dev, not in production under load.\" with \"return null or an empty collection. A null fails at once, but an empty collection looks like real data, so tests have to check the loaded content.\"."
+seriousness = "medium"
+recommend = "Choice. Make it a default with exceptions and drop the part on virtual."
+
+[[entry.sources]]
+title = "Microsoft Learn: Lazy Loading of Related Data: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/querying/related-data/lazy"
+version = "2020-09-08"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Efficient Querying: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/performance/efficient-querying"
+version = "2021-10-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CSHARP-EFCORE-NO-NPLUS1-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The why says that lazy loading was the default before EF Core 2.1. It was added in EF Core 2.1 and is off until the app turns it on. The rule also recommends Include without the warning of the cited page: several included collections multiply the rows."
+since = "unknown"
+should_say = "In `why` replace \"the default before EF Core 2.1\" with \"off by default in EF Core and new in version 2.1\". In the directive of `eager-load-or-project` replace \"or projected via Select into a DTO that picks only the needed columns from both tables.\" with \"or projected via Select into a DTO that picks only the needed columns from both tables. A query that includes several collections uses a projection or a split query (AsSplitQuery), because the joins repeat the parent row for every child.\". In the why of `eager-load-or-project` replace \"eliminates unintended round-trips and loads exactly the data required\" with \"eliminates unintended round-trips. A projection loads only the columns it names, an Include loads whole entities\"."
+seriousness = "medium"
+recommend = "Wording or source. Correct the history and add split queries. Faults stay."
+
+[[entry.sources]]
+title = "Microsoft Learn: Efficient Querying: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/performance/efficient-querying"
+version = "2021-10-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: What is new in EF Core 2.1: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-2.1"
+version = "2018-02-20"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Lazy Loading of Related Data: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/querying/related-data/lazy"
+version = "2020-09-08"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-EFCORE-PARAMETERIZED-LINQ-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule names FromSqlInterpolated and ExecuteSqlInterpolated as the methods to use. The cited page now presents FromSql, ExecuteSql and SqlQuery as the main methods and says to use FromSql wherever possible. The old names still work and are safe."
+since = "unknown"
+should_say = "In the directive of `linq-parameters-and-interpolated-sql` replace \"FromSqlInterpolated (FormattableString) and ExecuteSqlInterpolated are used instead of their Raw counterparts\" with \"FromSql, ExecuteSql and SqlQuery with an interpolated string are used instead of their Raw counterparts (FromSqlInterpolated and ExecuteSqlInterpolated do the same)\". In `why` replace \"The fix is FromSqlInterpolated($'SELECT * FROM Users WHERE Name = {name}'), which accepts\" with \"The fix is FromSql($'SELECT * FROM Users WHERE Name = {name}') or FromSqlInterpolated, which accepts\". In the remediation of `linq-parameters-and-interpolated-sql` replace \"with FromSqlInterpolated (or ExecuteSqlInterpolated) using a FormattableString\" with \"with FromSql (or ExecuteSql) and an interpolated string\". In the label of `linq-parameters-and-interpolated-sql` replace \"LINQ for queries; FromSqlInterpolated or SqlParameter for raw SQL\" with \"LINQ for queries; FromSql or SqlParameter for raw SQL\"."
+seriousness = "low"
+recommend = "Wording or source. Change the names. CSHARP-SQL-PARAMETERIZED-1 has to accept the same methods."
+
+[[entry.sources]]
+title = "Microsoft Learn: SQL Queries: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/querying/sql-queries"
+version = "2022-09-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: What's New in EF Core 10"
+address = "https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-10.0/whatsnew"
+version = "2025-10-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CSHARP-IDISPOSABLE-USING-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule calls every try/finally with Dispose a fault, but the cited CA2000 page requires exactly that when a method returns the object. It has no word on await using, on objects the container owns or on HttpClient."
+since = "unknown"
+should_say = "In `title` replace \"no manual Dispose() calls or naked instantiation\" with \"a manual Dispose() only where using cannot express who owns the object\". In the directive of `using-declarations` replace \"No manual Dispose() calls; no try-finally blocks.\" with \"Types that implement IAsyncDisposable use `await using`. A method that returns the disposable object, hands it to a new owner or keeps it in a field does not wrap it in using. Services from the DI container are never disposed by the code that receives them and HttpClient instances come from IHttpClientFactory.\". In the directive of `manual-dispose` replace \"IDisposable objects are created and then released in an explicit try-finally block:\" with \"IDisposable objects that never leave the method are created and then released in an explicit try-finally block:\". In the why of `manual-dispose` replace \"Only used when using is unavailable (legacy C# versions).\" with \"Needed when a method returns the disposable object, so that case is no fault.\". In `qualifies` replace \"Conformance holds when these rules run in CI\" with \"CA2000 and CA1001 are off by default in .NET 10 and .NET 11, so the project has to turn them on. Conformance holds when these rules run in CI\"."
+seriousness = "high"
+recommend = "Fact. Limit the fault to objects that stay in the method and add the three cases."
+
+[[entry.sources]]
+title = "Microsoft Learn: CA2000: Dispose objects before losing scope (code analysis): .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca2000"
+version = "2026-11-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: IDE0063: Use simple 'using' statement: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/style-rules/ide0063"
+version = "2022-03-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: CA1001: Types that own disposable fields should be disposable (code analysis): .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1001"
+version = "2026-11-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Implement a DisposeAsync method: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/implementing-disposeasync"
+version = "2025-10-20"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Dependency injection guidelines: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/guidelines"
+version = "2026-01-14"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core Best Practices"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/best-practices?view=aspnetcore-10.0"
+version = "2025-12-29"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-IENUMERABLE-COLLECTIONS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The title offers ICollection<T> as a safe return type, while the rule's own why says that it lets the caller change the data. The cited guideline asks for a read-only collection for read-only data. The remediation names ICollection for read access."
+since = "unknown"
+should_say = "In `title` replace \"Methods return IEnumerable<T> or ICollection<T> instead of arrays or List<T>\" with \"Public methods return a read-only collection type (or a mutable one on purpose) instead of arrays or List<T>\". In the remediation of `return-abstract-collections` replace \"IReadOnlyList or ICollection for known-size read access\" with \"IReadOnlyCollection or IReadOnlyList for known-size read access\". In the why of `return-concrete-with-defensive-copy` replace \"use IEnumerable<T> for better efficiency and the same safety guarantee\" with \"a read-only wrapper such as List<T>.AsReadOnly() needs no copy and also blocks changes\"."
+seriousness = "low"
+recommend = "Wording or source. Change the three texts. The default option already says the right thing."
+
+[[entry.sources]]
+title = "Microsoft Learn: Guidelines for Collections: Framework Design Guidelines"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/guidelines-for-collections"
+version = "2008-10-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: CA1002: Do not expose generic lists (code analysis): .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1002"
+version = "2026-11-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-NO-HARDCODED-SECRETS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The cited page says never to keep secrets in configuration files such as appsettings.json, while our directive allows real values there when the file is gitignored. The option `hardcoded-in-comments` also reports plain placeholders as a defect, although the default option asks for placeholders."
+since = "unknown"
+should_say = "In the directive of `external-config` replace \"and is gitignored if it contains real values\" with \"and never holds a real secret, even when it is gitignored\". In the directive of `external-config` replace \"(1) environment variables in development and testing;\" with \"(1) the Secret Manager tool (dotnet user-secrets) or environment variables in development and testing;\". In the directive of `external-config` replace \"(2) Azure Key Vault (or AWS Secrets Manager) in production.\" with \"(2) a managed identity where the service supports one, else Azure Key Vault (or AWS Secrets Manager) in production.\". In `why` replace \"environment variables (for .NET Core)\" with \"the Secret Manager tool or environment variables in development\". In the remediation of `external-config` replace \"load it instead from an environment variable in development or Azure Key Vault\" with \"load it instead from the Secret Manager tool in development or Azure Key Vault\". In the label of `hardcoded-in-comments` replace \"hardcode example secrets only in comments or config templates\" with \"keep a working secret in a comment or a config template\". In the directive of `hardcoded-in-comments` replace \"Real secrets are never hardcoded, but example or dummy secrets (e.g., `password123` or `FAKE_API_KEY_DO_NOT_USE`) are placed in comments or example config files for documentation.\" with \"A secret that works against a real system is placed in a comment or an example config file. A clear placeholder such as `<keyvault-reference>` or `FAKE_API_KEY_DO_NOT_USE` is no fault.\"."
+seriousness = "high"
+recommend = "Fact. Change the texts and stop reporting placeholders."
+
+[[entry.sources]]
+title = "Microsoft Learn: Safe storage of app secrets in development"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-10.0&tabs=linux"
+version = "2026-05-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core security topics"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-11.0"
+version = "2026-10-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "SonarSource: released package SonarAnalyzer.CSharp"
+address = "https://api.nuget.org/v3-flatcontainer/sonaranalyzer.csharp/10.38.0.16364/sonaranalyzer.csharp.10.38.0.16364.nupkg"
+version = "10.38.0.16364"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://rules.sonarsource.com/csharp/RSPEC-2068/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rules.sonarsource.com/csharp/rspec-2068/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Microsoft's own examples for background services catch OperationCanceledException with only a comment in the body and log every other exception inside the worker loop. The rule reports the first as a defect and does not name the second as an allowed boundary."
+since = "unknown"
+should_say = "In the directive of `catch-all-ignore` replace \"the catch body is empty or only contains a comment.\" with \"the catch body is empty or only contains a comment. A catch of OperationCanceledException that ends a cancelled wait and says so in a comment is no fault.\". In the directive of `catch-specific-log-or-rethrow` replace \"Empty catch bodies are forbidden.\" with \"Empty catch bodies are forbidden, except for an OperationCanceledException after a requested cancellation, with a comment that says so.\". In the directive of `catch-specific-log-or-rethrow` replace \"(request handlers, Main entry point)\" with \"(request handlers, the loop of a background service, Main entry point)\". In `title` replace \"no empty catch bodies\" with \"no unexplained empty catch bodies\". In `qualifies` replace \"Conformance holds when these rules run in CI\" with \"CA1031 is off by default in .NET 10 and .NET 11, so the project has to turn it on. Conformance holds when these rules run in CI\"."
+seriousness = "high"
+recommend = "Fact. Add the exception for cancellation, because every hosted service copied from the docs has it."
+
+[[entry.sources]]
+title = "Microsoft Learn: CA1031: Do not catch general exception types (code analysis): .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1031"
+version = "2026-11-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Create a Queue Service: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/queue-service"
+version = "2025-10-20"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Background tasks with hosted services in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services?view=aspnetcore-11.0"
+version = "2026-10-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "SonarSource: released package SonarAnalyzer.CSharp"
+address = "https://api.nuget.org/v3-flatcontainer/sonaranalyzer.csharp/10.38.0.16364/sonaranalyzer.csharp.10.38.0.16364.nupkg"
+version = "10.38.0.16364"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://rules.sonarsource.com/csharp/RSPEC-2486/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CSHARP-NULLABLE-REFERENCE-TYPES-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The directive sets WarningLevel to 4, which since the .NET 7 SDK is lower than the default and turns off newer warnings. The fault `partial-nrt` also reports the file-by-file migration that Microsoft documents for large projects."
+since = ".NET 7 SDK"
+should_say = "In the directive of `nullable-ref-types-enabled` replace \"(via <WarningLevel>4</WarningLevel> and <TreatWarningsAsErrors>true</TreatWarningsAsErrors>)\" with \"(via <TreatWarningsAsErrors>true</TreatWarningsAsErrors> or <WarningsAsErrors>nullable</WarningsAsErrors>, with WarningLevel left at its default)\". In the directive of `partial-nrt` replace \"#nullable enable/disable directives are used on a per-file basis\" with \"#nullable enable/disable directives are used on a per-file basis with no migration under way that ends with the setting in the project file and no directives\"."
+seriousness = "medium"
+recommend = "Fact. Remove WarningLevel and let a planned migration pass."
+
+[[entry.sources]]
+title = "Microsoft Learn: Nullable reference types: C#"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/null-safety/nullable-reference-types"
+version = "2026-05-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Nullable reference type warnings: C# reference"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/nullable-warnings"
+version = "2026-07-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Compiler Options: errors and warnings: C# reference"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/errors-warnings"
+version = "2025-05-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Nullable migration strategies: C#"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/update-applications/nullable-migration-strategies"
+version = "2026-05-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-RECORDS-IMMUTABILITY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The why says that records are immutable value types with init-only properties. The cited page says that a record class is a reference type, that records do not require immutable state and that a plain record struct gets read-write properties. The copy option uses a with expression on a class, which C# does not allow."
+since = "unknown"
+should_say = "In `why` replace \"are immutable value types that automatically generate\" with \"are types with value equality (a record class is a reference type, a record struct is a value type) that automatically generate\". In `why` replace \"A record's properties are init-only by default (can be set during construction but never reassigned), making the entire type immutable.\" with \"The positional properties of a record class and of a readonly record struct are init-only, those of a plain record struct are read-write. An init-only property does not make the object it refers to immutable.\". In the remediation of `records-and-immutable-classes` replace \"to a record (record class or record struct)\" with \"to a record (record class or readonly record struct)\". In the directive of `records-and-immutable-classes` replace \"are records (record class or record struct)\" with \"are records (record class or readonly record struct)\". In the remediation of `records-and-immutable-classes` replace \"to a class with init-only properties if the project targets pre-C# 9\" with \"to a class with get-only properties set in the constructor if the project targets pre-C# 9\". In the directive of `immutable-with-manual-copy` replace \"via a copy constructor or with-expressions. Example: `var updated = person with { Name = \"Alice\" };`\" with \"via a copy constructor or a method that returns a changed copy. Example: `var updated = person.WithName(\"Alice\");`\". In the why of `immutable-with-manual-copy` replace \"Necessary for older C# versions (pre-9.0) or to maintain a specific class hierarchy.\" with \"Necessary where the type cannot be a record. Init-only properties need C# 9 as well.\"."
+seriousness = "medium"
+recommend = "Wording or source. Correct the facts. The preference for immutable data stays."
+
+[[entry.sources]]
+title = "Microsoft Learn: C# record types: C#"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/types/records"
+version = "2026-11-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Records: C# reference"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/record"
+version = "2026-06-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: The with expression: create new objects that are modified copies of existing objects: C# reference"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/with-expression"
+version = "2026-01-20"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: The history of C#"
+address = "https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-version-history#c-version-12"
+version = "2026-11-11"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-SMALL-FOCUSED-INTERFACES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Microsoft's article still supports interfaces with one purpose. The rule adds two claims that the pages do not carry: a limit of 1 to 5 methods and the statement that a test must set up every method, which Microsoft's own Moq examples contradict."
+since = "unknown"
+should_say = "In the label of `small-focused-interfaces` replace \"design interfaces with 1-5 related methods; split unrelated concerns\" with \"design interfaces around one purpose; split unrelated concerns\". In `why` replace \"(the test must set up all methods even if only one is used)\" with \"(the test double carries methods that the test does not need)\". In the why of `fat-interfaces` replace \"tests must mock all methods even if only one is relevant\" with \"test doubles carry methods that the test does not need\". In the directive of `small-focused-interfaces` replace \"ILogger has Log;\" with \"IDisposable has Dispose;\"."
+seriousness = "low"
+recommend = "Wording or source. Change the four texts. The rule stays a decision without faults."
+
+[[entry.sources]]
+title = "Microsoft Learn: Interface Design: Framework Design Guidelines"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/interface"
+version = "2008-10-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: C# Best Practices: Dangers of Violating SOLID Principles in C#"
+address = "https://learn.microsoft.com/en-us/archive/msdn-magazine/2014/may/csharp-best-practices-dangers-of-violating-solid-principles-in-csharp"
+version = "2015-07-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Test controller logic in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/controllers/testing?view=aspnetcore-11.0"
+version = "2020-07-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: ILogger Interface (Microsoft.Extensions.Logging)"
+address = "https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.logging.ilogger?view=net-11.0"
+version = "2025-07-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-SQL-PARAMETERIZED-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The directive forbids string interpolation anywhere a value flows into query execution. That reports FromSql, ExecuteSql and SqlQuery with an interpolated string, which the EF Core docs call safe because each value becomes a parameter. It also contradicts CSHARP-EFCORE-PARAMETERIZED-LINQ-1."
+since = "unknown"
+should_say = "In the directive of `parameterized-queries` replace \"String concatenation, string interpolation or string.Format() are forbidden anywhere a value flows into query execution.\" with \"String concatenation, string interpolation or string.Format() are forbidden where the result is a plain string that is executed (CommandText, FromSqlRaw, ExecuteSqlRaw, SqlQueryRaw). An interpolated string passed directly to FromSql, FromSqlInterpolated, ExecuteSql, ExecuteSqlInterpolated or SqlQuery is safe, because EF Core turns each value into a parameter.\". In `why` replace \"String concatenation or string interpolation ($ strings) flowing into SqlCommand.ExecuteReader or LINQ query context are the failure modes to detect.\" with \"String concatenation or string interpolation ($ strings) that builds SqlCommand.CommandText or the argument of an EF Core Raw method are the failure modes to detect.\". In `qualifies` replace \"that detect string concatenation or string interpolation in SQL queries flowing to execution.\" with \"that detect string concatenation or string interpolation in SQL strings flowing to execution, apart from the EF Core methods that turn an interpolated string into parameters.\"."
+seriousness = "high"
+recommend = "Fact. Name the safe EF Core methods, so that correct code is not reported as an injection."
+
+[[entry.sources]]
+title = "Microsoft Learn: CA2100: Review SQL queries for security vulnerabilities (code analysis): .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca2100"
+version = "2026-11-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Configuring parameters and parameter data types: ADO.NET"
+address = "https://learn.microsoft.com/en-us/dotnet/framework/data/adonet/configuring-parameters-and-parameter-data-types"
+version = "2026-10-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: SQL Queries: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/querying/sql-queries"
+version = "2022-09-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-TESTING-AAA-STRUCTURE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Microsoft's page calls Arrange, Act, Assert a common approach and advises to try for one Act. It mandates nothing and asks for no comments and no single Assert. The rule asks for all three, so a clean test without comments would be reported."
+since = "unknown"
+should_say = "In the directive of `aaa-one-act-one-assert` replace \"Every test method body is divided into three regions with // Arrange, // Act and // Assert comments.\" with \"Every test method body keeps the three steps apart and in this order. Comments that name them are optional. An assertion that runs the action itself, such as Assert.Throws, may hold the Act.\". In `title` replace \"with one Act and one Assert per test\" with \"with one Act per test and assertions on one outcome\". In the label of `aaa-one-act-one-assert` replace \"// Arrange / // Act / // Assert comments, single Act call, single logical assertion\" with \"Arrange and Act and Assert kept apart, single Act call, assertions on one outcome\". In the why of `aaa-one-act-one-assert` replace \"Mandated by Microsoft's official unit-testing best-practices documentation\" with \"Recommended by Microsoft's unit-testing best-practices documentation\". In `why` replace \"is the industry standard for C# unit-test structure, mandated by Microsoft's official best-practices documentation\" with \"is a common structure for unit tests and Microsoft's best-practices documentation recommends it\". In the remediation of `aaa-one-act-one-assert` replace \"Restructure the test into three labeled sections:\" with \"Restructure the test into three separate steps:\"."
+seriousness = "medium"
+recommend = "Choice. Ask for the order and for one Act, not for comments."
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for writing unit tests: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Integration tests in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests?view=aspnetcore-11.0"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule names only an own IClock or IDateTimeProvider for time. .NET has TimeProvider since version 8 and FakeTimeProvider for tests, so code that uses them must pass. The fault on static fields would also report the shared factory in Microsoft's MSTest example."
+since = ".NET 8"
+should_say = "In the directive of `deterministic-by-design` replace \"instead, inject IClock or IDateTimeProvider and stub it in tests\" with \"instead, inject TimeProvider (part of .NET 8 and later) and pass a FakeTimeProvider in tests. An own IClock or IDateTimeProvider also passes\". In the directive of `deterministic-by-design` replace \"use a virtual timer abstraction\" with \"advance a FakeTimeProvider\". In the remediation of `deterministic-by-design` replace \"with an injected IClock or IDateTimeProvider that the test stubs to a fixed value\" with \"with an injected TimeProvider that the test replaces with a FakeTimeProvider\". In `qualifies` replace \"(inject IDateTimeProvider)\" with \"(inject TimeProvider)\". In `why` replace \"the fix is a seam interface such as IDateTimeProvider, stubbed in tests\" with \"the fix is an injected TimeProvider, replaced by a FakeTimeProvider in tests\". In the directive of `shared-static-state` replace \"that are initialized once and reused by all tests in the file.\" with \"that are initialized once and reused by all unit tests in the file while the tests change their state. A web application factory that MSTest integration tests share through ClassInitialize is no fault.\"."
+seriousness = "medium"
+recommend = "Fact. Name TimeProvider first and keep an own interface as valid."
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for writing unit tests: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: What is the TimeProvider class: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/datetime/timeprovider-overview"
+version = "2026-01-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Testing with FakeTimeProvider: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing"
+version = "2026-02-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Integration tests in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests?view=aspnetcore-11.0"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://xunit.net/docs/shared-context"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CSHARP-TESTING-INTEGRATION-WEBAPPLICATIONFACTORY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule tells the reader to swap the database for an in-memory or SQLite one. The EF Core docs advise to test against the real database engine and to avoid the in-memory provider, so a project that does the better thing departs from our directive. The statement credited to Microsoft in `no-integration-tests` is not on the page."
+since = "unknown"
+should_say = "In the directive of `webapplicationfactory-in-process` replace \"to remove the production DbContext registration and add an in-memory or SQLite equivalent\" with \"to remove the production DbContext registration (RemoveDbContext in EF Core 11) and add a test database (the production database engine where possible, else SQLite, not the EF Core in-memory provider)\". In `why` replace \"to replace production databases with in-memory or SQLite equivalents\" with \"to point the app at a test database\". In `why` replace \"which boots the application without network I/O (no open ports) using an in-process TestServer\" with \"which by default boots the application without network I/O (no open ports) using an in-process TestServer\". In the remediation of `webapplicationfactory-in-process` replace \"replace them with an in-memory or stub equivalent\" with \"replace them with a test database and stubs\". In the why of `no-integration-tests` replace \"Microsoft's documentation explicitly states that integration tests should complement unit tests, not be skipped.\" with \"Microsoft's documentation advises integration tests for the most important infrastructure scenarios.\"."
+seriousness = "medium"
+recommend = "Fact. Point the rule at a real test database and drop the wrong quote."
+
+[[entry.sources]]
+title = "Microsoft Learn: Integration tests in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests?view=aspnetcore-11.0"
+cited = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Choosing a testing strategy: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/testing/choosing-a-testing-strategy"
+version = "2021-11-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: What's New in EF Core 11"
+address = "https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-11.0/whatsnew"
+version = "2026-12-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft: released package Microsoft.AspNetCore.Mvc.Testing"
+address = "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.mvc.testing/11.0.1/microsoft.aspnetcore.mvc.testing.11.0.1.nupkg"
+version = "11.0.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CSHARP-TESTING-MOCK-AT-BOUNDARY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule asks for interfaces only and for an own IDateTimeProvider. Since .NET 8 the standard seam for time is TimeProvider, an abstract class with a ready FakeTimeProvider, so \"mock only interfaces\" is too narrow. Moq's cited page was not reachable, its released package was read."
+since = ".NET 8"
+should_say = "In the directive of `mock-at-infrastructure-boundary` replace \"Dependencies injected into a class under test via constructor injection are represented as interfaces.\" with \"Dependencies injected into a class under test via constructor injection are represented as interfaces or as an abstract class that .NET provides for this, such as TimeProvider.\". In the directive of `mock-at-infrastructure-boundary` replace \"Introduce seam interfaces (IDateTimeProvider, IFileSystem) for non-injectable static calls\" with \"Use TimeProvider with FakeTimeProvider for time and introduce seam interfaces (IFileSystem) for other non-injectable static calls\". In `qualifies` replace \"a seam interface (e.g. IDateTimeProvider) is introduced and injected via the constructor\" with \"a seam (TimeProvider for time, an own interface for the rest) is injected via the constructor\". In the remediation of `mock-at-infrastructure-boundary` replace \"from a concrete class to an interface representing the infrastructure boundary\" with \"from a concrete class to an interface or a .NET abstract class such as TimeProvider that represents the infrastructure boundary\". In the label of `mock-at-infrastructure-boundary` replace \"mock only interface-based boundaries (repositories, HTTP clients, time providers)\" with \"mock only boundaries (repositories, HTTP clients, time providers)\"."
+seriousness = "medium"
+recommend = "Wording or source. Name TimeProvider and drop \"interfaces only\"."
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for writing unit tests: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: What is the TimeProvider class: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/datetime/timeprovider-overview"
+version = "2026-01-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Testing with FakeTimeProvider: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing"
+version = "2026-02-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Moq: released package Moq"
+address = "https://api.nuget.org/v3-flatcontainer/moq/4.21.0/moq.4.21.0.nupkg"
+version = "4.21.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://github.com/devlooped/moq"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CSHARP-TESTING-NAMING-METHOD-SCENARIO-RESULT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The three-part name is still Microsoft's advice, but the page recommends it and mandates nothing. The rule also points to SpecFlow, whose package is deprecated and no longer maintained. One quoted phrase no longer matches the page."
+since = "unknown"
+should_say = "In the why of `given-when-then` replace \"BDD tooling (SpecFlow)\" with \"BDD tooling (Reqnroll, the successor of SpecFlow)\". In `why` replace \"mandates this three-part structure\" with \"recommends this three-part structure\". In `why` replace \"Scenario under which it is being tested\" with \"Scenario under which the method is being tested\"."
+seriousness = "low"
+recommend = "Wording or source. Change the three phrases. The rule itself stands."
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for writing unit tests: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "NuGet Gallery: SpecFlow"
+address = "https://www.nuget.org/packages/SpecFlow"
+version = "3.9.74"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "NuGet Gallery: Reqnroll"
+address = "https://www.nuget.org/packages/Reqnroll"
+version = "3.3.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Both pages still advise separate projects. The why adds that all major .NET templates reflect the names .UnitTests and .IntegrationTests. The template list of the .NET SDK has single test projects only and Microsoft's sample project is called RazorPagesProject.Tests."
+since = "unknown"
+should_say = "In `why` replace \"The industry convention, reflected in all major .NET templates, is:\" with \"A common convention is:\". In `why` replace \"Microsoft's ASP.NET Core integration-test documentation explicitly states: 'Separating the tests helps ensure that infrastructure testing components aren't accidentally included in the unit tests.'\" with \"Microsoft's ASP.NET Core integration-test documentation asks for different projects so that infrastructure testing components do not end up in the unit tests.\"."
+seriousness = "low"
+recommend = "Wording or source. Change the two sentences. The rule itself stands."
+
+[[entry.sources]]
+title = "Microsoft Learn: Integration tests in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests?view=aspnetcore-11.0"
+cited = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for writing unit tests: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: .NET default templates for 'dotnet new': .NET CLI"
+address = "https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-new-sdk-templates"
+version = "2026-11-11"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The fault `nunit-msstyle-setup-teardown` describes attributes that exist only in MSTest and NUnit, so it can fire only on projects of those frameworks. There Microsoft documents them as valid. The page of xunit.net was not reachable."
+since = "unknown"
+should_say = "In the directive of `nunit-msstyle-setup-teardown` replace \"Annotate setup methods with [TestInitialize] (MSTest) or [SetUp] (NUnit) and teardown with [TestCleanup]/[TearDown].\" with \"An xUnit project uses setup methods named after [TestInitialize] or [SetUp] that no xUnit attribute calls. MSTest and NUnit projects are out of scope, because these attributes are the documented way there.\". In the why of `nunit-msstyle-setup-teardown` replace \"These attributes don't exist in xUnit; their NUnit/MSTest equivalents produce hidden shared state that breaks test isolation.\" with \"These attributes don't exist in xUnit, so nothing runs the setup before a test.\". In the directive of `constructor-dispose-then-fixture` replace \"Per-test dependencies are instantiated in the test class constructor and disposed in Dispose() or DisposeAsync().\" with \"Per-test dependencies are instantiated in the test class constructor (or in a helper method when tests need different setup) and disposed in Dispose() or DisposeAsync().\". In the directive of `constructor-dispose-then-fixture` replace \"implements IDisposable or IAsyncLifetime (xUnit v2+) as needed\" with \"implements IDisposable, IAsyncLifetime or in xUnit v3 IAsyncDisposable as needed\"."
+seriousness = "high"
+recommend = "Fact. Limit the fault to xUnit projects, so that MSTest and NUnit projects get no wrong finding."
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for writing unit tests: .NET"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Integration tests in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/test/integration-tests?view=aspnetcore-11.0"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "xUnit.net: released package xunit.v3.extensibility.core"
+address = "https://api.nuget.org/v3-flatcontainer/xunit.v3.extensibility.core/4.0.4/xunit.v3.extensibility.core.4.0.4.nupkg"
+version = "4.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "xUnit.net: released package xunit.extensibility.core"
+address = "https://api.nuget.org/v3-flatcontainer/xunit.extensibility.core/2.9.3/xunit.extensibility.core.2.9.3.nupkg"
+version = "2.9.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "NuGet Gallery: xunit"
+address = "https://www.nuget.org/packages/xunit"
+version = "2.9.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://xunit.net/docs/shared-context"
+why = "host not allowed by the session's network settings"
