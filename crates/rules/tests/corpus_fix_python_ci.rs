@@ -309,6 +309,21 @@ const FIXES: &[Fix] = &[
             "(an API key, a cloud deployment identity, a database password, a signing key)",
         ],
     },
+    Fix {
+        rule: "CICD-NO-SECRETS-ON-FORK-PR-1",
+        silent: &[
+            "The companion, safer trigger `pull_request`",
+            "with no checkout of the fork's own head ref",
+        ],
+        reported: &[
+            "`git fetch`, `gh pr checkout`, a checkout whose `repository:` is the fork or a downloaded artifact",
+            "treats that artifact as untrusted data and never executes it",
+            "`allow-unsafe-pr-checkout` input of `actions/checkout` stays unset",
+        ],
+        gone: &[
+            "that is done via a second, separate `workflow_run`-triggered job that reads the\nartifact the first job produced, rather than giving the first job secrets directly.",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
