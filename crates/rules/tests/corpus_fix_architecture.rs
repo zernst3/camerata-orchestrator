@@ -91,3 +91,21 @@ async fn money_as_a_whole_number_of_cents_is_exact() {
     }])
     .await;
 }
+
+#[tokio::test]
+async fn a_framework_error_page_limited_to_development_is_no_leak() {
+    check(&[Case {
+        rule: "ARCH-NO-LEAKY-ERROR-DETAILS-1",
+        correct_code: &[
+            "own developer error page",
+            "only when the environment is explicitly set to development",
+        ],
+        still_a_fault: &[
+            "never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint`",
+            "`NODE_ENV !== 'production'`",
+            "staging",
+        ],
+        gone: &["This holds in every environment, not only production"],
+    }])
+    .await;
+}
