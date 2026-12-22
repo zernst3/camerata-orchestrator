@@ -2,10 +2,12 @@
 //!
 //! Arrays, streams, data frames, jQuery and lodash have a `filter` too. Three things tell them
 //! apart: what is passed (a callback, a comparison and a sum are no query text), what the text
-//! says (the filter grammar of a client) and what the call hangs on (its chain, or the file).
+//! says (the filter grammar of a client) and what the call hangs on (its chain, followed to where
+//! it starts by `origin`). A client in the file makes an unclear text a query. Nothing in the file
+//! makes a query silent.
 
 /// Stands for a value inside a text whose fixed parts are known.
-const VALUE: char = '\u{1}';
+pub(super) const VALUE: char = '\u{1}';
 
 /// The operators of the PostgREST filter grammar (`column.operator.value`).
 const POSTGREST_OPERATORS: &[&str] = &[
@@ -41,6 +43,25 @@ const POSTGREST_OPERATORS: &[&str] = &[
     "any",
 ];
 
+/// What a condition says in SQL and in OData, the filter language of Microsoft Graph.
+const CONDITION_WORDS: &[&str] = &[
+    " like ",
+    " ilike ",
+    " in (",
+    " in(",
+    " between ",
+    " is ",
+    " eq ",
+    " ne ",
+    " gt ",
+    " ge ",
+    " lt ",
+    " le ",
+    "startswith(",
+    "endswith(",
+    "contains(",
+];
+
 /// How many lines above a call its chain is read.
 const CHAIN_LINES: usize = 60;
 
@@ -49,8 +70,6 @@ const CHAIN_LINES: usize = 60;
 pub(super) struct FileSigns {
     /// It names a PostgREST client.
     client: bool,
-    /// It uses a library whose own `filter` takes a text.
-    other_filter: bool,
 }
 
 pub(super) fn file_signs(code: &[String]) -> FileSigns {
@@ -58,22 +77,12 @@ pub(super) fn file_signs(code: &[String]) -> FileSigns {
     for line in code {
         let lower = line.to_ascii_lowercase();
         signs.client |= lower.contains("supabase") || lower.contains("postgrest");
-        let imports = lower.contains("import") || lower.contains("require(");
-        signs.other_filter |= lower.contains("$(")
-            || imports
-                && ["jquery", "cheerio", "d3", "pandas", "polars", "pyspark"]
-                    .iter()
-                    .any(|library| {
-                        lower
-                            .split(|c: char| !c.is_ascii_alphanumeric())
-                            .any(|word| word == *library)
-                    });
     }
     signs
 }
 
 /// Calls `visit` for each character of `e` that stands outside quotes and brackets.
-fn at_top_level(e: &str, mut visit: impl FnMut(usize, char) -> bool) {
+pub(super) fn at_top_level(e: &str, mut visit: impl FnMut(usize, char) -> bool) {
     let mut depth: i32 = 0;
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -138,6 +147,8 @@ pub(super) fn alternatives(e: &str) -> Vec<String> {
             '?' if rest.starts_with("??") => Some(2),
             // `a?.b` reads a property
             '?' if !rest.starts_with("?.") => Some(1),
+            // `Orders::TABLE` is one name
+            ':' if rest.starts_with("::") || e[..idx].ends_with(':') => None,
             ':' => Some(1),
             '|' if rest.starts_with("||") => Some(2),
             '&' if rest.starts_with("&&") => Some(2),
@@ -157,7 +168,7 @@ pub(super) fn alternatives(e: &str) -> Vec<String> {
     parts.into_iter().flat_map(alternatives).collect()
 }
 
-fn without_outer_brackets(e: &str) -> Option<&str> {
+pub(super) fn without_outer_brackets(e: &str) -> Option<&str> {
     let inner = e.strip_prefix('(')?.strip_suffix(')')?;
     // `(a) + (b)` starts and ends with a bracket too
     let mut outside = false;
@@ -199,7 +210,7 @@ pub(super) fn named_argument(e: &str) -> Option<(&str, &str)> {
 
 /// The fixed parts of a text that is put together, with [`VALUE`] for each value in it, or
 /// `None` when no part is a text (`first + second`).
-fn fixed_parts(segments: &[String]) -> Option<String> {
+pub(super) fn fixed_parts(segments: &[String]) -> Option<String> {
     let mut out = String::new();
     let mut any = false;
     for segment in segments {
@@ -256,6 +267,9 @@ fn has_postgrest_operator(text: &str) -> bool {
 /// A column with a value behind it (`name.${rest}`), or a comparison as SQL writes it. A
 /// selector for an attribute (`[data-id="3"]`) has an equals sign too.
 fn may_be_a_condition(text: &str) -> bool {
+    if is_selector(text) {
+        return false;
+    }
     let column = text
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -266,9 +280,17 @@ fn may_be_a_condition(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     !text.contains('[')
         && (text.contains(['=', '<', '>'])
-            || [" like ", " ilike ", " in (", " between ", " is "]
-                .iter()
-                .any(|word| lower.contains(word)))
+            || CONDITION_WORDS.iter().any(|word| lower.contains(word)))
+}
+
+/// A selector of a page: `.even`, `#row-1`, `:contains(..)`, `li.${kind}`, `ul > li`.
+fn is_selector(text: &str) -> bool {
+    // names that no column has
+    const TAGS: &[&str] = &[
+        "tr", "td", "th", "li", "ul", "ol", "div", "span", "tbody", "thead", "img", "svg",
+    ];
+    let first = text.split(|c: char| !c.is_ascii_alphanumeric()).next();
+    text.starts_with(['.', '#', ':']) || first.is_some_and(|name| TAGS.contains(&name))
 }
 
 /// The names of the chain in front of a call, first to last: `db.from('a').select()` gives
@@ -334,7 +356,7 @@ fn opening_of(chars: &[char], close: usize) -> Option<usize> {
 
 /// The text with a blank for each character inside quotes, so that a bracket in a text counts
 /// for nothing. A single or double quote ends with its line at the latest.
-fn without_quoted_text(text: &str) -> Vec<char> {
+pub(super) fn without_quoted_text(text: &str) -> Vec<char> {
     let mut quote: Option<char> = None;
     text.chars()
         .map(|c| match quote {
@@ -414,6 +436,7 @@ pub(super) fn is_sql(expr: &str, chain: &[String]) -> bool {
         "session",
         "engine",
         "database",
+        "datasource",
         "sequelize",
         "prisma",
         "pg",
@@ -443,14 +466,15 @@ pub(super) fn is_sql(expr: &str, chain: &[String]) -> bool {
 }
 
 /// Whether a text, put together from `segments` and passed to `.or(...)` or `.filter(...)`, is
-/// the filter of a database client.
+/// the filter of a database client. `fixed` holds its fixed parts, if one is written out.
 pub(super) fn is_client_filter(
     is_or: bool,
     segments: &[String],
+    fixed: Option<&str>,
     chain: &[String],
     file: FileSigns,
 ) -> bool {
-    let Some(text) = fixed_parts(segments) else {
+    let Some(text) = fixed else {
         // `first + second`: a text or a sum. A number in it says sum.
         let sum = segments
             .iter()
@@ -458,7 +482,7 @@ pub(super) fn is_client_filter(
         return !is_other_filter(chain) && (is_client_chain(chain) || (file.client && !sum));
     };
     // No other library takes a text in `or`.
-    if is_or || has_postgrest_operator(&text) {
+    if is_or || has_postgrest_operator(text) {
         return true;
     }
     if is_other_filter(chain) {
@@ -467,8 +491,5 @@ pub(super) fn is_client_filter(
     if is_client_chain(chain) {
         return true;
     }
-    if may_be_a_condition(&text) {
-        return file.client || !file.other_filter;
-    }
-    file.client && !file.other_filter
+    may_be_a_condition(text) || (file.client && !is_selector(text))
 }

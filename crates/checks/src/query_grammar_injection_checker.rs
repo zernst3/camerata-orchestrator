@@ -57,6 +57,12 @@
 //! `.or(...)`. Any other text needs a condition in it, or a client in its chain or its file. The
 //! `receiver` module holds these questions.
 //!
+//! # How the text is put together (#1741)
+//!
+//! JavaScript has template texts and `+`. Python, Ruby and Java have more ways, and the
+//! `text_forms` module reads them and names the ones it doesn't. There a value that can't come
+//! from outside (a number, a constant, the time now) is no finding: see `known_value`.
+//!
 //! # What this deliberately does NOT do
 //!
 //! No string-literal awareness beyond simple quote-toggling, no cross-file identifier
@@ -71,9 +77,14 @@
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
+mod known_value;
+mod origin;
 mod receiver;
+mod text_forms;
 
+use known_value::Place;
 use receiver::FileSigns;
+use text_forms::Language;
 
 pub const RULE_QUERY_GRAMMAR_INJECTION: &str = "SEC-NO-QUERY-GRAMMAR-INJECTION-1";
 
@@ -142,11 +153,7 @@ fn is_hash_comment_language(path: &str) -> bool {
 /// module, and this checker needs the exact same `//`/`/* */`/`#` discipline).
 fn strip_comments(line: &str, mut in_block_comment: bool, hash_comments: bool) -> (String, bool) {
     if hash_comments {
-        let code = match line.find('#') {
-            Some(pos) => &line[..pos],
-            None => line,
-        };
-        return (code.to_string(), false);
+        return (without_hash_comment(line).to_string(), false);
     }
 
     let chars: Vec<char> = line.chars().collect();
@@ -174,6 +181,66 @@ fn strip_comments(line: &str, mut in_block_comment: bool, hash_comments: bool) -
         i += 1;
     }
     (out, in_block_comment)
+}
+
+/// The line up to its `#` comment. A `#` in quotes is part of a text: `"id = #{id}"`.
+fn without_hash_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(_) if ch == '\\' => escaped = true,
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '#' => return &line[..idx],
+            None if matches!(ch, '\'' | '"') => quote = Some(ch),
+            None => {}
+        }
+    }
+    match line.find('#') {
+        // an apostrophe in a text over several lines opens no quote
+        Some(pos) if quote.is_some() => &line[..pos],
+        _ => line,
+    }
+}
+
+/// Blanks the Python texts that go over several lines or stand alone as a description, because
+/// a query in them is an example. What follows such a text keeps the depth of its first line.
+fn without_long_texts(lines: Vec<String>) -> Vec<String> {
+    let mut open: Option<(&str, usize)> = None;
+    lines
+        .into_iter()
+        .map(|line| {
+            if let Some((mark, indent)) = open {
+                let Some(at) = line.find(mark) else {
+                    return String::new();
+                };
+                open = None;
+                return " ".repeat(indent + 4) + &line[at + mark.len()..];
+            }
+            let first = ["\"\"\"", "'''"]
+                .into_iter()
+                .filter_map(|mark| line.find(mark).map(|at| (at, mark)))
+                .min();
+            let Some((at, mark)) = first else {
+                return line;
+            };
+            let indent = line.len() - line.trim_start().len();
+            if line.matches(mark).count() % 2 == 1 {
+                open = Some((mark, indent));
+            }
+            let alone = line[..at].trim().trim_matches(['r', 'R']).is_empty();
+            if alone {
+                let rest = line[at + mark.len()..].split_once(mark);
+                return " ".repeat(indent) + rest.map_or("", |(_, rest)| rest);
+            }
+            line
+        })
+        .collect()
 }
 
 /// How a candidate grammar-string argument/value was built.
@@ -281,20 +348,50 @@ fn classify_expr(expr: &str) -> ExprShape {
     }
 }
 
+/// A text that is put together from a value.
+struct BuiltText {
+    /// The parts of a sum, or the whole expression.
+    segments: Vec<String>,
+    /// The fixed parts of the text, or `None` when no part is written out.
+    fixed: Option<String>,
+    mechanism: &'static str,
+}
+
 /// The text that `expr` puts together from a value, and how: `None` for a callback, a
 /// comparison, a fixed text and everything else that is no such text (#1736). An expression with
 /// branches is read branch by branch, so a condition around the text hides nothing.
-fn built_text(expr: &str) -> Option<(ExprShape, String)> {
+fn built_text(expr: &str, place: Place) -> Option<BuiltText> {
     if receiver::is_callback(expr) {
         return None;
     }
-    receiver::alternatives(expr).into_iter().find_map(|part| {
-        let shape = classify_expr(&part);
+    receiver::alternatives(expr)
+        .into_iter()
+        .filter(|part| !receiver::is_comparison(part))
+        .find_map(|part| built_part(&part, place))
+}
+
+fn built_part(part: &str, place: Place) -> Option<BuiltText> {
+    let segments = split_top_level_plus(part);
+    if place.language == Language::Other {
+        let shape = classify_expr(part);
         let built = matches!(
             shape,
             ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
         );
-        (built && !receiver::is_comparison(&part)).then_some((shape, part))
+        return built.then(|| BuiltText {
+            fixed: receiver::fixed_parts(&segments),
+            segments,
+            mechanism: mechanism_for(shape),
+        });
+    }
+    let text = text_forms::read(part, place.language)?;
+    if text.values.iter().all(|value| place.is_known(value)) {
+        return None;
+    }
+    Some(BuiltText {
+        segments,
+        fixed: text.written.then_some(text.fixed),
+        mechanism: text.how,
     })
 }
 
@@ -431,7 +528,8 @@ fn mechanism_for(shape: ExprShape) -> &'static str {
 /// or concatenation. A call with more than one top-level argument is the BOUND form
 /// (`.filter(column, operator, value)`) and is never flagged, regardless of content. Neither is
 /// the `filter` of an array, a stream, a data frame or a page library: see [`receiver`].
-fn postgrest_violation(lines: &[String], line: usize, file: FileSigns) -> Option<Hit> {
+fn postgrest_violation(place: Place, file: FileSigns) -> Option<Hit> {
+    let Place { lines, line, .. } = place;
     let code = &lines[line];
     let mut search_from = 0usize;
     loop {
@@ -452,15 +550,15 @@ fn postgrest_violation(lines: &[String], line: usize, file: FileSigns) -> Option
             Some((_, value)) => value,
             None => arg,
         };
-        let Some((shape, text)) = built_text(value) else {
+        let Some(text) = built_text(value, place) else {
             continue;
         };
-        let chain = receiver::chain_before(lines, line, pos);
-        if receiver::is_client_filter(is_or, &split_top_level_plus(&text), &chain, file) {
+        let chain = origin::full_chain(lines, line, pos);
+        if receiver::is_client_filter(is_or, &text.segments, text.fixed.as_deref(), &chain, file) {
             return Some(Hit {
                 api: needle,
                 expr: arg.clone(),
-                mechanism: mechanism_for(shape),
+                mechanism: text.mechanism,
             });
         }
     }
@@ -481,7 +579,8 @@ fn starts_with_sql_keyword(expr: &str) -> bool {
 /// string built via interpolation or concatenation. A parameterized call
 /// (`.query("SELECT ... WHERE id = $1", [id])`) has no `${...}`/`+`-with-a-variable in its
 /// first argument at all, so `classify_expr` reports it `Static` and it is spared.
-fn raw_sql_violation(lines: &[String], line: usize) -> Option<Hit> {
+fn raw_sql_violation(place: Place) -> Option<Hit> {
+    let Place { lines, line, .. } = place;
     let code = &lines[line];
     let mut search_from = 0usize;
     loop {
@@ -491,17 +590,21 @@ fn raw_sql_violation(lines: &[String], line: usize) -> Option<Hit> {
             Some((inner, close_idx)) => {
                 let args = split_top_level_args(&inner);
                 if let Some(first) = args.first() {
-                    let shape = classify_expr(first);
-                    if matches!(
-                        shape,
-                        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-                    ) && starts_with_sql_keyword(first)
-                        && receiver::is_sql(first, &receiver::chain_before(lines, line, pos))
-                    {
+                    // in JavaScript the text as it stands, with its names in it
+                    let written = |text: &BuiltText| match place.language {
+                        Language::Other => first.clone(),
+                        _ => text.fixed.clone().unwrap_or_default(),
+                    };
+                    let is_sql = |text: &str| {
+                        starts_with_sql_keyword(text)
+                            && receiver::is_sql(text, &origin::full_chain(lines, line, pos))
+                    };
+                    let text = built_part(first, place).filter(|text| is_sql(&written(text)));
+                    if let Some(text) = text {
                         return Some(Hit {
                             api: needle,
                             expr: first.clone(),
-                            mechanism: mechanism_for(shape),
+                            mechanism: text.mechanism,
                         });
                     }
                 }
@@ -550,16 +653,17 @@ fn extract_property_value(s: &str) -> String {
 /// whose value is interpolated or concatenated. Scans the whole line for the `$where:` literal
 /// rather than requiring a specific enclosing call name — `$where` is a rare, unambiguous
 /// token that only ever appears as this Mongo property key.
-fn mongo_where_violation(code: &str) -> Option<Hit> {
+fn mongo_where_violation(place: Place) -> Option<Hit> {
+    let code = &place.lines[place.line];
     let idx = code.find("$where")?;
     let rest = &code[idx + "$where".len()..];
     let colon_rel = rest.find(':')?;
     let value = extract_property_value(rest[colon_rel + 1..].trim_start());
-    let (shape, _) = built_text(&value)?;
+    let text = built_text(&value, place)?;
     Some(Hit {
         api: "$where",
         expr: value,
-        mechanism: mechanism_for(shape),
+        mechanism: text.mechanism,
     })
 }
 
@@ -576,7 +680,8 @@ fn looks_like_ldap_filter(expr: &str) -> bool {
 /// concatenation, whose value looks like an LDAP filter expression. Gated on `.search(`
 /// appearing on the same line so the common English word "filter" doesn't fire on unrelated
 /// object literals.
-fn ldap_filter_violation(code: &str) -> Option<Hit> {
+fn ldap_filter_violation(place: Place) -> Option<Hit> {
+    let code = &place.lines[place.line];
     if !code.contains(".search(") {
         return None;
     }
@@ -584,11 +689,11 @@ fn ldap_filter_violation(code: &str) -> Option<Hit> {
     let after = &code[idx..];
     let colon_rel = after.find(':')?;
     let value = extract_property_value(after[colon_rel + 1..].trim_start());
-    let (shape, _) = built_text(&value)?;
-    looks_like_ldap_filter(&value).then(|| Hit {
+    let text = built_text(&value, place)?;
+    looks_like_ldap_filter(&value).then_some(Hit {
         api: "filter",
         expr: value,
-        mechanism: mechanism_for(shape),
+        mechanism: text.mechanism,
     })
 }
 
@@ -622,15 +727,26 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
             code
         })
         .collect();
+    let language = Language::of(path);
+    let lines = if language == Language::Python {
+        without_long_texts(lines)
+    } else {
+        lines
+    };
     let file = receiver::file_signs(&lines);
     let mut violations = Vec::new();
 
-    for (idx, code) in lines.iter().enumerate() {
+    for idx in 0..lines.len() {
+        let place = Place {
+            lines: &lines,
+            line: idx,
+            language,
+        };
         let hits = [
-            postgrest_violation(&lines, idx, file),
-            raw_sql_violation(&lines, idx),
-            mongo_where_violation(code),
-            ldap_filter_violation(code),
+            postgrest_violation(place, file),
+            raw_sql_violation(place),
+            mongo_where_violation(place),
+            ldap_filter_violation(place),
         ];
         for hit in hits.into_iter().flatten() {
             violations.push(ArchViolation {
@@ -1084,6 +1200,23 @@ mod tests {
         ),
         ("a.py", "User.objects.filter(name='Dr. ' + name)"),
         ("a.js", "task.execute('update ' + name);"),
+        // the name holds something of another library
+        (
+            "a.js",
+            "const q = $('tr');\nif (all) {\n  q.filter('[data-id=' + id + ']');\n  q.filter('ul > .' + kind);\n}",
+        ),
+        (
+            "a.js",
+            "const all = $(table)\n  .find('tr');\nconst odd = all.not('.even');\nodd.filter(`tr.${kind}`);",
+        ),
+        (
+            "a.py",
+            "import pandas as pd\nprices = pd.read_csv(path)\nprices.filter('price > ' + str(low))",
+        ),
+        (
+            "a.js",
+            "import { createClient } from '@supabase/supabase-js';\nrows.filter('.' + kind);\nrows.filter(`li.${kind}`);\nrows.filter('#' + id);",
+        ),
         ("a.js", "menu.raw('select ' + label);"),
         ("a.js", "users.find({ $where: () => this.a + this.b > 3 });"),
         (
@@ -1137,6 +1270,53 @@ mod tests {
         ("a.py", "table.filter(\"name = '\" + name + \"'\")"),
         ("a.ts", "$supabase.from('orders').filter(first + second);"),
         ("a.ts", "$rows.filter('name.eq.' + name);"),
+        // OData, the filter language of Microsoft Graph
+        (
+            "a.ts",
+            "graph.api('/users').filter(\"mail eq '\" + mail + \"'\");",
+        ),
+        (
+            "a.ts",
+            "graph.api('/users').filter(`startswith(displayName,'${q}')`);",
+        ),
+        (
+            "A.java",
+            "graph.users().buildRequest().filter(\"startswith(displayName,'\" + q + \"')\").get();",
+        ),
+        ("a.ts", "graph.api(path).filter(`age ge ${age}`);"),
+        ("a.ts", "rows.filter('id in(' + ids + ')');"),
+        // another library in the file changes nothing for this call
+        (
+            "a.py",
+            "import pandas as pd\nq = session.query(User)\nq = q.filter(\"name = '\" + name + \"'\")",
+        ),
+        (
+            "a.py",
+            "import pandas as pd\nq = select(User).filter(\"name = '\" + name + \"'\")",
+        ),
+        (
+            "a.py",
+            "import pandas as pd\nq = select(User).filter(\"age > \" + age)",
+        ),
+        ("a.js", "$('a').show();\nq.filter(\"name = '\" + name + \"'\");"),
+        (
+            "a.js",
+            "import * as d3 from 'd3';\nimport { createClient } from '@supabase/supabase-js';\nrows.filter(first + second);",
+        ),
+        (
+            "a.ts",
+            "const q = supabase.from('orders').select();\nif (all) {\n  q.filter(first + second);\n}",
+        ),
+        // the name belongs to another function
+        (
+            "a.js",
+            "function a() {\n  const q = $('tr');\n  q.show();\n}\nfunction b(q) {\n  q.filter(\"name = '\" + name + \"'\");\n}",
+        ),
+        (
+            "a.js",
+            "const q = $('tr');\nfunction b(q) {\n  q.filter(\"name = '\" + name + \"'\");\n}",
+        ),
+        ("a.ts", "appDataSource.query('select id ' + rest);"),
         // the other three families
         (
             "a.ts",
