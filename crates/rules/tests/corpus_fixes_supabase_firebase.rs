@@ -119,3 +119,32 @@ async fn storage_object_policy_accepts_the_documented_owner_checks() {
         &["with no owner or per-user folder predicate"],
     );
 }
+
+/// An unset bucket limit falls back to the project wide one, and the settings file can declare
+/// both limits.
+#[tokio::test]
+async fn upload_constraints_reads_the_settings_file_and_claims_no_unlimited_size() {
+    let rule = rule("SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1").await;
+    let text = required(&rule);
+    assert_says(
+        &text,
+        &[
+            "the same two names under `storage.buckets.<name>` in `supabase/config.jsonc` or \
+             `supabase/config.toml`",
+            "A type pattern such as `image/*` counts as an allowlist",
+        ],
+    );
+    assert_never_says(&text, &["unlimited size", "arbitrarily large"]);
+    // Unsafe: nothing declared on the bucket, or only one half.
+    assert_says(
+        &text,
+        &[
+            "leaves only the project wide size limit and accepts any MIME type",
+            "declaring one without the other leaves the matching half of the problem open",
+        ],
+    );
+    assert_says(
+        &fault(&rule),
+        &["the bucket's `fileSizeLimit` and `allowedMimeTypes` are unset"],
+    );
+}
