@@ -157,3 +157,26 @@ async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
     }])
     .await;
 }
+
+#[tokio::test]
+async fn an_rfc_9457_problem_body_is_a_structured_error() {
+    check(&[Case {
+        rule: "ARCH-STRUCTURED-ERRORS-1",
+        correct_code: &["RFC 9457", "application/problem+json", "conforms too"],
+        still_a_fault: &["Every 4xx and 5xx response uses the same shape"],
+        gone: &[],
+    }])
+    .await;
+
+    // RFC 9457 makes every member optional; no option may call them required.
+    let corpus = corpus().await;
+    let rule = corpus.get_by_id("ARCH-STRUCTURED-ERRORS-1").expect("rule");
+    for option in &rule.options {
+        assert!(
+            !option.directive.contains("required members"),
+            "{}: {}",
+            option.id,
+            option.directive
+        );
+    }
+}
