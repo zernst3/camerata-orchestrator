@@ -96,3 +96,12 @@ correct_text = "A test that only writes to a temporary directory, for example wi
 unsafe = "class OrderRepositoryTest { static PostgreSQLContainer<?> db = ...; } without the suffix and without the tag"
 unsafe_text = "Name integration test classes, those that need a database, an HTTP endpoint or a message broker, with the IT suffix"
 gone = ["tagExpression", "message broker, file system", "to exclude *IT.java files", "without any custom configuration"]
+
+[[case]]
+rule = "JAVA-LOGGING-STRUCTURED-1"
+correct = "logging.structured.format.console=ecs with log.info(\"Order {} placed\", id), written to stdout"
+correct_text = "its output is encoded in a structured format such as JSON"
+unsafe = "System.out.println(\"Order \" + id + \" placed\");"
+unsafe_text = "Diagnostic information is printed via System.out.println()"
+unsafe_in = "system-print-statements"
+gone = ["Lost in logs or buffered", "gets lost or buffered in container"]
