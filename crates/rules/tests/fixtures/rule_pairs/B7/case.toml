@@ -1,0 +1,34 @@
+entry = "B7"
+
+[[says]]
+rule = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
+in = "finder"
+silent = ["`quote_ident` and `%I` are only for names", "`quote_literal`, `quote_nullable` and `%L` are only for values", "comes from a fixed list"]
+reported = ["the value `team` becomes the column `team`"]
+gone = ["Any of those is safe regardless of what flows into it"]
+
+[[says]]
+rule = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
+in = "fix"
+silent = ["`quote_literal`"]
+reported = ["A name function around a value is no fix"]
+
+[[app]]
+folder = "each_function_in_its_place"
+silent_for = ["SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"]
+
+[[app]]
+folder = "a_name_function_around_a_value"
+
+[[app.report]]
+rule = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
+file = "supabase/migrations/20260901090000_count_rows.sql"
+at = "|| quote_ident(team)"
+
+[[app]]
+folder = "the_caller_chooses_any_table"
+
+[[app.report]]
+rule = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
+file = "supabase/migrations/20260901090000_count_rows.sql"
+at = "'select count(*) from public.' || quote_ident(tbl)"
