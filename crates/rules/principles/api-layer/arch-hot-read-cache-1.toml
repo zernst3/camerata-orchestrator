@@ -1,5 +1,5 @@
 id = "ARCH-HOT-READ-CACHE-1"
-version = 4
+version = 5
 title = "Hot reads sit behind a TTL cache with explicit write-side invalidation"
 domain = "api-layer"
 layer = "universal"
@@ -21,7 +21,7 @@ why = "Cache hits are typically sub-millisecond while a database round trip is t
 [[option]]
 id = "hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation"
 label = "Hot reads sit behind a TTL cache with explicit write-side invalidation"
-directive = "Read paths with high request volume and slowly-changing data sit behind a cache with a TTL. Writes that affect those reads explicitly invalidate the relevant cache keys. The TTL is the backstop for missed invalidations, not the primary mechanism. Apply to directory listings, profile lookups, RBAC and permission resolutions and similar read-heavy endpoints. Do NOT apply to mutating paths, reads that are unsafe if stale (in-flight auth decisions, idempotency-key lookups) or paths where the caller expects to see their own just-completed change immediately."
+directive = "Read paths with high request volume and slowly-changing data sit behind a cache with a TTL. Writes that affect those reads explicitly invalidate the relevant cache keys. The TTL is the backstop for missed invalidations, not the primary mechanism. Apply to directory listings, profile lookups and similar read-heavy endpoints. A role or a permission is never read from such a cache, because it would keep working after it was taken away. An app without a cache is fine: the code does not show the traffic, so a missing cache is no finding. In an app with a cache, a time limit alone is fine where a short delay is acceptable, such as a public list, and clearing on write alone is fine where every write goes through the app. What is reported is a cache with neither a time limit nor clearing, which serves an old value for good. Do NOT apply to mutating paths, reads that are unsafe if stale (in-flight auth decisions, idempotency-key lookups) or paths where the caller expects to see their own just-completed change immediately."
 remediation = """
 Add a cache with a TTL in front of the hot read path, and add explicit cache-key invalidation to every write path that changes the underlying data. Treat the TTL as the backstop for a missed invalidation, not the primary staleness control. Verify by writing new data through the write path and confirming the next read reflects it immediately (via invalidation), not only after the TTL expires.
 """
