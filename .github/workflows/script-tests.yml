@@ -41,10 +41,15 @@ concurrency:
 permissions:
   contents: read
 
+# The runner pool (#1569): the job also waits in lane-small, shared with Red first, one job at a
+# time. Only while the repository variable RUNNER_LANES is `on`; see ci.yml.
 jobs:
   script-tests:
     name: Script tests (scripts/test-*.sh)
     runs-on: macos-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-script-tests', github.run_id) || 'lane-small' }}
+      queue: max
     # The tests take seconds; a hung test is stopped long before the six hour default.
     timeout-minutes: 15
     steps:
