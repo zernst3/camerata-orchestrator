@@ -187,7 +187,8 @@ suggestions - but their teeth are the agent's adherence, not a gate.
 The per-session rule-subset is selected from the corpus by
 `camerata_rules::role_from_corpus` (universal `*` rules + every rule in the
 requested domains), then delivered as data to the gateway via
-`CAMERATA_RULES_FILE`. In the live `Backend` role that subset is **71 rules**.
+`CAMERATA_RULES_FILE`. In the live `Backend` role that subset was **71 rules** in the run captured below; it grows and
+shrinks with the library.
 
 **Of those 71, six gate rules have executable layer-1 enforcement, plus six
 have layer-2 enforcement (three Rust + one JS/TS + one Python + one Go). All six

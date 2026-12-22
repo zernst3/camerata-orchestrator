@@ -4377,6 +4377,22 @@ mod tests {
         ));
     }
 
+    /// A finding or decision saved under the id of a rule merged since asks for the entry of the
+    /// rule that covers it. A record from before the merge still answers under its own id.
+    #[test]
+    fn an_id_from_before_a_merge_finds_the_rule_that_covers_it() {
+        let old = "PYTHON-FLASK-PARAMETERIZED-SQL-1";
+        let now = "SEC-NO-RAW-SQL-CONCAT-1";
+        let mut today = ScanLedger::new();
+        today.record_rule("acme/one", now, RuleTier::Semantic, true, None, 1, 0);
+        assert_eq!(today.rule(old).expect("the covering rule").rule_id, now);
+        assert!(today.rule("NOT-A-RULE-1").is_none());
+
+        let mut before = ScanLedger::new();
+        before.record_rule("acme/one", old, RuleTier::Semantic, true, None, 1, 0);
+        assert_eq!(before.rule(old).expect("its own entry").rule_id, old);
+    }
+
     #[test]
     fn a_fully_cached_repo_with_no_files_evaluated_is_still_clean() {
         let mut ledger = ScanLedger::new();
