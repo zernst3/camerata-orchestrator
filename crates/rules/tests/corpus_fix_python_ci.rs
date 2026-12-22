@@ -353,6 +353,19 @@ const FIXES: &[Fix] = &[
             "osv-scanner --format json -r .",
         ],
     },
+    Fix {
+        rule: "ARCH-TRIGGER-ENV-1",
+        silent: &[
+            "A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag",
+        ],
+        reported: &[
+            "Tags are immutable, never moved",
+        ],
+        gone: &[
+            "Hotfixes branch from the broken tag",
+            "from the broken tag itself, not from trunk",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
