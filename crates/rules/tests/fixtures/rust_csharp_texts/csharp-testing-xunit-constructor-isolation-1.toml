@@ -1,0 +1,20 @@
+rule = "CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1"
+gone = [
+    "produce hidden shared state",
+]
+
+[[silent]]
+code = "[TestClass] public class CartTests { [TestInitialize] public void Init() { ... } } // MSTest project"
+because = "MSTest and NUnit projects use their own setup and teardown attributes and are out of scope"
+
+[[silent]]
+code = "public class CartTests { private static Cart CreateCart(int items) => ...; } // xUnit project"
+because = "or in a helper method when tests need different setup"
+
+[[reported]]
+code = "public class CartTests { public void SetUp() { _cart = new Cart(); } [Fact] public void Total_TwoItems_ReturnsSum() { ... } } // xUnit project"
+because = "An xUnit project holds setup or teardown methods in the style of [TestInitialize] or [SetUp] that nothing in xUnit calls"
+
+[[reported]]
+code = "static CartTests() { _db = new TestDb(); }"
+because = "Expensive objects are initialized in a static constructor"

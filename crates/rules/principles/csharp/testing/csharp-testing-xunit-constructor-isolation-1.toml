@@ -1,5 +1,5 @@
 id = "CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1"
-version = 3
+version = 4
 title = "xUnit per-test isolation: use the constructor for per-test setup and IDisposable for teardown; use IClassFixture only for expensive shared resources"
 domain = "csharp:testing"
 layer = "language"
@@ -18,7 +18,7 @@ why = "xUnit's design deliberately replaces [SetUp]/[TearDown] from NUnit/MSTest
 [[option]]
 id = "constructor-dispose-then-fixture"
 label = "constructor for per-test setup; IDisposable/IAsyncLifetime for teardown; IClassFixture for expensive per-class shared state"
-directive = "Per-test dependencies are instantiated in the test class constructor and disposed in Dispose() or DisposeAsync(). The test class implements IDisposable or IAsyncLifetime (xUnit v2+) as needed. For expensive setup that should run once per test class (e.g., starting an in-process HTTP server), the setup logic is moved into a fixture class; the test class then implements IClassFixture<MyFixture> and receives the fixture via constructor injection. For state shared across multiple test classes, define a [CollectionDefinition] class implementing ICollectionFixture<T> and decorate consuming test classes with [Collection(\"name\")]. Never use static fields to hold test dependencies; always prefer the fixture mechanism."
+directive = "This applies to xUnit projects; MSTest and NUnit projects use their own setup and teardown attributes and are out of scope. Per-test dependencies are instantiated in the test class constructor (or in a helper method when tests need different setup) and disposed in Dispose() or DisposeAsync(). The test class implements IDisposable, IAsyncLifetime or in xUnit v3 IAsyncDisposable as needed. For expensive setup that should run once per test class (e.g., starting an in-process HTTP server), the setup logic is moved into a fixture class; the test class then implements IClassFixture<MyFixture> and receives the fixture via constructor injection. For state shared across multiple test classes, define a [CollectionDefinition] class implementing ICollectionFixture<T> and decorate consuming test classes with [Collection(\"name\")]. Never use static fields to hold test dependencies; always prefer the fixture mechanism."
 remediation = """
 Move per-test setup from a static constructor or shared beforeall hook into the test class's regular constructor, and implement IDisposable or IAsyncLifetime to tear it down after each test. Reserve IClassFixture only for genuinely expensive resources meant to be shared once per class. Verify by confirming tests pass when run in isolation and in parallel, with no state leaking from one test into the next through a shared field.
 """
@@ -34,9 +34,9 @@ why = "Static initialization runs once per AppDomain, not once per test class; s
 [[option]]
 id = "nunit-msstyle-setup-teardown"
 violates = true
-label = "use [TestInitialize]/[SetUp] + [TestCleanup]/[TearDown] attributes (MSTest/NUnit style)"
-directive = "Annotate setup methods with [TestInitialize] (MSTest) or [SetUp] (NUnit) and teardown with [TestCleanup]/[TearDown]."
-why = "These attributes don't exist in xUnit; their NUnit/MSTest equivalents produce hidden shared state that breaks test isolation. xUnit's constructor+Dispose pattern is explicit and safer."
+label = "write MSTest or NUnit style setup methods in an xUnit project"
+directive = "An xUnit project holds setup or teardown methods in the style of [TestInitialize] or [SetUp] that nothing in xUnit calls. MSTest and NUnit projects are not part of this option, because these attributes are the documented way there."
+why = "These attributes don't exist in xUnit, so nothing runs the setup before a test. xUnit's constructor+Dispose pattern is explicit and safer."
 
 
 [[sources]]
