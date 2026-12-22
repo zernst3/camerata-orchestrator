@@ -1,18 +1,24 @@
 # Rust and C#: what the quarterly review corrected (Q1 2027)
 
-Branch `park/corpus-fix-rust-csharp`, built on `feat/audit-report-export`. One commit for each rule. Every page and package named here was opened on 2026-12-22.
+Branch `park/corpus-fix-rust-csharp`, built on `feat/audit-report-export`. One commit for each rule, then five commits by family for the second pass described below. Every page and package named here was opened on 2026-12-22.
 
 - **72 rules fixed**: 31 for C# and 41 for Rust. 47 of them change what is reported. 25 correct a text and change nothing in what is reported.
-- **12 choices** for the owner. None of them is built.
+- **13 choices** for the owner. None of them is built.
 - **13 entries left out**: 3 belong to other work and 10 were right as they stood.
 
 Kinds, as the Product Owner asked: **1** correct code is no longer reported, **2** a real problem is now reported, **3** nothing changes in what is reported.
 
 Each rule of kind 1 or 2 has a file in `crates/rules/tests/fixtures/rust_csharp_texts/` with correct code that must stay silent and unsafe code that must still be named. The test `corpus_fix_rust_csharp_texts` fails for each of the 47 rules on the old texts and passes on the new ones. It checks the text that is sent to the model and not the answer of a model, because no model runs in a test.
 
+A second pass read every option that is now accepted once more as advice to a client, and gave the rules an unsafe case that misuses the very function the text accepts. Examples: `Statement::from_sql_and_values` with a formatted text, `QueryBuilder::push` with a value, `AssertSqlSafe` around request input, `SetDefaultPolicy` in place of a fallback policy, `DisableValidation()` and an axum extractor of an `Option`. That pass made 23 texts stricter or clearer. It also found one false report of my own: `DefaultBodyLimit::disable()` followed by `RequestBodyLimitLayer` is the pattern that axum documents, and it is silent now.
+
 The changed sentences in full, old and new, stand in `rust-csharp-sentences.md`.
 
 `CORPUS_LOCK.toml` and the generated files are not part of the branch. They were remade locally to run the library gates.
+
+**For the combining session:** `crates/server/tests/fixtures/count_surfaces/before.json` must be remade too (`CAMERATA_WRITE_COUNT_SURFACES`). Its test `every_count_of_the_pdf_data_the_workbook_and_the_json_is_as_it_was_before_285` fails with any changed rule. I compared all its entries on the old and the new library: no count moved. Only the version digest of the library and the titles of sources in the workbook differ.
+
+The library tests of `camerata-server` (8,693) ran once with the first version of the texts. 45 failed: 43 of them fail on the old library too, because this container runs as root and has no `typst`. One is the test named above. One failed in the long run only, when git could not be started, and passes alone. Two tests with 30,000 call sites did not finish here on either library. After the second pass I ran the tests of this library and the server tests that read rules again, and all passed.
 
 ## Fixed
 
@@ -59,7 +65,7 @@ Within a wave the order is the kind first, then how common the case is in small 
 | `CSHARP-NULLABLE-REFERENCE-TYPES-1` | 1 | WarningLevel 4 was asked for, which turns newer warnings off, and a file by file migration was a fault | WarningLevel stays at its default and a migration that ends with the project setting passes | https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-options/errors-warnings<br>https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/update-applications/nullable-migration-strategies | yes: correct code is no longer reported |
 | `RUST-SQLX-COMPILE-CHECKED-QUERIES-1` | 1 | any SQL text built at run time was a defect, even with every value bound | QueryBuilder with bound values is fine; a value or an unchecked identifier in the text stays the defect | https://static.crates.io/crates/sqlx/sqlx-0.9.1.crate<br>https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate | yes: correct code is no longer reported |
 | `RUST-AXUM-MIDDLEWARE-TOWER-1` | 1 | authentication may only be middleware, so an extractor that checks the login was a defect | an extractor in the handler's signature that rejects the request is fine for authentication and authorization | https://static.crates.io/crates/axum/axum-0.8.9.crate | yes: correct code is no longer reported |
-| `RUST-AXUM-TIMEOUT-LIMITS-1` | 1 | a service that keeps axum's 2 MB default body limit was a defect for having no limit | the default counts as a limit; no timeout, a disabled limit and an unlimited raw body stream are the defects | https://static.crates.io/crates/axum-core/axum-core-0.5.6.crate<br>https://static.crates.io/crates/tower-http/tower-http-0.7.1.crate | yes: correct code is no longer reported |
+| `RUST-AXUM-TIMEOUT-LIMITS-1` | 1 | a service that keeps axum's 2 MB default body limit was a defect for having no limit | the default counts as a limit; no timeout, a limit that is disabled without another one and an unlimited raw body stream are the defects | https://static.crates.io/crates/axum-core/axum-core-0.5.6.crate<br>https://static.crates.io/crates/tower-http/tower-http-0.7.1.crate | yes: correct code is no longer reported |
 | `RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1` | 1 | a std::sync::Mutex in async code was the defect | only a std guard held across an await is; a std mutex released before the next await is fine and often preferred | https://static.crates.io/crates/tokio/tokio-1.55.0.crate | yes: correct code is no longer reported |
 | `RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1` | 1 | every tokio::spawn without a JoinSet was a fault, a JoinSet waits when it is dropped and TaskTracker is in tokio | a kept and awaited JoinHandle is fine, dropping a JoinSet aborts its tasks and TaskTracker is in tokio_util | https://static.crates.io/crates/tokio/tokio-1.55.0.crate<br>https://static.crates.io/crates/tokio-util/tokio-util-0.7.20.crate | yes: correct code is no longer reported |
 | `RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1` | 1 | every blocking lock and all CPU work had to go to spawn_blocking | a std mutex held briefly needs no wrapping, many CPU-bound jobs use a semaphore or a CPU pool and endless work gets its own thread | https://static.crates.io/crates/tokio/tokio-1.55.0.crate | yes: correct code is no longer reported |
@@ -142,6 +148,7 @@ Not built. The owner decides.
 | `CSHARP-EFCORE-NO-LAZY-LOADING-1` | Change the kind from defect to a default with exceptions? | Yes | Microsoft warns of extra round trips and still documents lazy loading as a supported way. |
 | `CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1` | Make Minimal APIs the default for new services? | Yes, for new services only | Microsoft recommends them for most new projects. The rule has no default today. |
 | `CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1` | Mention that the `xunit` v2 package is deprecated in favor of `xunit.v3`? | Yes, as a hint and not as a finding | NuGet marks the package as deprecated. A finding on it would be a new rule. |
+| `RUST-DIOXUS-9` | Shall the rule also say that every server function is an HTTP endpoint that must check its caller? | Yes | The macro registers a route that any HTTP client can call. `ARCH-SERVER-AUTHZ-1` covers it in general. As part of this rule it would be a new duty, so I did not add it. |
 | `RUST-DIOXUS-1` | Keep it without a presumed answer? | Yes | No outside source settles it. |
 | `RUST-ENTITIES-13` | Keep it without a presumed answer? | Yes | The SeaORM pages do not say in which crate an entity lives. |
 

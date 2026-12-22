@@ -17,7 +17,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: [ApiController] on every API controller or AddValidation() for Minimal APIs; automatic 400 on invalid input
 - `option.apicontroller-auto-400.directive`
   - was: Every controller class carries the [ApiController] attribute (or inherits from a base class that does). Request DTOs declare Data Annotation or FluentValidation constraints that express the valid input shape. Manual ModelState.IsValid guards inside action methods are forbidden: the attribute makes them redundant and their presence signals that [ApiController] is missing.
-  - now: Every API controller carries the [ApiController] attribute (on the class, on a base class or on the assembly). Minimal APIs call AddValidation() (ASP.NET Core 10 and later) or run an endpoint filter that returns 400. Controllers and Razor Pages that return HTML check ModelState.IsValid themselves and show the form again; that is correct and not part of this rule. Request DTOs declare Data Annotation constraints that express the valid input shape; a FluentValidation validator also counts when the app calls it or runs it in a filter. Manual ModelState.IsValid guards inside API action methods are forbidden: the attribute makes them redundant and their presence signals that [ApiController] is missing.
+  - now: Every API controller carries the [ApiController] attribute (on the class, on a base class or on the assembly). Minimal APIs call AddValidation() (ASP.NET Core 10 and later) or run an endpoint filter that returns 400. Controllers and Razor Pages that return HTML check ModelState.IsValid themselves and show the form again; that check is correct there, and a handler that saves the input without it is a fault. An endpoint that calls DisableValidation() counts as not validated unless it checks the input in another way. Request DTOs declare Data Annotation constraints that express the valid input shape; a FluentValidation validator also counts when the app calls it or runs it in a filter. Manual ModelState.IsValid guards inside API action methods are forbidden: the attribute makes them redundant and their presence signals that [ApiController] is missing.
 - `option.apicontroller-auto-400.remediation`
   - was: Add the [ApiController] attribute to the controller class (or its base class) and add Data Annotation or FluentValidation constraints to the request DTO describing valid input. Remove any manual ModelState.IsValid check from the action body, since the attribute now returns 400 automatically before the action runs.
   - now: Add the [ApiController] attribute to the controller class (or its base class) and add Data Annotation constraints to the request DTO describing valid input. For Minimal APIs on ASP.NET Core 10 or later, call builder.Services.AddValidation() instead. Remove any manual ModelState.IsValid check from the API action body, since the attribute now returns 400 automatically before the action runs.
@@ -43,7 +43,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
 - `decision.why`
   - now: Microsoft names a fallback policy that requires an authenticated user as the preferred way to protect every endpoint at once.
 - `option.authorize-at-controller-or-group-level.directive`
-  - now: An app that sets a fallback policy requiring an authenticated user (SetFallbackPolicy or AuthorizationOptions.FallbackPolicy) already protects every endpoint without authorization metadata, so it meets this rule without a class-level [Authorize].
+  - now: An app that sets a fallback policy requiring an authenticated user (SetFallbackPolicy or AuthorizationOptions.FallbackPolicy) already protects every endpoint without authorization metadata, so it meets this rule without a class-level [Authorize]. A default policy (SetDefaultPolicy) does not do that, because it applies only where [Authorize] or RequireAuthorization() stands. A fallback policy that lets anonymous users pass does not count either. Static files that are served before the authorization middleware stay public.
 - `option.authorize-at-controller-or-group-level.remediation`
   - was: Add [Authorize] at the controller class level (or on the Minimal API route group via RequireAuthorization()) instead of relying on it being present, or absent, on individual actions.
   - now: Set a fallback policy that requires an authenticated user, or add [Authorize] at the controller class level (on a Minimal API route group, RequireAuthorization()), instead of relying on it being present, or absent, on individual actions.
@@ -80,7 +80,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: The middleware the app registers itself follows this order. WebApplication adds UseRouting, UseAuthentication and UseAuthorization on its own when the app registers the services and does not call them, so a missing call to one of them is not a fault. The order: UseExceptionHandler (or UseDeveloperExceptionPage in development) first, then UseHsts, UseHttpsRedirection, UseStaticFiles, UseRouting, UseCors, UseAuthentication, UseAuthorization and finally the Map calls such as MapControllers, MapStaticAssets and MapGet.
 - `option.canonical-middleware-order.directive`
   - was: No authorization middleware is registered before UseRouting.
-  - now: UseAuthorization is not called before an explicit call to UseRouting, unless it is meant to apply only the fallback policy. UseAntiforgery comes after UseAuthentication and UseAuthorization. Another position is fine where the documentation of that middleware allows it: forwarded headers may run before the exception handler, static files may come before or after CORS and the order of response caching and compression is the app's choice.
+  - now: UseAuthorization is not called before an explicit call to UseRouting, unless it is meant to apply only the fallback policy. UseAntiforgery comes after UseAuthentication and UseAuthorization. Another position is fine where the documentation of that middleware allows it: forwarded headers may run before the exception handler, static files may come before or after CORS (served before UseAuthorization they are public), and response caching and compression may stand in either order to each other.
 - `option.canonical-middleware-order.remediation`
   - now: Leave out calls that WebApplication already makes.
 - `option.canonical-middleware-order.why`
@@ -139,7 +139,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
 
 - `option.explicit-transaction-for-multi-write.directive`
   - was: Any service method that calls SaveChangesAsync more than once within a single logical operation wraps both calls in using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync() (with the full async/await pattern for rollback on exception).
-  - now: Any service method that calls SaveChangesAsync more than once within a single logical operation wraps the calls in await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync(). Disposing the transaction without a commit rolls it back. With a retrying execution strategy (EnableRetryOnFailure) the whole block runs inside context.Database.CreateExecutionStrategy().ExecuteAsync(...), because BeginTransactionAsync throws otherwise. A DbTransaction shared through UseTransactionAsync or a TransactionScope around the calls does the same job. ExecuteUpdate and ExecuteDelete start no transaction of their own, so each counts as a write next to SaveChangesAsync.
+  - now: Any service method that calls SaveChangesAsync more than once within a single logical operation wraps the calls in await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync(). Disposing the transaction without a commit rolls it back. With a retrying execution strategy (EnableRetryOnFailure) the whole block runs inside context.Database.CreateExecutionStrategy().ExecuteAsync(...), because BeginTransactionAsync throws otherwise. A DbTransaction shared through UseTransactionAsync or a TransactionScope around the calls does the same job. With async calls the scope needs TransactionScopeAsyncFlowOption.Enabled. ExecuteUpdate and ExecuteDelete start no transaction of their own, so each counts as a write next to SaveChangesAsync.
 - `option.explicit-transaction-for-multi-write.remediation`
   - was: Wrap the multiple SaveChangesAsync calls in this logical operation in an explicit transaction (using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync()), with rollback on exception.
   - now: Wrap the multiple SaveChangesAsync calls in this logical operation in an explicit transaction (await using var tx = await context.Database.BeginTransactionAsync(); ... await tx.CommitAsync()), which rolls back when it is disposed without a commit. If the context uses EnableRetryOnFailure, run the whole block inside context.Database.CreateExecutionStrategy().ExecuteAsync(...), or BeginTransactionAsync throws.
@@ -164,7 +164,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: use SqlParameter, LINQ or the EF Core methods that parameterize an interpolated string
 - `option.parameterized-queries.directive`
   - was: String concatenation, string interpolation or string.Format() are forbidden anywhere a value flows into query execution.
-  - now: String concatenation, string interpolation or string.Format() are forbidden where the result is a plain string that is executed: SqlCommand and CommandText, FromSqlRaw, ExecuteSqlRaw and SqlQueryRaw. An interpolated string passed directly to EF Core's FromSql, FromSqlInterpolated, ExecuteSql, ExecuteSqlInterpolated or SqlQuery is safe, because EF Core turns each value into a parameter.
+  - now: String concatenation, string interpolation or string.Format() are forbidden where the result is a plain string that is executed: SqlCommand and CommandText, FromSqlRaw, ExecuteSqlRaw and SqlQueryRaw. An interpolated string passed directly to EF Core's FromSql, FromSqlInterpolated, ExecuteSql, ExecuteSqlInterpolated or SqlQuery is safe, because EF Core turns each value into a parameter. That holds only when the `$` string with its values is written in the call itself, not for text that was built earlier.
 - `option.parameterized-queries.remediation`
   - was: Replace the string-concatenated or interpolated SQL with a parameterized query, passing the dynamic value as a SqlParameter or through EF Core's parameterized LINQ syntax.
   - now: Replace the string-concatenated or interpolated SQL with a parameterized query, passing the dynamic value as a SqlParameter, through EF Core's parameterized LINQ syntax or as an interpolated string directly in FromSql, ExecuteSql or SqlQuery.
@@ -189,7 +189,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: Constructor injection (traditional or primary-constructor form) is explicit, immutable, testable and shows when a class has too many dependencies; Blazor components may use constructor injection or property injection.
 - `option.service-locator.directive`
   - was: Dependencies are resolved on-demand from IServiceProvider.GetRequiredService<T>() within the method or constructor.
-  - now: A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>() in a method or constructor. Not part of this option: Program.cs, registration factories and code that creates its own scope with IServiceScopeFactory.
+  - now: A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>() in a method or constructor. Not part of this option: Program.cs, registration factories and code that creates its own scope with IServiceScopeFactory because it runs outside a request or outlives it.
 - `sources.url`
   - now: https://learn.microsoft.com/en-us/aspnet/core/blazor/fundamentals/dependency-injection?view=aspnetcore-10.0 https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services?view=aspnetcore-10.0
 - `sources.title`
@@ -220,7 +220,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: Secrets are loaded at runtime from: (1) the Secret Manager tool (dotnet user-secrets) or environment variables in development and testing; (2) a managed identity where the service supports one, else Azure Key Vault (or AWS Secrets Manager) in production. An environment variable that the host sets in production also keeps the secret out of the source, but it is stored as plain text.
 - `option.external-config.directive`
   - was: Appsettings.json contains placeholder values only (e.g., `"ConnectionString": "<keyvault-reference>"`) and is gitignored if it contains real values.
-  - now: Appsettings.json contains placeholder values only (e.g., `"ConnectionString": "<keyvault-reference>"`) and never holds a real secret, even when it is gitignored. A clear placeholder in a comment or a template is no fault.
+  - now: Appsettings.json contains placeholder values only (e.g., `"ConnectionString": "<keyvault-reference>"`) and never holds a real secret, even when it is gitignored. A clear placeholder in a comment or a template is no fault, unless a running system accepts it as the password.
 - `option.external-config.remediation`
   - was: Remove the hardcoded secret from the source file and load it instead from an environment variable in development or Azure Key Vault (or AWS Secrets Manager) in production, injected via IConfiguration or the Options pattern.
   - now: Remove the hardcoded secret from the source file and load it instead from the Secret Manager tool in development or Azure Key Vault (or AWS Secrets Manager) in production, injected via IConfiguration or the Options pattern.
@@ -526,7 +526,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - was: The section is bound in Program.cs via builder.Services.Configure<MyOptions>(builder.Configuration.GetSection('MySection')) and startup validation is enabled via .ValidateOnStart() or ValidateDataAnnotations().
   - now: The section is bound in Program.cs via builder.Services.AddOptions<MyOptions>().Bind(builder.Configuration.GetSection('MySection')).ValidateDataAnnotations().ValidateOnStart(). ValidateDataAnnotations() declares the checks and ValidateOnStart() runs them at startup, so both are needed for required settings.
 - `option.options-pattern-ioptionst.directive`
-  - now: A documented default for an optional setting is fine, as a property initializer or as the second argument of GetValue in Program.cs.
+  - now: A documented default for an optional setting is fine, as a property initializer or as the second argument of GetValue in Program.cs. A secret or a setting that protects the app is not optional.
 - `option.options-pattern-ioptionst.remediation`
   - was: Define a POCO class for this configuration section, bind it with builder.Services.Configure for that options type against builder.Configuration.GetSection("SectionName") and enable startup validation with ValidateOnStart() or ValidateDataAnnotations().
   - now: Define a POCO class for this configuration section, register it with builder.Services.AddOptions for that type, then call Bind(builder.Configuration.GetSection("SectionName")), ValidateDataAnnotations() and ValidateOnStart().
@@ -566,10 +566,10 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: When SQL is built dynamically at runtime, typos in column names, missing joins, or SQL injection vulnerabilities can slip past the compiler. sqlx::query! also binds parameters via placeholders (`$1` for Postgres, `?` for MySQL and SQLite) and macro argument substitution, which prevents SQL injection.
 - `option.use-sqlx-query-macro.directive`
   - was: Parameters are bound using placeholders (?) and macro arguments. SQL strings are never built with format!, string concatenation or string interpolation.
-  - now: Parameters are bound using placeholders (`$1` for Postgres, `?` for MySQL and SQLite) and macro arguments. Values never enter SQL through format!, string concatenation or string interpolation. A query whose shape is known only at run time uses `QueryBuilder` with bound values. The alternative is `AssertSqlSafe` around text whose identifiers were checked against a fixed list.
+  - now: Parameters are bound using placeholders (`$1` for Postgres, `?` for MySQL and SQLite) and macro arguments. Values never enter SQL through format!, string concatenation or string interpolation. A query whose shape is known only at run time uses `QueryBuilder` with `push_bind` for every value, because `push` adds text as it is. The alternative is `AssertSqlSafe` around text whose identifiers were checked against a fixed list and whose values are bound; the wrapper itself checks nothing.
 - `option.use-format-or-string-interpolation.directive`
   - was: Parameters are inserted directly into the SQL string or bound afterward.
-  - now: Values or unchecked identifiers are inserted directly into the SQL string. Text made of checked parts with bound values is not this option.
+  - now: Values or unchecked identifiers are inserted directly into the SQL string, also with `QueryBuilder::push` or inside `AssertSqlSafe`. Text made of checked parts with bound values is not this option.
 - `option.use-format-or-string-interpolation.why`
   - was: Bypasses compile-time SQL validation entirely: typos in column names, missing joins and SQL injection vulnerabilities all slip past the compiler and surface only at runtime, often in production; there is no structural defense against inserting user input directly into the SQL string.
   - now: Bypasses compile-time SQL validation entirely: typos in column names, missing joins and SQL injection vulnerabilities all slip past the compiler and surface only at runtime, often in production; since sqlx 0.9 such text only compiles inside `AssertSqlSafe`, which checks nothing itself.
@@ -584,9 +584,9 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - was: Logging, tracing, authentication, rate limiting, CORS, request/response compression, and other concerns that apply to many routes should live as middleware in the tower ecosystem, not duplicated inline in each handler.
   - now: Logging, tracing, authentication, rate limiting, CORS, request/response compression, and other concerns that apply to many routes should live as middleware in the tower ecosystem (authentication and authorization may also live in an extractor that the handler names), not duplicated inline in each handler.
 - `option.tower-middleware-for-cross-cutting-concerns.directive`
-  - now: An extractor in the handler's signature that rejects the request also satisfies the rule for authentication and authorization.
+  - now: An extractor in the handler's signature that rejects the request also satisfies the rule for authentication and authorization, but it protects only the handlers that name it. An extractor that lets everyone in, such as an `Option` of the user, does not count.
 - `option.cross-cutting-concerns-inline-in-handlers.directive`
-  - now: A check made by an extractor in the handler's signature is not this option.
+  - now: A check made by an extractor that rejects the request is not this option.
 
 ### RUST-AXUM-TIMEOUT-LIMITS-1
 
@@ -595,10 +595,10 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: Note that axum has shipped a default body-size limit since 0.6: the Bytes extractor and those built on it (String, Json and Form) refuse bodies over 2 MB by themselves, while code that reads the raw body stream gets no limit. The 2 MB limit holds unless explicitly overridden with DefaultBodyLimit::max(n) or disabled with DefaultBodyLimit::disable().
 - `option.configure-timeouts-and-body-limits.directive`
   - was: The Axum application configures a request timeout (via middleware or by wrapping handlers in tokio::time::timeout) and a body size limit (via the axum::extract::DefaultBodyLimit layer, which has applied a 2 MB default since axum 0.6, or custom extractors that reject bodies above a threshold). Where the default 2 MB limit is not appropriate, it is overridden explicitly with DefaultBodyLimit::max(n) rather than left unconsidered.
-  - now: The Axum application configures a request timeout (via tower_http's `TimeoutLayer::with_status_code` or by wrapping handlers in tokio::time::timeout) and a body size limit (via the axum::extract::DefaultBodyLimit layer, which has applied a 2 MB default since axum 0.6, or custom extractors that reject bodies above a threshold). Where the default 2 MB limit is not appropriate, it is overridden explicitly with DefaultBodyLimit::max(n). Leaving the 2 MB default in place is fine where bodies are read through Bytes, String, Json or Form; code that reads the raw body stream needs a `RequestBodyLimitLayer`.
+  - now: The Axum application configures a request timeout (via tower_http's `TimeoutLayer::with_status_code` or by wrapping handlers in tokio::time::timeout) and a body size limit (via the axum::extract::DefaultBodyLimit layer, which has applied a 2 MB default since axum 0.6, or custom extractors that reject bodies above a threshold). Where the default 2 MB limit is not appropriate, it is overridden explicitly with DefaultBodyLimit::max(n), where n is a size the service can hold in memory. `DefaultBodyLimit::disable()` is right only together with another limit, such as `RequestBodyLimitLayer`. Leaving the 2 MB default in place is fine where bodies are read through Bytes, String, Json or Form; code that reads the raw body stream needs a `RequestBodyLimitLayer`.
 - `option.no-timeout-or-limit-configuration.directive`
   - was: The application does not configure request timeouts or body size limits, relying on the OS and network layer to eventually close connections.
-  - now: The application configures no request timeout, disables the default body limit or reads raw body streams without a `RequestBodyLimitLayer`. Leaving the 2 MB default in place is not this option.
+  - now: The application configures no request timeout, disables the default body limit without another limit in its place or reads raw body streams without a `RequestBodyLimitLayer`. Leaving the 2 MB default in place is not this option.
 
 ### RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1
 
@@ -688,9 +688,12 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
 - `option.the-crate-exposes-a-single-error-enum-that-mixes.violates`
   - was: true
   - now: (taken out)
+- `option.the-crate-exposes-a-single-error-enum-that-mixes.directive`
+  - was: the crate exposes a single error enum that mixes every failure category (persistence, validation, business rule, parsing, networking) into one type, rather than splitting failures into category enums or per-aggregate enums
+  - now: the crate exposes a single error enum that mixes every failure category (persistence, validation, business rule, parsing, networking) into one type, rather than splitting failures into category enums or per-aggregate enums. Driver-specific or framework-specific errors are still mapped to its own variants and do not appear in the public API.
 - `option.the-crate-exposes-a-single-error-enum-that-mixes.why`
   - was: Collapses orthogonal concerns regardless of how the rest of the crate is organized: callers cannot distinguish a validation failure from a persistence failure without inspecting the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants.
-  - now: Collapses orthogonal concerns regardless of how the rest of the crate is organized: callers tell a validation failure from a persistence failure only by the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants.
+  - now: The simplest shape for a small crate: one type to import and one match. It gets weaker as the crate grows: callers tell a validation failure from a persistence failure only by the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants.
 - `option.the-crate-s-public-functions-return-box-of-dyn-e.label`
   - was: Public functions return Box-dyn-Error or anyhow
   - now: Library crate returns Box-dyn-Error or anyhow
@@ -798,7 +801,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: The correct .NET mechanism for this is WebApplicationFactory<TProgram>, which by default boots the application without network I/O (no open ports) using an in-process TestServer. The factory is extended via ConfigureWebHost to point the app at a test database, swap out external HTTP clients with stubs, and set the environment to 'Development' or 'Testing'.
 - `option.webapplicationfactory-in-process.directive`
   - was: In ConfigureWebHost, call builder.ConfigureServices to remove the production DbContext registration and add an in-memory or SQLite equivalent, replace external HttpClient registrations with stub handlers and call builder.UseEnvironment("Development").
-  - now: In ConfigureWebHost, call builder.ConfigureServices to remove the production DbContext registration (RemoveDbContext in EF Core 11) and add a test database (the production database engine where possible, else SQLite, not the EF Core in-memory provider), replace external HttpClient registrations with stub handlers and call builder.UseEnvironment("Development").
+  - now: In ConfigureWebHost, call builder.ConfigureServices to remove the production DbContext registration (RemoveDbContext in EF Core 11) and add a test database (a throwaway one on the same engine as production where possible, else SQLite, not the EF Core in-memory provider and never the production database itself), replace external HttpClient registrations with stub handlers and call builder.UseEnvironment("Development").
 - `option.webapplicationfactory-in-process.remediation`
   - was: Create a custom WebApplicationFactory subclass for the app's Program type, and in ConfigureWebHost remove the production DbContext/HttpClient registrations and replace them with an in-memory or stub equivalent.
   - now: Create a custom WebApplicationFactory subclass for the app's Program type, and in ConfigureWebHost remove the production DbContext/HttpClient registrations and replace them with a test database and stubs.
@@ -884,7 +887,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: A field of type Option is the exception: it becomes None, so keep fields that are never null out of an Option.
 - `option.typed-domain-projection-at-boundary.directive`
   - was: When a repository method's query cannot be expressed through the SeaORM typed query builder (for example JSON-path extraction, conditional aggregates, window functions or correlated subqueries the typed API cannot chain), the implementation may use the raw-statement escape hatch only when the result is parsed into a typed domain projection struct that derives the SeaORM result-mapping trait.
-  - now: When a repository method's query cannot be expressed through the SeaORM typed query builder (for example vendor syntax with no builder method; SeaORM 2.0 can build window functions, CASE, JSON operators and subqueries, but raw SQL for them is no fault), the implementation may use the raw-statement escape hatch only when the result is parsed into a typed domain projection struct that derives the SeaORM result-mapping trait. Bind every value, with `raw_sql!` or `Statement::from_sql_and_values`; never format one into the text.
+  - now: When a repository method's query cannot be expressed through the SeaORM typed query builder (for example vendor syntax with no builder method; SeaORM 2.0 can build window functions, CASE, JSON operators and subqueries, but raw SQL for them is no fault), the implementation may use the raw-statement escape hatch only when the result is parsed into a typed domain projection struct that derives the SeaORM result-mapping trait. Bind every value, with SeaORM's `raw_sql!` macro or in the value list of `Statement::from_sql_and_values`; never format one into the text.
 
 ### RUST-ENTITIES-4
 
@@ -904,7 +907,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
 
 - `option.postgres-pgenum-columns-map-to-typed-rust-enums.directive`
   - was: Columns backed by a Postgres pgEnum are typed as a Rust enum with DeriveActiveEnum, with explicit rs_type, db_type, enum_name and a string_value per variant.
-  - now: Columns backed by a Postgres pgEnum are typed as a Rust enum with DeriveActiveEnum, with a `db_type` of Enum, the `enum_name` of the Postgres type and a `string_value` per variant or a `rename_all` rule (`rs_type` is optional on 2.0).
+  - now: Columns backed by a Postgres pgEnum are typed as a Rust enum with DeriveActiveEnum, with a `db_type` of Enum, the `enum_name` of the Postgres type and a `string_value` per variant or a `rename_all` rule that gives exactly the values of the Postgres type (`rs_type` is optional on 2.0).
 - `option.postgres-pgenum-columns-map-to-typed-rust-enums.remediation`
   - was: Change the column's Rust type from a plain String to a typed enum deriving DeriveActiveEnum, with explicit rs_type, db_type, enum_name and a string_value per variant matching the Postgres pgEnum.
   - now: Change the column's Rust type from a plain String to a typed enum deriving DeriveActiveEnum, with a `db_type` of Enum, the `enum_name` and a `string_value` per variant or a `rename_all` rule that matches the Postgres pgEnum.
@@ -924,7 +927,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
 ### RUST-ENTITIES-6
 
 - `option.module-level-doc-comment-citing-the-schema-source.directive`
-  - now: Two exceptions: in the SeaORM 2.0 entity-first workflow the entity is the source and needs no citation; files with the `@generated by sea-orm-codegen` header come from the database and are exempt.
+  - now: Two exceptions: in the SeaORM 2.0 entity-first workflow the entity is the source and needs no citation; files with the `@generated by sea-orm-codegen` header come from the database and are exempt while nobody edits them by hand.
 - `option.entity-files-carry-no-citation-of-the-source-of.directive`
   - was: entity files carry no citation of the source-of-truth schema location, and the authority that defines the columns must be reverse-engineered when needed
   - now: hand-written entity files whose columns come from a migration carry no citation of the source-of-truth schema location, and the authority that defines the columns must be reverse-engineered when needed
@@ -986,8 +989,12 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
 - `option.sequential-tests-with-global-state.violates`
   - was: true
   - now: (taken out)
+- `option.sequential-tests-with-global-state.label`
+  - was: Allow global state; run tests sequentially (--test-threads=1)
+  - now: Run tests that share one resource sequentially (--test-threads=1)
 - `option.sequential-tests-with-global-state.directive`
-  - now: Accepted for a resource that cannot be split, when the project's own test command or CI sets the flag.
+  - was: Tests may share global mutable state; the test suite is run with --test-threads=1 to prevent concurrency issues.
+  - now: Tests that share a resource that cannot be split run with --test-threads=1, and the project's own test command or CI sets the flag. Each test still puts the resource into a known state first, because the flag does not fix the order. All other tests keep their state to themselves.
 
 ### RUST-DIOXUS-3
 
@@ -1050,7 +1057,7 @@ Companion of `rust-csharp.md`. For each rule only the sentences that changed, ol
   - now: Framework server functions (the `#[server]` macro and, since 0.7, `#[get]`, `#[post]` and the other method macros) generate the client and server sides from one definition, keep a single source of truth per operation, and resolve in-process during server-side rendering and over the network during hydration: a natural fit when the UI and server ship together as one fullstack unit.
 - `option.server-to-client-calls-use-server-functions-not.directive`
   - was: When the UI needs data or actions from the server, the framework's server-function macro (`#[server]`) is used to declare them.
-  - now: When the UI needs data or actions from the server, a framework server-function macro is used to declare them (`#[server]`, or since 0.7 `#[get]`, `#[post]`, `#[put]`, `#[patch]` or `#[delete]` with a fixed path).
+  - now: When the UI needs data or actions from the server, a framework server-function macro is used to declare them (`#[server]`, or since 0.7 `#[get]`, `#[post]`, `#[put]`, `#[patch]` or `#[delete]` with a fixed path). `#[get]` is only for reading, and no secret goes into its path or query.
 - `option.server-to-client-calls-use-server-functions-not.remediation`
   - was: Replace the hand-rolled REST call, the typed RPC layer or the graph-query fetch with a function declared using the framework's #[server] macro, so the client-side call and server-side handler are generated from a single function definition.
   - now: Replace the hand-rolled REST call, the typed RPC layer or the graph-query fetch with a function declared using a framework server-function macro (#[server] or a method macro such as #[get]), so the client-side call and server-side handler are generated from a single function definition.
