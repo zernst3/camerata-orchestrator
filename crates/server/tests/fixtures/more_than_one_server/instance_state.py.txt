@@ -566,3 +566,202 @@ spec:
     type: Recreate
 === several-apps | right | apps/web/vercel.json
 { "regions": ["fra1"] }
+=== edge-route | planted | api/contact.py
+from collections import Counter
+from datetime import date
+
+from lib.team_mail import send_to_team
+
+sent = Counter()
+
+
+def contact(visitor: str, message: str) -> bool:
+    today = (visitor, date.today())
+    sent[today] += 1
+    if sent[today] > 3:
+        return False
+    send_to_team(message)
+    return True
+=== edge-route | planted | app/api/ping/route.ts
+export const runtime = "edge";
+
+export function GET() {
+  return new Response("ok");
+}
+=== edge-route | right | api/contact.py
+from datetime import date
+
+from lib.store import redis
+from lib.team_mail import send_to_team
+
+
+def contact(visitor: str, message: str) -> bool:
+    today = f"contact:{visitor}:{date.today()}"
+    with redis.pipeline() as steps:
+        steps.incr(today)
+        steps.expire(today, 86_400)
+        count, _ = steps.execute()
+    if count > 3:
+        return False
+    send_to_team(message)
+    return True
+=== edge-route | right | app/api/ping/route.ts
+export const runtime = "edge";
+
+export function GET() {
+  return new Response("ok");
+}
+=== platform-package | planted | app/export_orders.py
+from aws_lambda_powertools import Logger
+from aws_lambda_powertools.utilities.typing import LambdaContext
+
+from app.exports import write_export
+
+log = Logger()
+progress = {}
+
+
+def handler(event: dict, context: LambdaContext):
+    export_id = event["id"]
+    if event["ask"] == "progress":
+        return {"percent": progress.get(export_id, 0)}
+    for percent in write_export(export_id):
+        progress[export_id] = percent
+    log.info("export done", extra={"export": export_id})
+    return {"percent": 100}
+=== platform-package | right | app/export_orders.py
+from aws_lambda_powertools import Logger
+from aws_lambda_powertools.utilities.typing import LambdaContext
+
+from app.exports import read_progress, save_progress, write_export
+
+log = Logger()
+
+
+def handler(event: dict, context: LambdaContext):
+    export_id = event["id"]
+    if event["ask"] == "progress":
+        return {"percent": read_progress(export_id)}
+    for percent in write_export(export_id):
+        save_progress(export_id, percent)
+    log.info("export done", extra={"export": export_id})
+    return {"percent": 100}
+=== platform-package | right | app/exports.py
+import boto3
+
+table = boto3.resource("dynamodb").Table("exports")
+
+
+def save_progress(export_id, percent):
+    table.put_item(Item={"id": export_id, "percent": percent})
+
+
+def read_progress(export_id):
+    found = table.get_item(Key={"id": export_id}, ConsistentRead=True)
+    return int(found.get("Item", {}).get("percent", 0))
+
+
+def write_export(export_id):
+    yield from range(0, 101, 10)
+=== limit-of-a-library | planted | shop/contact.py
+from django.core.cache import cache
+from django.http import HttpResponse
+from django.views.decorators.http import require_POST
+
+from shop.mail import send_to_team
+
+
+@require_POST
+def contact(request):
+    key = f"contact:{request.META['REMOTE_ADDR']}"
+    cache.add(key, 0, timeout=3600)
+    if cache.incr(key) > 3:
+        return HttpResponse(status=429)
+    send_to_team(request.POST["text"])
+    return HttpResponse(status=204)
+=== limit-of-a-library | planted | shop/settings.py
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+=== limit-of-a-library | planted | Procfile
+web: gunicorn shop.wsgi --workers 4
+=== limit-of-a-library | right | shop/contact.py
+from django.core.cache import cache
+from django.http import HttpResponse
+from django.views.decorators.http import require_POST
+
+from shop.mail import send_to_team
+
+
+@require_POST
+def contact(request):
+    key = f"contact:{request.META['REMOTE_ADDR']}"
+    cache.add(key, 0, timeout=3600)
+    if cache.incr(key) > 3:
+        return HttpResponse(status=429)
+    send_to_team(request.POST["text"])
+    return HttpResponse(status=204)
+=== limit-of-a-library | right | shop/settings.py
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": "redis://cache:6379/0",
+    }
+}
+=== limit-of-a-library | right | Procfile
+web: gunicorn shop.wsgi --workers 4
+=== browser-code | planted | app/partner.py
+import httpx
+
+from app.web import app
+
+tokens = {}
+
+
+@app.post("/partner/token")
+def remember(token: str):
+    tokens["partner"] = token
+
+
+@app.get("/partner/orders")
+def orders():
+    headers = {"authorization": f"Bearer {tokens['partner']}"}
+    return httpx.get("https://partner.example.com/orders", headers=headers).json()
+=== browser-code | planted | Procfile
+web: gunicorn app.web:app --workers 4 --worker-class uvicorn.workers.UvicornWorker
+=== browser-code | right | app/static/api.js
+let accessToken = null;
+
+export function setToken(token) {
+  accessToken = token;
+}
+
+export function api(path) {
+  return fetch(`/api/${path}`, { headers: { authorization: `Bearer ${accessToken}` } });
+}
+=== browser-code | right | Procfile
+web: gunicorn app.web:app --workers 4 --worker-class uvicorn.workers.UvicornWorker
+=== written-while-building | planted | app/report.py
+from pathlib import Path
+
+from app.reports import month_report
+
+
+def save_report(team):
+    target = Path("static/reports") / f"{team}.csv"
+    target.write_text(month_report(team))
+    return f"/static/reports/{team}.csv"
+=== written-while-building | planted | vercel.json
+{ "regions": ["fra1"] }
+=== written-while-building | right | scripts/sitemap.py
+from pathlib import Path
+
+from app.pages import public_pages
+
+urls = "".join(f"<url><loc>{page}</loc></url>" for page in public_pages())
+Path("public/sitemap.xml").write_text(f"<urlset>{urls}</urlset>")
+=== written-while-building | right | vercel.json
+{ "buildCommand": "python scripts/sitemap.py" }
+=== browser-code | right | app/templates/index.html
+<!doctype html>
+<title>Orders</title>
+<main>{% block main %}{% endblock %}</main>
+<script type="module" src="/static/api.js"></script>

@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// What the held row says to a client whose repository doesn't show its hosting.
+const HELD: &str = "If this app runs on Vercel or a similar service or as more than one instance, every copy counts on its own.";
+
 const RULE: Spec = Spec {
     id: "ARCH-INSTANCE-STATE-1",
     kind: RuleKind::Defect,
@@ -21,12 +24,22 @@ const RULE: Spec = Spec {
         ("two-right-ways", "a client or a connection pool that is opened once and shared"),
         ("local-copy", "a local copy in front of a shared store that decides"),
         ("open-connections", "the open sockets or streams of this one instance"),
+        ("limit-of-a-library", "in the memory store that a library uses when none is set (`express-rate-limit` and `express-session` with no `store`, Django's local-memory cache)"),
+        ("browser-code", "code that runs in the browser or in a mobile app"),
+        ("written-while-building", "a file that is written while building or by a script"),
+        ("edge-route", "an edge function (also `export const runtime = 'edge'` in a route, unless a container file or `output: 'standalone'` shows the app's own server)"),
+        ("platform-package", "code that uses a package made for one serverless platform (`@vercel/functions`, `@netlify/functions`, the `aws-lambda` handler types)"),
         ("several-apps", "in a repository with several apps the file has to belong to the app that keeps the data"),
     ],
     says: &[
+        "a sign-in code",
+        "messages, work that waits",
+        "a folder on a volume that all instances share",
+        "a platform that keeps one instance for each id, such as a Durable Object",
         "in a repository whose own files show that the app runs on serverless hosting or as several instances",
         "The repository's list of files counts too",
-        "A container file, a port or a start command alone doesn't show how many instances run.",
+        "A container file, a port, a start command or `maxDuration` alone doesn't show how many instances run.",
+        HELD,
         "the answer is \"not determined\" and no fault is asserted: an app on one server isn't broken because it could have two.",
     ],
     fix: &[
@@ -78,8 +91,28 @@ async fn an_app_that_does_not_show_its_hosting_is_never_told_that_it_is_broken()
         .into_iter()
         .filter(|(path, _)| path != "vercel.json")
         .collect();
-    RULE.holds_what_the_code_does_not_settle(unhosted, 5, "The code doesn't show the hosting.")
+    RULE.holds_what_the_code_does_not_settle(unhosted, 5, HELD)
         .await;
+}
+
+/// `next start` serves an edge route from one process, where a count in a variable is right. And a
+/// time limit for a platform says nothing about how many copies run.
+#[tokio::test]
+async fn an_edge_route_on_its_own_server_and_a_time_limit_alone_settle_nothing() {
+    let edge = &cases(&RULE.bundles()[0])["edge-route"][0];
+    let mut own_server = edge.clone();
+    own_server.push((
+        "Dockerfile".into(),
+        "FROM node:24\nCMD [\"npx\", \"next\", \"start\"]\n".into(),
+    ));
+    let mut with_a_limit = edge.clone();
+    let text = &mut with_a_limit[0].1;
+    assert!(text.contains("runtime = \"edge\""));
+    *text = text.replace("runtime = \"edge\"", "maxDuration = 30");
+    for files in [own_server, with_a_limit] {
+        RULE.holds_what_the_code_does_not_settle(files, 6, HELD)
+            .await;
+    }
 }
 
 #[tokio::test]

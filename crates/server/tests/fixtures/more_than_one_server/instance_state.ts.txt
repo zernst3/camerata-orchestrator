@@ -506,3 +506,186 @@ spec:
     type: Recreate
 === several-apps | right | apps/web/vercel.json
 { "regions": ["fra1"] }
+=== edge-route | planted | app/api/contact/route.ts
+import { sendToTeam } from "@/lib/team-mail";
+import { visitor } from "@/lib/visitor";
+
+export const runtime = "edge";
+
+const sent = new Map<string, number>();
+
+export async function POST(request: Request) {
+  const from = visitor(request);
+  const today = `${from}:${new Date().toISOString().slice(0, 10)}`;
+  const count = (sent.get(today) ?? 0) + 1;
+  if (sent.size > 10_000) sent.clear();
+  sent.set(today, count);
+  if (count > 3) return new Response(null, { status: 429 });
+  await sendToTeam(await request.text());
+  return new Response(null, { status: 204 });
+}
+=== edge-route | right | app/api/contact/route.ts
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
+import { sendToTeam } from "@/lib/team-mail";
+import { visitor } from "@/lib/visitor";
+
+export const runtime = "edge";
+
+const perDay = new Ratelimit({
+  redis: Redis.fromEnv(),
+  limiter: Ratelimit.fixedWindow(3, "1 d"),
+});
+
+export async function POST(request: Request) {
+  const { success } = await perDay.limit(visitor(request));
+  if (!success) return new Response(null, { status: 429 });
+  await sendToTeam(await request.text());
+  return new Response(null, { status: 204 });
+}
+=== platform-package | planted | src/import-products.ts
+import type { ScheduledHandler } from "aws-lambda";
+import { importProducts } from "./products";
+
+let running = false;
+
+export const handler: ScheduledHandler = async () => {
+  if (running) return;
+  running = true;
+  try {
+    await importProducts();
+  } finally {
+    running = false;
+  }
+};
+=== platform-package | right | src/import-products.ts
+import type { ScheduledHandler } from "aws-lambda";
+import { withDatabaseLock } from "./database-lock";
+import { importProducts } from "./products";
+
+export const handler: ScheduledHandler = async () => {
+  await withDatabaseLock("import-products", importProducts);
+};
+=== platform-package | right | src/database-lock.ts
+import { pool } from "./pool";
+
+export async function withDatabaseLock(name: string, work: () => Promise<void>) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      "SELECT pg_try_advisory_xact_lock(hashtext($1)) AS mine",
+      [name],
+    );
+    if (rows[0].mine) await work();
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+=== limit-of-a-library | planted | src/server.ts
+import express from "express";
+import rateLimit from "express-rate-limit";
+import { login } from "./login";
+
+export const app = express();
+
+app.use(express.json());
+app.post("/login", rateLimit({ windowMs: 60_000, limit: 5 }), login);
+=== limit-of-a-library | planted | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== limit-of-a-library | right | src/server.ts
+import express from "express";
+import rateLimit from "express-rate-limit";
+import { RedisStore } from "rate-limit-redis";
+import { login } from "./login";
+import { redis } from "./redis";
+
+export const app = express();
+
+const store = new RedisStore({ sendCommand: (...args: string[]) => redis.sendCommand(args) });
+
+app.use(express.json());
+app.post("/login", rateLimit({ windowMs: 60_000, limit: 5, store }), login);
+=== limit-of-a-library | right | deploy/web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+=== browser-code | planted | api/partner.ts
+let partnerToken: string | null = null;
+
+export function rememberPartner(token: string) {
+  partnerToken = token;
+}
+
+export async function GET() {
+  if (!partnerToken) return new Response("Connect the partner first", { status: 409 });
+  return fetch("https://partner.example.com/orders", {
+    headers: { authorization: `Bearer ${partnerToken}` },
+    signal: AbortSignal.timeout(5000),
+  });
+}
+=== browser-code | planted | vercel.json
+{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }
+=== browser-code | right | src/lib/api.ts
+let accessToken: string | null = null;
+
+export function setToken(token: string | null) {
+  accessToken = token;
+}
+
+export function api(path: string) {
+  return fetch(`/api/${path}`, { headers: { authorization: `Bearer ${accessToken}` } });
+}
+=== browser-code | right | src/main.tsx
+import { createRoot } from "react-dom/client";
+import { App } from "./app";
+
+createRoot(document.getElementById("root")!).render(<App />);
+=== browser-code | right | vercel.json
+{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }
+=== written-while-building | planted | app/api/report/route.ts
+import { writeFile } from "node:fs/promises";
+import { currentTeam } from "@/lib/session";
+import { monthReport } from "@/lib/reports";
+
+export async function POST() {
+  const team = await currentTeam();
+  if (!team) return new Response(null, { status: 401 });
+  await writeFile(`public/reports/${team}.csv`, await monthReport(team));
+  return Response.json({ url: `/reports/${team}.csv` });
+}
+=== written-while-building | planted | vercel.json
+{ "regions": ["fra1"] }
+=== written-while-building | right | scripts/sitemap.ts
+import { writeFile } from "node:fs/promises";
+import { publicPages } from "../src/pages";
+
+const urls = (await publicPages()).map((page) => `<url><loc>${page}</loc></url>`);
+await writeFile("public/sitemap.xml", `<urlset>${urls.join("")}</urlset>`);
+=== written-while-building | right | package.json
+{ "scripts": { "prebuild": "tsx scripts/sitemap.ts", "build": "next build" } }
+=== written-while-building | right | vercel.json
+{ "regions": ["fra1"] }
+=== browser-code | right | src/app.tsx
+import { api, setToken } from "./lib/api";
+
+export function App() {
+  return (
+    <main>
+      <button type="button" onClick={() => api("orders").catch(console.error)}>Orders</button>
+      <button type="button" onClick={() => setToken(null)}>Sign out</button>
+    </main>
+  );
+}

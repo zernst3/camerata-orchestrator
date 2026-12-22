@@ -12,7 +12,7 @@ min_severity = "medium"
 max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to code that keeps something longer than one request: a session or login, a rate limit, a lock, the progress of a job or an uploaded file. The fault is such data in a module variable or on the local disk in a repository whose own files show serverless hosting or several instances. Not a fault: a bounded cache that may be lost and holds nobody's personal data, a temporary file used within one request, a local copy in front of a shared store, the open sockets of this instance, a shared client opened once and an app shown to run as one process. When the repository doesn't show how the app is hosted, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code that keeps something on the server for longer than one request, such as a login, a rate limit, a lock, work that waits or an uploaded file. The fault is such data in a module variable, in a library's own memory store or on the local disk in a repository whose own files show serverless hosting or several instances. Not a fault: code that runs in the browser or while building, a bounded cache that may be lost and holds nobody's personal data, a temporary file used within one request, a local copy in front of a shared store, the open sockets of this instance, a shared client opened once and an app shown to run as one process. When the repository doesn't show how the app is hosted, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://raw.githubusercontent.com/heroku/12factor/master/content/en/processes.md"
@@ -20,7 +20,7 @@ title = "The Twelve-Factor App: Processes: data that needs to persist is stored 
 
 [[sources]]
 url = "https://raw.githubusercontent.com/vercel/next.js/v16.0.0/docs/01-app/02-guides/self-hosting.mdx"
-title = "Next.js 16 documentation: Self-Hosting: each pod has its own copy of what is kept in memory and on disk"
+title = "Next.js 16 documentation: Self-Hosting: with several pods each one has its own copy of the cache"
 
 [[sources]]
 url = "https://raw.githubusercontent.com/express-rate-limit/express-rate-limit/main/docs/reference/stores.mdx"
@@ -30,6 +30,10 @@ title = "express-rate-limit documentation: Data Stores: the memory store does no
 url = "https://docs.djangoproject.com/en/5.2/topics/cache/"
 title = "Django documentation: Django's cache framework: with local-memory caching each process has its own private cache instance"
 
+[[sources]]
+url = "https://raw.githubusercontent.com/vercel/next.js/v16.0.0/docs/01-app/03-api-reference/03-file-conventions/route-segment-config.mdx"
+title = "Next.js 16 documentation: Route Segment Config: a route chooses the edge runtime itself, and maxDuration is a limit that a deployment platform may use"
+
 [decision]
 question = "When a second copy of the app starts, does it know what the first one was told?"
 default = "lasting-state-lives-in-a-shared-place"
@@ -37,8 +41,8 @@ why = "On one computer there is one copy of the app, so a variable remembers a l
 
 [[option]]
 id = "lasting-state-lives-in-a-shared-place"
-label = "Sessions, limits, locks, job progress and uploads are kept in the database, a shared store or file storage"
-directive = "What must outlive one request (a session or login, a rate limit, a lock, the progress of a job, an uploaded file) is kept in the database, a shared store or file storage. The fault is such data in a module variable, on the global object or on the local disk, in a repository whose own files show that the app runs on serverless hosting or as several instances: a `vercel.json`, a `netlify.toml`, a Lambda definition, an edge function, more than one replica, an autoscaler or several worker processes. The repository's list of files counts too, but in a repository with several apps the file has to belong to the app that keeps the data. There every instance has its own copy, so a limit is counted on each one, a login is known to one and not to the next and a file is gone after the next deploy. These are correct and not a fault: a cache that may be lost, that is bounded in size or age and that holds nobody's personal data; a temporary file that is written, used and removed within one request; a local copy in front of a shared store that decides; the open sockets or streams of this one instance; a client or a connection pool that is opened once and shared; an app that its own files show to run as one process. A container file, a port or a start command alone doesn't show how many instances run. When the repository doesn't show how the app is hosted, the answer is \"not determined\" and no fault is asserted: an app on one server isn't broken because it could have two. Temporary files that are never removed are covered by the convention on cleaning up processes and temporary files and not by this one."
+label = "What must last is in the database, a shared store or file storage"
+directive = "What must outlive one request is kept in the database, a shared store or file storage, for example a session or login, a sign-in code, a rate limit, a lock, the progress of a job, messages, work that waits or an uploaded file. The fault is such data that only one instance sees: in a module variable, on the global object, on the local disk or in the memory store that a library uses when none is set (`express-rate-limit` and `express-session` with no `store`, Django's local-memory cache). It counts in a repository whose own files show that the app runs on serverless hosting or as several instances: a `vercel.json`, a `netlify.toml`, a Lambda definition, an edge function (also `export const runtime = 'edge'` in a route, unless a container file or `output: 'standalone'` shows the app's own server), code that uses a package made for one serverless platform (`@vercel/functions`, `@netlify/functions`, the `aws-lambda` handler types), more than one replica, an autoscaler or several worker processes. The repository's list of files counts too, but in a repository with several apps the file has to belong to the app that keeps the data. These are correct and not a fault: code that runs in the browser or in a mobile app; a file that is written while building or by a script; a folder on a volume that all instances share; a cache that may be lost, that is bounded in size or age and that holds nobody's personal data; a temporary file that is written, used and removed within one request; a local copy in front of a shared store that decides; the open sockets or streams of this one instance; a client or a connection pool that is opened once and shared; a platform that keeps one instance for each id, such as a Durable Object; an app that its own files show to run as one process. A container file, a port, a start command or `maxDuration` alone doesn't show how many instances run. When the repository doesn't show how the app is hosted, the answer is \"not determined\" and no fault is asserted: an app on one server isn't broken because it could have two. Then give the place and say: \"If this app runs on Vercel or a similar service or as more than one instance, every copy counts on its own.\""
 remediation = """
 Move the data at <path> that has to last out of the module variable or the local file: a session
 or a rate limit into the database or a shared store with an expiry, a lock into a database row or
@@ -52,8 +56,8 @@ why = "One shared place gives every copy of the app the same answer, however man
 [[option]]
 id = "lasting-state-lives-in-one-instance"
 violates = true
-label = "Sessions, limits, locks, job progress or uploads are kept in a module variable or on the local disk of an app with several instances"
-directive = "The code keeps a session, a rate limit, a lock, the progress of a job or an uploaded file in a module variable or on the local disk, and the repository's own files show serverless hosting or several instances."
+label = "What must last is in the memory or on the disk of one of several instances"
+directive = "The code keeps what must outlive one request, such as a session, a rate limit, a lock or an uploaded file, in a module variable, in the memory store of a library or on the local disk, and the repository's own files show serverless hosting or several instances."
 remediation = """
 Move the data at <path> that has to last out of the module variable or the local file: a session
 or a rate limit into the database or a shared store with an expiry, a lock into a database row or
