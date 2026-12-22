@@ -1,5 +1,7 @@
-//! `POST /api/projects/:id/key-value-check` (#1005): the key-value check of the project's saved
-//! inspection ([`super::backfill`]), the action every export refusal for a missing record offers.
+//! `POST /api/projects/:id/key-value-check` (#1005): the key-value check of a saved inspection of
+//! the project ([`super::backfill`]), the action every export and send refusal for a missing
+//! record offers. `?inspection=<id>` names the inspection, an earlier one too; without it the
+//! latest is checked.
 //!
 //! Answers `200 { ok: true, message }` once the record is saved, or a refusal with a plain
 //! `message` naming the repository and the problem: `404` (no such project, no saved
@@ -7,59 +9,43 @@
 //! run's record) or `422` (`gate: "key_value_check"`: a repository could not be read as the
 //! inspection read it). Nothing is written on a refusal. No answer carries a value.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
-use super::backfill::{self, BackfillSource, SavedExclusions, WalkReach};
+use super::backfill::{self, BackfillSource, Keeps, SavedExclusions, WalkReach};
 use super::KeyValueRecord;
+use crate::served_inspection::InspectionQuery;
 use crate::AppState;
-
-/// Why an earlier inspection's refusal offers no check, in place of the way out.
-/// The product owner's sentence (PR 1017 ruling, round 2): it names the export that works.
-pub const EARLIER_HAS_NO_CHECK: &str =
-    "The key-value check covers only the latest inspection of a \
-     project, so this earlier inspection cannot be checked and its exports stay refused. Open the \
-     latest inspection to export.";
 
 /// The route the action posts to, for `project_id`.
 pub fn route_for(project_id: &str) -> String {
     format!("/api/projects/{project_id}/key-value-check")
 }
 
+/// The route that checks the inspection with the id `inspection` of `project_id`.
+pub fn route_for_inspection(project_id: &str, inspection: &str) -> String {
+    format!("{}?inspection={inspection}", route_for(project_id))
+}
+
 /// The refusal of an export whose inspection has no readable key-value record (#924), with the
 /// action that makes one: 422 `{ ok: false, gate: "key_values", message, key_value_check: {
 /// label, route } }`. `None` when the record can be checked against (the export goes on, and the
 /// sweep still refuses a file that holds a found value). Every export route asks this first, so
-/// the refusal is the same sentence and the same offer whichever export was tried.
-///
-/// `earlier` is an earlier inspection opened by its id (#790), whose triage log may be exported:
-/// the check makes the record of the latest inspection only, so an earlier one is offered no
-/// check, and its sentence says why in place of the way out.
+/// the refusal is the same sentence and the same offer whichever export was tried. `earlier` is
+/// the id of an earlier inspection opened by its id (#790), whose triage log may be exported:
+/// its route checks that inspection.
 pub(crate) fn refuse_unrecorded(
     project_id: &str,
     record: &KeyValueRecord,
-    earlier: bool,
+    earlier: Option<&str>,
 ) -> Option<Response> {
     let why = record.for_export().err()?;
-    if earlier {
-        let what = why
-            .strip_suffix(super::KEY_VALUE_CHECK_WAY_OUT)
-            .unwrap_or(&why)
-            .trim_end();
-        return Some(
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({
-                    "ok": false,
-                    "gate": "key_values",
-                    "message": format!("{what} {EARLIER_HAS_NO_CHECK}"),
-                })),
-            )
-                .into_response(),
-        );
-    }
+    let route = match earlier {
+        Some(inspection) => route_for_inspection(project_id, inspection),
+        None => route_for(project_id),
+    };
     Some(
         (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -69,12 +55,23 @@ pub(crate) fn refuse_unrecorded(
                 "message": why,
                 "key_value_check": {
                     "label": backfill::ACTION_LABEL,
-                    "route": route_for(project_id),
+                    "route": route,
                 },
             })),
         )
             .into_response(),
     )
+}
+
+/// `GET /api/key-value-checks`: the inspections every send is refused on until they are
+/// checked, each with its check's route, beside the action's words. A refused send offers one press
+/// for all of them.
+pub(crate) async fn list_unchecked(State(state): State<AppState>) -> Response {
+    Json(serde_json::json!({
+        "label": backfill::ACTION_LABEL,
+        "inspections": super::unchecked_inspections(&state),
+    }))
+    .into_response()
 }
 
 fn refuse(status: StatusCode, message: impl Into<String>, repo: Option<&str>) -> Response {
@@ -94,6 +91,7 @@ fn refuse(status: StatusCode, message: impl Into<String>, repo: Option<&str>) ->
 pub(crate) async fn check_key_values(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(wanted): Query<InspectionQuery>,
 ) -> Response {
     let Some(project) = state.projects.get(&id) else {
         return refuse(StatusCode::NOT_FOUND, "There is no such project.", None);
@@ -107,7 +105,25 @@ pub(crate) async fn check_key_values(
             None,
         );
     }
-    let Some(report) = state.get_last_scan(&id) else {
+    // The inspection it is about: the one named (an earlier one too), else the latest.
+    let entry = match wanted.id() {
+        Some(wanted) => match state.inspections.get(&id, wanted) {
+            Some(entry) => Some(entry),
+            None => {
+                return refuse(
+                    StatusCode::NOT_FOUND,
+                    format!("This project has no inspection {wanted}."),
+                    None,
+                )
+            }
+        },
+        None => None,
+    };
+    let report = match &entry {
+        Some(entry) => Some(entry.report.clone()),
+        None => state.get_last_scan(&id),
+    };
+    let Some(report) = report else {
         return refuse(
             StatusCode::NOT_FOUND,
             "This project has no saved inspection to check.",
@@ -183,14 +199,29 @@ pub(crate) async fn check_key_values(
                 repo = refusal.repo.as_deref().unwrap_or(""),
                 "the key-value check of a saved inspection refused; nothing was written"
             );
+            // A named inspection is one a send or its own export refused on: when no check
+            // can ever record it, say what is left.
+            let message = match (refusal.keeps, entry.is_some()) {
+                (Keeps::CommitGone, _) | (Keeps::Always, true) => {
+                    format!("{refusal} {}", backfill::DELETE_WAY_OUT)
+                }
+                (Keeps::Perhaps, true) => {
+                    format!("{refusal} {}", backfill::DELETE_IF_NOT_PUT_RIGHT)
+                }
+                _ => refusal.to_string(),
+            };
             return refuse(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                refusal.to_string(),
+                message,
                 refusal.repo.as_deref(),
             );
         }
     };
-    match state.record_backfilled_key_values(&id, &started_at, &record) {
+    let saved = match &entry {
+        Some(entry) => state.record_backfilled_key_values_of(entry, &record),
+        None => state.record_backfilled_key_values(&id, &started_at, &record),
+    };
+    match saved {
         Ok(true) => {}
         Ok(false) => {
             return refuse(

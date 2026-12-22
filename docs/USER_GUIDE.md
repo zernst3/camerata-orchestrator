@@ -3528,8 +3528,12 @@ from the text and send it again.
 
 **It fails closed.** While any saved inspection has no readable record of the key values it found
 (an inspection saved by an older build, or a record that cannot be read), every such send is
-refused with that inspection named, because the text cannot be checked. The key-value check reads
-the saved inspection again with no model call; it is coming in an update of Camerata. The same
+refused with each such inspection named, because the text cannot be checked. Under the refusal the
+app lists those inspections with one button, **Check this inspection for key values** (or **Check
+these N inspections for key values**). One press checks every one of them, earlier inspections
+included, with no model call and at no cost; when it says every listed inspection has been checked,
+send again. An inspection the check cannot read stays listed with the reason, and sends stay refused
+(see [Check this inspection for key values](#check-this-inspection-for-key-values)). The same
 holds while an inspection file cannot be read at all: Camerata sets it aside as `<name>.json.corrupt`
 and every send is refused with that file named. Removing the file (if those inspections are not
 needed) clears the refusal at once. Camerata reads inspection files only when it starts, so a file
@@ -4261,15 +4265,25 @@ button under it.
 
 The button makes the record without running the inspection again: it reads the saved inspection's
 repositories with the same search the inspection used, makes no model call and costs nothing. It
-reads a repository only when the repository is exactly the code the inspection read, at the same
-commit with no uncommitted change; otherwise it says which repository and why, and writes nothing.
+reads exactly the code the inspection read: the commit the inspection saved. When the folder is at
+that commit with no uncommitted change, it reads the folder. Otherwise it reads that commit from
+the folder's git history, so work done since, committed or not, does not matter and the folder is
+not changed. When it cannot, it says which repository and why, and writes nothing.
 When it succeeds it says so; export again and the export goes ahead. If the check found a key that
 a file of the export still quotes, that export is refused as for any inspection, naming the file and
 the line and never the key. The record notes that it was made by this check, and when.
 
-The check covers the latest inspection of a project only. An earlier inspection opened by its id
-shows the refusal without the button, and says so: its exports stay refused. Open the latest
-inspection to export.
+The check works on any saved inspection, an earlier one opened by its id too: its refusal shows the
+same button, which checks that inspection.
+
+A commit that is no longer in the folder's git history (a rewritten history or a shallow clone)
+cannot be read again. The one way out then is to delete the inspection. Camerata has no control that
+deletes a single inspection: **Delete project and all its data**, on the Projects list, removes it
+with everything else the project holds.
+
+Git history does not hold everything a folder holds. When the inspected commit has a git submodule,
+a text file stored with Git LFS or a file that a git filter rewrites (git-crypt, for example), the
+check asks you to bring the folder to that commit with no uncommitted change, and reads the folder.
 
 ### The three artifacts have three different jobs
 
@@ -5919,7 +5933,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first: choose Check this inspection for key values in the app..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." (on the package, the PDF, the triage log or the deep report, with a **Check this inspection for key values** button under it) | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | Click **Check this inspection for key values**, then export again. The check reads the saved inspection's code again at the commit it read, with no model call, and costs nothing (see "Check this inspection for key values" in section 11a). Running the inspection again is not needed. |
-| "The key-value check could not read <repo>: ... Nothing was written, and every export of this inspection stays refused." | The check reads a repository only when it is exactly the code the inspection read. The sentence names the repository and the problem: it is at another commit, it has uncommitted changes, its folder is not on this machine, its commit cannot be read, or the project's exclusion list now leaves out a file the inspection read (the sentence names the first one). | Put the repository back at the commit the sentence names (for example `git checkout <commit>` in its folder, with your changes committed or set aside), link its folder again if it moved, or put the exclusion list back as it was for the inspection (Settings, This project), then click **Check this inspection for key values** again. |
+| "The key-value check could not read <repo>: ... Nothing was written, and every export of this inspection stays refused." | The check reads a repository only as the inspection read it. The sentence names the repository and the problem: its folder is not on this machine, its commit cannot be read, its commit holds something git history does not give back (a submodule, a Git LFS file or a file a git filter rewrites) or the project's exclusion list now leaves out a file the inspection read (the sentence names the first one). | Link its folder again if it moved, bring the folder to the commit the sentence names with no uncommitted change when it asks for that, or put the exclusion list back as it was for the inspection (Settings, This project), then click **Check this inspection for key values** again. |
+| "The key-value check could not read <repo>: the commit <commit> it read is no longer in the git history of its folder (a rewritten history or a shallow clone), so the code cannot be read again. ... The one way out is to delete the inspection: ..." | The history was rewritten, or the folder is a shallow clone that does not reach back to the inspected commit. | Delete project and all its data, on the Projects list. If the commit can still be fetched into the folder (`git fetch --unshallow` for a shallow clone), do that and check again instead. |
 | "The key-value check could not run: it cannot reach N files in which the inspection found a key. ..." | The exclusion list or the `CAMERATA_SCAN_EXCLUDE_DIRS` setting changed since the inspection, and the check would no longer read a file in which the inspection found a key (for example, the list now leaves out a different build file than it did). The record would miss that key, so nothing was written. | If the exclusion list (Settings, This project) or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was, then click **Check this inspection for key values** again. If neither changed, run a new inspection; it costs model calls. |
 | "The key-value check could not run: it now reads fewer files than the inspection read (N then, M now); ..." / "The key-value check could not run: it now reaches fewer <kind of file> than the inspection searched (N then, M now); ..." (the kind is lockfiles, generated files or vendored code) | The project's exclusion list, or the `CAMERATA_SCAN_EXCLUDE_DIRS` setting, now leaves out files the inspection read or searched for key values: a build folder such as `dist/`, a lockfile, a vendored folder. These files are left out without being named, so the check compares how many it reaches with how many the inspection did. Nothing was written. | Take the patterns added since the inspection off the exclusion list (Settings, This project), or put `CAMERATA_SCAN_EXCLUDE_DIRS` back as it was for the inspection, then click **Check this inspection for key values** again. |
 | "The project's exclusion list now leaves out <file>, and the inspection named only N of the M files it left out, so the check cannot tell whether the inspection read it. If the exclusion list changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection left out more files than it could name, so its record does not say whether it read the named file. The inspection saved the names of the files it left out, not the exclusion list itself, so the check cannot tell a changed list from an unchanged one. Nothing was written. | If the exclusion list changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |

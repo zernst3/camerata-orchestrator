@@ -576,6 +576,26 @@ impl InspectionStore {
         self.persist_locked(project_id, list).map(|()| true)
     }
 
+    /// [`Self::record_key_values`] for the entry with the id `entry_id`, whichever place it has
+    /// in the list: the check of an earlier inspection. `Ok(false)` when the project holds no
+    /// such entry any more.
+    pub fn record_key_values_of(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        record: crate::key_values::KeyValueRecord,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+            return Ok(false);
+        };
+        entry.report.ledger.record_key_values(record);
+        self.persist_locked(project_id, list).map(|()| true)
+    }
+
     /// Remember one more Claude Code session on the latest entry (an alternatives rescan makes
     /// model calls after the inspection finished). Skips an id already recorded.
     pub fn record_model_session(

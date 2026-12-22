@@ -831,27 +831,9 @@ impl Mirror {
             .sum::<u64>()
             .saturating_add(DISK_MARGIN_BYTES);
 
-        private_dir(run_root)?;
-        // The real path, so a tool that reports canonical paths (macOS `/private/...`) reports
-        // paths under the same root the engine strips.
-        let run_root = &run_root
-            .canonicalize()
-            .unwrap_or_else(|_| run_root.to_path_buf());
-        let root = run_root.join("mirror").join(&label);
-        let target = run_root.join("mirror-target").join(&label);
-        // From here on the guard removes whatever was made, on every exit.
-        if let Some(name) = run_root.file_name() {
-            held_runs().push(name.to_string_lossy().into_owned());
-        }
-        let mirror = Self {
-            run_root: run_root.clone(),
-            root: root.clone(),
-            target,
-            removed: false,
-            skipped,
-            copy_failed: Vec::new(),
-        };
-        if let Some(free) = available(run_root) {
+        let mut mirror = Self::claim(run_root, &label)?;
+        mirror.skipped = skipped;
+        if let Some(free) = available(&mirror.run_root) {
             if free < needed {
                 return Err(MirrorError::LowDisk {
                     needed,
@@ -859,15 +841,62 @@ impl Mirror {
                 });
             }
         }
-        // Which repository this is a copy of, before any of it is copied, so source deletion
-        // finds the mirror even if this process is killed part way.
+        mirror.name_source(real)?;
+        mirror.copy_failed = stage(copier, real, &plan, &mirror.root)?;
+        Ok(mirror)
+    }
+
+    /// A private run folder under `run_root`, held by this process, its mirror not made yet.
+    /// Everything made in it is removed when the value is dropped.
+    fn claim(run_root: &Path, label: &str) -> Result<Self, MirrorError> {
+        private_dir(run_root)?;
+        // The real path, so a tool that reports canonical paths (macOS `/private/...`) reports
+        // paths under the same root the engine strips.
+        let run_root = run_root
+            .canonicalize()
+            .unwrap_or_else(|_| run_root.to_path_buf());
+        if let Some(name) = run_root.file_name() {
+            held_runs().push(name.to_string_lossy().into_owned());
+        }
+        Ok(Self {
+            root: run_root.join("mirror").join(label),
+            target: run_root.join("mirror-target").join(label),
+            run_root,
+            removed: false,
+            skipped: 0,
+            copy_failed: Vec::new(),
+        })
+    }
+
+    /// Say which repository this is a copy of, before any of it is copied, so source deletion
+    /// finds the mirror even if this process is killed part way.
+    fn name_source(&self, real: &Path) -> io::Result<()> {
         let source = real.canonicalize().unwrap_or_else(|_| real.to_path_buf());
         std::fs::write(
-            run_root.join(SOURCE_FILE),
+            self.run_root.join(SOURCE_FILE),
             format!("{}\n", source.to_string_lossy()),
-        )?;
-        let mut mirror = mirror;
-        mirror.copy_failed = stage(copier, real, &plan, &root)?;
+        )
+    }
+
+    /// An empty mirror of `real` for files that are not copied from its working folder (a commit
+    /// read from git objects, #1005), removed and swept like any other. Refuses when the disk
+    /// cannot hold `bytes` of them. Blocking.
+    pub(crate) fn empty_for(real: &Path, label: &str, bytes: u64) -> Result<Self, MirrorError> {
+        let runs = mirrors_root();
+        sweep_stale(&runs, STALE_AFTER);
+        let mirror = Self::claim(&runs.join(fresh_run_id()), &sanitize_label(label))?;
+        let needed = bytes.saturating_add(DISK_MARGIN_BYTES);
+        if let Some(free) = fs2::available_space(&mirror.run_root)
+            .ok()
+            .filter(|f| *f < needed)
+        {
+            return Err(MirrorError::LowDisk {
+                needed,
+                available: free,
+            });
+        }
+        mirror.name_source(real)?;
+        private_dir(&mirror.root)?;
         Ok(mirror)
     }
 

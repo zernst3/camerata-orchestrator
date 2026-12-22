@@ -1268,17 +1268,57 @@ impl AppState {
         let stored = self
             .inspections
             .record_key_values(project_id, started_at, record.clone())?;
+        Ok(self.record_key_values_in_memory(project_id, started_at, record) || stored)
+    }
+
+    /// [`Self::record_backfilled_key_values`] for the saved inspection `entry`, whichever place
+    /// it has in the project's list. `Ok(false)` when the project holds it no more.
+    pub(crate) fn record_backfilled_key_values_of(
+        &self,
+        entry: &crate::inspections::InspectionEntry,
+        record: &crate::key_values::KeyValueRecord,
+    ) -> Result<bool, std::io::Error> {
+        let stored =
+            self.inspections
+                .record_key_values_of(&entry.project_id, &entry.id, record.clone())?;
+        if stored {
+            self.record_key_values_in_memory(&entry.project_id, &entry.started_at, record);
+        }
+        Ok(stored)
+    }
+
+    /// Give the record to every copy in memory of the inspection that started at `started_at`:
+    /// the send check reads them beside the saved entries, so a copy left without it would keep
+    /// refusing. True when the project's last scan is that inspection.
+    fn record_key_values_in_memory(
+        &self,
+        project_id: &str,
+        started_at: &str,
+        record: &crate::key_values::KeyValueRecord,
+    ) -> bool {
         let mut guard = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
-        let in_memory = match guard.get_mut(project_id) {
-            Some(report) if report.provenance.started_at == started_at => {
+        let mut in_memory = false;
+        let mut audited = None;
+        if let Some(report) = guard.get_mut(project_id) {
+            if report.provenance.started_at == started_at {
                 report.ledger.record_key_values(record.clone());
-                true
+                audited = Some(report.provenance.audited_refs.clone());
+                in_memory = true;
             }
-            _ => false,
-        };
+        }
         drop(guard);
+        let mut recent = self.recent_scan.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(report) = recent.as_mut() {
+            // The most recent scan names no project: the same start and the same commits.
+            if report.provenance.started_at == started_at
+                && audited.is_none_or(|refs| refs == report.provenance.audited_refs)
+            {
+                report.ledger.record_key_values(record.clone());
+            }
+        }
+        drop(recent);
         self.jobs.record_key_values(project_id, started_at, record);
-        Ok(stored || in_memory)
+        in_memory
     }
 
     /// Retrieve the most recently completed scan, regardless of which project it belonged to.
@@ -2310,6 +2350,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/key-value-check",
             post(crate::key_values::check_route::check_key_values),
+        )
+        // Every inspection a send is refused on for want of its key list (#1006).
+        .route(
+            "/api/key-value-checks",
+            get(crate::key_values::check_route::list_unchecked),
         )
         // ── Triage log (the operator's file, never in the client package) ─────
         .route(
@@ -4029,8 +4074,7 @@ async fn export_deep_report(
             .into_response();
     };
     // #1005: a report with no readable key-value record offers the check that makes one.
-    if let Some(refused) =
-        crate::key_values::check_route::refuse_unrecorded(&id, &key_values, false)
+    if let Some(refused) = crate::key_values::check_route::refuse_unrecorded(&id, &key_values, None)
     {
         return refused;
     }
@@ -4101,12 +4145,12 @@ async fn export_triage_log(
         )
             .into_response();
     };
-    // #1005: an inspection with no readable key-value record offers the check that makes one;
-    // an earlier inspection (#790) is offered none, as the check reads the latest only.
+    // #1005: an inspection with no readable key-value record offers the check that makes one,
+    // for that inspection: an earlier one (#790) is checked by its id.
     if let Some(refused) = crate::key_values::check_route::refuse_unrecorded(
         &id,
         report.ledger.key_values(),
-        earlier_id.is_some(),
+        earlier_id.as_deref(),
     ) {
         return refused;
     }
@@ -4310,7 +4354,7 @@ async fn export_audit_report(
     };
     // #1005: an inspection with no readable key-value record offers the check that makes one.
     if let Some(refused) =
-        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), None)
     {
         return refused;
     }
@@ -4704,7 +4748,7 @@ async fn export_product(
     };
     // #1005: an inspection with no readable key-value record offers the check that makes one.
     if let Some(refused) =
-        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), None)
     {
         return refused;
     }

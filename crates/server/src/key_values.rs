@@ -16,11 +16,14 @@
 //! with nothing to check is one whose run never read a client file
 //! ([`KeyValueRecord::NotSearched`]: a gated or crashed run, or a report built in a test).
 
+use std::collections::HashSet;
+
 use camerata_secrets::{KeyValueHit, KeyValueSet};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod backfill;
 pub(crate) mod check_route;
+mod history;
 
 /// The way out every fail closed refusal names (PO ruling on PR 969): the key-value check of the
 /// saved inspection, which reads its code again with no model call (#1005,
@@ -244,6 +247,53 @@ pub fn strings_of(value: &serde_json::Value) -> String {
 /// sentence instead of a generic failure).
 pub fn send_refusal_in(err: &anyhow::Error) -> Option<&KeyValueRefusal> {
     err.downcast_ref::<KeyValueRefusal>()
+}
+
+/// A saved inspection with no key list a send can be checked against, and the route of the
+/// key-value check that makes one for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unchecked {
+    pub name: String,
+    pub route: String,
+}
+
+/// Every saved inspection every send is refused on until it has been checked for key values:
+/// each saved entry with no readable record, earlier ones included, and a project's last scan
+/// that no saved entry holds. One run kept twice is listed twice, as each copy is checked.
+pub fn unchecked_inspections(state: &crate::AppState) -> Vec<Unchecked> {
+    let name = |project_id: &str| {
+        state
+            .projects
+            .get(project_id)
+            .map_or_else(|| project_id.to_string(), |p| p.name)
+    };
+    let mut out = Vec::new();
+    let mut saved: HashSet<(String, String)> = HashSet::new();
+    state.inspections.for_each_entry(|entry| {
+        saved.insert((entry.project_id.clone(), entry.started_at.clone()));
+        if entry.report.ledger.key_values().for_export().is_err() {
+            out.push(Unchecked {
+                name: format!(
+                    "the inspection of {} started {}",
+                    name(&entry.project_id),
+                    entry.started_at
+                ),
+                route: check_route::route_for_inspection(&entry.project_id, &entry.id),
+            });
+        }
+    });
+    let last = state.last_scan.lock().unwrap_or_else(|e| e.into_inner());
+    for (project_id, report) in last.iter() {
+        let held = saved.contains(&(project_id.clone(), report.provenance.started_at.clone()));
+        if !held && report.ledger.key_values().for_export().is_err() {
+            out.push(Unchecked {
+                name: format!("the last inspection of {}", name(project_id)),
+                route: check_route::route_for(project_id),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// Every key value list this machine holds (#1006): the record of every saved inspection of every

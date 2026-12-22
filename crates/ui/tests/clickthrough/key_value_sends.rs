@@ -18,6 +18,30 @@ impl Seed {
     /// [`Seed::OwnProjectReadyToShip`] with one repo-local rule on its repository, so Emit rules
     /// locally has a governance file to write there.
     pub const OwnProjectWithARule: Seed = Seed::variant("base").then(ready_to_ship_with_a_rule);
+    /// [`Seed::OwnProjectWithARule`] whose pushes land in a bare repository on this machine
+    /// ([`code_host`]) in place of the code host.
+    pub const OwnProjectWithACodeHost: Seed = Seed::variant("base").then(with_a_code_host);
+}
+
+/// The bare repository that stands in for the code host, beside the seeded clone.
+fn code_host(clone: &std::path::Path) -> std::path::PathBuf {
+    clone.with_file_name("code-host.git")
+}
+
+/// Point the clone's pushes of `acme/portal` at [`code_host`], through the clone's own git
+/// settings: the push names the code host's URL with the token in it, and git rewrites that one
+/// URL. The token is made up here, and fixed so the rewrite can name it.
+fn with_a_code_host(project: &SeededProject) {
+    ready_to_ship_with_a_rule(project);
+    let token = ["ghp", "clickthrough", "host"].join("-");
+    let saved = project.post("/api/credentials/github_token", &json!({ "value": token }));
+    assert_eq!(saved["ok"], true, "{saved}");
+    let host = code_host(project.clone);
+    std::fs::create_dir_all(&host).expect("the code host's folder");
+    git(&host, &["init", "-q", "--bare"]);
+    let rewrite = format!("url.file://{}.insteadOf", host.display());
+    let from = format!("https://x-access-token:{token}@github.com/acme/portal.git");
+    git(project.clone, &["config", &rewrite, &from]);
 }
 
 fn ready_to_ship_with_a_rule(project: &SeededProject) {
@@ -205,5 +229,75 @@ fn emit_with_push_and_an_unchecked_inspection_shows_the_key_value_notice_under_e
     stack.wait_for("the Docs view", "!!document.querySelector('.docs-view')");
     stack.wait_text(".docs-view", "Key values in what the app sends");
     assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), DOCS.tab);
+    stack.assert_no_model_calls();
+}
+
+/// #1006 with #1005: an inspection saved before key values were recorded, a refused send, the
+/// check offered under the refusal, and the same send going through. The repository has moved on
+/// since the inspection, so the check reads the inspection's commit from git history.
+#[test]
+fn a_refused_send_goes_through_after_the_check_offered_under_it() {
+    use super::full_app::RULES;
+    let stack = Stack::open_app_with(Seed::OwnProjectWithACodeHost, saved_before_recording);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&RULES);
+    // Work done in the folder since the inspection.
+    std::fs::write(stack.clone.join("later.txt"), "later work\n").expect("a file");
+    git(&stack.clone, &["add", "-A"]);
+    git(
+        &stack.clone,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "Later work",
+        ],
+    );
+    let pushed = || git(&code_host(&stack.clone), &["for-each-ref", "refs/heads"]);
+
+    stack.click("[data-control='emit-branch']", "");
+    stack.wait_for(
+        "Push to GitHub to be enabled",
+        "!!document.querySelector(\"[data-control='emit-push']:not([disabled])\")",
+    );
+    stack.click("[data-control='emit-push']", "");
+    stack.wait_for(
+        "Emit to be enabled",
+        "!!document.querySelector(\"[data-control='emit-local']:not([disabled])\")",
+    );
+    stack.click("[data-control='emit-local']", "Emit rules locally");
+    stack.wait_text(
+        "[data-control='delivery-notice:emit-local']",
+        "needs the key-value check first",
+    );
+    assert_eq!(pushed(), "", "a refused send pushed something");
+
+    stack.click(
+        "[data-control='key-value-check-all']",
+        "Check this inspection for key values",
+    );
+    stack.wait_text(
+        "[data-control='delivery-notice:emit-local']",
+        "Every inspection listed has been checked. Send again.",
+    );
+
+    stack.click("[data-control='emit-local']", "Emit rules locally");
+    let waiting = std::time::Instant::now();
+    while pushed().is_empty() {
+        assert!(
+            waiting.elapsed() < std::time::Duration::from_secs(60),
+            "the send did not reach the code host. The page said:\n{}",
+            stack.page_text()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    stack.wait_for(
+        "the refusal to be gone after the send",
+        "!document.querySelector(\"[data-control='delivery-notice:emit-local']\")",
+    );
     stack.assert_no_model_calls();
 }

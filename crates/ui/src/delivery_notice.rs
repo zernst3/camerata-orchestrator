@@ -16,6 +16,8 @@ use dioxus::prelude::*;
 
 use crate::cockpit::CockpitView;
 
+pub(crate) mod key_value_offer;
+
 /// The `refused` value the server puts in a delivery refusal (`client_delivery::REFUSED`).
 pub(crate) const REFUSED: &str = "client_delivery";
 
@@ -179,6 +181,9 @@ pub(crate) fn DeliveryNotice(notice: String, control: String) -> Element {
             role: "status",
             "data-control": "delivery-notice:{control}",
             p { class: "delivery-notice-text", "{notice}" }
+            if notice.contains(key_value_offer::NEEDS_CHECK_MARK) {
+                key_value_offer::KeyValueSendCheck {}
+            }
             button {
                 class: "btn-secondary delivery-notice-link",
                 "data-control": "delivery-docs-link:{control}",
