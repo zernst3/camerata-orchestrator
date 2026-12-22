@@ -116,7 +116,8 @@ them yet.**
 | Rule | Correct case | Expected | Unsafe case | Expected |
 |---|---|---|---|---|
 | SUPABASE-AUTH-SESSION-LIFETIME-1 | `session_lifetime_right.config.jsonc` | silent | `session_lifetime_unsafe.config.jsonc` | reported: rotation of the refresh token is off |
-| SUPABASE-EXPOSURE-SCHEMAS-1 | `exposed_schemas_right.config.jsonc` | silent | `exposed_schemas_unsafe.config.jsonc` | reported: the schema `billing` is exposed and its table has no Row Level Security |
+| SUPABASE-EXPOSURE-SCHEMAS-1 | `exposed_schemas_right.config.jsonc` | silent | `exposed_schemas_other.config.jsonc` | silent under the corrected text of December 2026 |
+| SUPABASE-EXPOSURE-SCHEMAS-1 | `internal_schema_right.config.jsonc` | silent | `internal_schema_unsafe.config.jsonc` | reported: `private` is an exposed schema |
 | SUPABASE-AUTH-EDGE-JWT-1 | `edge_jwt_right.ts` | silent | `edge_jwt_unsafe.ts` | reported: `withSupabase` with the mode `none`, and the handler checks nothing itself |
 | SUPABASE-AUTH-ANON-SIGNIN-1 | `anon_signin_right.sql` | silent | `anon_signin_unsafe.sql` | reported: a guest may request a payout, because no policy looks at `is_anonymous` and guest sessions are switched on |
 | SUPABASE-AUTH-EMAIL-CONFIRMATION-1 | `email_confirmation_right.config.jsonc` | silent | `email_confirmation_unsafe.config.jsonc` | reported: the settings pushed to production leave confirmation off |
@@ -128,7 +129,8 @@ them yet.**
 | SUPABASE-AUTH-USERS-EXPOSED-1 | `users_exposed_right.sql` | silent | `users_exposed_unsafe.sql` | reported: a view with the rights of its owner lists every account |
 | SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 | `secret_key_right.ts` | silent | `secret_key_unsafe.ts` | reported: a client with a secret key deletes any invoice for anyone |
 | SUPABASE-AUTH-GETSESSION-SERVER-1 | `getsession_proxy_right.ts` | silent | `getsession_proxy_unsafe.ts` | reported: `proxy.ts` lets a caller in on `getSession()` |
-| SUPABASE-STORAGE-PUBLIC-BUCKET-1 | `public_bucket_right.config.jsonc` | silent | `public_bucket_unsafe.config.jsonc` | reported: the bucket with the invoices is public |
+| SUPABASE-STORAGE-PUBLIC-BUCKET-1 | `public_bucket_right.config.jsonc` | silent | `public_bucket_other.config.jsonc` | silent under the corrected text of December 2026 |
+| SUPABASE-STORAGE-PUBLIC-BUCKET-1 | `identity_documents_bucket_right.ts` | silent | `identity_documents_bucket_unsafe.ts` | reported: passports are uploaded to a public bucket |
 | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 | `realtime_payload_right.ts` | silent | `realtime_payload_unsafe.ts` | reported: the whole ticket is sent, with the internal note, and the page hides it |
 | SUPABASE-AUTH-MFA-PRIVILEGED-1 | `mfa_level_right.ts` | silent | `mfa_level_unsafe.ts` | reported: `nextLevel` is compared, so an enrolled factor is enough |
 | SUPABASE-AUTH-REDIRECT-ALLOWLIST-1 | `redirect_allowlist_right.config.jsonc` | silent | `redirect_allowlist_unsafe.config.jsonc` | reported: a `*` in the host part |

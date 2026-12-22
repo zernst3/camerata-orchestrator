@@ -64,10 +64,12 @@ PYTHON-TESTING-FILE-NAMING-1 has a check in code as well.
 | PYTHON-FLASK-REQUEST-VALIDATION-1 | `flask_wtforms_right.py` | silent | `flask_wtforms_unsafe.py` | reported: the form is there and the raw fields are passed on |
 | PYTHON-FLASK-ERROR-HANDLERS-1 | `flask_error_handlers_right.py` | silent | `flask_error_handlers_unsafe.py` | reported: a handler for `Exception` turns a 404 into a 500 |
 | PYTHON-TESTING-NO-FLAKY-1 | `no_flaky_right.py` | silent | `no_flaky_unsafe.py` | reported: the test asserts on today's date |
-| PYTHON-TESTING-FIXTURES-CONFTEST-1 | `fixtures_conftest_right.py` | silent | `fixtures_conftest_unsafe.py` | reported: a TestCase with setUp in a suite of pytest fixtures |
-| PYTHON-TESTING-UNIT-LAYOUT-1 | `unit_layout_right.txt` | silent | `unit_layout_unsafe.txt` | reported: tests inside the package and at the root |
+| PYTHON-TESTING-FIXTURES-CONFTEST-1 | `fixtures_conftest_right.py` | silent | `fixtures_conftest_other.py` | silent under the corrected text of December 2026 |
+| PYTHON-TESTING-FIXTURES-CONFTEST-1 | `leftover_state_right.py` | silent | `leftover_state_unsafe.py` | reported: a test changes a shared limit and nothing puts it back |
+| PYTHON-TESTING-UNIT-LAYOUT-1 | `unit_layout_right.txt` | silent | `unit_layout_other.txt` | silent under the corrected text of December 2026 |
 | CICD-SECRETS-VIA-SECRETS-STORE-1 | `ci_secrets_right.yml` | silent | `ci_secrets_unsafe.yml` | reported: the cloud key is in the `env` of the whole workflow |
-| PYTHON-SERVICE-LAYER-1 | `service_layer_right.py` | silent | `service_layer_unsafe.py` | reported: the rule about shipped orders is in the view |
+| PYTHON-SERVICE-LAYER-1 | `service_layer_right.py` | silent | `service_layer_other.py` | silent under the corrected text of December 2026 |
+| ARCH-WORKFLOW-ONE-PATH-1 | `second_way_to_cancel_right.py` | silent | `second_way_to_cancel_unsafe.py` | reported: a second way to cancel leaves out the return of stock |
 | PYTHON-TESTING-FILE-NAMING-1 | `file_naming_right.txt` | silent | `file_naming_unsafe.txt` | reported: Django's runner never collects `checkout_checks.py` |
 | TESTING-DETERMINISTIC-1 | `quarantine_right.py` | silent | `quarantine_unsafe.py` | reported: quarantine with no owner and no date |
 | CICD-NO-SECRETS-ON-FORK-PR-1 | `fork_pr_right.yml` | silent | `fork_pr_unsafe.yml` | reported: `gh pr checkout` and a build next to a deploy key |

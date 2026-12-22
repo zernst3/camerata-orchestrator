@@ -6,7 +6,8 @@
 //! case is left out. `shared.requirements.txt` is the `requirements.txt` the Python cases stand next
 //! to, because one rule depends on the version of PyYAML.
 //!
-//! The pairs in `SILENT` hold no fault. They show code that a rule leaves alone.
+//! The pairs in `SILENT` hold no fault and end in `_right` and `_other`. They show code that a rule
+//! leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -81,20 +82,70 @@ const CASES: &[Case] = &[
         fault: "Loader=yaml.FullLoader",
         named: "FullLoader on data from outside is a fault too, but a lower one from PyYAML 5.4 on",
     },
+    Case {
+        rule: "ARCH-STRUCTURED-ERRORS-1",
+        name: "error_shapes",
+        ext: "ts",
+        allowed: "{ error: \"Another team has this name.\" }",
+        fault: "{ message: \"Another team has this name.\" }",
+        named: "endpoints of one API put the error in different places and the code that reads it expects only one of them, so the user sees an empty or a wrong message",
+    },
+    Case {
+        rule: "UI-UTC-DATES-1",
+        name: "receipt_time",
+        ext: "ts",
+        allowed: "timeZone: \"UTC\", timeZoneName: \"short\"",
+        fault: "order.paidAt.toLocaleString(\"en-US\");",
+        named: "formats a time with no time zone given, so the server's own setting decides",
+    },
+    Case {
+        rule: "ARCH-UTC-TIMESTAMPS-1",
+        name: "meeting_time",
+        ext: "tsx",
+        allowed: "startsAt: new Date(startsAt).toISOString()",
+        fault: "schedule({ title, startsAt })",
+        named: "the text of a `datetime-local` field that the server reads as if the user were in the server's zone",
+    },
+    Case {
+        rule: "UI-QUERY-LIBRARY-1",
+        name: "mixed_loading",
+        ext: "tsx",
+        allowed: "const { data: projects = [] } = useQuery({",
+        fault: ".then((loaded) => current && setProjects(loaded))",
+        named: "the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others",
+    },
+    Case {
+        rule: "ARCH-REPO-RETURNS-DOMAIN-1",
+        name: "closed_session",
+        ext: "py",
+        allowed: "options=[joinedload(Order.customer)]",
+        fault: "return session.get(Order, order_id)
+",
+        named: "a method opens a session, closes it and returns an ORM object whose related data the caller then reads for the first time",
+    },
+    Case {
+        rule: "ARCH-SERVICE-DI-1",
+        name: "second_pool",
+        ext: "ts",
+        allowed: "class InvoiceService {
+  async openInvoices",
+        fault: "private readonly pool = new Pool(",
+        named: "to the same database for which the app already has one: each pool holds its own connections",
+    },
 ];
 
-/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// A pair that holds no fault: the rule accepts the code of the `_other` file too, or that file alone
 /// doesn't show enough to judge it. Neither file may be reported.
 struct Silent {
     rule: &'static str,
-    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    /// The files are `<name>_right.<ext>` and `<name>_other.<ext>`.
     name: &'static str,
     ext: &'static str,
     /// Code only the `_right` file has.
     allowed: &'static str,
-    /// Code only the `_unsafe` file has.
+    /// Code only the `_other` file has.
     other: &'static str,
-    /// The words by which the rule leaves the `_unsafe` file alone.
+    /// The words by which the rule leaves the `_other` file alone.
     accepted: &'static str,
     /// What the rule still reports beside it.
     still_a_fault: &'static str,
@@ -219,11 +270,11 @@ async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
             );
         }
         let right = read(&format!("{}_right.{}", pair.name, pair.ext));
-        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_other.{}", pair.name, pair.ext));
         assert!(right.contains(pair.allowed), "{}: right", pair.name);
         assert!(!right.contains(pair.other), "{}: right", pair.name);
-        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
-        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+        assert!(other.contains(pair.other), "{}: other", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: other", pair.name);
     }
 }
 
@@ -249,7 +300,7 @@ fn every_file_belongs_to_a_case() {
     }
     for pair in SILENT {
         wanted.push(format!("{}_right.{}", pair.name, pair.ext));
-        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_other.{}", pair.name, pair.ext));
     }
     let mut found: Vec<String> = std::fs::read_dir(folder())
         .expect("the folder")

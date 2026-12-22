@@ -5,7 +5,8 @@
 //! case is left out. `versions.package.json` is the `package.json` both cases of a pair stand next
 //! to, because three rules depend on the version of TypeScript or Angular.
 //!
-//! The pairs in `SILENT` hold no fault. They show code that a rule leaves alone.
+//! The pairs in `SILENT` hold no fault and end in `_right` and `_other`. They show code that a rule
+//! leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -112,20 +113,60 @@ const CASES: &[Case] = &[
         fault: "return Response.json(await everyInvoice());",
         named: "an endpoint that changes or returns private data asks for no login at all",
     },
+    Case {
+        rule: "JAVASCRIPT-NEXT-DUAL-API-1",
+        name: "repeated_login_header",
+        ext: "tsx",
+        allowed: "useSWR(\"/api/orders\", apiGet<Order[]>)",
+        fault: "useSWR(\"/api/orders\", async (path: string) => {",
+        named: "the same login, address or error handling is written by hand in three or more places",
+    },
+    Case {
+        rule: "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1",
+        name: "angular_onpush_unnoticed",
+        ext: "ts",
+        allowed: "this.loading.set(false);",
+        fault: "this.loading = false;",
+        named: "That is a plain field set in a `subscribe` callback, a timer, a promise or after an `await`",
+    },
+    Case {
+        rule: "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
+        name: "angular_template_request",
+        ext: "ts",
+        allowed: "plans$ | async",
+        fault: "loadPlans() | async",
+        named: "`getUser(id) | async` where each call builds a new HTTP observable",
+    },
+    Case {
+        rule: "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1",
+        name: "redux_saved_date",
+        ext: "ts",
+        allowed: "reservedUntil: number | null",
+        fault: "reservedUntil: Date | null",
+        named: "that is saved and restored (redux-persist, localStorage) or sent from the server to the browser: after a reload the Date is a text",
+    },
+    Case {
+        rule: "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
+        name: "angular_second_cart",
+        ext: "ts",
+        allowed: "cart: Cart = inject(Cart);",
+        fault: "cart: Cart = new Cart();",
+        named: "for example `private cart = new CartService()` in a component. That creates a second instance with its own state beside the shared one",
+    },
 ];
 
-/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// A pair that holds no fault: the rule accepts the code of the `_other` file too, or that file alone
 /// doesn't show enough to judge it. Neither file may be reported.
 struct Silent {
     rule: &'static str,
-    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    /// The files are `<name>_right.<ext>` and `<name>_other.<ext>`.
     name: &'static str,
     ext: &'static str,
     /// Code only the `_right` file has.
     allowed: &'static str,
-    /// Code only the `_unsafe` file has.
+    /// Code only the `_other` file has.
     other: &'static str,
-    /// The words by which the rule leaves the `_unsafe` file alone.
+    /// The words by which the rule leaves the `_other` file alone.
     accepted: &'static str,
     /// What the rule still reports beside it.
     still_a_fault: &'static str,
@@ -260,11 +301,11 @@ async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
             );
         }
         let right = read(&format!("{}_right.{}", pair.name, pair.ext));
-        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_other.{}", pair.name, pair.ext));
         assert!(right.contains(pair.allowed), "{}: right", pair.name);
         assert!(!right.contains(pair.other), "{}: right", pair.name);
-        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
-        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+        assert!(other.contains(pair.other), "{}: other", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: other", pair.name);
     }
 }
 
@@ -277,7 +318,7 @@ fn every_file_belongs_to_a_case() {
     }
     for pair in SILENT {
         wanted.push(format!("{}_right.{}", pair.name, pair.ext));
-        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_other.{}", pair.name, pair.ext));
     }
     let mut found: Vec<String> = std::fs::read_dir(folder())
         .expect("the folder")

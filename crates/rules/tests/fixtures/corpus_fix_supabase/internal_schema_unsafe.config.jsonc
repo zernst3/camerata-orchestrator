@@ -1,0 +1,9 @@
+{
+  "project_id": "acme-app",
+  "api": {
+    "enabled": true,
+    "schemas": ["public", "storage", "graphql_public", "private"],
+    "extra_search_path": ["public", "extensions"],
+    "max_rows": 1000
+  }
+}

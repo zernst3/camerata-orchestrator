@@ -456,4 +456,4 @@
 "UI-REACT-HOOKS-LINT-1" = { version = 5, hash = "sha256:b263dce84500bdd4a8ded519664c7eb84aa0105a31574228a7805f9f8c5ee30f" }
 "UI-SHARED-PRIMITIVE-1" = { version = 8, hash = "sha256:8303db5c2a622d59d8bc092e52cffa12832460ab6a7271ca0db9127ffaf83961" }
 "UI-STATE-SHAPE-1" = { version = 4, hash = "sha256:c61e8838e28b34435ca7c20b90719e8edea80d81c54032a790c323489dc96e9b" }
-"UI-UTC-DATES-1" = { version = 7, hash = "sha256:00c2185a34eff4774bb377705c4994eedc4fd69ac4d004ca86964767a4ec14f0" }
+"UI-UTC-DATES-1" = { version = 8, hash = "sha256:3ef8618278e214665f74342593972d46a2cbde8e8e9461a87065338415c6cd36" }
