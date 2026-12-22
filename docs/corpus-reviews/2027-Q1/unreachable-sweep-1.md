@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 180 addresses on 76 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 190 addresses on 80 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -48,6 +48,7 @@ lexi-lambda.github.io
 llvm.org
 martinfowler.com
 mozilla.github.io
+nextjs.org
 nvd.nist.gov
 nvie.com
 osv.dev
@@ -63,13 +64,16 @@ semgrep.dev
 slsa.dev
 sre.google
 supabase.com
+tanstack.com
 testing.googleblog.com
 trunkbaseddevelopment.com
+web.dev
 www.amazon.com
 www.cisa.gov
 www.cisecurity.org
 www.cognitect.com
 www.conventionalcommits.org
+www.edpb.europa.eu
 www.manning.com
 www.mountaingoatsoftware.com
 www.oreilly.com
@@ -111,6 +115,7 @@ xunitpatterns.com
 - https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html: SEC-NO-WEAK-TOKEN-RANDOMNESS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html: SEC-NO-UNSAFE-DESERIALIZATION-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html: ARCH-NO-LEAKY-ERROR-DETAILS-1
+- https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage: UI-AUTH-TOKEN-STORAGE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html: ARCH-BOUNDARY-VALIDATION-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html: ARCH-OBSERVABILITY-CORRELATION-ID-1 ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 ARCH-OBSERVABILITY-SILENT-FAILURE-1 ARCH-PAYMENT-RECONCILIATION-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1 SQL-AUDIT-COLUMNS-1 SQL-FK-CASCADE-FINANCIAL-1 SQL-PRIVILEGED-WRITE-AUDIT-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html: ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 SEC-NO-SENSITIVE-DATA-IN-LOGS-1
@@ -118,7 +123,7 @@ xunitpatterns.com
 - https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html: SEC-NO-RAW-SQL-CONCAT-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: ARCH-IAC-1 CICD-SECRETS-VIA-SECRETS-STORE-1 SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1 UI-AUTH-TOKEN-STORAGE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
 
@@ -167,6 +172,7 @@ xunitpatterns.com
 
 - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS: SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
 - https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control#no-store: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
+- https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat: UI-UTC-DATES-1
 
 ### developer.paypal.com
 
@@ -328,6 +334,10 @@ xunitpatterns.com
 
 - https://mozilla.github.io/nunjucks/templating.html: SEC-NO-UNSAFE-HTML-SINK-1
 
+### nextjs.org
+
+- https://nextjs.org/docs/messages/no-img-element: UI-IMAGE-COMPONENT-1
+
 ### nvd.nist.gov
 
 - https://nvd.nist.gov/developers/vulnerabilities: SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
@@ -360,6 +370,9 @@ xunitpatterns.com
 
 ### react.dev
 
+- https://react.dev/learn/choosing-the-state-structure: UI-STATE-SHAPE-1
+- https://react.dev/learn/reusing-logic-with-custom-hooks: UI-SHARED-PRIMITIVE-1
+- https://react.dev/learn/you-might-not-need-an-effect: UI-STATE-SHAPE-1
 - https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html: SEC-NO-UNSAFE-HTML-SINK-1
 
 ### research.google
@@ -400,6 +413,10 @@ xunitpatterns.com
 - https://supabase.com/docs/guides/database/connecting-to-postgres: SEC-NO-VENDOR-TOKEN-1
 - https://supabase.com/docs/reference/javascript/range: ARCH-BOUNDED-LIST-READS-1
 
+### tanstack.com
+
+- https://tanstack.com/query/latest/docs/framework/react/overview: UI-QUERY-LIBRARY-1
+
 ### testing.googleblog.com
 
 - https://testing.googleblog.com/2010/12/test-sizes.html: TESTING-FAST-UNIT-TESTS-1
@@ -412,6 +429,10 @@ xunitpatterns.com
 ### trunkbaseddevelopment.com
 
 - https://trunkbaseddevelopment.com/feature-flags/: PROC-FEATURE-FLAGS-1
+
+### web.dev
+
+- https://web.dev/articles/optimize-cls: UI-IMAGE-COMPONENT-1
 
 ### www.amazon.com
 
@@ -432,6 +453,10 @@ xunitpatterns.com
 ### www.conventionalcommits.org
 
 - https://www.conventionalcommits.org/: PROCESS-CONVENTIONAL-COMMIT-1
+
+### www.edpb.europa.eu
+
+- https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en: UI-CONSENT-GATED-1
 
 ### www.manning.com
 
@@ -468,6 +493,7 @@ xunitpatterns.com
 
 ### www.rfc-editor.org
 
+- https://www.rfc-editor.org/rfc/rfc3339#section-4.1: UI-UTC-DATES-1
 - https://www.rfc-editor.org/rfc/rfc3339.html: ARCH-UTC-TIMESTAMPS-1
 - https://www.rfc-editor.org/rfc/rfc9110.html#section-17.9: ARCH-NO-SECRETS-IN-URL-1
 - https://www.rfc-editor.org/rfc/rfc9457.html: ARCH-STRUCTURED-ERRORS-1
