@@ -1,5 +1,5 @@
 id = "CSHARP-EFCORE-NO-NPLUS1-1"
-version = 4
+version = 5
 title = "Related data is loaded via Include/ThenInclude or projection; no lazy-loading and no N+1 loops"
 domain = "csharp:efcore"
 layer = "library"
@@ -12,7 +12,7 @@ verification = "grounded"
 [decision]
 question = "How does EF Core code load related entities when it reads a list of parent entities?"
 default = "eager-load-or-project"
-why = "The N+1 query problem is the most common EF Core performance failure: a query fetches N parent entities, then the code iterates over them and reads a navigation property on each, producing N additional SELECT statements. With lazy loading enabled (the default before EF Core 2.1, and available via the proxies package), this happens silently and invisibly: the first access to a navigation property issues a database round-trip, and a foreach over 100 entities produces 101 queries. With lazy loading disabled, the same access produces a null navigation property, which is a bug but a loud one. The correct approach is to load related data intentionally: Include/ThenInclude in the query for cases where the full entity graph is needed, or a Select projection for cases where only specific columns from related tables are needed. Projections are almost always preferable to Include for read paths because they select exactly the columns the caller needs rather than loading full entity graphs. The discipline is to decide the loading strategy at the query layer, in the repository, where the access pattern is known, rather than letting the caller's loop drive additional queries the repository never intended. This rule restates and extends `csharp-efcore-no-lazy-loading-1`: that rule establishes that lazy loading is disabled project-wide, and this rule adds the follow-on discipline of choosing Include/ThenInclude vs. a Select projection at each query site once lazy loading is off."
+why = "The N+1 query problem is the most common EF Core performance failure: a query fetches N parent entities, then the code iterates over them and reads a navigation property on each, producing N additional SELECT statements. With lazy loading enabled (off by default in EF Core, available since version 2.1 through the proxies package), this happens silently and invisibly: the first access to a navigation property issues a database round-trip, and a foreach over 100 entities produces 101 queries. With lazy loading disabled, the same access produces a null reference or an empty collection. The correct approach is to load related data intentionally: Include/ThenInclude in the query for cases where the full entity graph is needed, or a Select projection for cases where only specific columns from related tables are needed. When one query includes several collections, the joins repeat the parent row for every child; a projection or a split query (AsSplitQuery) avoids that. Projections are almost always preferable to Include for read paths because they select exactly the columns the caller needs rather than loading full entity graphs. The discipline is to decide the loading strategy at the query layer, in the repository, where the access pattern is known, rather than letting the caller's loop drive additional queries the repository never intended. This rule restates and extends `csharp-efcore-no-lazy-loading-1`: that rule establishes that lazy loading is disabled project-wide, and this rule adds the follow-on discipline of choosing Include/ThenInclude vs. a Select projection at each query site once lazy loading is off."
 
 [[option]]
 id = "eager-load-or-project"
@@ -21,7 +21,7 @@ directive = "Lazy loading is disabled (the UseLazyLoadingProxies call is absent 
 remediation = """
 Replace the per-item lazy load or explicit-load loop with a single query that uses .Include()/.ThenInclude() for the related data, or a .Select() projection into a DTO that already contains what's needed. Disable lazy loading (remove UseLazyLoadingProxies) so a missed Include fails visibly instead of silently issuing one query per row. Verify by running the endpoint under a query-count profiler and confirming a fixed, small number of queries regardless of result set size.
 """
-why = "Explicit Include or projection makes the loading strategy visible at the query site, eliminates unintended round-trips and loads exactly the data required."
+why = "Explicit Include or projection makes the loading strategy visible at the query site, eliminates unintended round-trips. A projection loads only the columns it names, while an Include loads whole entities and several included collections multiply the rows unless the query is split (AsSplitQuery)."
 
 [[option]]
 id = "lazy-loading-via-proxies"
