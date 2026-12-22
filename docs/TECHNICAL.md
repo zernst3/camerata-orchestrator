@@ -10036,6 +10036,31 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
 
+## 6z4. What the client package may call checked
+
+`provenance.audited_rule_ids` is every rule that was SELECTED. It never proves that a rule ran. Three
+producers answer that for every surface of the package, so the PDF, the workbook and the machine files
+cannot differ:
+
+- `report_export::rule_results` gives each selected rule one `RuleResult` from the ledger: `Found`,
+  `Clean`, `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The scorecard, the Rules
+  checked sheet, the first line of Start here, `counts.other.rules_checked`, the healthy list and the
+  `result` column of `coverage.csv` and `coverage.json` all read it. A report whose ledger has no rule
+  entry (one saved before the ledger) falls back to its findings.
+- `report_export::dependency_claim` says whether the dependency audit ran and checked everything. It
+  reads the `osv` feed of the vulnerability data stamp beside the pinned scanner version, because the
+  version is stamped also when the audit failed in every repo.
+- `MethodFacts::deterministic_deselected` stops the method text from describing deterministic checks
+  that the run turned off.
+
+`release_gate::rule_claim` checks the first one again from the ledger's own `ran` flags, without the
+producer: a package that calls a rule checked, clean or healthy when no entry shows it ran is refused
+under the content check.
+
+A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
+(`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts
+disagreed with the PDF and the release gate refused every such package.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.

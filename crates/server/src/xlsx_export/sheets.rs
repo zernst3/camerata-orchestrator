@@ -22,6 +22,7 @@
 //! Every name comes from [`super::vocabulary`]; nothing here spells a sheet or a shared column
 //! for itself.
 
+use crate::report_export::rule_results::RuleResult;
 use std::collections::{BTreeMap, HashMap};
 
 use rust_xlsxwriter::{Color, Workbook, XlsxError};
@@ -1319,7 +1320,11 @@ fn dep_action(row: &DepRow) -> String {
     }
 }
 
-pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>) -> Table {
+pub(super) fn dependencies_table(
+    sorted: &[DepRow],
+    empty_note: String,
+    audited_note: Option<String>,
+) -> Table {
     let mut table = Table::new(
         v::DEPENDENCIES,
         vec![
@@ -1361,12 +1366,26 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
             .put(v::H_EDIT_IDS, Cell::text(row.edit_ids.join(", ")));
         table.rows.push(c.assemble(&table.cols));
     }
-    table.empty_note = Some("No known vulnerable dependencies were found.".into());
+    table.empty_note = Some(empty_note);
     table.header_note = audited_note;
     table
 }
 
 // ── What we checked ─────────────────────────────────────────────────────────────────────
+
+/// The Result of a rule with no place to show, from what the ledger says of it. A rule that is
+/// not clean never reads as clean: the reason of a gap is on Not checked.
+fn result_without_places(result: RuleResult) -> &'static str {
+    match result {
+        RuleResult::Clean => "Clean",
+        RuleResult::Found => "Found, see the problems",
+        RuleResult::NotShownClean => "Nothing to report, not counted as clean",
+        RuleResult::PartlyChecked | RuleResult::NotChecked => {
+            "Not fully checked, see the Not checked sheet"
+        }
+        RuleResult::NothingToCheck => "Nothing to check here",
+    }
+}
 
 pub(super) fn rules_checked_table(
     coverage: &[CoverageRow],
@@ -1399,7 +1418,7 @@ pub(super) fn rules_checked_table(
         // never ran, and the never-ran rules are named on Not checked.
         let has_problems = lay.first_problem_of_rule.contains_key(&row.rule_id);
         let mut result = if row.findings_count == 0 {
-            "Clean".to_string()
+            result_without_places(row.result).to_string()
         } else if !has_problems && lay.convention_place_of_rule.contains_key(&row.rule_id) {
             // A convention is what the code does, not a place with a problem.
             "Convention noted, no problem".to_string()
@@ -1418,16 +1437,10 @@ pub(super) fn rules_checked_table(
         };
         if !row.by_repo.is_empty() {
             let everywhere = row.by_repo.iter().all(|c| c.result == "Clean");
-            if row.findings_count == 0 && !everywhere {
-                let unreviewed = row
-                    .by_repo
-                    .iter()
-                    .any(|c| c.result.starts_with("Not reviewed"));
-                result = if unreviewed {
-                    "Not reviewed in every service".to_string()
-                } else {
-                    "Clean where it applies".to_string()
-                };
+            if row.findings_count == 0 && row.result == RuleResult::Clean && !everywhere {
+                result = "Clean where it applies".to_string();
+            } else if row.findings_count == 0 && row.result == RuleResult::PartlyChecked {
+                result = "Not reviewed in every service".to_string();
             }
             for cell in &row.by_repo {
                 result.push_str(&format!("\n{}: {}", cell.repo, cell.result));
@@ -1652,7 +1665,7 @@ pub(super) fn ruled_out_table(
 /// What the Not checked sheet lists, collected from every place the inspection records a gap.
 pub(super) struct NotChecked<'a> {
     pub not_assessed: &'a [NotAssessedRow],
-    pub rules_not_run: &'a [(String, String)],
+    pub rules_not_run: &'a [crate::report_export::rule_results::RuleGap],
     pub tool_notes: &'a [String],
     pub dependency_notes: &'a [String],
     pub excluded_mechanical: &'a [String],
@@ -1696,15 +1709,19 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
             &r.rule_id,
         );
     }
-    for (rid, reason) in n.rules_not_run {
+    for gap in n.rules_not_run {
         push(
-            v::GAP_RULE_NOT_RUN,
-            &rule_title(rid, corpus),
-            reason,
+            if gap.ran_in_part {
+                v::GAP_RULE_PART_OF_FILES
+            } else {
+                v::GAP_RULE_NOT_RUN
+            },
+            &rule_title(&gap.rule_id, corpus),
+            &gap.reason,
             "",
             "",
             "",
-            rid,
+            &gap.rule_id,
         );
     }
     for rid in n.excluded_mechanical {

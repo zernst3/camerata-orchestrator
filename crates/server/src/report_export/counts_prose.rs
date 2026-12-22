@@ -215,7 +215,11 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
         problem_rows,
         noun(r.dependency, "dependency advisory", "dependency advisories"),
         noun(r.convention, "convention row", "convention rows"),
-        noun(r.not_checked, "not checked row", "not checked rows"),
+        noun(
+            r.not_checked,
+            "row for a rule that could not be completed",
+            "rows for rules that could not be completed",
+        ),
         format!("{} ruled out", n(r.ruled_out)),
     ];
     let core = format!(
@@ -226,7 +230,7 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     let review = if state.is_draft() {
         "This export has not yet had a human review."
     } else if c.review.reviewed_in_person == 0 {
-        "No place was reviewed in person; the engine checked every place against the code."
+        "No place was reviewed in person among those on the All problems sheet."
     } else {
         // Not "reviewed by a human reviewer": a person read only part of the places, and the
         // method text states how many.
@@ -280,6 +284,15 @@ pub(crate) fn next_steps(
             noun(c.rows.ruled_out, "source row", "source rows"),
             if c.rows.ruled_out == 1 { "is" } else { "are" },
         ));
+    }
+    if c.tasks.by_severity.sum() == 0 && c.problems.for_action + c.problems.needs_decision == 0 {
+        return format!(
+            "There are three steps from here. First, the fixes: this inspection leaves no fix to \
+             do.{status} Second, a retest: the reviewing engineer re-inspects the {rescan_object} \
+             after a later fix and writes a short addendum showing which items are closed. Third, \
+             ongoing coverage: a monthly inspection of what changed plus on-call architect \
+             availability for anything new {introduces} between engagements."
+        );
     }
     format!(
         "There are three steps from here. First, the fixes above get done, by the \

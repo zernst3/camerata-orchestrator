@@ -109,6 +109,26 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             Some(&not_stated),
             "{name}: the PDF's Rules applied"
         );
+        // The scorecard says what was not fully checked, and Dependencies why it cannot say that
+        // none are vulnerable. Neither saved run has a gap, so only the empty values are new.
+        for row in after["pdf"]["scorecard"]["rows"]
+            .as_array_mut()
+            .expect("the scorecard")
+        {
+            let row = row.as_object_mut().expect("a scorecard row");
+            for key in ["rules_with_gap", "rules_nothing_to_check"] {
+                assert_eq!(row.remove(key), Some(serde_json::json!(0)), "{name}: {key}");
+            }
+            let line = format!(
+                "{} checked \u{b7} {} clean",
+                row["audited_rules"], row["clean_rules"]
+            );
+            assert_eq!(row.remove("rules_line"), Some(line.into()), "{name}");
+        }
+        let empty_line = after["pdf"]["dependency_snapshot"]
+            .as_object_mut()
+            .and_then(|d| d.remove("empty_line"));
+        assert_eq!(empty_line, Some("".into()), "{name}: Dependencies");
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.

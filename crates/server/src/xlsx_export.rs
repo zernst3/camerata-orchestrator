@@ -391,10 +391,22 @@ struct CoverageRow {
     citation_kind: String,
     citation_label: String,
     findings_count: usize,
+    /// What the ledger says of the rule (`found`, `clean`, `not_shown_clean`, `partly_checked`,
+    /// `not_checked` or `nothing_to_check`): a count of 0 alone does not say whether the rule was
+    /// clean or never ran.
+    #[serde(serialize_with = "result_word")]
+    result: crate::report_export::rule_results::RuleResult,
     /// For a project of several repos: what the rule found in each service, so "clean" is never
     /// said of the project when it holds for only some of the services. Empty for one repo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     by_repo: Vec<CoverageRepoCell>,
+}
+
+fn result_word<S: serde::Serializer>(
+    result: &crate::report_export::rule_results::RuleResult,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    s.serialize_str(result.word())
 }
 
 /// One service's result for a rule on the Coverage sheet: the ledger's cell state for it,
@@ -537,7 +549,11 @@ fn partition_rows_for(
     };
 
     for f in &report.findings {
-        if f.rule_id == DEP_AUDIT_RULE_ID {
+        let wire = dispositions.get(&finding_key(f));
+        let is_fp = wire.map(|d| d.state.as_str()) == Some("FalsePositive");
+        // A ruled-out advisory is a row of the Ruled out sheet like any other ruled-out row. Kept
+        // here it stayed on Dependencies as open, which the PDF contradicted.
+        if f.rule_id == DEP_AUDIT_RULE_ID && !is_fp {
             let ownership = crate::ownership::ownership_of(&f.rule_id, &f.captures);
             let parent_upgrade = crate::dep_upgrade_groups::ParentUpgrade::of(f);
             let override_upgrade = crate::dep_upgrade_groups::OverrideUpgrade::of(f);
@@ -569,8 +585,6 @@ fn partition_rows_for(
             continue;
         }
 
-        let wire = dispositions.get(&finding_key(f));
-        let is_fp = wire.map(|d| d.state.as_str()) == Some("FalsePositive");
         // E2 / W8 (W5-Q2) / A5.2: every corpus-authored severity bound (the `min_severity`
         // FLOOR first, then the `max_severity` and deviation ceilings) — applied here too so
         // the xlsx/findings.json artifacts can never disagree with the PDF on a bounded rule
@@ -2301,6 +2315,8 @@ fn build_coverage_rows(
     corpus: Option<&camerata_rules::RuleSet>,
     dispositions: &HashMap<String, crate::report_export::DispositionWire>,
 ) -> Vec<CoverageRow> {
+    use crate::report_export::rule_results::{rule_results, RuleResult};
+    let results = rule_results(report, dispositions);
     report
         .provenance
         .audited_rule_ids
@@ -2366,6 +2382,12 @@ fn build_coverage_rows(
                 citation_kind: citation.kind,
                 citation_label: citation.label,
                 findings_count,
+                // A report with no ledger has only its findings to go by.
+                result: results.get(rid).copied().unwrap_or(if findings_count > 0 {
+                    RuleResult::Found
+                } else {
+                    RuleResult::Clean
+                }),
                 by_repo,
             }
         })
@@ -2484,22 +2506,21 @@ fn held_reasons(f: &crate::onboard::Finding) -> String {
 /// written for a client, never an internal diagnostic dump"). The per-rule table below it is
 /// the audit trail — the xlsx is the detail surface, where a missing row is a fault — but a
 /// client should not have to count 400 rows to learn what happened.
-fn coverage_summary_line(
-    coverage_rows: &[CoverageRow],
-    not_assessed: usize,
-    multi_repo: bool,
-) -> String {
+///
+/// Only a rule the ledger shows as checked is called checked; the rest are counted for what they
+/// are, so the line never says that a rule which did not run came back clean.
+fn coverage_summary_line(coverage_rows: &[CoverageRow], multi_repo: bool) -> String {
+    let tally =
+        crate::report_export::rule_results::ResultTally::of(coverage_rows.iter().map(|r| r.result));
     let subject = if multi_repo {
         "these services"
     } else {
         "this codebase"
     };
-    let total = coverage_rows.len();
-    let with_findings = coverage_rows
-        .iter()
-        .filter(|r| r.findings_count > 0)
-        .count();
-    let clean = total.saturating_sub(with_findings);
+    let total = tally.checked;
+    let with_findings = tally.found;
+    let clean = tally.clean;
+    let not_shown = total - with_findings - clean;
     let rules = if total == 1 { "rule" } else { "rules" };
     // Branched rather than one template, because the degenerate cases are the ones a client
     // actually sees on a healthy codebase, and "0 found something to look at; the other 3
@@ -2507,6 +2528,13 @@ fn coverage_summary_line(
     // would. Caught by reading the rendered sheet, not by a test.
     let mut line = if total == 0 {
         "No rules were recorded as checked for this inspection.".to_string()
+    } else if not_shown > 0 {
+        format!(
+            "We checked {total} {rules} against {subject}. {with_findings} found something to look \
+             at, {clean} came back clean and {not_shown} had nothing to report and {} not counted \
+             as clean.",
+            if not_shown == 1 { "is" } else { "are" }
+        )
     } else if with_findings == 0 {
         format!("We checked {total} {rules} against {subject}; every one came back clean.")
     } else if clean == 0 {
@@ -2521,11 +2549,18 @@ fn coverage_summary_line(
             if clean == 1 { "was" } else { "were" }
         )
     };
-    if not_assessed > 0 {
+    if tally.with_gap > 0 {
         line.push_str(&format!(
-            " A further {not_assessed} could not be evaluated in this inspection and {} named on the Not checked sheet, \
-             with the reason.",
-            if not_assessed == 1 { "is" } else { "are" }
+            " A further {} could not be fully checked in this inspection and {} named on the Not \
+             checked sheet, with the reason.",
+            tally.with_gap,
+            if tally.with_gap == 1 { "is" } else { "are" }
+        ));
+    }
+    if tally.nothing_to_check > 0 {
+        line.push_str(&format!(
+            " {} had nothing to check here.",
+            tally.nothing_to_check
         ));
     }
     line
@@ -2612,13 +2647,10 @@ pub fn build_workbook_with_counts(
         &report.ledger,
         report.repos.len(),
     );
-    let mut rules_not_run: Vec<(String, String)> = report
-        .ledger
-        .excluded_rules()
-        .into_iter()
-        .map(|(id, reason)| (id.to_string(), reason.to_string()))
-        .collect();
-    rules_not_run.sort();
+    let rules_not_run = crate::report_export::rule_results::rules_with_a_gap(
+        report,
+        &crate::report_export::rule_results::rule_results(report, reviewed.dispositions()),
+    );
     let dep_coverage_notes: Vec<String> = report
         .coverage_notes
         .iter()
@@ -2674,6 +2706,7 @@ pub fn build_workbook_with_counts(
         sheets::departures_table(&deviation_groups, &lay),
         sheets::dependencies_table(
             &sorted_deps,
+            crate::report_export::dependency_claim::empty_sheet_note(report),
             crate::report_export::audited_dependencies_note(
                 report.ledger.audited_dependency_files(),
                 report.repos.len() > 1,
@@ -2822,11 +2855,7 @@ pub fn build_workbook_with_counts(
             corpus,
             counts,
             totals: report_counts,
-            coverage_summary: coverage_summary_line(
-                &coverage_rows,
-                report_counts.rows.not_checked,
-                multi_repo,
-            ),
+            coverage_summary: coverage_summary_line(&coverage_rows, multi_repo),
             model_stages: &model_stages,
             possible_false_positives: opts.internal.then(|| possible_false_positive_counts(&rows)),
             possible_duplicates: opts.internal.then(|| possible_duplicate_counts(&rows)),
@@ -7642,7 +7671,9 @@ mod tests {
     /// had no summary of any kind.
     #[test]
     fn req_pass3_coverage_summary_reads_as_a_sentence_in_every_degenerate_case() {
-        let row = |findings_count: usize| CoverageRow {
+        use crate::report_export::rule_results::RuleResult;
+        let with = |findings_count: usize, result: RuleResult| CoverageRow {
+            result,
             rule_id: "R-1".to_string(),
             title: "t".to_string(),
             category: "c".to_string(),
@@ -7651,15 +7682,26 @@ mod tests {
             findings_count,
             by_repo: Vec::new(),
         };
+        let row = |n: usize| {
+            with(
+                n,
+                if n > 0 {
+                    RuleResult::Found
+                } else {
+                    RuleResult::Clean
+                },
+            )
+        };
+        let gap = || with(0, RuleResult::NotChecked);
 
         // Nothing checked at all: never a sentence with a 0 in it pretending to be a result.
         assert_eq!(
-            coverage_summary_line(&[], 0, false),
+            coverage_summary_line(&[], false),
             "No rules were recorded as checked for this inspection."
         );
 
         // The healthy case: no "0 found something to look at".
-        let all_clean = coverage_summary_line(&[row(0), row(0), row(0)], 0, false);
+        let all_clean = coverage_summary_line(&[row(0), row(0), row(0)], false);
         assert_eq!(
             all_clean,
             "We checked 3 rules against this codebase; every one came back clean."
@@ -7670,7 +7712,7 @@ mod tests {
         );
 
         // Everything fired: no "the other 0 were checked and found clean".
-        let none_clean = coverage_summary_line(&[row(2), row(1)], 0, false);
+        let none_clean = coverage_summary_line(&[row(2), row(1)], false);
         assert_eq!(
             none_clean,
             "We checked 2 rules against this codebase, and every one found something to look at."
@@ -7679,18 +7721,41 @@ mod tests {
         // Singulars agree, and the not-assessed clause is appended rather than replacing the
         // summary — a rule that could not be evaluated is extra honesty, not a substitute for
         // saying what WAS checked.
-        let one = coverage_summary_line(&[row(1)], 1, false);
+        let one = coverage_summary_line(&[row(1), gap()], false);
         assert!(
             one.starts_with("We checked 1 rule against this codebase")
-                && one.contains("A further 1 could not be evaluated in this inspection and is named on the Not checked sheet"),
+                && one.contains("A further 1 could not be fully checked in this inspection and is named on the Not checked sheet"),
             "{one:?}"
         );
-        let mixed = coverage_summary_line(&[row(1), row(0), row(0)], 2, false);
+        let mixed = coverage_summary_line(&[row(1), row(0), row(0), gap(), gap()], false);
         assert_eq!(
             mixed,
             "We checked 3 rules against this codebase. 1 found something to look at; the other \
-             2 were checked and found clean. A further 2 could not be evaluated in this inspection \
-             and are named on the Not checked sheet, with the reason."
+             2 were checked and found clean. A further 2 could not be fully checked in this \
+             inspection and are named on the Not checked sheet, with the reason."
+        );
+
+        // Nothing ran: the line never says clean.
+        let nothing_ran = coverage_summary_line(&[gap(), gap()], false);
+        assert_eq!(
+            nothing_ran,
+            "No rules were recorded as checked for this inspection. A further 2 could not be \
+             fully checked in this inspection and are named on the Not checked sheet, with the \
+             reason."
+        );
+        // A rule the model judged unmet but harmless is checked and never counted as clean.
+        assert_eq!(
+            coverage_summary_line(
+                &[
+                    row(0),
+                    with(0, RuleResult::NotShownClean),
+                    with(0, RuleResult::NothingToCheck)
+                ],
+                false
+            ),
+            "We checked 2 rules against this codebase. 0 found something to look at, 1 came back \
+             clean and 1 had nothing to report and is not counted as clean. 1 had nothing to \
+             check here."
         );
     }
 

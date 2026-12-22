@@ -207,7 +207,7 @@
         "cap": 8,
         "more_line": "",
         "intro": "For review in person, worst first. Each entry is one place, whatever the number of rules it breaks. Every place is on the All problems sheet.",
-        "review_line": "No place was reviewed in person. The review budget for this inspection is 20 places. The other places were checked by the engine against the code, so their Reviewed in person cell is blank."
+        "review_line": "No place was reviewed in person among those on the All problems sheet. The review budget for this inspection is 20 places. Those places were checked by the engine against the code where they quote a line of it, so their Reviewed in person cell is blank."
       },
       "tasks": {
         "cover_line": "The 1 Task covers the 1 Fix of the Fix plan sheet. It is one ticket in csv/tickets.csv.",
@@ -441,7 +441,7 @@
         "scope_limited_rules": []
       },
       "methodology": {
-        "reconciliation": "1 source row: 1 problem row at 1 place, 0 dependency advisories, 0 convention rows, 0 not checked rows and 0 ruled out. This export has not yet had a human review.",
+        "reconciliation": "1 source row: 1 problem row at 1 place, 0 dependency advisories, 0 convention rows, 0 rows for rules that could not be completed and 0 ruled out. This export has not yet had a human review.",
         "failed_passes_more_line": "",
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -958,7 +958,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we set out to check and what came of it."
             ],
             [
               "C",
@@ -1294,7 +1294,7 @@
             ],
             [
               "B",
-              "No place was reviewed in person. The review budget for this inspection is 20 places. The other places were checked by the engine against the code, so their Reviewed in person cell is blank."
+              "No place was reviewed in person among those on the All problems sheet. The review budget for this inspection is 20 places. Those places were checked by the engine against the code where they quote a line of it, so their Reviewed in person cell is blank."
             ]
           ]
         ]
@@ -2079,7 +2079,7 @@
             ],
             [
               "B",
-              "Yes when a person read the problem in your code. Blank means the engine checked it against your files without a person reading it."
+              "Yes when a person read the problem in your code. Blank means it was not reviewed in person: the engine checked it against your files where it quotes a line of them."
             ],
             [
               "C",
@@ -3129,7 +3129,7 @@
             ],
             [
               "B",
-              "How many places a group decision covers."
+              "How many places a group decision covers. Blank for a decision on one place."
             ],
             [
               "C",
@@ -3451,7 +3451,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we set out to check and what came of it."
             ],
             [
               "C",
@@ -5415,7 +5415,7 @@
         "cap": 8,
         "more_line": "",
         "intro": "For review in person, worst first. Each entry is one place, whatever the number of rules it breaks. Every place is on the All problems sheet.",
-        "review_line": "No place was reviewed in person. The review budget for this inspection is 20 places. The other places were checked by the engine against the code, so their Reviewed in person cell is blank."
+        "review_line": "No place was reviewed in person among those on the All problems sheet. The review budget for this inspection is 20 places. Those places were checked by the engine against the code where they quote a line of it, so their Reviewed in person cell is blank."
       },
       "tasks": {
         "cover_line": "The 1 Task covers the 1 Fix of the Fix plan sheet. It is one ticket in csv/tickets.csv.",
@@ -5649,7 +5649,7 @@
         "scope_limited_rules": []
       },
       "methodology": {
-        "reconciliation": "1 source row: 1 problem row at 1 place, 0 dependency advisories, 0 convention rows, 0 not checked rows and 0 ruled out. This export has not yet had a human review.",
+        "reconciliation": "1 source row: 1 problem row at 1 place, 0 dependency advisories, 0 convention rows, 0 rows for rules that could not be completed and 0 ruled out. This export has not yet had a human review.",
         "failed_passes_more_line": "",
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -6166,7 +6166,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we set out to check and what came of it."
             ],
             [
               "C",
@@ -6502,7 +6502,7 @@
             ],
             [
               "B",
-              "No place was reviewed in person. The review budget for this inspection is 20 places. The other places were checked by the engine against the code, so their Reviewed in person cell is blank."
+              "No place was reviewed in person among those on the All problems sheet. The review budget for this inspection is 20 places. Those places were checked by the engine against the code where they quote a line of it, so their Reviewed in person cell is blank."
             ]
           ]
         ]
@@ -7287,7 +7287,7 @@
             ],
             [
               "B",
-              "Yes when a person read the problem in your code. Blank means the engine checked it against your files without a person reading it."
+              "Yes when a person read the problem in your code. Blank means it was not reviewed in person: the engine checked it against your files where it quotes a line of them."
             ],
             [
               "C",
@@ -8337,7 +8337,7 @@
             ],
             [
               "B",
-              "How many places a group decision covers."
+              "How many places a group decision covers. Blank for a decision on one place."
             ],
             [
               "C",
@@ -8659,7 +8659,7 @@
             ],
             [
               "B",
-              "Every rule we ran and what it found."
+              "Every rule we set out to check and what came of it."
             ],
             [
               "C",

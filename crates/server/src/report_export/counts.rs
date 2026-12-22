@@ -299,7 +299,7 @@ pub fn report_counts(
         OtherCounts {
             files_scanned: report.files_scanned,
             repositories: report.repos.len(),
-            rules_checked: report.provenance.audited_rule_ids.len(),
+            rules_checked: rules_checked(report, reviewed.dispositions()),
             rules_with_problems: 0,
             client_suppressions_found: report.ledger.client_suppressions_found(),
         },
@@ -310,6 +310,19 @@ pub fn report_counts(
             .next()
             .is_none();
     counts
+}
+
+/// How many selected rules the ledger shows as checked. A report with no ledger counts the
+/// selection, the only record it has.
+fn rules_checked(
+    report: &crate::onboard::ScanReport,
+    dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
+) -> usize {
+    let results = crate::report_export::rule_results::rule_results(report, dispositions);
+    if results.is_empty() {
+        return report.provenance.audited_rule_ids.len();
+    }
+    crate::report_export::rule_results::ResultTally::of(results.into_values()).checked
 }
 
 /// The counts of a counting view; split from [`report_counts`] so the arithmetic is testable on

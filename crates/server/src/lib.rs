@@ -4882,7 +4882,7 @@ pub fn product_export_readme(
          \x20 holds the problems a reviewer must rule on before anyone acts on them. {conventions},\n\
          \x20 {departures} and {dependencies} say what the code already does consistently,\n\
          \x20 where it departs from that and which packages it depends on are vulnerable. The\n\
-         \x20 {rules_checked} sheet lists every rule we checked, whether it found anything or not,\n\
+         \x20 {rules_checked} sheet lists every rule we set out to check and what came of it,\n\
          \x20 the {ruled_out} sheet gives the reason each problem was ruled out and the\n\
          \x20 {not_checked} sheet lists what we could not or did not check, so nothing is dropped\n\
          \x20 silently. The last sheets are for reviewers: {source_rows}, {decisions} and\n\
@@ -4902,8 +4902,11 @@ pub fn product_export_readme(
          \x20 workbook is the same list.\n\
          \n\
          {csv_dir} and {json_dir}\n\
-         \x20 One file for each table of the workbook, as CSV and as JSON, for tools that do not\n\
-         \x20 read Excel. The all-findings files hold the same rows as {inspection}, as one\n\
+         \x20 One file for each table of the workbook named here, as CSV and as JSON, for tools that\n\
+         \x20 do not read Excel: the problems, departures, conventions, dependencies, ruled out\n\
+         \x20 rows, rules checked and rules applied. The not-assessed files hold only the rules the\n\
+         \x20 review could not complete; the full list of what was not checked is the {not_checked}\n\
+         \x20 sheet. The all-findings files hold the same rows as {inspection}, as one\n\
          \x20 flat table. The {json_dir} folder also holds {inspection} and {decisions_json}.\n\
          \n\
          {manifest}\n\

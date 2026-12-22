@@ -54,6 +54,7 @@ mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
 pub mod operator_paths;
 mod report;
+pub mod rule_claim;
 mod secrets;
 pub mod split_rules;
 mod tasks_check;
@@ -136,6 +137,10 @@ pub struct ProductPackage {
     /// ([`tool_claim::problems`]). Checked for every package, an internal one too: the claim is
     /// false whoever reads it. Recorded under the content check.
     pub tool_claim_problems: Vec<Problem>,
+    /// Where a surface calls a rule checked, clean or healthy that the ledger never shows as run
+    /// ([`rule_claim::problems`]). Checked for every package, an internal one too. Recorded under
+    /// the content check.
+    pub rule_claim_problems: Vec<Problem>,
     /// The package is for the operator's own review. Only an internal package may record an
     /// incomplete run, and only [`release_internal`] releases it.
     pub internal: bool,
@@ -417,6 +422,13 @@ pub(crate) fn assemble_package(
     }
 
     let tool_claim_problems = tool_claim::problems(report, &report_json);
+    let rule_claim_problems = rule_claim::problems(
+        report,
+        &report_json,
+        &datasets,
+        &xlsx,
+        &camerata_api_types::package_paths::workbook_name(stem),
+    );
     // Outside review item 2: read before the findings export moves into the package.
     let critical_or_unsure_without_decision = needs_decision::critical_or_unsure_without_decision(
         &report.findings,
@@ -450,6 +462,7 @@ pub(crate) fn assemble_package(
         ),
         undecided_junk_content: junk::junk_without_decision(&report.findings, reviewed),
         tool_claim_problems,
+        rule_claim_problems,
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
         internal: options.internal,
@@ -936,6 +949,7 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         report.record(CheckId::Content, package.undecided_junk_content.clone());
     }
     report.record(CheckId::Content, package.tool_claim_problems.clone());
+    report.record(CheckId::Content, package.rule_claim_problems.clone());
     report.record(CheckId::Secrets, pdf_data_problems(&package.data_json));
     // The PDF's data, for every package: the advisory is never in any zip, internal included.
     report.record(
@@ -1216,6 +1230,10 @@ pub(crate) mod needs_decision_tests;
 #[cfg(test)]
 mod major_decision_tests;
 
+#[cfg(test)]
+mod dependency_claim_tests;
+#[cfg(test)]
+mod rule_claim_tests;
 #[cfg(test)]
 mod tool_claim_tests;
 
