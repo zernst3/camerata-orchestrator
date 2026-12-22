@@ -69,6 +69,10 @@ mod list_reread_tests;
 #[cfg(test)]
 mod outside_runs_tests;
 #[cfg(test)]
+mod outside_unreadable_tests;
+#[cfg(test)]
+mod project_runs_only_tests;
+#[cfg(test)]
 mod read_tests;
 #[cfg(test)]
 mod readiness_tests;
@@ -76,6 +80,8 @@ mod readiness_tests;
 mod refetch_no_git_tests;
 #[cfg(test)]
 mod refetch_tests;
+#[cfg(test)]
+mod repo_owner_tests;
 #[cfg(test)]
 mod rescan_diff_tests;
 #[cfg(test)]

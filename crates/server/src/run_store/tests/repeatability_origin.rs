@@ -82,22 +82,18 @@ fn no_project_lists_a_repeatability_pass_but_its_deletion_reaches_it() {
     let repo = git_repo();
     let id = pass_run(&repo, "repeatability-acme");
     let record = read_record(&id).unwrap();
-    let holder = crate::routes::ProjectRepoSet {
+    let facts = crate::run_store::ownership::RunFacts::of(&record);
+    let holder = crate::run_store::ownership::ProjectRepos {
         id: "proj-acme".to_string(),
         names: ["acme/api".to_string()].into_iter().collect(),
         dirs: vec![repo.path().canonicalize().unwrap()],
     };
-    assert!(holder.holds_all_repos_of(&record));
-    assert!(!crate::routes::run_belongs_to_project(
-        &[holder],
-        "proj-acme",
-        &record
-    ));
-    let runs = crate::run_store::runs_of_project(
-        &crate::run_store::runs_dir(),
-        "proj-acme",
-        &[repo.path().to_path_buf()],
-        &[],
-    );
+    assert!(holder.holds_all(&facts.repos));
+    let owners = crate::run_store::ownership::RunOwnership {
+        projects: vec![holder.clone()],
+        imports: Default::default(),
+    };
+    assert_eq!(owners.owner_of(&facts), None, "no project owns a pass");
+    let runs = crate::run_store::runs_of_project(&crate::run_store::runs_dir(), &holder, &[]);
     assert_eq!(runs.mine, [crate::run_store::runs_dir().join(&id)]);
 }

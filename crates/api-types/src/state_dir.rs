@@ -230,9 +230,10 @@ pub fn runs_in_both() -> Vec<RunInBoth> {
 }
 
 /// The pure rule behind [`runs_in_both`]: every run folder name under both `new/runs` and
-/// `old/runs`, sorted.
+/// `old/runs`, sorted. The old folder's names are a set, so two folders of thousands of runs each
+/// are compared in one pass, not each name against every other (#1557).
 pub fn runs_in_both_in(new: &Path, old: &Path) -> Vec<RunInBoth> {
-    let ids = |root: &Path| -> Vec<String> {
+    let ids = |root: &Path| -> std::collections::HashSet<String> {
         std::fs::read_dir(root.join(migrate::RUNS))
             .map(|read| {
                 read.flatten()

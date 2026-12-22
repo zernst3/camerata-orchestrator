@@ -2,9 +2,10 @@
 //! `camerata run outside` (#906): the saved command line runs that sit outside every project,
 //! each with its date, repositories, backend and whether its Claude Code session files remain,
 //! then the commands that delete a run's sessions or import it. After `camerata run delete-source`
-//! the run's line says no session file is listed. A run whose repositories an app project holds
-//! is that project's and is not listed. Every folder is a temporary one; the binary's home folder
-//! is one of them, so no real Claude Code folder is reachable.
+//! the run's line says no session file is listed. A run that records no project and was never
+//! imported is listed even when an app project holds its repositories: no project owns it (#1557).
+//! Every folder is a temporary one; the binary's home folder is one of them, so no real Claude Code
+//! folder is reachable.
 
 use std::path::PathBuf;
 use std::process::Output;
@@ -146,11 +147,13 @@ fn the_list_shows_a_run_outside_every_project_and_its_line_changes_after_delete_
 
 #[test]
 #[serial_test::serial(process_env)]
-fn the_json_list_names_each_field_and_a_run_a_project_holds_is_not_listed() {
+fn the_json_list_names_each_field_and_a_run_over_a_projects_repository_is_listed_too() {
     let f = folders();
     let outside = saved_run(&f, "acme/widget", "api", &[]);
-    let held = saved_run(&f, "acme/app", "cli", &[FIRST]);
-    // The app's project (its store is `<CAMERATA_DATA_DIR>/camerata`) holds acme/app: that run is listed under the project, not here.
+    let over_its_repo = saved_run(&f, "acme/app", "cli", &[FIRST]);
+    // The app's project (its store is `<CAMERATA_DATA_DIR>/camerata`) holds acme/app. The run
+    // records no project and was never imported, so no project owns it (#1557): it is listed here,
+    // not under the project.
     let app = camerata_server::AppState::from_data_dir(&f.data.join("camerata"));
     app.projects()
         .create("Acme", vec!["acme/app".to_string()])
@@ -165,14 +168,21 @@ fn the_json_list_names_each_field_and_a_run_a_project_holds_is_not_listed() {
     );
     let runs: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let runs = runs.as_array().expect("a list");
-    assert_eq!(runs.len(), 1, "{runs:?}");
-    assert_eq!(runs[0]["id"], outside.as_str());
-    assert_ne!(runs[0]["id"], held.as_str());
-    assert_eq!(runs[0]["repos"], serde_json::json!(["acme/widget"]));
-    assert_eq!(runs[0]["backend"], "api");
-    assert_eq!(runs[0]["session_files"]["state"], "none");
-    assert_eq!(runs[0]["can_delete_source"], false);
-    assert_eq!(runs[0]["can_import"], true);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(
+        runs.iter().any(|r| r["id"] == over_its_repo.as_str()),
+        "{runs:?}"
+    );
+    let row = runs
+        .iter()
+        .find(|r| r["id"] == outside.as_str())
+        .expect("the run over a folder no project holds");
+    assert_eq!(row["repos"], serde_json::json!(["acme/widget"]));
+    assert_eq!(row["backend"], "api");
+    assert_eq!(row["session_files"]["state"], "none");
+    assert_eq!(row["can_delete_source"], false);
+    assert_eq!(row["can_import"], true);
+    assert_eq!(row["can_delete_run"], true);
 }
 
 #[test]
@@ -181,8 +191,5 @@ fn no_run_outside_a_project_says_so() {
     let f = folders();
     let out = camerata(&f, &["run", "outside"]);
     assert!(out.status.success());
-    assert_eq!(
-        stdout(&out),
-        "No saved command line run sits outside every project.\n"
-    );
+    assert_eq!(stdout(&out), "No saved run sits outside every project.\n");
 }
