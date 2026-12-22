@@ -459,6 +459,15 @@ enum Command {
         zip: PathBuf,
     },
 
+    /// The proof apps of the architecture rules (#1663): `build` makes each app a git
+    /// repository of its own and prints the inspect command for it; `compare` takes finished
+    /// inspections of them against their keys, rule by rule, and exits 0 only when every rule
+    /// passes the bar. No model, no network. See `camerata::arch_proof`'s module doc comment.
+    ArchProof {
+        #[command(subcommand)]
+        command: camerata::arch_proof::cli::ArchProofCommand,
+    },
+
     /// Write a demo review project (a fixture run, a reviewer's decisions, edits, Engine Check
     /// verdicts and settings) into a data directory, through the server's own stores. For the
     /// liveview build and the desktop smoke checklist. No model, no network. Refuses a data
@@ -1127,6 +1136,9 @@ async fn main() -> anyhow::Result<()> {
             run_integrity_gate_cmd(IntegrityGateArgs { ledger, profile })
         }
         Command::ReleaseGate { zip } => run_release_gate_cmd(&ReleaseGateArgs { zip }),
+        Command::ArchProof { command } => {
+            std::process::exit(camerata::arch_proof::cli::run(command).await);
+        }
         Command::SeedReview {
             fixture,
             data_dir,
