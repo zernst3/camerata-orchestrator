@@ -1,5 +1,5 @@
 id = "CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1"
-version = 3
+version = 4
 title = "Unit tests live in a dedicated .UnitTests project; integration tests live in a separate .IntegrationTests project"
 domain = "csharp:testing"
 layer = "language"
@@ -13,7 +13,7 @@ verification = "grounded"
 [decision]
 question = "Where do unit tests and integration tests live relative to the production code?"
 default = "separate-test-projects"
-why = "Unit tests must be isolated: they run in milliseconds, have no external dependencies, and must be runnable in any environment. Integration tests exercise real infrastructure (databases, HTTP, queues) and are slower and environment-specific. Mixing both in one project makes it impossible to selectively run only unit tests in CI without complex filter expressions, and risks infrastructure packages (e.g., database drivers, WebApplicationFactory) leaking into the unit-test build. Microsoft's ASP.NET Core integration-test documentation explicitly states: 'Separating the tests helps ensure that infrastructure testing components aren't accidentally included in the unit tests.' The industry convention, reflected in all major .NET templates, is: MyApp.UnitTests.csproj and MyApp.IntegrationTests.csproj, each in its own directory, both added to the solution."
+why = "Unit tests must be isolated: they run in milliseconds, have no external dependencies, and must be runnable in any environment. Integration tests exercise real infrastructure (databases, HTTP, queues) and are slower and environment-specific. Mixing both in one project makes it impossible to selectively run only unit tests in CI without complex filter expressions, and risks infrastructure packages (e.g., database drivers, WebApplicationFactory) leaking into the unit-test build. Microsoft's ASP.NET Core integration-test documentation asks for different projects so that infrastructure testing components do not end up in the unit tests. A common convention is: MyApp.UnitTests.csproj and MyApp.IntegrationTests.csproj, each in its own directory, both added to the solution."
 
 [[option]]
 id = "separate-test-projects"
