@@ -108,7 +108,7 @@ async fn a_delivery_is_acknowledged_only_when_the_effect_of_its_event_is_complet
         // Reported: 2xx while the first attempt is still in progress.
         (
             &qualifies,
-            "or when a delivery is answered with a 2xx while the effect of its event is still in progress",
+            "or when a delivery is answered with a 2xx while the effect of its event is still in progress and only another delivery would complete it",
         ),
         // The correct twin: not acknowledged, so the provider sends the event again.
         (
@@ -133,11 +133,53 @@ async fn a_delivery_is_acknowledged_only_when_the_effect_of_its_event_is_complet
     let text = text(&rule);
     for wrong in [
         "is not a stale entry in progress",
+        "is still in progress, or when",
+        "A delivery that finds such an entry must not get a 2xx",
         "In both cases a duplicate short-circuits",
         "treat any later delivery carrying the same id as a no-op",
     ] {
         assert!(!text.contains(wrong), "still says: {wrong}\n{text}");
     }
+}
+
+/// Stripe's own advice is to store the event, answer at once and let a queue do the work. The app
+/// holds the whole event there, so no delivery is needed again. The neighbor that stores the id
+/// alone and has no worker loses the event.
+#[tokio::test]
+async fn an_early_acknowledgment_is_right_when_the_apps_own_worker_finishes_the_event() {
+    let rule = rule(WEBHOOK).await;
+    let qualifies = rule.qualifies().unwrap_or_default().to_string();
+    let why = rule.decision_why.clone().unwrap_or_default();
+    let default = &rule.options[0];
+    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fix = one_line(&default.remediation.clone().unwrap_or_default());
+    let why = one_line(&why);
+    let worker = "A handler that stores the whole event for its own worker, which applies the effect once and retries it until it is complete, may answer with a 2xx as soon as the event is stored.";
+    for (part, said) in [
+        (&qualifies, worker),
+        (&default.directive, worker),
+        (
+            &fix,
+            "unless the app stores the whole event and its own worker retries the effect until it is complete",
+        ),
+        (
+            &why,
+            "Only an app that stores the whole event and lets its own worker retry the effect until it is complete can answer at once, because it needs no other delivery.",
+        ),
+        (
+            &qualifies,
+            "A handler that stores only the id, answers with a 2xx and has no worker fails.",
+        ),
+    ] {
+        assert!(part.contains(said), "missing: {said}\n{part}");
+    }
+    assert!(
+        rule.sources.iter().any(|s| s.title.contains(
+            "Configure your handler to process incoming events with an asynchronous queue"
+        )),
+        "{:?}",
+        rule.sources
+    );
 }
 
 /// What the pages of Stripe and PayPal said on 2026-12-22. Neither promises "at least once".

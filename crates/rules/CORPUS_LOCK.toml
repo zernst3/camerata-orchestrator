@@ -60,7 +60,7 @@
 "ARCH-TRUNK-SYNC-1" = { version = 4, hash = "sha256:9c55d5ef21ae90191a004a8ea2c8dc0d09bfddeb6fd2f5fa279548a3842caab6" }
 "ARCH-TYPED-PATH-PARAMS-1" = { version = 2, hash = "sha256:5440c34ccd99d5e9ab8646f50b26ae814ebc18c35087b3f4d851cb1b6b93aaf0" }
 "ARCH-UTC-TIMESTAMPS-1" = { version = 3, hash = "sha256:3eef7f83ffd497d7ff12f67b4672a79855629f110988742f36d59d0b4e6b46fa" }
-"ARCH-WEBHOOK-EVENT-DEDUP-1" = { version = 5, hash = "sha256:6518304058469b8aa9e5383a99d442c18e0cc1d7a3ca7c97fe66e651d499e1e7" }
+"ARCH-WEBHOOK-EVENT-DEDUP-1" = { version = 5, hash = "sha256:c5320fcb36f94afcc2f8b233fb4796350af37a53bff87804bce2dd1bd61e1cc6" }
 "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1" = { version = 5, hash = "sha256:970ff1b4b6b60c80ee9fbc2a8052b97c5f370bb96a9065fc8f297c808059b3b5" }
 "CICD-BUILD-PROVENANCE-1" = { version = 5, hash = "sha256:264ac69e241061e87eabeff01ec6245e740f8e05ce6e149fca15d1574d44a0a6" }
 "CICD-CODEQL-SECURITY-SCAN-1" = { version = 3, hash = "sha256:49fc19ed17e745877bec3c81f9b07997f2fc1ccefdcea97b5cfa0fe8a7a96f5c" }
