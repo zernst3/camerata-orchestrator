@@ -1690,8 +1690,8 @@ fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
 }
 
 /// The Python rule the selection test moves, and the finder-named id the engine fits to it by name.
-const MOVED_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
-const MOVED_RULE_FINDER_ID: &str = "AI-PYTHON-SETTINGS-FROM-ENV";
+const MOVED_RULE: &str = "PYTHON-EXPLICIT-IMPORTS-1";
+const MOVED_RULE_FINDER_ID: &str = "AI-PYTHON-EXPLICIT-IMPORTS";
 
 /// The rule fit line of a recheck's dry run.
 fn rule_fit_line(plan: &str) -> String {
@@ -1729,7 +1729,7 @@ fn a_recheck_after_the_live_library_moved_a_rule_keeps_the_runs_own_selection() 
             row["rule_id"] = json!(MOVED_RULE_FINDER_ID);
             row["category"] = Value::Null;
             row["line"] = json!(3);
-            row["detail"] = json!("a setting is read from a constant, not the environment");
+            row["detail"] = json!("a star import hides where the names come from");
             rows.push(row);
         });
         let repos = [saved.repo.path().to_path_buf()];
@@ -1744,7 +1744,7 @@ fn a_recheck_after_the_live_library_moved_a_rule_keeps_the_runs_own_selection() 
         // The live library now files the Python rule under `universal/`, so it would be armed on
         // this Rust repository.
         let library = library_copy(|root| {
-            let file = "python-settings-from-env-1.toml";
+            let file = "python-explicit-imports-1.toml";
             std::fs::rename(
                 root.join("python").join(file),
                 root.join("universal").join(file),

@@ -18,7 +18,6 @@ use std::path::Path;
 use camerata_checks::runner_for_worktree;
 use camerata_core::{Role, RuleId};
 
-const RULE_HANDLER_NO_DB: &str = "ARCH-STRICT-LAYERING-1";
 const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 
 const ARCHITECTURE_TOML: &str = r#"
@@ -43,10 +42,7 @@ tx_flow_control_in = ["services"]
 fn role_armed_with_handler_no_db_and_strict_layering() -> Role {
     Role {
         name: "Backend".to_string(),
-        rule_subset: [RULE_HANDLER_NO_DB, RULE_STRICT_LAYERING]
-            .into_iter()
-            .map(|id| RuleId(id.to_string()))
-            .collect(),
+        rule_subset: vec![RuleId(RULE_STRICT_LAYERING.to_string())],
         allowed_paths: vec!["src/".to_string()],
     }
 }
@@ -63,9 +59,10 @@ fn write_architecture_toml(worktree: &Path) {
 
 /// A worktree whose handler calls a `db` handle directly (forbidden — only the repositories
 /// layer may hold a DB handle per `[db].allowed_in`) must be BOUNCED by the combined Layer-2
-/// runner under BOTH rule ids, each with the exact file:line surfaced in the diagnostics.
+/// runner, by the handler check and by the call check of the rule, with the exact file:line
+/// surfaced in the diagnostics.
 #[tokio::test]
-async fn worktree_with_direct_db_call_in_a_handler_is_bounced_under_both_rule_ids() {
+async fn worktree_with_direct_db_call_in_a_handler_is_bounced_by_both_checkers() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_architecture_toml(dir.path());
     write_file(
@@ -81,11 +78,21 @@ async fn worktree_with_direct_db_call_in_a_handler_is_bounced_under_both_rule_id
         .await
         .expect("gov-dev loop check must not error on a well-formed worktree");
 
-    for rule in [RULE_HANDLER_NO_DB, RULE_STRICT_LAYERING] {
+    assert!(
+        outcome
+            .violated
+            .contains(&RuleId(RULE_STRICT_LAYERING.to_string())),
+        "a handler calling a db handle directly must bounce, got: {:?}",
+        outcome.violated
+    );
+    for (checker, said) in [
+        ("handler check", "Handlers must delegate"),
+        ("call check", "call-site facet"),
+    ] {
         assert!(
-            outcome.violated.contains(&RuleId(rule.to_string())),
-            "a handler calling a db handle directly must bounce under {rule}, got: {:?}",
-            outcome.violated
+            outcome.diagnostics.contains(said),
+            "the {checker} must fire too: {:?}",
+            outcome.diagnostics
         );
     }
     assert!(

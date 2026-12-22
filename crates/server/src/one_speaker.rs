@@ -86,11 +86,13 @@ mod tests {
             ordered(&[
                 "ARCH-SERVICE-DI-1",
                 "ARCH-SERVER-AUTHZ-1",
+                "ARCH-REPO-PER-AGGREGATE-1",
                 "ARCH-STRICT-LAYERING-1",
             ]),
             [
                 "ARCH-STRICT-LAYERING-1",
                 "ARCH-SERVER-AUTHZ-1",
+                "ARCH-REPO-PER-AGGREGATE-1",
                 "ARCH-SERVICE-DI-1",
             ]
         );
