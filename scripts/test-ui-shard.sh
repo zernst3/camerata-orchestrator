@@ -35,21 +35,24 @@ fail() {
 cat > "$T/cargo" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
+# STUB_COLOR=1: the header and the result lines carry ANSI color, as under CARGO_TERM_COLOR=always.
+esc="$(printf '\033')"
+run_hdr() { if [ -n "${STUB_COLOR:-}" ]; then echo "${esc}[1m${esc}[92m     Running${esc}[0m tests/$1.rs (target/debug/deps/$1-abc)" >&2; else echo "     Running tests/$1.rs (target/debug/deps/$1-abc)" >&2; fi; }
 case "$args" in
   *"-- --list --ignored"*)
-    echo "     Running tests/clickthrough.rs (target/debug/deps/clickthrough-abc123)" >&2
+    run_hdr clickthrough
     echo "slow::the_long_one: test"
-    echo "     Running tests/clickthrough_pack.rs (target/debug/deps/clickthrough_pack-def456)" >&2
+    run_hdr clickthrough_pack
     echo; echo "0 tests, 0 benchmarks"
     ;;
   *"-- --list"*)
-    echo "     Running tests/clickthrough.rs (target/debug/deps/clickthrough-abc123)" >&2
+    run_hdr clickthrough
     for n in a::one a::two a::three b::four b::five slow::the_long_one; do echo "$n: test"; done
     echo; echo "6 tests, 0 benchmarks"
-    echo "     Running tests/clickthrough_pack.rs (target/debug/deps/clickthrough_pack-def456)" >&2
+    run_hdr clickthrough_pack
     for n in p::six p::seven; do echo "$n: test"; done
     echo; echo "2 tests, 0 benchmarks"
-    echo "     Running tests/clickthrough_extra.rs (target/debug/deps/clickthrough_extra-0a0a0a)" >&2
+    run_hdr clickthrough_extra
     echo "e::eight: test"
     [ -z "${STUB_NEW_TEST:-}" ] || echo "${STUB_NEW_TEST}: test"
     echo; echo "1 test, 0 benchmarks"
@@ -62,6 +65,7 @@ case "$args" in
       if [ "$n" = "${STUB_DROP:-}" ]; then continue; fi
       case "$n" in
         slow::*) echo "test $n ... ignored" ;;
+        "${STUB_COLOR:+$n}") echo "test $n ... ${esc}[32mok${esc}[0m" ;;
         "${STUB_FAIL:-no-such}") echo "test $n ... FAILED"; code=101 ;;
         *) echo "test $n ... ok" ;;
       esac
@@ -96,6 +100,16 @@ grep -q "^clickthrough_pack${TAB}p::six$" "$T/l/all.txt" || fail "a test of the 
 grep -q "^clickthrough_extra${TAB}e::eight$" "$T/l/all.txt" || fail "a test of the third binary is missing from all.txt"
 [ "$(cat "$T/l/ignored.txt")" = "clickthrough${TAB}slow::the_long_one" ] || fail "ignored.txt should hold exactly the ignored test"
 sort -c "$T/l/all.txt" 2>/dev/null || fail "all.txt is not sorted"
+
+scenario="list: a colored header (CARGO_TERM_COLOR=always on a runner) is still read"
+STUB_COLOR=1 sh list "$T/lc"
+[ $? -eq 0 ] || fail "list exited non-zero on colored output"
+cmp -s "$T/l/all.txt" "$T/lc/all.txt" || fail "colored output gave another list"
+scenario="run: colored result lines are still read"
+rm -rf "$T/rcol"
+for k in 1 2 3; do STUB_COLOR=1 sh run "$T/l/all.txt" 3 "$k" "$T/rcol"; done
+cat "$T"/rcol/ran-*.txt | awk -F'\t' '$3 == "ok"' | wc -l | tr -d ' ' > "$T/okcount"
+[ "$(cat "$T/okcount")" = 8 ] || fail "colored ok lines were not all read: $(cat "$T/okcount") of 8"
 
 # ---- plan: three shards partition the list, deterministically -----------------------------------
 scenario="plan partitions the list"

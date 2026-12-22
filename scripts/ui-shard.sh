@@ -52,7 +52,9 @@ die() {
 # in order). $1 = extra libtest arguments (--list or --list --ignored).
 list_tests() {
   local extra="$1" out line bin
-  out="$("$cargo_cmd" test --locked -p "$package" --features "$features" --test 'clickthrough*' -- $extra 2>&1)" \
+  # --color never, and the escape codes stripped anyway: CI sets CARGO_TERM_COLOR=always, and a
+  # colored "Running" header would not match below (the first run of this script on a runner).
+  out="$("$cargo_cmd" test --locked --color never -p "$package" --features "$features" --test 'clickthrough*' -- $extra 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')" \
     || { echo "$out" >&2; die "cargo could not list the click-through tests"; }
   bin=""
   while IFS= read -r line; do
@@ -120,7 +122,7 @@ cmd_run() {
     [ "$status" -eq 0 ] || { echo "ui-shard: ${bin} exited ${status}" >&2; failed=1; }
     # libtest's own lines, up to the failure report (a failing test's captured output follows
     # "failures:" and could hold text that looks like a result line).
-    awk -F' ' -v b="$bin" '
+    sed $'s/\x1b\\[[0-9;]*m//g' "$one" | awk -F' ' -v b="$bin" '
       /^failures:/ { stop = 1 }
       stop { next }
       /^test .* \.\.\. / {
@@ -131,7 +133,7 @@ cmd_run() {
         res = substr(line, i + 5)
         if (res ~ /^ok/) r = "ok"; else if (res ~ /^FAILED/) r = "FAILED"; else if (res ~ /^ignored/) r = "ignored"; else next
         printf "%s\t%s\t%s\n", b, name, r
-      }' "$one" >> "$ran"
+      }' >> "$ran"
     rm -f "$one"
   done
   sort -o "$ran" "$ran"
