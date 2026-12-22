@@ -1,5 +1,5 @@
 id = "CSHARP-RECORDS-IMMUTABILITY-1"
-version = 4
+version = 5
 title = "Data transfer objects and value types use records (C# 9+) or immutable classes; mutable classes are avoided outside of domain entities"
 domain = "csharp"
 layer = "language"
@@ -12,14 +12,14 @@ verification = "grounded"
 [decision]
 question = "How are data structures designed to be mutable or immutable?"
 default = "records-and-immutable-classes"
-why = "Immutability makes code easier to reason about, thread-safe without locks, and cacheable (the same immutable value can be safely shared and reused). Mutable classes require defensive copying, defensive null checks and synchronization to be thread-safe. Records (C# 9+) are immutable value types that automatically generate Equals, GetHashCode, ToString and a deconstructor based on properties. A record's properties are init-only by default (can be set during construction but never reassigned), making the entire type immutable. Immutable classes (with private setters or init-only properties) provide the same benefits. Mutable classes should be rare and limited to entities whose state is managed by a unit-of-work (database transaction). DTOs, API request/response models, and query results should always be immutable records so that callers can safely share and pass them without surprise modifications."
+why = "Immutability makes code easier to reason about, thread-safe without locks, and cacheable (the same immutable value can be safely shared and reused). Mutable classes require defensive copying, defensive null checks and synchronization to be thread-safe. Records (C# 9+) are types with value equality (a record class is a reference type, a record struct is a value type) that automatically generate Equals, GetHashCode and ToString. The positional properties of a record class and of a readonly record struct are init-only, those of a plain record struct are read-write. An init-only property does not make the object it refers to immutable. Immutable classes (with get-only or init-only properties) provide the same benefits. Mutable classes should be rare and limited to entities whose state is managed by a unit-of-work (database transaction). DTOs, API request/response models, and query results should always be immutable records so that callers can safely share and pass them without surprise modifications."
 
 [[option]]
 id = "records-and-immutable-classes"
 label = "use records (C# 9+) for immutable data; immutable classes for older targets"
-directive = "Data transfer objects, API request/response models and value types are records (record class or record struct). Entity classes are explicitly designed for mutation with clear boundaries and documented as mutable. Non-entity classes use init-only properties or private setters to enforce immutability. Records use init-only or read-only properties. No accidental mutation via public setters outside of aggregate roots."
+directive = "Data transfer objects, API request/response models and value types are records (record class or readonly record struct). Entity classes are explicitly designed for mutation with clear boundaries and documented as mutable. Non-entity classes use init-only properties or private setters to enforce immutability. Records use init-only or read-only properties. No accidental mutation via public setters outside of aggregate roots."
 remediation = """
-Convert this DTO or value type from a mutable class with public setters to a record (record class or record struct), or to a class with init-only properties if the project targets pre-C# 9. Leave entity classes that are genuinely meant to mutate as documented mutable classes. Verify by confirming an attempt to set a property on the type outside of construction fails to compile.
+Convert this DTO or value type from a mutable class with public setters to a record (record class or readonly record struct), or to a class with get-only properties set in the constructor if the project targets pre-C# 9. Leave entity classes that are genuinely meant to mutate as documented mutable classes. Verify by confirming an attempt to set a property on the type outside of construction fails to compile.
 """
 why = "Immutability is thread-safe, sharable and easier to reason about. Records eliminate boilerplate (Equals, GetHashCode, ToString)."
 
@@ -32,8 +32,8 @@ why = "Simple to write initially but leads to bugs: accidental mutations, thread
 [[option]]
 id = "immutable-with-manual-copy"
 label = "use immutable classes but with explicit copy-on-modify patterns"
-directive = "Classes are immutable (init-only properties) but modifications are done by creating a new instance via a copy constructor or with-expressions. Example: `var updated = person with { Name = \"Alice\" };`"
-why = "Correct but more verbose than records. Necessary for older C# versions (pre-9.0) or to maintain a specific class hierarchy."
+directive = "Classes are immutable (init-only properties) but modifications are done by creating a new instance via a copy constructor or a method that returns a changed copy. Example: `var updated = person.WithName(\"Alice\");`"
+why = "Correct but more verbose than records. Necessary where the type cannot be a record."
 
 
 [[sources]]
