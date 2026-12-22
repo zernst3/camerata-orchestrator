@@ -116,6 +116,7 @@ mod rescan;
 mod rule_options;
 mod run_figures_panel;
 mod scan_results;
+mod start_panel;
 mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
@@ -132,6 +133,7 @@ pub use rescan::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
+pub(super) use start_panel::*;
 pub(super) use wire::*;
 
 /// The export dialog has no triage log box (the log left the client package) and offers it in an
@@ -253,6 +255,13 @@ mod diagnostic_bundle_button_tests;
 /// that matches nothing holds Start until it is fixed or removed.
 #[cfg(test)]
 mod over_limit_start_tests;
+
+/// The Start panel acts on the shared ticks with no rules table on the page (#1591).
+#[cfg(test)]
+mod start_panel_tests;
+// #1591: Start and Add rules send what the table shows while the saved draft is still being read.
+#[cfg(test)]
+mod start_while_loading_tests;
 
 /// The Inspection screen tells the truth (work order C): per finder, the "This run" block, the
 /// estimate, the Inspect button and the help behind "?".
