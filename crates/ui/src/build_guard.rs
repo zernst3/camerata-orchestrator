@@ -291,6 +291,10 @@ pub struct MismatchScreenProps {
     pub server: ServerBuild,
     #[props(default = Mismatch::Build)]
     pub mismatch: Mismatch,
+    /// Whether this app runs from the packaged Mac app (#1184): its screen then names what the
+    /// operator can do and never a command. Read from the running executable by default.
+    #[props(default = crate::packaged::running_packaged())]
+    pub packaged: bool,
 }
 
 /// The one screen shown instead of the cockpit when the app and its server differ.
@@ -315,14 +319,24 @@ pub fn MismatchScreen(props: MismatchScreenProps) -> Element {
         } else {
             "state folders"
         };
+        // The packaged app names what the operator can do; a `cargo run` build names the command.
+        let next = if props.packaged {
+            rsx! {
+                p { "{PACKAGED_QUIT_OTHERS}" }
+            }
+        } else {
+            rsx! {
+                p { "Quit the other server, or start the app on its own address and folders:" }
+                pre { class: "build-guard-command", "{ISOLATED_LAUNCH_COMMAND}" }
+            }
+        };
         return rsx! {
             div { class: "build-guard-mismatch card",
                 h2 { class: "entity-name", "This app and the server on its address use different {kind}" }
                 p {
                     "{line} An inspection keeps its projects and runs in its own folders, so the app does not attach to this server."
                 }
-                p { "Quit the other server, or start the app on its own address and folders:" }
-                pre { class: "build-guard-command", "{ISOLATED_LAUNCH_COMMAND}" }
+                {next}
                 {quit}
             }
         };
@@ -332,16 +346,37 @@ pub fn MismatchScreen(props: MismatchScreenProps) -> Element {
     } else {
         "They must come from the same build before the app can be trusted."
     };
+    let next = if props.packaged {
+        rsx! {
+            p { "{PACKAGED_QUIT_OTHERS} {PACKAGED_REINSTALL}" }
+        }
+    } else {
+        rsx! {
+            p { "Rebuild both, then start the app again:" }
+            pre { class: "build-guard-command", "{REBUILD_COMMAND}" }
+        }
+    };
     rsx! {
         div { class: "build-guard-mismatch card",
             h2 { class: "entity-name", "This app and its server come from different builds" }
             p { "{line} {reason}" }
-            p { "Rebuild both, then start the app again:" }
-            pre { class: "build-guard-command", "{REBUILD_COMMAND}" }
+            {next}
             {quit}
         }
     }
 }
+
+/// What the packaged app tells the operator to do when another server holds its address (#1184):
+/// in a packaged app its own server comes from the same bundle, so the other one is another copy
+/// of Camerata (an older app still open, or a server started by hand).
+const PACKAGED_QUIT_OTHERS: &str = "Another copy of Camerata is running on this app's address. Quit every other copy of Camerata (another Camerata window, or a Camerata server started by hand), then open Camerata again. Restarting the Mac also stops it.";
+
+/// What the packaged app tells the operator when its own builds disagree after that.
+const PACKAGED_REINSTALL: &str = "If this screen comes back after that, reinstall Camerata.";
+
+#[cfg(test)]
+#[path = "build_guard_packaged_tests.rs"]
+mod packaged_tests;
 
 #[cfg(test)]
 mod tests {

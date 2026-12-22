@@ -24,7 +24,7 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 
 | Section | What it covers |
 |---|---|
-| 0 | Credentials, the backend (CLI or API), launching the app |
+| 0 | Credentials, the backend (CLI or API), installing and opening the app |
 | 1, 2 | Projects, the nav and its pages |
 | 2a | The guided inspection (walkthrough) |
 | 3 | The Inspection screen (onboarding a repo): stack, rules, the scan, triage, apply, CI wiring |
@@ -77,19 +77,51 @@ paths the operator uses:
 
    **macOS Keychain prompt.** The first time Camerata reads a saved credential after the operator launches
    it, macOS may ask whether the app may use the operator's confidential information. Choose **Always
-   Allow** so it does not ask again. The app reads the Keychain once per launch and then keeps
-   the values in memory (saving or removing a credential updates both). A build that is not
-   code-signed looks like a new app to macOS after every rebuild, so the prompt returns after
-   each rebuild; a signed build avoids that.
+   Allow** so it does not ask again for that build. The app reads the Keychain once per launch and then keeps
+   the values in memory (saving or removing a credential updates both). The Anthropic key is read
+   through a small key reader that rarely changes, so its approval survives rebuilds (see "stop the
+   Keychain dialog after every rebuild" below, and **Install and open**, which builds it into the
+   app). The other saved credentials (the GitHub token, the OpenRouter key) are read by the app's
+   own server, and macOS asks once more for them after each new build of the app.
 
    These credentials are global (one keychain entry each, shared by every project); which path is
    actually **active** is a separate choice made **per project**, described in the next section.
 
-Launch:
-```bash
-cargo run -p camerata-ui
-```
-The desktop app opens with its embedded server; the topbar shows the live connection status.
+### Install and open
+
+Camerata is a Mac app, **Camerata.app**. Once it is built, open it like any other app: double-click
+it in Finder, or drag it to Applications and open it from there or from the Dock. No terminal is
+needed to open or use it. The window starts its own server; the topbar shows the live connection
+status, and a short "Starting the server..." line shows until it answers.
+
+Building the app is the one step that uses a terminal, once per new version:
+
+1. **One time only: make the signing certificate.** The app is signed with a free self-signed
+   certificate in your login keychain, so macOS keeps recognising it after a rebuild. If you
+   already made the **Camerata Dev** certificate for development builds, use it and skip this. Open
+   **Keychain Access** (Applications > Utilities), choose **Keychain Access > Certificate Assistant >
+   Create a Certificate**, name it **Camerata Dev**, set **Identity Type** to **Self Signed
+   Root** and **Certificate Type** to **Code Signing**, then **Create** and **Done**.
+2. **Build it** from the Camerata checkout (the main checkout, not an agent worktree):
+   ```bash
+   CAMERATA_APP_SIGN_IDENTITY="Camerata Dev" scripts/build-app.sh
+   ```
+   The first build may ask whether `codesign` may use the certificate: choose **Always Allow**. The
+   script builds the app (`target/app/Camerata.app`), signs it, checks that it starts (its server
+   answers offline, off the keychain, on a scratch folder) and says where it is. Without the
+   variable it builds nothing and prints these steps.
+3. **Approve the key reader once** (only if you have not installed and approved
+   `~/.camerata/bin/camerata-key-reader` already, see below): after your Anthropic key is saved in
+   Settings, run the script again with `--approve-key-reader`, enter your login password when macOS
+   asks and choose **Always Allow**. Later builds keep the approval while the key reader itself is
+   unchanged.
+4. **Open it**: double-click `Camerata.app` (or drag it to Applications first). Every later step in
+   this guide happens in the app.
+
+Keep the checkout where it is: the app reads its rule library from the checkout it was built in.
+The script refuses a checkout with uncommitted changes (a build from one refuses every client
+inspection) and an agent worktree (it is removed after its branch merges). A newer version is the
+same step 2 again; quit the app first.
 
 ### Where saved runs are kept
 
@@ -117,10 +149,12 @@ temporary and are not moved.
 ### Run an inspection in its own folders
 
 Each client inspection can keep its projects and its saved runs in a folder of its own, apart from
-every other inspection and from any development server. Start the app with:
+every other inspection and from any development server. This is an advanced option, started from a
+terminal: run the app's own program with three variables set (a developer runs `cargo run -p
+camerata-ui` in place of the program path):
 
 ```bash
-CAMERATA_DATA_DIR=/Users/auditor/inspections/acme-2026 CAMERATA_STATE_DIR=/Users/auditor/inspections/acme-2026/state CAMERATA_SERVER_ADDR=127.0.0.1:8790 cargo run -p camerata-ui
+CAMERATA_DATA_DIR=/Users/auditor/inspections/acme-2026 CAMERATA_STATE_DIR=/Users/auditor/inspections/acme-2026/state CAMERATA_SERVER_ADDR=127.0.0.1:8790 /Applications/Camerata.app/Contents/MacOS/camerata-ui
 ```
 
 - `CAMERATA_DATA_DIR` holds the projects and the inspection results (under `camerata/`).
@@ -137,8 +171,9 @@ app checks the build the server comes from and the two folders the server runs o
 another build, or on another data or state folder (a development server left running, say), is
 refused: the app does not attach to it and does not stop it. The screen **This app and the server
 on its address use different data folders** (or **state folders**, or **This app and its server
-come from different builds**) names both sides. Quit the other server, or start the app on its
-own address and folders with the command above.
+come from different builds**) names both sides. In the app opened from Finder it says to quit every
+other copy of Camerata and open Camerata again (and, if the screen comes back, to reinstall it); it
+never shows a command. Started from a terminal, it also gives the command above.
 
 ### Backend: CLI vs API (per project)
 
@@ -186,6 +221,10 @@ therefore reads the Anthropic key through a small separate reader that rarely ch
    app: the app stops waiting after 5 seconds.
 3. From then on, rebuilding Camerata does not ask again. If the reader is locked out, denied or
    missing a key, the run stops with "no API key is configured" instead of hanging.
+
+The packaged app (**Install and open**) carries its own copy of the reader and uses it only when
+`~/.camerata/bin/camerata-key-reader` is not installed; `scripts/build-app.sh
+--approve-key-reader` approves that copy.
 
 The reader asks again only when the reader itself is rebuilt differently (a Rust or dependency
 update, or a different build mode); run step 2 again then. Setting `CAMERATA_NO_KEYCHAIN=1`
@@ -4791,7 +4830,8 @@ flag is turned off only by setting it to `false` explicitly.
 
 ### Setting flags
 
-Flags are read from a **`.camerata/features.toml`** file at startup, and can be overridden per-flag by
+Flags are read from a **`.camerata/features.toml`** file at startup (in the folder the server starts in: the
+checkout the app was built from, for the app opened from Finder), and can be overridden per-flag by
 an environment variable. Only an explicit `false` disables a flag; an absent or any other value leaves
 it at its configured default.
 
@@ -5793,6 +5833,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 
 | I want to... | Do this |
 |---|---|
+| Install and open the app | Build `Camerata.app` once with `scripts/build-app.sh`, then double-click it (§0, **Install and open**). |
 | Add credentials | Settings, cross-project section: Anthropic API key, GitHub token (§0). |
 | Create a project | Projects home, "Create a project", name, **Create & open** (§1). |
 | Move a project to another machine | **Export** on its card, **Import project (JSON)...** on the other (§1). |
@@ -5841,6 +5882,16 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 ## 22. Troubleshooting: what a message means and what to do
 
 Each entry is a message or symptom the app can show, with its meaning and the next step.
+
+### Opening the app
+
+| Message or symptom | What it means | What to do |
+|---|---|---|
+| "This app and its server come from different builds" | Another copy of Camerata (an older app still open, or a server started by hand) holds the app's address, so the app does not attach to it. | Quit every other copy of Camerata, then open Camerata again. If the screen comes back, build and install the app again (§0, **Install and open**). |
+| "This app and the server on its address use different data folders" (or "state folders") | A Camerata server on the app's address keeps its projects or runs in other folders. | Quit the other copy of Camerata, then open Camerata again. |
+| macOS asks whether Camerata may use your confidential information | The first read of a saved credential by a new build of the app. | Enter your login password and choose **Always Allow**; it does not ask again for that build. |
+| A keychain dialog shows for a moment, then the run says "no API key is configured" | The key reader has not been approved yet, and the app stops waiting for it after 5 seconds. | Approve it once (§0, **Install and open**, step 3), then open the app again. |
+| `scripts/build-app.sh` says "CAMERATA_APP_SIGN_IDENTITY is not set, so nothing was built" | The build needs the name of your signing certificate. | Make the certificate once (§0, **Install and open**, step 1) and pass its name. |
 
 ### Starting a scan
 
