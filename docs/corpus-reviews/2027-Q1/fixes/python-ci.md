@@ -736,8 +736,8 @@ Sentences that did not change are not repeated. The version of each rule went up
 ### 31. ORCH-AUTOCALLS-LEDGER-1
 
 - **Sources**
-  - Before: OWASP Top 10 for LLM Applications, LLM06:2025 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions) (https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
-  - After: OWASP Top 10 for LLM Applications, LLM03:2026 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions) (https://genai.owasp.org/llm2026/llm032026-excessive-agency/)
+  - Before: OWASP Top 10 for LLM Applications, LLM06:2025 Excessive Agency (log and monitor what an agent does, and have a person confirm high-impact actions before they run) (https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)
+  - After: OWASP Top 10 for LLM Applications, LLM03:2026 Excessive Agency (log and monitor what an agent does, and have a person confirm high-impact actions before they run) (https://genai.owasp.org/llm2026/llm032026-excessive-agency/)
 
 ### 32. ORCH-TRAINING-CUTOFF-1
 

@@ -49,6 +49,7 @@ pub(crate) mod ask;
 mod decision_cards;
 pub(crate) mod engine_check;
 pub(crate) mod export_gate;
+pub(crate) mod framework_refs;
 mod freshness;
 pub(crate) mod help;
 pub(crate) mod inspection_settings;
@@ -131,6 +132,9 @@ mod tests;
 
 #[cfg(test)]
 mod project_home_tests;
+
+#[cfg(test)]
+mod projects_home_delivery_click_tests;
 
 #[cfg(test)]
 mod import_toast_tests;

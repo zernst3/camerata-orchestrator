@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-ENCRYPTION-AT-REST-1"
-version = 1
+version = 2
 title = "Databases and disk volumes defined in Terraform are encrypted at rest"
 domain = "iac:terraform"
 layer = "platform"
@@ -86,4 +86,4 @@ Verify by running `terraform plan` and confirming the argument is set, then conf
 reports encrypted storage in the provider console or command line.
 """
 effort = "medium"
-why = "The data, its snapshots and its backups are stored in readable form, so a snapshot shared with the wrong account or a copied backup exposes every record with no further barrier. Most security reviews and compliance frameworks also treat unencrypted production data as a failed control."
+why = "The data, its snapshots and its backups are stored in readable form, so a snapshot shared with the wrong account or a copied backup exposes every record with no further barrier. Most security reviews and regulatory frameworks also treat unencrypted production data as a failed control."
