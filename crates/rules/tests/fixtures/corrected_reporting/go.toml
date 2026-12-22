@@ -88,3 +88,11 @@ correct_text = "A single package or a small command needs no internal/ directory
 unsafe = "a library whose helper package sits at the top level, so that other modules can import it"
 unsafe_text = "Supporting packages that other modules should not use are placed in .../internal/... packages."
 gone = ["exported at the package root", "avoided only by developer discipline", "circular dependencies creep in", "circular imports and tangled"]
+
+[[case]]
+rule = "GO-TESTING-COLOCATED-TEST-FILES-1"
+correct = "store.go, query.go and store_test.go in one directory, with no query_test.go"
+correct_text = "The tests of a package live in its directory in files that end in _test.go, usually named after the source file they test."
+unsafe = "tests/store_test.go for the unit tests of package store"
+unsafe_text = "The tests of a package live in its directory"
+gone = ["Every Go source file foo.go has", "matches the source file name", "enforced by the go tool itself", "Required by the go tool"]

@@ -545,7 +545,8 @@ async fn req_w18_the_migration_did_not_change_any_rule_summary() {
         ),
         (
             "GO-TESTING-COLOCATED-TEST-FILES-1",
-            "Every Go source file foo.go has its unit tests",
+            // Corrected by the quarterly review 2027-Q1 (#1221), not by the migration.
+            "The unit tests of a package live in its director",
         ),
         (
             "GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1",
