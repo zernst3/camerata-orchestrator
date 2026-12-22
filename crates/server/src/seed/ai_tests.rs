@@ -67,10 +67,13 @@ async fn the_ai_seed_has_the_ai_lane_with_both_calls() {
     let files: Vec<&str> = sites.iter().map(|s| s.file.as_str()).collect();
     assert_eq!(files, [ASSISTANT_PATH, TRANSLATE_PATH], "{sites:#?}");
     assert_eq!(lane.section.model_not_determined, 1);
-    assert!(
-        lane.section.incomplete.is_empty(),
-        "{:?}",
-        lane.section.incomplete
+    // The seeded repo is mostly Rust, which the map does not read, and the lane says so (#1132).
+    assert_eq!(
+        lane.section.incomplete,
+        [
+            "acme/portal: the AI call map reads JavaScript, TypeScript and Python only, so these \
+          files were not read for model calls: .rs (16 files)."
+        ]
     );
 
     let literal = &sites[0];
