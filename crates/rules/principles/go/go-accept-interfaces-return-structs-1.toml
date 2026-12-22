@@ -1,5 +1,5 @@
 id = "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1"
-version = 2
+version = 3
 title = "Functions accept interfaces, return concrete structs; define interfaces at the consumer, not the producer"
 domain = "go"
 layer = "architecture"
@@ -27,7 +27,7 @@ why = "Defining interfaces at the consumer decouples the implementation from the
 [[option]]
 id = "accept-interfaces-return-structs"
 label = "accept narrow interfaces, return concrete structs, define interfaces at the consumer"
-directive = "Function parameters use narrow interfaces (io.Reader, io.Writer, etc.) so any implementation can be passed. Return types are concrete structs (e.g., *User, *database.Connection) so the caller has full capability. Interfaces are defined in the package that uses them (the consumer), not in the package that implements them (the producer)."
+directive = "Function parameters use narrow interfaces (io.Reader, io.Writer, etc.) so any implementation can be passed. Return types are concrete structs (e.g., *User, *database.Connection) so the caller has full capability. A constructor returns the interface when the type exists only to implement it and exports no other method. Errors are returned as `error`. Interfaces are defined in the package that uses them (the consumer), not in the package that implements them (the producer)."
 remediation = """
 Change the function's parameter types to narrow interfaces defined in the consuming package, and change its return type to the concrete struct rather than an interface. Move any interface currently defined by the producer package into the package that actually calls the function. Verify by confirming a caller can pass any type satisfying the narrow parameter interface, and that the returned value exposes its full concrete API to callers.
 """

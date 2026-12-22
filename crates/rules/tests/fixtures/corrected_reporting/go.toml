@@ -48,3 +48,11 @@ unsafe = "each handler reads the Authorization header and checks the token itsel
 unsafe_text = "Handlers authenticate themselves, perform logging themselves and recover from panics themselves."
 unsafe_in = "per-handler-inline"
 gone = ["manage timeouts themselves", "Go web frameworks (Gin, Echo, net/http)"]
+
+[[case]]
+rule = "GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1"
+correct = "func NewIEEE() hash.Hash32"
+correct_text = "A constructor returns the interface when the type exists only to implement it and exports no other method. Errors are returned as `error`."
+unsafe = "package store; type UserStore interface{ ... }; func New(db *sql.DB) UserStore { return &store{db} }"
+unsafe_text = "Interfaces are defined in the package that uses them (the consumer), not in the package that implements them (the producer)."
+gone = []
