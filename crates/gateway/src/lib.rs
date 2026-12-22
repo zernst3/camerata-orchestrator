@@ -47,6 +47,7 @@ use thiserror::Error;
 pub mod delegate;
 pub mod fan_out;
 pub mod integration_gate;
+mod url_token_links;
 
 // ─── error type (RUST-DOMAIN-4 / RUST-DOMAIN-6) ──────────────────────────────
 
@@ -472,8 +473,15 @@ fn content_match_lines_in(rule_id: &str, path: Option<&str>, content: &str) -> V
         return lines;
     }
 
+    if rule_id == "ARCH-NO-SECRETS-IN-URL-1" {
+        let mut lines: Vec<usize> = url_secret_offsets(content)
+            .map(|at| content[..at].bytes().filter(|&b| b == b'\n').count() + 1)
+            .collect();
+        lines.dedup();
+        return lines;
+    }
+
     let re = match rule_id {
-        "ARCH-NO-SECRETS-IN-URL-1" => arch_url_secret_regex(),
         "SEC-NO-DISABLED-TLS-1" => sec_disabled_tls_regex(),
         _ => return Vec::new(),
     };
@@ -1365,11 +1373,21 @@ fn arch_url_secret_regex() -> &'static Regex {
     })
 }
 
+/// Where ARCH-NO-SECRETS-IN-URL-1 fires in `content`: every match of the pattern, except a
+/// `token` filled from a variable in an email link ([`url_token_links`]), which the reviewer
+/// judges by single use, expiry and referrer policy.
+fn url_secret_offsets(content: &str) -> impl Iterator<Item = usize> + '_ {
+    arch_url_secret_regex()
+        .find_iter(content)
+        .filter(|m| !url_token_links::is_left_to_the_reviewer(content, m.start(), m.end()))
+        .map(|m| m.start())
+}
+
 /// ARCH-NO-SECRETS-IN-URL-1: deny content that embeds a URL with a secret in
 /// its query string.
 fn arm_arch_no_secrets_in_url_1(path: &str, content: &str) -> Result<(), String> {
-    if let Some(m) = arch_url_secret_regex().find(content) {
-        let match_line = content[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
+    if let Some(at) = url_secret_offsets(content).next() {
+        let match_line = content[..at].bytes().filter(|&b| b == b'\n').count() + 1;
         let in_test = is_test_or_fixture_path(path)
             || is_in_test_scope(match_line, &test_scope_line_ranges(path, content));
         if in_test {
