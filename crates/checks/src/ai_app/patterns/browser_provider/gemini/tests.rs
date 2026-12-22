@@ -42,7 +42,7 @@ const GENAI_CLIENT: &str = "\"use client\";\n\
 import { GoogleGenAI } from \"@google/genai\";\n\
 \n\
 const acmeKey = \"acme-demo-key\";\n\
-const ai = new GoogleGenAI({ apiKey: acmeKey });\n\
+const ai = new GoogleGenAI({ apiKey: \"acme-demo-key\" });\n\
 \n\
 export async function askAcme(q: string) {\n\
   return ai.models.generateContent({ model: \"acme-flash-1\", contents: q });\n\
@@ -92,52 +92,52 @@ fn a_legacy_client_with_a_key_in_a_component_is_reported_at_the_constructor() {
 fn every_common_import_form_of_both_packages_is_read() {
     let forms = [
         "import { GoogleGenAI } from \"@google/genai\";\n\n\
-         const ai = new GoogleGenAI({ apiKey: k });\n",
+         const ai = new GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "import { GoogleGenAI as Gemini } from '@google/genai';\n\n\
-         const ai = new Gemini({ apiKey: k });\n",
+         const ai = new Gemini({ apiKey: \"acme-demo-key\" });\n",
         "import * as genai from \"@google/genai\";\n\n\
-         const ai = new genai.GoogleGenAI({ apiKey: k });\n",
+         const ai = new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "import genai from \"@google/genai\";\n\n\
-         const ai = new genai.GoogleGenAI({ apiKey: k });\n",
+         const ai = new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "const { GoogleGenAI } = require(\"@google/genai\");\n\n\
-         const ai = new GoogleGenAI({ apiKey: k });\n",
+         const ai = new GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "const { GoogleGenAI: Gemini } = require(\"@google/genai\");\n\n\
-         const ai = new Gemini({ apiKey: k });\n",
+         const ai = new Gemini({ apiKey: \"acme-demo-key\" });\n",
         "const genai = require(\"@google/genai\");\n\n\
-         const ai = new genai.GoogleGenAI({ apiKey: k });\n",
+         const ai = new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "const { GoogleGenAI } = await import(\"@google/genai\");\n\n\
-         const ai = new GoogleGenAI({ apiKey: k });\n",
+         const ai = new GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "import { GoogleGenerativeAI } from \"@google/generative-ai\";\n\n\
-         const g = new GoogleGenerativeAI(k);\n",
+         const g = new GoogleGenerativeAI(\"acme-demo-key\");\n",
         "import { GoogleGenerativeAI as Legacy } from \"@google/generative-ai\";\n\n\
-         const g = new Legacy(k);\n",
+         const g = new Legacy(\"acme-demo-key\");\n",
         "import * as legacy from \"@google/generative-ai\";\n\n\
-         const g = new legacy.GoogleGenerativeAI(k);\n",
+         const g = new legacy.GoogleGenerativeAI(\"acme-demo-key\");\n",
         "import legacy from \"@google/generative-ai\";\n\n\
-         const g = new legacy.GoogleGenerativeAI(k);\n",
+         const g = new legacy.GoogleGenerativeAI(\"acme-demo-key\");\n",
         "const { GoogleGenerativeAI } = require('@google/generative-ai');\n\n\
-         const g = new GoogleGenerativeAI(k);\n",
+         const g = new GoogleGenerativeAI(\"acme-demo-key\");\n",
         "const legacy = require(\"@google/generative-ai\");\n\n\
-         const g = new legacy.GoogleGenerativeAI(k);\n",
+         const g = new legacy.GoogleGenerativeAI(\"acme-demo-key\");\n",
         "import Default, { GoogleGenerativeAI as G } from \"@google/generative-ai\";\n\n\
-         const g = new G(k);\n",
+         const g = new G(\"acme-demo-key\");\n",
         "import * as $genai from \"@google/genai\";\n\n\
-         const ai = new $genai.GoogleGenAI({ apiKey: k });\n",
+         const ai = new $genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "const _genai = require(\"@google/genai\");\n\n\
-         const ai = new _genai.GoogleGenAI({ apiKey: k });\n",
+         const ai = new _genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "const $genai = require(\"@google/genai\");\n\n\
-         const ai = new $genai.GoogleGenAI({ apiKey: k });\n",
+         const ai = new $genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "const { GoogleGenAI: Gemini } = await import(\"@google/genai\");\n\n\
-         const ai = new Gemini({ apiKey: k });\n",
-        "const p = import(\"@google/genai\").then(\n  (genai) =>\n    new genai.GoogleGenAI({ apiKey: k }),\n);\n",
-        "const p = import(\"@google/genai\").then(\n  genai =>\n    new genai.GoogleGenAI({ apiKey: k }),\n);\n",
-        "const p = import(\"@google/genai\").then(\n  async (genai) =>\n    new genai.GoogleGenAI({ apiKey: k }),\n);\n",
-        "const p = import(\"@google/genai\").then(\n  function (genai) {\n    return new genai.GoogleGenAI({ apiKey: k }); },\n);\n",
-        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI }) =>\n    new GoogleGenAI({ apiKey: k }),\n);\n",
-        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI: G }) =>\n    new G({ apiKey: k }),\n);\n",
-        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI: G, Modality }) =>\n    new G({ apiKey: k }),\n);\n",
-        "const p = import(\"@google/generative-ai\").then(\n  (legacy) =>\n    new legacy.GoogleGenerativeAI(k),\n);\n",
-        "const p = import(\"@google/generative-ai\").then(\n  ({ GoogleGenerativeAI: L }) =>\n    new L(k),\n);\n",
+         const ai = new Gemini({ apiKey: \"acme-demo-key\" });\n",
+        "const p = import(\"@google/genai\").then(\n  (genai) =>\n    new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  genai =>\n    new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  async (genai) =>\n    new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  function (genai) {\n    return new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" }); },\n);\n",
+        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI }) =>\n    new GoogleGenAI({ apiKey: \"acme-demo-key\" }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI: G }) =>\n    new G({ apiKey: \"acme-demo-key\" }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI: G, Modality }) =>\n    new G({ apiKey: \"acme-demo-key\" }),\n);\n",
+        "const p = import(\"@google/generative-ai\").then(\n  (legacy) =>\n    new legacy.GoogleGenerativeAI(\"acme-demo-key\"),\n);\n",
+        "const p = import(\"@google/generative-ai\").then(\n  ({ GoogleGenerativeAI: L }) =>\n    new L(\"acme-demo-key\"),\n);\n",
     ];
     for src in forms {
         let src = format!("\"use client\";\n{src}");
@@ -149,7 +149,7 @@ fn every_common_import_form_of_both_packages_is_read() {
 fn a_key_through_a_same_file_options_binding_is_read() {
     let src = "\"use client\";\n\
 import { GoogleGenAI } from \"@google/genai\";\n\
-const options = { apiKey: acmeKey, apiVersion: \"v1alpha\" };\n\
+const options = { apiKey: \"acme-demo-key\", apiVersion: \"v1alpha\" };\n\
 export const ai = new GoogleGenAI(options);\n";
     assert_one_defect(&one(COMPONENT, src), 4, "options binding");
 }
@@ -160,7 +160,7 @@ fn a_multi_line_constructor_is_reported_at_its_first_line() {
 import { GoogleGenAI } from \"@google/genai\";\n\
 export const ai = new GoogleGenAI({\n\
   vertexai: true,\n\
-  apiKey: acmeKey,\n\
+  apiKey: \"acme-demo-key\",\n\
 });\n";
     assert_one_defect(&one(COMPONENT, src), 3, "multi-line");
 }
@@ -307,11 +307,14 @@ fn options_the_file_does_not_show_are_not_assessed_in_browser_code() {
         assert_eq!(v[0].line, 3, "{what}");
         assert!(v[0].message.contains("not shown"), "{}", v[0].message);
     }
-    // The legacy client's only argument is the key, so any argument is a key.
+    // The legacy client's only argument is the key, so any argument is a key; whose it is, the
+    // file does not show, so it is held for a person.
     let src = "\"use client\";\n\
 import { GoogleGenerativeAI } from \"@google/generative-ai\";\n\
 export function make(key) { return new GoogleGenerativeAI(key); }\n";
-    assert_one_defect(&one(COMPONENT, src), 3, "legacy key parameter");
+    let v = one(COMPONENT, src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!((v[0].grade, v[0].line), (ViolationGrade::Review, 3));
 }
 
 // ── The public environment variable rule: pointed to, not repeated ──────────────────────────
@@ -346,10 +349,10 @@ fn a_key_from_a_public_prefixed_variable_points_to_that_rule() {
 #[test]
 fn mentions_in_comments_and_strings_are_not_read() {
     for src in [
-        "\"use client\";\n// const ai = new GoogleGenAI({ apiKey: k });\nexport {};\n",
-        "\"use client\";\n/* new GoogleGenerativeAI(k) */\nexport {};\n",
-        "\"use client\";\nconst tip = \"new GoogleGenAI({ apiKey: k })\";\n",
-        "\"use client\";\nconst tip = `new GoogleGenerativeAI(k)`;\n",
+        "\"use client\";\n// const ai = new GoogleGenAI({ apiKey: \"acme-demo-key\" });\nexport {};\n",
+        "\"use client\";\n/* new GoogleGenerativeAI(\"acme-demo-key\") */\nexport {};\n",
+        "\"use client\";\nconst tip = \"new GoogleGenAI({ apiKey: \"acme-demo-key\" })\";\n",
+        "\"use client\";\nconst tip = `new GoogleGenerativeAI(\"acme-demo-key\")`;\n",
     ] {
         let v = one(COMPONENT, src);
         assert!(v.is_empty(), "{src}: {v:?}");
@@ -373,7 +376,7 @@ fn another_class_with_an_api_key_option_is_not_a_gemini_client() {
     let src = "\"use client\";\n\
 import { GoogleGenAI } from \"@google/genai\";\n\
 import { AcmeSearch } from \"acme-search\";\n\
-const search = new AcmeSearch({ apiKey: k });\n";
+const search = new AcmeSearch({ apiKey: \"acme-demo-key\" });\n";
     let v = one(COMPONENT, src);
     assert!(v.is_empty(), "{v:?}");
 }
@@ -387,7 +390,7 @@ fn a_gemini_class_through_a_receiver_bound_to_no_import_is_not_assessed() {
         let src = format!(
             "\"use client\";\n\
              import {{ GoogleGenAI }} from \"@google/genai\";\n\
-             const other = new acme.{class}({{ apiKey: k }});\n"
+             const other = new acme.{class}({{ apiKey: \"acme-demo-key\" }});\n"
         );
         let v = one(COMPONENT, &src);
         assert_eq!(v.len(), 1, "{class}: {v:?}");
@@ -403,7 +406,7 @@ fn a_gemini_class_through_a_receiver_bound_to_no_import_is_not_assessed() {
             "\"use client\";\n\
              import {{ GoogleGenAI }} from \"@google/genai\";\n\
              import * as acme from \"acme-sdk\";\n\
-             const other = new acme.{class}({{ apiKey: k }});\n"
+             const other = new acme.{class}({{ apiKey: \"acme-demo-key\" }});\n"
         );
         assert!(one(COMPONENT, &bound).is_empty(), "{class} bound elsewhere");
     }
@@ -413,7 +416,7 @@ fn a_gemini_class_through_a_receiver_bound_to_no_import_is_not_assessed() {
 fn a_file_the_highlighter_cannot_read_that_names_a_gemini_sdk_is_one_not_assessed_row() {
     let pad = "x".repeat(25_000);
     let src = format!(
-        "const pad = \"{pad}\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\nconst ai = new GoogleGenAI({{ apiKey: k }});\n"
+        "const pad = \"{pad}\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\nconst ai = new GoogleGenAI({{ apiKey: \"acme-demo-key\" }});\n"
     );
     let v = one(COMPONENT, &src);
     assert_eq!(v.len(), 1, "{v:?}");
@@ -431,7 +434,7 @@ fn a_file_the_highlighter_cannot_read_that_names_a_gemini_sdk_is_one_not_assesse
 fn a_constructor_left_open_still_reads_its_options_binding() {
     let src = "\"use client\";\n\
 import { GoogleGenAI } from \"@google/genai\";\n\
-const opts = { apiKey: acmeKey };\n\
+const opts = { apiKey: \"acme-demo-key\" };\n\
 const ai = new GoogleGenAI(opts";
     assert_one_defect(&one(COMPONENT, src), 4, "left open");
 }
@@ -466,11 +469,11 @@ fn an_options_binding_that_may_hold_a_key_is_not_assessed() {
         ),
         (
             "a name assigned later",
-            "let config = {};\nconfig = { apiKey: k };\n",
+            "let config = {};\nconfig = { apiKey: \"acme-demo-key\" };\n",
         ),
         (
             "Object.assign",
-            "const config = {};\nObject.assign(config, { apiKey: k });\n",
+            "const config = {};\nObject.assign(config, { apiKey: \"acme-demo-key\" });\n",
         ),
     ] {
         let src = format!(
@@ -564,7 +567,7 @@ fn a_receiver_bound_by_another_packages_require_is_not_a_gemini_namespace() {
     ] {
         let src = format!(
             "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{bind}\n\
-             const other = new acme.GoogleGenAI({{ apiKey: k }});\n"
+             const other = new acme.GoogleGenAI({{ apiKey: \"acme-demo-key\" }});\n"
         );
         let v = one(COMPONENT, &src);
         assert!(v.is_empty(), "{bind}: {v:?}");
@@ -576,11 +579,11 @@ fn a_receiver_bound_by_another_packages_require_is_not_a_gemini_namespace() {
 fn a_namespace_of_another_package_is_not_read() {
     for src in [
         "\"use client\";\nimport * as acme from \"acme-sdk\";\n\
-         const ai = new acme.GoogleGenAI({ apiKey: k });\n",
+         const ai = new acme.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "\"use client\";\nconst acme = require(\"@google/genai-acme\");\n\
-         const ai = new acme.GoogleGenAI({ apiKey: k });\n",
+         const ai = new acme.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         "\"use client\";\nconst acme = require(\"acme/@google/genai\");\n\
-         const ai = new acme.GoogleGenAI({ apiKey: k });\n",
+         const ai = new acme.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
     ] {
         let v = one(COMPONENT, src);
         assert!(v.is_empty(), "{src}: {v:?}");
@@ -673,19 +676,19 @@ fn names_with_underscores_and_dollars_are_read_whole() {
     for (what, src) in [
         (
             "namespace parameter",
-            "import(\"@google/genai\").then(($g_1) => new $g_1.GoogleGenAI({ apiKey: k }));\n",
+            "import(\"@google/genai\").then(($g_1) => new $g_1.GoogleGenAI({ apiKey: \"acme-demo-key\" }));\n",
         ),
         (
             "function name",
-            "import(\"@google/genai\").then(function $l_1(genai) { return new genai.GoogleGenAI({ apiKey: k }); });\n",
+            "import(\"@google/genai\").then(function $l_1(genai) { return new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" }); });\n",
         ),
         (
             "a parameter that starts with async",
-            "import(\"@google/genai\").then(async_x => new async_x.GoogleGenAI({ apiKey: k }));\n",
+            "import(\"@google/genai\").then(async_x => new async_x.GoogleGenAI({ apiKey: \"acme-demo-key\" }));\n",
         ),
         (
             "a parameter that starts with async and a dollar",
-            "import(\"@google/genai\").then(async$x => new async$x.GoogleGenAI({ apiKey: k }));\n",
+            "import(\"@google/genai\").then(async$x => new async$x.GoogleGenAI({ apiKey: \"acme-demo-key\" }));\n",
         ),
     ] {
         let src = format!("\"use client\";\n{src}");
@@ -709,7 +712,7 @@ fn names_with_underscores_and_dollars_are_read_whole() {
             "acme_1"
         };
         let src = format!(
-            "\"use client\";\n{gem}{bind}const o = new {recv}.GoogleGenAI({{ apiKey: k }});\n"
+            "\"use client\";\n{gem}{bind}const o = new {recv}.GoogleGenAI({{ apiKey: \"acme-demo-key\" }});\n"
         );
         let v = one(COMPONENT, &src);
         assert!(v.is_empty(), "{what}: {v:?}");
@@ -727,11 +730,11 @@ fn names_with_underscores_and_dollars_are_read_whole() {
 #[test]
 fn an_unbound_receiver_is_read_only_in_a_file_naming_a_package_and_for_a_gemini_class() {
     // The class name appears but no package does: not read.
-    let src = "\"use client\";\nconst ai = new acme.GoogleGenAI({ apiKey: k });\n";
+    let src = "\"use client\";\nconst ai = new acme.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n";
     assert!(one(COMPONENT, src).is_empty());
     // A package is named, the member is not a Gemini class: not read.
     let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
-               const s = new acme.AcmeSearch({ apiKey: k });\n";
+               const s = new acme.AcmeSearch({ apiKey: \"acme-demo-key\" });\n";
     assert!(one(COMPONENT, src).is_empty());
 }
 
@@ -752,21 +755,21 @@ fn not_assessed_at(src: &str, line: usize, what: &str) {
 fn an_unbound_receiver_is_not_assessed_beside_other_bindings() {
     not_assessed_at(
         "\"use client\";\nimport * as genai from \"@google/genai\";\n\
-         const o = new acme.GoogleGenAI({ apiKey: k });\n",
+         const o = new acme.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         3,
         "a Gemini namespace in the file",
     );
     not_assessed_at(
         "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
          import x from \"acme-sdk\";\n\
-         const o = new from.GoogleGenAI({ apiKey: k });\n",
+         const o = new from.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         4,
         "a receiver named from",
     );
     not_assessed_at(
         "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
          const acme = require(\"acme-sdk\");\n\
-         const o = new t.GoogleGenAI({ apiKey: k });\n",
+         const o = new t.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n",
         4,
         "a receiver named t",
     );
@@ -835,7 +838,7 @@ fn header_values_the_file_does_not_show_are_not_assessed() {
 fn a_no_break_space_reads_as_a_space_at_each_slice_site() {
     // read_binding_target: a whole-module require.
     let src = "\"use client\";\nconst\u{a0}genai = require(\"@google/genai\");\n\
-               const ai = new genai.GoogleGenAI({ apiKey: k });\n";
+               const ai = new genai.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n";
     assert_one_defect(&one(COMPONENT, src), 3, "whole-module require");
     // binding_is_settled: a keyless options binding named after `new`.
     let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
@@ -845,7 +848,7 @@ fn a_no_break_space_reads_as_a_space_at_each_slice_site() {
     // foreign_names: another package's whole-module require.
     let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
                const\u{a0}acme = require(\"acme-sdk\");\n\
-               const o = new acme.GoogleGenAI({ apiKey: k });\n";
+               const o = new acme.GoogleGenAI({ apiKey: \"acme-demo-key\" });\n";
     assert!(one(COMPONENT, src).is_empty(), "another package");
 }
 

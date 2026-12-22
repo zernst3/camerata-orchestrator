@@ -127,7 +127,7 @@ fn walk(
 }
 
 /// `arg` without the spaces and line ends around it.
-fn trimmed(view: &CodeView<'_>, arg: Range<usize>) -> Range<usize> {
+pub(super) fn trimmed(view: &CodeView<'_>, arg: Range<usize>) -> Range<usize> {
     let text = &view.code[arg.clone()];
     let start = arg.start + (text.len() - text.trim_start().len());
     let end = arg.end - (text.len() - text.trim_end().len());

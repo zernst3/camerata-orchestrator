@@ -25,7 +25,7 @@ const PATH: &str = "web/src/components/ChatBox.tsx";
 
 /// Browser code that switches an SDK client on for the browser: a Defect when it is read.
 const SWITCH: &str = "import OpenAI from \"openai\";\n\
-export const client = new OpenAI({ dangerouslyAllowBrowser: true });\n";
+export const client = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n";
 
 fn audit_req() -> crate::routes::AuditReq {
     serde_json::from_value(serde_json::json!({

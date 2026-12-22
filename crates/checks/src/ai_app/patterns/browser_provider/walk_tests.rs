@@ -16,7 +16,7 @@ use camerata_core::{CheckRunner, Role, RuleId};
 /// A browser fetch to a model host with an auth header, in a file whose path alone says nothing
 /// about where it runs (`src/lib/`, not `src/components/`).
 const CALL: &str = "export const ask = (k: string) =>\n\
-  fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: k } });\n";
+  fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: \"acme-demo-key\" } });\n";
 
 const VITE_MANIFEST: &str =
     "{\"name\": \"acme-kiosk\", \"devDependencies\": {\"vite\": \"5.0.0\"}}";
