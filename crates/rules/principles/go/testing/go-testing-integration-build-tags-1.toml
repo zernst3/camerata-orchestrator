@@ -1,5 +1,5 @@
 id = "GO-TESTING-INTEGRATION-BUILD-TAGS-1"
-version = 3
+version = 4
 title = "Integration tests are gated behind a //go:build integration build tag and live in *_integration_test.go files"
 domain = "go:testing"
 layer = "testing"
@@ -24,7 +24,7 @@ relevance = "go test documentation: build tags (//go:build) control which files 
 [decision]
 question = "How are tests that require external infrastructure (DB, network, queues) separated from unit tests?"
 default = "integration-build-tag"
-why = "go test ./... is the first command a developer runs to check correctness. If integration tests that require a running Postgres or external API are included in the default run, the suite becomes slow and fails in offline / CI-without-infra environments. The //go:build integration tag is the idiomatic Go mechanism for opt-in test categories. The *_integration_test.go file name convention communicates intent without opening the file. CI runs two steps: go test ./... for fast feedback and go test -tags=integration ./... for the full suite, each in its own stage."
+why = "go test ./... is the first command a developer runs to check correctness. If integration tests that require a running Postgres or external API are included in the default run, the suite becomes slow and fails in offline / CI-without-infra environments. The //go:build tag is a mechanism of the go tool that keeps a file out of the build until its tag is given. The *_integration_test.go file name convention communicates intent without opening the file. CI runs two steps: go test ./... for fast feedback and go test -tags=integration ./... for the full suite, each in its own stage."
 
 [[option]]
 id = "integration-build-tag"
