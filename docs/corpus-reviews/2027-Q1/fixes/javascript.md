@@ -126,6 +126,13 @@ for these five when the project chose the other option.
 | JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | `angular_di_right.ts` | silent | `angular_di_unsafe.ts` | reported: `new` on a service in a component |
 | JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | `angular_http_right.ts` | silent | `angular_http_unsafe.ts` | reported: the component injects `HttpClient` |
 
+### The counts a client reads
+
+`count_surfaces/before.json` was written again by its test. No count moved. The entries of all nine
+surfaces were compared with the same run on the old rules. What differs is the fingerprint of the library
+and, in `rehearsal_full`, the sources of JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 and
+JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1, which this area corrected.
+
 ### JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 does not report today
 
 The corrected text closes no hole by itself. The rule is offered by hand only (`opt_in_only`) and has
