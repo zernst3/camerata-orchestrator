@@ -143,3 +143,17 @@ async fn an_appointment_keeps_its_local_time_and_zone_name() {
     ])
     .await;
 }
+
+#[tokio::test]
+async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
+    check(&[Case {
+        rule: "ARCH-BOUNDARY-VALIDATION-1",
+        correct_code: &["enforces its own business rules when it is created or changed"],
+        still_a_fault: &[
+            "All HTTP input (body, query, path, headers) is parsed and validated",
+            "do not repeat those checks",
+        ],
+        gone: &["never re-validate"],
+    }])
+    .await;
+}
