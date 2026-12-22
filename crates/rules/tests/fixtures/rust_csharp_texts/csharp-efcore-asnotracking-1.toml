@@ -1,0 +1,16 @@
+rule = "CSHARP-EFCORE-ASNOTRACKING-1"
+gone = [
+    "Every LINQ query whose result is not subsequently",
+]
+
+[[silent]]
+code = "db.Orders.Select(o => new OrderDto(o.Id, o.Total)).ToListAsync()"
+because = "A Select projection whose result contains no entity instance needs no call"
+
+[[silent]]
+code = "options.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)"
+because = "unless the context sets NoTracking as its default"
+
+[[reported]]
+code = "return View(await db.Orders.ToListAsync()); // tracked, only read"
+because = "Queries that return entity instances only for reading have no AsNoTracking call"
