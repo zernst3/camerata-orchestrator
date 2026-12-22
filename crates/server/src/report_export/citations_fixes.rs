@@ -749,7 +749,7 @@ pub(crate) fn resolve_fix_inner(
     Some(fix_text::prepare(&instantiate_remediation(
         remediation,
         &finding.path,
-        &finding.captures,
+        &super::foreign_key_tables::with_foreign_key_tables(&finding.captures, &finding.snippet),
     )))
 }
 
@@ -906,6 +906,10 @@ pub(crate) fn generic_placeholder_filler(token: &str) -> &'static str {
         "schema" => "the affected schema",
         "policy" => "the affected policy",
         "path" | "file" => "the affected file",
+        // SQL-FK-CASCADE-FINANCIAL-1, when the quoted SQL does not show them (see
+        // `foreign_key_tables`).
+        "referencing-table" => "the affected table",
+        "referenced-table" => "the routine table",
         // P4: the secret-shaped floor rules' context-fact tokens (`onboard::audit::
         // enrich_secret_context` / `onboard::attach_secret_history_capture`). The first two
         // are always populated once the rule fires (the enrichment is unconditional and
