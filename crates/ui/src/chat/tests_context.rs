@@ -977,3 +977,23 @@ async fn the_registry_default_is_the_apps_default_model_not_the_first_listed() {
     let resp = super::fetch_models().await.expect("the registry loads");
     assert_eq!(resp.default, "claude-sonnet-5-5");
 }
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn choosing_the_router_inside_a_project_saves_the_router_for_that_project() {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p1/step-models"))
+        .and(body_json(
+            serde_json::json!({ "step": "chat", "model": "router" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    assert!(super::persist_chat_choice(&None, "router", Some("p1")).await);
+}

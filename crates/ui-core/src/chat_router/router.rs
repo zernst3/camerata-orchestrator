@@ -228,9 +228,13 @@ pub fn is_router_choice(picker: &str) -> bool {
 }
 
 /// What the picker shows: the operator's saved pick (the open project's Chat model role first,
-/// then the app-level chat model) when there is a real one, else the router. A blank, "default"
-/// or "router" saved value is no pick.
+/// then the app-level chat model) when there is a real one, else the router. A blank or "default"
+/// saved value is no pick. A project that saved "router" chose the router, so the app-level model
+/// is not looked at.
 pub fn initial_picker_value(project_role: Option<&str>, app_model: Option<&str>) -> String {
+    if project_role.is_some_and(|r| r.trim().eq_ignore_ascii_case(ROUTER_CHOICE)) {
+        return ROUTER_CHOICE.to_string();
+    }
     [project_role, app_model]
         .into_iter()
         .flatten()

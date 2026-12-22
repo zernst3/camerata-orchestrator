@@ -433,3 +433,14 @@ fn the_rule_index_row_is_an_agent_switch_that_is_off_by_default() {
         "Not saved. Rule index: the rule index must be On or Off. The previous value was kept."
     );
 }
+
+#[test]
+fn a_project_that_chose_the_router_shows_no_chat_model() {
+    let review = ReviewSettings {
+        chat_model: "router".to_string(),
+        ..ReviewSettings::default()
+    };
+    let values =
+        InspectionValues::of_project(&review, &StepModels::default(), ProjectBackend::Api, false);
+    assert_eq!(values.current(Stage::Chat), "");
+}

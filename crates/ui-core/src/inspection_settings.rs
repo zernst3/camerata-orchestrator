@@ -256,7 +256,13 @@ impl InspectionValues {
             rule_fit: review.rule_fit_model.clone(),
             duplicate_check: review.dup_check_model.clone(),
             clone_judge: review.clone_judge_model.clone(),
-            chat: review.chat_model.clone(),
+            // "router" is the chat's saved choice of no model, so the row reads as not set.
+            chat: Some(review.chat_model.clone())
+                .filter(|m| {
+                    !m.trim()
+                        .eq_ignore_ascii_case(crate::chat_router::ROUTER_CHOICE)
+                })
+                .unwrap_or_default(),
             backend,
             client_engagement,
         }

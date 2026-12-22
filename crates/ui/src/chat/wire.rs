@@ -181,20 +181,16 @@ pub(super) async fn persist_chat_choice(
     chosen: &str,
     project: Option<&str>,
 ) -> bool {
-    // The router is the default: choosing it clears the saved pick (a blank model clears it).
-    let chosen = if chosen
-        .trim()
-        .eq_ignore_ascii_case(camerata_ui_core::chat_router::ROUTER_CHOICE)
-    {
-        ""
-    } else if camerata_ui_core::models::is_registry_model(models, chosen) {
-        chosen
-    } else {
+    use camerata_ui_core::chat_router::ROUTER_CHOICE;
+    let router = chosen.trim().eq_ignore_ascii_case(ROUTER_CHOICE);
+    if !router && !camerata_ui_core::models::is_registry_model(models, chosen) {
         return false;
-    };
+    }
     match project.filter(|id| !id.trim().is_empty()) {
-        Some(id) => save_project_chat_model(id, chosen).await,
-        None => save_app_chat_model(chosen).await,
+        // A project keeps the word "router": a blank role would let the app-level model back in.
+        Some(id) => save_project_chat_model(id, if router { ROUTER_CHOICE } else { chosen }).await,
+        // Outside a project the router is the default, so choosing it clears the saved model.
+        None => save_app_chat_model(if router { "" } else { chosen }).await,
     }
 }
 

@@ -356,3 +356,16 @@ fn the_router_choice_is_no_override_and_a_pick_is() {
         ("claude-fable-5-2".to_string(), true)
     );
 }
+
+#[test]
+fn the_router_saved_for_a_project_beats_an_app_level_model() {
+    assert_eq!(
+        initial_picker_value(Some("router"), Some("claude-opus-5")),
+        ROUTER_CHOICE
+    );
+    // A blank project role is no choice: the app-level model still counts.
+    assert_eq!(
+        initial_picker_value(Some(""), Some("claude-opus-5")),
+        "claude-opus-5"
+    );
+}
