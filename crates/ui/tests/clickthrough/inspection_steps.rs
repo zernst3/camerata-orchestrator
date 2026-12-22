@@ -18,16 +18,6 @@ impl Stack {
         self.settle(before, landing.boot_reads);
     }
 
-    /// Open the review shell on the inspection that has just finished (the **Review** button of
-    /// the finished run) and wait for its tree to draw (#1192).
-    pub fn open_review(&self) {
-        let before = self.mark();
-        self.click("#review-open", "Review");
-        self.wait_text(".triage-tab", "Tree");
-        self.wait_for("the review tree", "T.count('.tree-node') > 0");
-        self.settle(before, &["/review/tree"]);
-    }
-
     /// Add the seeded repository and propose rules, as a person does (#1193): browse to the
     /// repository's folder (the folder dialog answers with the seed's clone) and press **Propose
     /// rules**. The Inspection screen must be showing. The "This run" block comes up with the

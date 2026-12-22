@@ -8,9 +8,7 @@ use crate::test_harness;
 
 #[component]
 fn MismatchPage(props: MismatchScreenProps) -> Element {
-    rsx! {
-        MismatchScreen { ui_build: props.ui_build, server: props.server, packaged: props.packaged }
-    }
+    rsx! { MismatchScreen { ui_build: props.ui_build, server: props.server } }
 }
 
 fn build_mismatch() -> String {
@@ -25,8 +23,6 @@ fn build_mismatch() -> String {
             },
             folders: Default::default(),
             mismatch: crate::build_guard::Mismatch::Build,
-            // The developer's screen: the baseline images show the `cargo run` build.
-            packaged: false,
         },
     )
 }

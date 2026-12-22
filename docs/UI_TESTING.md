@@ -221,35 +221,6 @@ Two mounts:
   in the seed makes the app read that provider's model list, which is listed but allowed).
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
   start an inspection and land on Review.
-  `golden_path.rs` (#1192) is the one test that walks the operator's whole client path in order,
-  from an app with no project to an exported client package: see **The golden path** below.
-
-**The golden path (#1192).** `crates/ui/tests/clickthrough/golden_path.rs`, one test
-(`golden_path::the_golden_path`), run with
-`cargo test -p camerata-ui --features liveview-review --test clickthrough golden_path` or by
-`scripts/clickthrough.sh golden_path`. It starts on `Seed::FreshApp` (the base project removed
-through the app's own delete route after its clone is copied aside as the local test remote, so
-the app lists no project) and runs one named function per step of the client path: open a fresh
-app, Settings (the Anthropic key is typed and saved there) and create the project (a client
-engagement by default), add the repository by its GitHub address (cloned from a local test remote
-into the folder the app offers), propose rules (the first press fails and **Retry** proposes them) and
-set the inspection, estimate and pre-flight and run, review (merge the "Possible duplicate" row into
-its carrier, then Confirm every row the release gate holds, which is every major problem), export the
-client package and check its members and that its text never says "scan" (A9a), then quit the app,
-open it again, open the inspection from Saved inspections and export it again with the same results.
-The one Confirmed that asks a reason is the carrier's at src/config/storage.rs:6: its place question names
-the carrier's rule and commits with a typed reason, and the path fails if any other row asks.
-Saving the key makes the server read the provider's model list once; the path allows that one read
-(`assert_no_model_calls_except`) and no other, and the app opened again makes none.
-Each step asserts what the operator sees (the text, the counts and the enabled state), and every
-move between screens goes through `Screen`, `open_screen` and `wait_for_screen` in `support.rs` and
-`create_project` and `open_review` in `inspection_steps.rs`.
-A step this path cannot walk is not faked: a `STEP MARKER` comment
-says where it is proved instead (A0 the packaged app, by `scripts/check-app.sh` on a Mac; A7 a crash
-and resume, by `clickthrough_crash_resume.rs`; A9b a deterministic only inspection exports with no
-key, by `clickthrough_det_only_no_key.rs`). `A11_LOG` in the file lists every point where the path asked the operator something with no default, needed the
-docs or waited without saying why; each becomes a story under #1190. The client engagement refuses
-a build with uncommitted changes, so commit before running it.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,

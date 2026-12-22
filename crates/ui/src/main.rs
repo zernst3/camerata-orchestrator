@@ -9,8 +9,6 @@
 //!
 //! Run it with:
 //!     cargo run -p camerata-ui
-//! or build the packaged Mac app, `Camerata.app`, with `scripts/build-app.sh` (#1184; the
-//! `packaged` module holds what differs when it runs from the bundle).
 //! (or `dx serve` from crates/ui if you have the Dioxus CLI and prefer hot-reload).
 //!
 //! The review gallery (static pages from fixtures, no window) is this binary's `gallery` subcommand:
@@ -35,7 +33,6 @@ mod design;
 mod gallery;
 pub mod loading;
 pub mod md;
-mod packaged;
 mod provider_safety;
 mod readiness_gate;
 mod routines;
@@ -151,17 +148,7 @@ fn App() -> Element {
     use_hook(|| {
         std::thread::spawn(|| match tokio::runtime::Runtime::new() {
             Ok(rt) => rt.block_on(async {
-                let mut cfg = server_process::ServerLaunchConfig::for_addr(&bff_addr());
-                // A packaged app opened from Finder has the minimal system PATH; its server gets
-                // the usual install folders added (#1184, `packaged::server_env`).
-                // It also starts the server in the checkout it was built from, not in `/`.
-                let is_packaged = packaged::running_packaged();
-                cfg.extra_env.extend(packaged::server_env(is_packaged));
-                cfg.current_dir = packaged::server_dir(
-                    is_packaged,
-                    packaged::built_checkout().as_deref(),
-                    std::path::Path::is_dir,
-                );
+                let cfg = server_process::ServerLaunchConfig::for_addr(&bff_addr());
                 match server_process::ensure_server_running(&cfg).await {
                     Ok(guard) => server_process::hold_for_app_lifetime(guard),
                     // ensure_server_running already exhausted the takeover retries;

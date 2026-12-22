@@ -52,8 +52,11 @@ impl Stack {
     /// [`Self::open_site_detail`] without the step that takes the focus off the tree: the tree
     /// still holds it when this returns.
     pub fn open_site_detail_holding_the_tree_focus(&self, place: &str) {
+        self.install_follow_probe();
         self.install_layout_probe();
-        let after = self.press_row(".site-row .col-loc", place);
+        let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
+        let before = self.mark();
+        self.click(".site-row .col-loc", place);
         self.wait_for(
             "the detail pane",
             &format!(
@@ -61,45 +64,11 @@ impl Stack {
                 js_str(place)
             ),
         );
-        after.wait(self);
-    }
-
-    /// Click the first tree row matching `selector` and `text` and say what to wait for before
-    /// the pane is pressed: [`AfterRowPress::wait`] waits for the page's follow-scroll and lets the
-    /// page settle. Call it after the test's own wait for the pane to show (#1193).
-    pub fn press_row(&self, selector: &str, text: &str) -> AfterRowPress {
-        let after = self.begin_row_press();
-        self.click(selector, text);
-        after
-    }
-
-    /// Note where the page stands just before a tree row is pressed by other means (a script that
-    /// picks one of several twins), for [`AfterRowPress::wait`] (#1193).
-    pub fn begin_row_press(&self) -> AfterRowPress {
-        self.install_follow_probe();
-        AfterRowPress {
-            followed: self.js("window.__followed").as_u64().unwrap_or(0),
-            mark: self.mark(),
-        }
-    }
-}
-
-/// What a tree row press waits on once its pane shows (see [`Stack::press_row`]).
-#[allow(dead_code)]
-pub struct AfterRowPress {
-    followed: u64,
-    mark: usize,
-}
-
-#[allow(dead_code)]
-impl AfterRowPress {
-    /// Wait for the page's follow-scroll to have run since the press, then let the page settle.
-    pub fn wait(&self, stack: &Stack) {
-        stack.wait_for(
+        self.wait_for(
             "the page to follow the cursor to its row",
-            &format!("window.__followed > {}", self.followed),
+            &format!("window.__followed > {before_follow}"),
         );
-        stack.settle(self.mark, &[]);
+        self.settle(before, &[]);
     }
 }
 
