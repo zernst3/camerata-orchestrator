@@ -3,7 +3,9 @@
 //! model that decides whether a rule lands. No model runs here: this test holds that each unsafe
 //! case has a fault the rule names, that the correct case does not have it, and that no case is left
 //! out. `shared.config.toml` is the `supabase/config.toml` that a pair without settings of its own
-//! stands next to. The rules with a check in code have their planted code beside that check.
+//! stands next to, `shared.deploy.yml` the workflow that pushes the settings and `shared.billing.sql`
+//! the migration beside the pair for the exposed schemas. The rules with a check in code have their
+//! planted code beside that check.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -51,7 +53,7 @@ const CASES: &[Case] = &[
         name: "anon_signin",
         ext: "sql",
         allowed: "as restrictive for insert to authenticated",
-        fault: "create policy \"read own payouts\"",
+        fault: "create policy \"signed in users request payouts\"",
         named: "none of them reference `is_anonymous` or call a helper that does",
     },
     Case {
@@ -146,7 +148,7 @@ const CASES: &[Case] = &[
         rule: "SUPABASE-AUTH-MFA-PRIVILEGED-1",
         name: "mfa_level",
         ext: "ts",
-        allowed: "getAuthenticatorAssuranceLevel(jwt)",
+        allowed: "level?.currentLevel !== \"aal2\"",
         fault: "level?.nextLevel !== \"aal2\"",
         named: "not its `nextLevel`",
     },
@@ -205,7 +207,11 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
 
 #[test]
 fn every_file_belongs_to_a_case() {
-    let mut wanted = vec!["shared.config.toml".to_string()];
+    let mut wanted = vec![
+        "shared.billing.sql".to_string(),
+        "shared.config.toml".to_string(),
+        "shared.deploy.yml".to_string(),
+    ];
     for case in CASES {
         wanted.push(format!("{}_right.{}", case.name, case.ext));
         wanted.push(format!("{}_unsafe.{}", case.name, case.ext));
@@ -217,4 +223,22 @@ fn every_file_belongs_to_a_case() {
     wanted.sort();
     found.sort();
     assert_eq!(found, wanted);
+}
+
+/// The code has to show why a case is correct. A comment may only name the file that comes next, so
+/// that a model never takes the answer from a sentence no code holds.
+#[test]
+fn a_comment_in_a_case_only_names_a_file() {
+    for entry in std::fs::read_dir(folder()).expect("the folder") {
+        let file = entry.expect("an entry").file_name().into_string().unwrap();
+        for line in read(&file).lines() {
+            let line = format!(" {}", line.trim());
+            for sign in [" // ", " # ", " -- ", " /*", " {/*", " <!--"] {
+                if let Some((_, comment)) = line.split_once(sign) {
+                    let names_a_file = comment.contains('.') && !comment.contains(' ');
+                    assert!(names_a_file, "{file}: `{}`", line.trim());
+                }
+            }
+        }
+    }
 }

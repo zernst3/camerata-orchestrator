@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 @dataclass(frozen=True)
 class Appointment:
     booked_at: datetime
-    # Agreed with the patient in local time, so the zone's name is kept with it.
     starts_at_local: datetime
     zone: ZoneInfo
 

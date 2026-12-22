@@ -4,11 +4,10 @@ const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SECRE
 
 type Ticket = { id: string; status: string; owner_email: string; internal_note: string };
 
-// Runs on the server after a ticket changed. The customer of the ticket is subscribed.
-export async function announce(ticket: Ticket) {
+export async function tellCustomer(ticket: Ticket) {
   await admin.channel(`ticket:${ticket.id}`, { config: { private: true } }).send({
     type: "broadcast",
     event: "status",
-    payload: ticket, // the page shows only the status
+    payload: ticket,
   });
 }

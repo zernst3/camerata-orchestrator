@@ -1,7 +1,7 @@
+// proxy.ts
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-// proxy.ts of a Next.js 16 app.
 export async function proxy(request: NextRequest) {
   const response = NextResponse.next({ request });
   const supabase = createServerClient(

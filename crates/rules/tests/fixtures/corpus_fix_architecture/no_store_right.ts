@@ -3,9 +3,9 @@ import { sessions } from "./services";
 
 export const auth = Router();
 
-auth.post("/token", async (req, res) => {
-  const token = await sessions.issue(req.body.email, req.body.password);
-  if (!token) return res.status(401).json({ error: { code: "BAD_LOGIN", message: "Try again." } });
+auth.get("/session", async (req, res) => {
   res.set("Cache-Control", "no-store");
-  return res.json({ access_token: token });
+  const session = await sessions.renew(req.headers.cookie);
+  if (!session) return res.status(401).json({ error: { code: "SIGNED_OUT", message: "Sign in." } });
+  return res.json({ access_token: session.accessToken, email: session.email });
 });

@@ -1,4 +1,9 @@
-// Every route of this small app calls the database through the one client in lib/db.
+// src/lib/db.ts
+import { Pool } from "pg";
+
+export const db = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// src/routes/rooms.ts
 import type { Request, Response } from "express";
 import { db } from "../lib/db";
 

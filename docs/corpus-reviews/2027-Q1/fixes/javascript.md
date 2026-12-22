@@ -91,12 +91,17 @@ what a model reports with the new text has not been measured.
 
 ### The code cases for the run with a real model
 
-Each of the 17 rules that change what is reported has one correct and one unsafe piece of code in
+Each of the 17 rules that change what is reported has a correct and an unsafe piece of code in
 `crates/rules/tests/fixtures/corpus_fix_javascript/`, named `<case>_right` and `<case>_unsafe`. The two
 differ by the fault, and the unsafe one uses the function the rule's text names where it names one
 (`use` in a try block, an Effect Event next to a missing dependency, a model next to a changed prop).
-Put `versions.package.json` next to a case as `package.json`: the answers for TypeScript and Angular
-depend on the version. `crates/rules/tests/javascript_2027_q1_code_cases.rs` holds that every unsafe
+JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 has two pairs: one for the check in `ngOnInit`, which was a fault
+before, and one for a guard as the only access control, which is new. The correct case of the first has
+no server at all.
+Put `versions.package.json` next to a case as `package.json` and save the two `strict_mode` cases as
+`tsconfig.json`: the answers for TypeScript and Angular depend on the version and the inspection reads a
+type check from the build script. A comment in a case only names a file, so the code itself has to show
+why a case is correct. `crates/rules/tests/javascript_2027_q1_code_cases.rs` holds that every unsafe
 case has a fault its rule names and that its correct twin does not. **No model has judged them yet.**
 
 Five of the rules are of the kind `decision`: JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1,
@@ -123,12 +128,15 @@ for these five when the project chose the other option.
 | JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 | `angular_template_logic_right.ts` | silent | `angular_template_logic_unsafe.ts` | reported: chained conditions and nested ternaries in the template |
 | JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 | `redux_serializable_right.ts` | silent | `redux_serializable_unsafe.ts` | reported: a `Date` in the state, with the check switched off |
 | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | `angular_route_guard_right.ts` | silent | `angular_route_guard_unsafe.ts` | reported: the check stands in `ngOnInit` and the route has no guard |
+| JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | `angular_route_guard_server_right.ts` | silent | `angular_route_guard_server_unsafe.ts` | reported: the route has a guard and the server gives the invoices to anyone |
 | JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | `angular_di_right.ts` | silent | `angular_di_unsafe.ts` | reported: `new` on a service in a component |
 | JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | `angular_http_right.ts` | silent | `angular_http_unsafe.ts` | reported: the component injects `HttpClient` |
 
 ### The counts a client reads
 
-`count_surfaces/before.json` was written again by its test. No count moved. The entries of all nine
+`count_surfaces/before.json` was written again by its test. The label of
+JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1 changed after that, so the lock and this file are made again once,
+in the PR that lands all areas. No count moved. The entries of all nine
 surfaces were compared with the same run on the old rules. What differs is the fingerprint of the library
 and, in `rehearsal_full`, the sources of JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 and
 JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1, which this area corrected.
@@ -399,6 +407,11 @@ tools is unchanged and was not checked. Pages at `github.com` were opened as the
 - Says: "Vue.js: List Rendering: a method where a computed property is not feasible <https://vuejs.org/guide/essentials/list.html>"
 
 ### JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1
+
+**Label of option 1**
+
+- Said: "Props down; events up; no direct method calls or shared mutable state"
+- Says: "Props down; events up; no method call a prop or an event can express and no shared mutable state"
 
 **Directive of option 1**
 

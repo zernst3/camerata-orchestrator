@@ -143,6 +143,14 @@ const CASES: &[Case] = &[
         named: "performed inside component lifecycle hooks (ngOnInit)",
     },
     Case {
+        rule: "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1",
+        name: "angular_route_guard_server",
+        ext: "ts",
+        allowed: "if (!session) return Response.json({ error: \"sign in\" }, { status: 401 });",
+        fault: "return Response.json(await everyInvoice());",
+        named: "is never the sole access control",
+    },
+    Case {
         rule: "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
         name: "angular_di",
         ext: "ts",
@@ -213,4 +221,22 @@ fn every_file_belongs_to_a_case() {
     wanted.sort();
     found.sort();
     assert_eq!(found, wanted);
+}
+
+/// The code has to show why a case is correct. A comment may only name the file that comes next, so
+/// that a model never takes the answer from a sentence no code holds.
+#[test]
+fn a_comment_in_a_case_only_names_a_file() {
+    for entry in std::fs::read_dir(folder()).expect("the folder") {
+        let file = entry.expect("an entry").file_name().into_string().unwrap();
+        for line in read(&file).lines() {
+            let line = format!(" {}", line.trim());
+            for sign in [" // ", " # ", " -- ", " /*", " {/*", " <!--"] {
+                if let Some((_, comment)) = line.split_once(sign) {
+                    let names_a_file = comment.contains('.') && !comment.contains(' ');
+                    assert!(names_a_file, "{file}: `{}`", line.trim());
+                }
+            }
+        }
+    }
 }
