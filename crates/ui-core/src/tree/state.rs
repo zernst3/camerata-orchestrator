@@ -312,17 +312,7 @@ impl TreeState {
     /// Show another view. A cursor on a row the new view hides goes to the row's group.
     pub fn set_view(&mut self, view: super::views::ViewState) {
         self.view = view;
-        // A tick on a row the new view hides would go into the next batch unseen: untick it.
-        if !self.ticked.is_empty() {
-            let hidden: BTreeSet<String> = self
-                .loaded
-                .values()
-                .flat_map(|l| l.rows.iter())
-                .filter(|r| !super::views::visible_in(&self.view, r))
-                .map(|r| r.site_key.clone())
-                .collect();
-            self.ticked.retain(|k| !hidden.contains(k));
-        }
+        self.untick_hidden();
         if let Some(TreeRef::Site { node, key }) = self.cursor.clone() {
             let hidden = self
                 .site(&node, &key)
@@ -409,6 +399,7 @@ impl TreeState {
         match self.cursor.as_ref() {
             None => CursorKind::None,
             Some(TreeRef::Node(_)) => CursorKind::Node,
+            Some(TreeRef::Site { .. }) if self.cursor_row_left() => CursorKind::LeftSite,
             Some(TreeRef::Site { .. }) => {
                 if self.cursor_site().is_some_and(is_outlier) {
                     CursorKind::OutlierSite
@@ -623,6 +614,7 @@ impl TreeState {
                 });
             }
         }
+        self.untick_hidden();
     }
 
     /// A read failed. The sites that did load stay; the node shows the reason and a Retry.

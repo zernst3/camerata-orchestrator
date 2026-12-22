@@ -124,6 +124,11 @@ mod queue_replaced;
 #[path = "clickthrough/review_round2.rs"]
 mod review_round2;
 
+/// Decision keys pressed one after another under each tab, in both orders: each decides the row
+/// that shows the cursor and no other.
+#[path = "clickthrough/decision_keys.rs"]
+mod decision_keys;
+
 /// #1544: the internal review timer runs in the Tree lane: a row and a group decided there are
 /// read back from the saved draft with their decision time, Undo takes them out, the Queue feeds
 /// the same log, and idle minutes are not counted.

@@ -33,6 +33,7 @@ use std::rc::Rc;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, TreeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::tree::after_decision;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
@@ -1339,6 +1340,7 @@ pub(crate) fn TreeHost(
             false
         },
     );
+    let mut saving = use_signal(after_decision::Saving::default);
     let decide_site = use_callback({
         let api = api.clone();
         let review = review.clone();
@@ -1346,12 +1348,21 @@ pub(crate) fn TreeHost(
             if refuses.call((node.clone(), key.clone(), st)) {
                 return;
             }
+            // One decision of a row at a time: a second key pressed before the first is saved is
+            // for the next row, and would replace this one's record.
+            let started = saving.write().begin(&key, st);
+            if let Err(why) = started {
+                if let Some(why) = why {
+                    toast.call((crate::toast::ToastKind::Info, why));
+                }
+                return;
+            }
             let row = state.peek().site(&node, &key).cloned();
             let run = run_id();
             let api = api.clone();
             let review = review.clone();
             spawn(async move {
-                match super::site_detail::post_ruling(
+                let answer = super::site_detail::post_ruling(
                     &*api.writes,
                     row.as_ref(),
                     &key,
@@ -1359,9 +1370,13 @@ pub(crate) fn TreeHost(
                     &reason,
                     &run,
                 )
-                .await
-                {
+                .await;
+                saving.write().done(&key);
+                match answer {
                     Ok((decision, note)) => {
+                        // The row says so now, and leaves a tab it is not under any more, so the
+                        // next key cannot find it while the pages are read again.
+                        state.write().row_decided(&key, &decision);
                         if let (Some(review), Some(row)) = (review.as_ref(), row.as_ref()) {
                             review.decided_rows(&[timing::site_row_ref(row)]);
                         }
@@ -1905,6 +1920,10 @@ pub(crate) fn TreeHost(
                     detail.open(key, &row, &ctx);
                 }
             }
+            TreeCommand::RowLeft => toast.call((
+                crate::toast::ToastKind::Info,
+                after_decision::ROW_LEFT.to_string(),
+            )),
             TreeCommand::OpenCode => open_code.call(()),
             TreeCommand::OpenStack => open_stack.call(()),
             TreeCommand::Site(_) => {}
