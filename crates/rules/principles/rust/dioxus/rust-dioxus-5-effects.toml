@@ -1,5 +1,5 @@
 id = "RUST-DIOXUS-5"
-version = 3
+version = 4
 title = "Side effects run inside use_effect; dependencies auto-track from signal reads in the closure"
 domain = "rust:dioxus"
 layer = "framework"
@@ -12,21 +12,21 @@ verification = "grounded"
 [decision]
 question = "How do Dioxus components run side effects, and how are the effect's dependencies determined?"
 default = "side-effects-run-inside-use-effect-dependencies"
-why = "Auto-tracking from signal reads is more correct than the manual dependency arrays seen in other frameworks because a contributor cannot forget to list a dependency: the effect simply does not re-run if the value was not read. But the property only holds if the rule is followed: every piece of state the effect depends on must be a signal it reads inside the closure. Spawning async work for data fetching from an effect is the legacy fetch-from-effect pattern from other ecosystems; the resource hook exists precisely to remove that boilerplate and to centralize the loading and error lifecycle. Passing a manual dependency array to the effect hook is an anti-pattern the framework actively wants the code not to use, since the framework's auto-tracking already handles the dependency question correctly and the manual array reintroduces the forget-a-dependency bug. Fetching data inside an effect rather than the resource hook works mechanically but forces every component to re-implement the loading-and-error-and-refresh plumbing the resource hook already provides, and bugs leak in the re-implementation. Placing side effects in the component body outside any effect hook runs them on every render, which produces double-fires and state desync that the effect hook exists to prevent."
+why = "Auto-tracking from signal reads is more correct than the manual dependency arrays seen in other frameworks because a contributor cannot forget to list a dependency: the effect simply does not re-run if the value was not read. But the property only holds if the rule is followed: every piece of state the effect depends on must be a signal it reads inside the closure. Spawning async work for data fetching from an effect is the legacy fetch-from-effect pattern from other ecosystems; the resource hook exists precisely to remove that boilerplate and to centralize the loading and error lifecycle. Signals need no dependency list. Values that are not reactive (such as plain props) do need one. The framework offers `use_reactive` for that. A hand-kept list of signals only brings back the forget-a-dependency bug. Fetching data inside an effect rather than the resource hook works mechanically but forces every component to re-implement the loading-and-error-and-refresh plumbing the resource hook already provides, and bugs leak in the re-implementation. Placing side effects in the component body outside any effect hook runs them on every render, which produces double-fires and state desync that the effect hook exists to prevent."
 
 [[option]]
 id = "side-effects-run-inside-use-effect-dependencies"
 label = "Side effects run inside use_effect; dependencies auto-track from signal reads in the closure"
-directive = "Side effects (telemetry emission, scroll-to-top on route change, manual DOM measurement, third-party widget initialization) run inside the framework's effect hook. Dependencies are tracked automatically from the signals the closure reads; there is no manual dependency array. Data fetching does NOT belong in an effect; use the resource hook for that. Cleanup runs through the drop implementation of state captured by the closure, the same way the framework cleans up any other state when a tracked signal changes."
+directive = "Side effects (telemetry emission, scroll-to-top on route change, manual DOM measurement, third-party widget initialization) run inside the framework's effect hook. Dependencies are tracked automatically from the signals the closure reads; signals need no dependency list, and values that are not reactive are listed with `use_reactive`. Data fetching does NOT belong in an effect; use a data hook such as the resource hook for that. Cleanup when the component goes away runs in `use_drop`. The closure is kept between runs, so undo the work of the previous run at the start of the next one."
 remediation = """
-Move the side effect currently running directly in the component body (or driven by a manually-maintained dependency array) into the framework's effect hook, relying on automatic dependency tracking from the signals the closure reads. Move any data fetching currently done inside an effect hook to the resource hook instead. Verify by confirming the side effect no longer runs on every render, only when its actual signal dependencies change.
+Move the side effect currently running directly in the component body (or driven by a hand-kept list of signals) into the framework's effect hook, relying on automatic dependency tracking from the signals the closure reads. Move any data fetching currently done inside an effect hook to the resource hook instead. Verify by confirming the side effect no longer runs on every render, only when its actual signal dependencies change.
 """
 why = "Auto-tracking from signal reads is more correct than the manual dependency arrays seen in other frameworks because a contributor cannot forget to list a dependency: the effect simply does not re-run if the value was not read."
 
 [[option]]
 id = "side-effects-use-the-framework-s-effect-hook-wit"
 label = "Effect hook with manual dependency array"
-directive = "side effects use the framework's effect hook with a manually maintained dependency array, rather than relying on auto-tracking from signal reads inside the closure"
+directive = "side effects use the framework's effect hook with a hand-kept list of signals (`use_reactive` for plain props is fine), rather than relying on auto-tracking from signal reads inside the closure"
 why = "Reintroduces the forget-a-dependency bug the framework's auto-tracking was specifically designed to eliminate: a contributor who adds a new signal read inside the closure but forgets to list it in the array gets an effect that does not re-run when that value changes, producing stale-effect bugs that are hard to attribute."
 
 [[option]]

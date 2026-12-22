@@ -1,0 +1,21 @@
+rule = "RUST-DIOXUS-5"
+gone = [
+    "there is no manual dependency array",
+    "Cleanup runs through the drop implementation",
+]
+
+[[silent]]
+code = "use_effect(use_reactive!(|(order_id,)| track_view(order_id)));"
+because = "values that are not reactive are listed with `use_reactive`"
+
+[[silent]]
+code = "use_drop(move || widget.peek().destroy());"
+because = "Cleanup when the component goes away runs in `use_drop`"
+
+[[reported]]
+code = "use_effect(move || { spawn(async move { orders.set(load().await) }); });"
+because = "Data fetching does NOT belong in an effect"
+
+[[reported]]
+code = "fn Page() -> Element { track_view(); rsx! { ... } }"
+because = "run inside the framework's effect hook"
