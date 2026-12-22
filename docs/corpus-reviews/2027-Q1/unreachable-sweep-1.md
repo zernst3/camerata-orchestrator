@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 135 addresses on 67 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 156 addresses on 72 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -10,16 +10,20 @@ arxiv.org
 blog.cleancoder.com
 cbea.ms
 cheatsheetseries.owasp.org
+cloud.google.com
 codeql.github.com
 commitlint.js.org
 continuousdelivery.com
+csrc.nist.gov
 datatracker.ietf.org
 deepmind.google
 devblogs.microsoft.com
+developer.hashicorp.com
 developer.mozilla.org
 developer.paypal.com
 developers.google.com
 diataxis.fr
+docs.aws.amazon.com
 docs.djangoproject.com
 docs.github.com
 docs.python.org
@@ -62,6 +66,7 @@ testing.googleblog.com
 trunkbaseddevelopment.com
 www.amazon.com
 www.cisa.gov
+www.cisecurity.org
 www.cognitect.com
 www.conventionalcommits.org
 www.manning.com
@@ -107,10 +112,14 @@ www.wiley.com
 - https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html: SEC-NO-COMMAND-INJECTION-1
 - https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html: SEC-NO-RAW-SQL-CONCAT-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: CICD-SECRETS-VIA-SECRETS-STORE-1 SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: ARCH-IAC-1 CICD-SECRETS-VIA-SECRETS-STORE-1 SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
+
+### cloud.google.com
+
+- https://cloud.google.com/storage/docs/public-access-prevention: IAC-TERRAFORM-PUBLIC-BUCKET-1
 
 ### codeql.github.com
 
@@ -124,6 +133,10 @@ www.wiley.com
 
 - https://continuousdelivery.com/: ORCH-ENV-GATED-QUALITY-1
 
+### csrc.nist.gov
+
+- https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final: IAC-TERRAFORM-ENCRYPTION-AT-REST-1 IAC-TERRAFORM-WILDCARD-IAM-POLICY-1
+
 ### datatracker.ietf.org
 
 - https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/: ARCH-IDEMPOTENCY-KEYS-1
@@ -135,6 +148,13 @@ www.wiley.com
 ### devblogs.microsoft.com
 
 - https://devblogs.microsoft.com/devops/release-flow-how-we-do-branching-on-the-vsts-team/: ARCH-TRIGGER-ENV-1
+
+### developer.hashicorp.com
+
+- https://developer.hashicorp.com/terraform/language/backend/s3: IAC-TERRAFORM-REMOTE-STATE-1
+- https://developer.hashicorp.com/terraform/language/manage-sensitive-data: IAC-TERRAFORM-REMOTE-STATE-1
+- https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle: IAC-TERRAFORM-DELETION-PROTECTION-1
+- https://developer.hashicorp.com/terraform/language/state/locking: IAC-TERRAFORM-REMOTE-STATE-1
 
 ### developer.mozilla.org
 
@@ -152,6 +172,22 @@ www.wiley.com
 ### diataxis.fr
 
 - https://diataxis.fr/: PROC-STORY-DOCS-1
+
+### docs.aws.amazon.com
+
+- https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html: IAC-TERRAFORM-ENCRYPTION-AT-REST-1
+- https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html: IAC-TERRAFORM-DELETION-PROTECTION-1
+- https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.WorkingWithRDSInstanceinaVPC.html: IAC-TERRAFORM-DATABASE-EXPOSURE-1
+- https://docs.aws.amazon.com/AmazonS3/latest/userguide/ServerLogs.html: IAC-TERRAFORM-ACCESS-LOGGING-1
+- https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html: IAC-TERRAFORM-PUBLIC-BUCKET-1
+- https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html: IAC-TERRAFORM-WILDCARD-IAM-POLICY-1
+- https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html: IAC-TERRAFORM-ACCESS-LOGGING-1
+- https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html: IAC-TERRAFORM-ENCRYPTION-AT-REST-1 IAC-TERRAFORM-NETWORK-EXPOSURE-1
+- https://docs.aws.amazon.com/securityhub/latest/userguide/elb-controls.html: IAC-TERRAFORM-ACCESS-LOGGING-1
+- https://docs.aws.amazon.com/securityhub/latest/userguide/iam-controls.html: IAC-TERRAFORM-WILDCARD-IAM-POLICY-1
+- https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html: IAC-TERRAFORM-DATABASE-EXPOSURE-1 IAC-TERRAFORM-DELETION-PROTECTION-1 IAC-TERRAFORM-ENCRYPTION-AT-REST-1
+- https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html: IAC-TERRAFORM-ACCESS-LOGGING-1 IAC-TERRAFORM-PUBLIC-BUCKET-1
+- https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html: IAC-TERRAFORM-NETWORK-EXPOSURE-1
 
 ### docs.djangoproject.com
 
@@ -362,6 +398,10 @@ www.wiley.com
 
 - https://www.cisa.gov/known-exploited-vulnerabilities-catalog: SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
 
+### www.cisecurity.org
+
+- https://www.cisecurity.org/benchmark/amazon_web_services: IAC-TERRAFORM-DATABASE-EXPOSURE-1 IAC-TERRAFORM-NETWORK-EXPOSURE-1 IAC-TERRAFORM-PUBLIC-BUCKET-1 IAC-TERRAFORM-WILDCARD-IAM-POLICY-1
+
 ### www.cognitect.com
 
 - https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions: ORCH-CONTEXT-OVERRIDE-1 SPIRIT-DOC-DECISIONS-1
@@ -377,6 +417,7 @@ www.wiley.com
 ### www.oreilly.com
 
 - https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/: ORCH-CONFORMANCE-1
+- https://www.oreilly.com/library/view/infrastructure-as-code/9781098114664/: ARCH-IAC-1
 
 ### www.pcisecuritystandards.org
 
