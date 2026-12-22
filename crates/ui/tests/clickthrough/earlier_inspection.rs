@@ -2,10 +2,10 @@
 //! project: the first run, every held row released, and the rerun with the moved lines (the
 //! latest). The review lanes are opened on
 //! the first one, the way #419's **Open** opens it: the screen says it is read only, a decision is
-//! refused by the server and nothing is written, its export is sent and not refused for being
-//! earlier (#1189), and **Open latest** shows the latest.
+//! refused by the server and nothing is written, its own package is exported and saved (#1189), and
+//! **Open latest** shows the latest.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::support::{self, Seed, Stack};
 use super::{open_subgroup, place_of, Model};
@@ -53,15 +53,25 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
 
     // The export panel under the lanes exports the inspection on screen, the earlier one, from
     // its own report (#1189): an earlier inspection is exported again, not refused as read only.
-    // First on the page, so no other toast is up. (Whether the package builds is the server
-    // tests' and the saved-inspections story's to prove; here the request names the earlier
-    // inspection and the server does not refuse it for being earlier.)
+    // Every row the first run held was ruled on before the rerun was recorded, so nothing is held
+    // and the package is saved. First on the page, so no other toast is up.
+    let saved = stack.data.path().join("earlier.zip");
+    stack.script_platform(&json!({ "saves": [saved] }));
+    let calls = stack.platform_calls().len();
     let mark = stack.mark();
     stack.click(
         ".audit-export-panel [data-control=export-package]",
         "Export product",
     );
     stack.wait_for("the export's answer on screen", "T.count('.toast-msg') > 0");
+    assert_eq!(stack.text(".toast-msg"), "Product export saved.");
+    stack.wait_for_platform_call("the package to be saved", calls, "save_file");
+    assert!(
+        std::fs::read(&saved)
+            .expect("the package")
+            .starts_with(b"PK"),
+        "the saved package is a ZIP"
+    );
     let exports: Vec<String> = stack
         .requests_since(mark)
         .into_iter()

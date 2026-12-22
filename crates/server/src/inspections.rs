@@ -330,14 +330,16 @@ impl InspectionStore {
     }
 
     /// Append a new entry for `entry.project_id`, assigning its unique id and stamping when it was
-    /// recorded. Returns the stored entry. A persistence failure is returned as `Err` AFTER the in-memory copy is updated, so
-    /// the running app keeps working; the caller logs it.
+    /// recorded. Returns the stored entry. A persistence failure is returned as `Err` AFTER the
+    /// in-memory copy is updated, so the running app keeps working; the caller logs it.
     pub fn append(&self, mut entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
         entry.report.normalize_loaded();
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
         entry.id = unique_id(&entry, list);
-        entry.recorded_at = Some(chrono::Utc::now().to_rfc3339());
+        // Whole seconds, as the decisions and edits it is compared with are stamped.
+        entry.recorded_at =
+            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         list.push(entry.clone());
         let result = self.persist_locked(&entry.project_id, list);
         result.map(|()| entry)
