@@ -17,8 +17,8 @@ use camerata_server::release_gate::{
 use camerata_server::report_export::{ReportOptions, ReviewedReport};
 use package_text_check::{faults_in, lost_code_marks, Fault, Hit};
 use package_text_fixture::{
-    everything, one_problem, only_a_dependency_is_due_first, saved_sample, Inspection, API,
-    TAGGED_TEMPLATE_FIX, WEB,
+    a_pass_failed_in_one_repo, everything, one_problem, only_a_dependency_is_due_first,
+    saved_sample, Inspection, API, TAGGED_TEMPLATE_FIX, WEB,
 };
 
 /// Text the check would call a fault and that is right as it stands: words quoted from the
@@ -312,6 +312,53 @@ async fn the_sentences_a_client_would_find_untrue_are_put_right() {
         .filter(|p| p.text.to_lowercase().contains(&note.to_lowercase()))
         .count();
     assert_eq!(rows, 1, "one row for the dependency note");
+}
+
+/// A rule that found something in one repo and could not be completed in another is one rule: Start
+/// here counts it once and says that it was not completed everywhere, and Rules checked counts its
+/// problem and not the row that says it could not be completed.
+#[tokio::test]
+async fn a_rule_not_completed_in_one_of_two_repos_is_counted_once() {
+    camerata_test_env::require_typst("a_rule_not_completed_in_one_of_two_repos_is_counted_once");
+    for (found, summary) in [
+        (
+            1,
+            "We checked 2 rules against these services. 1 found something to look at; the other 1 \
+             was checked and found clean. A further 1 could not be fully checked in this \
+             inspection and is named on the Not checked sheet, with the reason. 1 of the rules \
+             that found something could not be completed everywhere and is also named on the Not \
+             checked sheet.",
+        ),
+        (
+            2,
+            "We checked 3 rules against these services. 2 found something to look at; the other 1 \
+             was checked and found clean. A further 1 could not be fully checked in this \
+             inspection and is named on the Not checked sheet, with the reason. 2 of the rules \
+             that found something could not be completed everywhere and are also named on the Not \
+             checked sheet.",
+        ),
+    ] {
+        let inspection = a_pass_failed_in_one_repo(found);
+        let (printed, sources) = export(&inspection).await;
+        let said: Vec<&str> = printed
+            .iter()
+            .filter(|p| p.text.starts_with("We checked "))
+            .map(|p| p.text.as_str())
+            .collect();
+        assert_eq!(said, [summary]);
+        let results: Vec<&str> = printed
+            .iter()
+            .filter(|p| p.place.ends_with(", Rules checked"))
+            .filter(|p| p.text.starts_with("Found ") || p.text.starts_with("Could not be"))
+            .map(|p| p.text.lines().next().unwrap_or_default())
+            .collect();
+        let one_place = results.iter().filter(|r| **r == "Found 1 place").count();
+        assert_eq!(one_place, found, "{results:?}");
+        assert!(results.contains(&"Could not be completed"), "{results:?}");
+        assert_eq!(results.len(), found + 1, "{results:?}");
+        let faults = check(&printed, &sources);
+        assert!(faults.is_empty(), "{}", listed(&faults));
+    }
 }
 
 /// With no code problem due first, the PDF names the dependency fixes that are, and a run whose

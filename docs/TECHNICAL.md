@@ -9870,7 +9870,7 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 
 `event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a line cut off part way is reported as torn wherever it sits (#492 round 2 ruling) and any other unreadable line as unreadable; blank lines are skipped. A cut line is a write that never finished: the last line with no line end that does not read, or a line whose JSON runs out before it closes, also when the rest of it is the zero bytes a crash can leave. A cut write never returned, so no run started from it. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
 
-**Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
+**Outcomes.** Running, Waiting for review, Reviewed, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Reviewed, Released and Nothing changed.
 
 **Transitions.** A slot's outcome is its latest line. `transition` holds the table, and a test writes it out in full:
 
@@ -10088,6 +10088,15 @@ The status of a scorecard area reads the same results. An area with an open prob
 problem in it is open; else it is `Partly checked`, `Not checked` or `Nothing to check`. When no problem
 was found, the first sentence of the summary is followed by the number of rules that were not fully
 checked.
+
+The first line of Start here adds up (#1223): the rules that found something, that are clean, that had
+nothing to report, that were not fully checked and that had nothing to check are all the selected
+rules, each counted once. A rule that found something in one repo and could not be completed in
+another is one of those that found something, and `xlsx_export::also_on_not_checked` adds a last
+sentence that says it is on the Not checked sheet too. Its Result on Rules checked counts its places
+only, never the row that says it could not be completed. `xlsx_export/rule_outcome_mix_tests.rs`
+exports every small mix of rules, repos and results and compares the line with Rules checked, the Not
+checked sheet, the PDF scorecard, the healthy list and the counts.
 
 `release_gate::rule_claim` checks the first one again from the ledger's own `ran` flags, without the
 producer: a package that calls a rule checked, clean or healthy when no entry shows it ran is refused

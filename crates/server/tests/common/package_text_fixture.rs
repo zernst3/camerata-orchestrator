@@ -216,13 +216,18 @@ fn rows_of(repo: &str, n: usize, out: &mut Inspection) {
         left_to_client: false,
     }));
     add(none_adopted, None);
-    let mut unfinished = row(repo, UNFINISHED_RULE, String::new(), 0, "low");
+    add(unfinished(repo, UNFINISHED_RULE), None);
+}
+
+/// The row of a rule that could not be completed in `repo`.
+fn unfinished(repo: &str, rule: &str) -> Finding {
+    let mut unfinished = row(repo, rule, String::new(), 0, "low");
     unfinished.detail = "The rule could not be completed.".to_string();
     unfinished.kind = Some(FindingKind::NotAssessed(NotAssessedKind {
         reason: NotAssessedReason::ModelDeclined,
         reason_detail: "the model gave no answer for this rule".to_string(),
     }));
-    add(unfinished, None);
+    unfinished
 }
 
 /// Every reason a file is not read, `n` files each.
@@ -441,6 +446,33 @@ pub fn one_problem() -> Inspection {
     out.report
         .ledger
         .record_rule(WEB, SQL_RULE, RuleTier::Semantic, true, None, 1, 1);
+    out
+}
+
+/// Two repos and `found + 2` rules, when a pass failed in the second repo: each of the first
+/// `found` rules has one problem in the first repo and could not be completed in the second, one
+/// rule could not be completed in the second and found nothing, and one is clean.
+pub fn a_pass_failed_in_one_repo(found: usize) -> Inspection {
+    let mut out = Inspection {
+        report: empty_report(&[WEB, API], 1),
+        dispositions: HashMap::new(),
+    };
+    let both = &[SQL_RULE, TLS_RULE][..found];
+    let mut rules = both.to_vec();
+    rules.extend([UNFINISHED_RULE, SECRET_RULE]);
+    out.report.provenance.audited_rule_ids = rules.iter().map(ToString::to_string).collect();
+    for rule in both {
+        let path = format!("src/{}.ts", rule.to_lowercase());
+        out.report.findings.push(row(WEB, rule, path, 12, "medium"));
+        out.report.findings.push(unfinished(API, rule));
+    }
+    out.report.findings.push(unfinished(API, UNFINISHED_RULE));
+    for rule in rules {
+        let found_here = usize::from(both.contains(&rule));
+        let ledger = &mut out.report.ledger;
+        ledger.record_rule(WEB, rule, RuleTier::Semantic, true, None, 1, found_here);
+        ledger.record_rule(API, rule, RuleTier::Semantic, true, None, 1, 0);
+    }
     out
 }
 

@@ -2325,10 +2325,12 @@ fn build_coverage_rows(
             // nothing. Sites first (one per primary row + one per absorbed `also_locations`
             // entry under this rule); when the rule left no site record at all, same-location
             // `also_matches` demotions still count, so a fired rule can never read clean.
-            let primary_rows = rows
+            // A "could not be completed" row is a gap and not a place: it is counted only for a
+            // rule that has nothing else, so the rule still never reads clean.
+            let (gap_rows, primary_rows): (Vec<_>, Vec<_>) = rows
                 .iter()
                 .filter(|r| !r.is_fp && &r.rule_id == rid)
-                .count();
+                .partition(|r| kind_sheet(r) == KindSheet::Coverage);
             let absorbed_sites = report
                 .findings
                 .iter()
@@ -2343,13 +2345,16 @@ fn build_coverage_rows(
                 .filter(|f| crate::rule_fit::fitted_rule(f) == Some(rid.as_str()))
                 .filter(|f| !crate::report_export::is_ruled_out(dispositions, f))
                 .count();
-            let mut findings_count = primary_rows + absorbed_sites + fitted_rows;
+            let mut findings_count = primary_rows.len() + absorbed_sites + fitted_rows;
             if findings_count == 0 {
                 findings_count = report
                     .findings
                     .iter()
                     .filter(|f| f.also_matches.iter().any(|m| m == rid))
                     .count();
+            }
+            if findings_count == 0 {
+                findings_count = gap_rows.len();
             }
             let by_repo = if report.repos.len() > 1 && report.ledger.rules().next().is_some() {
                 report
@@ -2557,6 +2562,34 @@ fn coverage_summary_line(coverage_rows: &[CoverageRow], multi_repo: bool) -> Str
         ));
     }
     line
+}
+
+/// What follows the line above when a rule found something in one repo, or in part of the code, and
+/// could not be completed in the rest. The line counts it once, with the rules that found
+/// something; the reader meets it again on Not checked, so this says so. Empty without such a rule.
+fn also_on_not_checked(
+    coverage_rows: &[CoverageRow],
+    not_assessed: &[NotAssessedRow],
+    gaps: &[crate::report_export::rule_results::RuleGap],
+) -> String {
+    let on_the_sheet: std::collections::HashSet<&str> = not_assessed
+        .iter()
+        .map(|r| r.rule_id.as_str())
+        .chain(gaps.iter().map(|g| g.rule_id.as_str()))
+        .collect();
+    let n = coverage_rows
+        .iter()
+        .filter(|r| r.result == crate::report_export::rule_results::RuleResult::Found)
+        .filter(|r| on_the_sheet.contains(r.rule_id.as_str()))
+        .count();
+    if n == 0 {
+        return String::new();
+    }
+    format!(
+        " {n} of the rules that found something could not be completed everywhere and {} also \
+         named on the Not checked sheet.",
+        crate::report_export::counts_prose::word(n, "is", "are")
+    )
 }
 
 /// The kinds the All problems sheet lists one row per problem (`kind_sheet` routes the rest to
@@ -2848,7 +2881,8 @@ pub fn build_workbook_with_counts(
             corpus,
             counts,
             totals: report_counts,
-            coverage_summary: coverage_summary_line(&coverage_rows, multi_repo),
+            coverage_summary: coverage_summary_line(&coverage_rows, multi_repo)
+                + &also_on_not_checked(&coverage_rows, &not_assessed_rows, &rules_not_run),
             model_stages: &model_stages,
             possible_false_positives: opts.internal.then(|| possible_false_positive_counts(&rows)),
             possible_duplicates: opts.internal.then(|| possible_duplicate_counts(&rows)),
@@ -3331,6 +3365,10 @@ mod triage_log_tests;
 /// groups applied and the stacks read under the general rules only.
 #[cfg(test)]
 mod coverage_not_read_tests;
+
+/// The rules counted in the package add up, over every small mix of repos and results.
+#[cfg(test)]
+mod rule_outcome_mix_tests;
 
 #[cfg(test)]
 mod tests {
