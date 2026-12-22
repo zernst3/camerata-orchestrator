@@ -127,6 +127,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/estimate_effort.rs"]
 mod estimate_effort;
 
+/// The pre-flight, the Inspection estimate, the saved offer and the resume plan show one number.
+#[path = "clickthrough/estimate_agreement.rs"]
+mod estimate_agreement;
+
 /// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
 /// leaves after a round trip moves a control under the pointer.
 #[path = "clickthrough/anchor.rs"]
@@ -146,6 +150,9 @@ mod queue_replaced;
 /// Markdown a person or a model wrote shows as text and links, and builds nothing else.
 #[path = "clickthrough/markdown_text.rs"]
 mod markdown_text;
+/// #927: Start again on this build takes a new spend limit.
+#[path = "clickthrough/restart_limit.rs"]
+mod restart_limit;
 
 use support::{Seed, Stack};
 

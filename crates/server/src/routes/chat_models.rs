@@ -58,10 +58,19 @@ pub(crate) async fn get_model_registry(
     let models = state.model_registry.entries_for_backend(use_live_anthropic);
     let openrouter_fetched = state.model_registry.openrouter_fetched();
     let anthropic_fetched = state.model_registry.anthropic_fetched();
+    // The fix stage's model for the active project, resolved with the same resolver and
+    // `fix_on_haiku` setting the run reads, so the cockpit estimate names and prices the model
+    // the run calls. The screen never reads the setting itself.
+    let active_project = state.projects.active();
+    let fix_model = camerata_api_types::project::resolved_fix_model_for_project(
+        active_project.as_ref().map(|p| &p.step_models),
+        crate::efficiency::EfficiencyConfig::from_env_or_default().fix_on_haiku,
+    );
     Json(crate::model_registry::RegistryResp {
         models,
         openrouter_fetched,
         anthropic_fetched,
+        fix_model: Some(fix_model),
     })
 }
 

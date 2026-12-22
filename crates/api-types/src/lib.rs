@@ -51,6 +51,10 @@
 //!   reviewed record, the stats) as a deny-list the export tests check every client artifact
 //!   against. Names only, no shapes: the shapes live in `camerata-ui-core`.
 //!
+//! - [`efficiency`]: the token-efficiency switches (`EfficiencyConfig`), relocated from
+//!   `camerata_server::efficiency` so the run controls and the cockpit estimate read one parser
+//!   for `fix_on_haiku` and every other measure.
+//!
 //! - [`decisions`]: the reviewer's decisions on sites (state, scope, reason, the per-site records a
 //!   node decision writes) and the request and response shapes of the decision routes, shared by
 //!   the server's decision store and the review UI.
@@ -78,6 +82,7 @@ pub mod data_dir;
 pub mod decisions;
 pub mod edits;
 pub mod env_file;
+pub mod efficiency;
 pub mod feedback;
 pub mod fingerprint;
 pub mod governance;

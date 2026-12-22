@@ -108,6 +108,9 @@ mod findings_table;
 mod inspection_run;
 mod key_value_check;
 mod onboard;
+/// One figure for one run on every screen, in the pre-flight, the saved offer and the CLI.
+#[cfg(test)]
+mod one_figure_tests;
 mod preflight_panel;
 mod queue_table;
 mod repo_health;

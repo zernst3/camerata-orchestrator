@@ -39,7 +39,8 @@ use crate::scan_routing::AuditRule;
 use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
 use camerata_api_types::audit::RuleConvention;
-use piece::{PieceReport, Shared, StoredPiece};
+pub(crate) use piece::StoredPiece;
+use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
 
 /// Settings of one finder run that are not on [`RunControls`].
@@ -559,6 +560,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 }
                 if let Ok(text) = serde_json::to_string(&StoredPiece {
                     runs: report.runs.clone(),
+                    problems: Some(report.problems.len()),
                 }) {
                     store(
                         shared,
@@ -1084,6 +1086,7 @@ pub async fn find_repo(
                     if clean {
                         if let Ok(text) = serde_json::to_string(&StoredPiece {
                             runs: jr.runs.clone(),
+                            problems: Some(joints_problems.len()),
                         }) {
                             store(&shared, &checkpoint_line(options, key, &jr.usage, text));
                         }

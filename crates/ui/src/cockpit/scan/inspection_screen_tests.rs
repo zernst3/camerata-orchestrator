@@ -266,7 +266,41 @@ fn newest(drawn: &[(String, ElementId)], name: &str) -> ElementId {
 // ── The stub server ─────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
-pub(super) struct SharedProject(Arc<Mutex<Value>>);
+pub(super) struct SharedProject {
+    pub(super) project: Arc<Mutex<Value>>,
+    /// The stub server's `fix_on_haiku` setting: `Some(true)` (the default), `Some(false)`, or
+    /// `None` to omit the `fix_model` field from the registry answer.
+    pub(super) server_fix_on_haiku: Arc<Mutex<Option<bool>>>,
+}
+
+impl SharedProject {
+    fn new(project: Value) -> Self {
+        Self {
+            project: Arc::new(Mutex::new(project)),
+            server_fix_on_haiku: Arc::new(Mutex::new(Some(true))),
+        }
+    }
+
+    pub(super) fn set_server_fix_on_haiku(&self, on: Option<bool>) {
+        *self.server_fix_on_haiku.lock().unwrap() = on;
+    }
+
+    /// The fix model this stub server reports on the registry answer, or `None` when the field
+    /// is omitted. It resolves from the shared project and the stub's own switch, as the server
+    /// does, never from the app's environment.
+    fn reported_fix_model(&self) -> Option<String> {
+        let on = (*self.server_fix_on_haiku.lock().unwrap())?;
+        let project = self.project.lock().unwrap();
+        let step_models: Option<camerata_api_types::project::StepModels> = project
+            .get("step_models")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok());
+        Some(camerata_api_types::project::resolved_fix_model_for_project(
+            step_models.as_ref(),
+            on,
+        ))
+    }
+}
 
 fn project_json(finder: &str) -> Value {
     json!({
@@ -283,7 +317,7 @@ struct ActiveReply(SharedProject);
 
 impl Respond for ActiveReply {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(self.0 .0.lock().unwrap().clone())
+        ResponseTemplate::new(200).set_body_json(self.0.project.lock().unwrap().clone())
     }
 }
 
@@ -292,7 +326,7 @@ struct StepModelsReply(SharedProject);
 impl Respond for StepModelsReply {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
-        let mut project = self.0 .0.lock().unwrap();
+        let mut project = self.0.project.lock().unwrap();
         let (section, key) = match body["step"].as_str().unwrap() {
             "finder" => ("review", "finder"),
             "finder_model" => ("review", "finder_model"),
@@ -321,9 +355,34 @@ pub(super) enum Sizes {
     Slow,
 }
 
+/// The registry answer: the same three Claude models, plus the fix model the stub server
+/// resolved from the shared project and its own `fix_on_haiku` setting (omitted when the stub
+/// says the field is missing).
+struct RegistryReply(SharedProject);
+
+impl Respond for RegistryReply {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let mut body = json!({
+            "models": [
+                { "id": "claude-opus-5-5", "display": "Claude Opus 5.5", "provider": "claude",
+                  "price_in": 5.0, "price_out": 25.0 },
+                { "id": "claude-sonnet-5-5", "display": "Claude Sonnet 5.5", "provider": "claude",
+                  "price_in": 3.0, "price_out": 15.0 },
+                { "id": "claude-haiku-5-5", "display": "Claude Haiku 5.5", "provider": "claude",
+                  "price_in": 1.0, "price_out": 5.0 }
+            ],
+            "openrouter_fetched": false,
+        });
+        if let Some(fix_model) = self.0.reported_fix_model() {
+            body["fix_model"] = json!(fix_model);
+        }
+        ResponseTemplate::new(200).set_body_json(body)
+    }
+}
+
 pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, SharedProject) {
     let server = MockServer::start().await;
-    let shared = SharedProject(Arc::new(Mutex::new(project_json(finder))));
+    let shared = SharedProject::new(project_json(finder));
     Mock::given(method("GET"))
         .and(path("/api/projects/active"))
         .respond_with(ActiveReply(shared.clone()))
@@ -336,16 +395,7 @@ pub(super) async fn stub_server(finder: &str, sizes: Sizes) -> (MockServer, Shar
         .await;
     Mock::given(method("GET"))
         .and(path("/api/models/registry"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "models": [
-                { "id": "claude-opus-5-5", "display": "Claude Opus 5.5", "provider": "claude",
-                  "price_in": 5.0, "price_out": 25.0 },
-                { "id": "claude-sonnet-5-5", "display": "Claude Sonnet 5.5", "provider": "claude",
-                  "price_in": 3.0, "price_out": 15.0 },
-                { "id": "claude-haiku-5-5", "display": "Claude Haiku 5.5", "provider": "claude",
-                  "price_in": 1.0, "price_out": 5.0 }
-            ]
-        })))
+        .respond_with(RegistryReply(shared.clone()))
         .mount(&server)
         .await;
     for p in ["/api/onboard/draft"] {
@@ -561,7 +611,7 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
     );
     assert!(!text.contains("INCREMENTAL"), "{text}");
     // The estimate is the Agent finder's: the finder stage with its pieces and joints calls, the
-    // stages after it (#891), and the line that names what is extra. Never the Engine's figure,
+    // stages after it (#891, #1357), with nothing left out as extra. Never the Engine's figure,
     // tokens, passes or rule count.
     let estimate = visible_text(&block(&html, "inspection-estimate"));
     assert!(
@@ -581,10 +631,7 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
     );
     assert!(!estimate.contains("most likely"), "{estimate}");
     assert!(estimate.contains("3 pieces, 1 joints call"), "{estimate}");
-    assert!(
-        estimate.contains(camerata_ui_core::scan::inspection_run::AGENT_ESTIMATE_EXTRA),
-        "{estimate}"
-    );
+    assert!(!estimate.contains("are extra"), "{estimate}");
     // GitHub #336: the label shows its basis.
     assert!(
         estimate.contains("At API prices. The finder stage is not batched"),
@@ -676,7 +723,7 @@ async fn an_engine_project_shows_run_mode_a_free_full_inspection_and_its_own_est
 async fn a_cli_backend_engine_estimate_is_at_api_prices_and_says_the_run_is_real_time() {
     let (server, shared) = stub_server("engine", Sizes::Back).await;
     {
-        let mut project = shared.0.lock().unwrap();
+        let mut project = shared.project.lock().unwrap();
         project["backend"] = json!("cli");
         project["client_engagement"] = json!(false);
     }
@@ -990,7 +1037,7 @@ async fn changing_the_finder_redraws_the_run_block_and_the_estimate_without_a_re
     screen.pick("is-model-finder", "engine");
     screen.pump(900).await;
     assert_eq!(
-        shared.0.lock().unwrap()["review"]["finder"],
+        shared.project.lock().unwrap()["review"]["finder"],
         json!("engine")
     );
     let html = screen.html();

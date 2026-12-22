@@ -29,38 +29,17 @@ pub(super) const MAX_FIX_REGENERATIONS: usize = 2;
 /// [`DEFAULT_MODEL`] (the cockpit and the CLI print its name); re-exported here for the server.
 pub use camerata_api_types::project::FIX_STAGE_HAIKU_MODEL;
 
+/// Rank 10: the fix stage's model resolver, defined in `camerata-api-types` so the server run,
+/// the pre-flight and the cockpit estimate share one rule; re-exported here for existing server
+/// call sites.
+pub use camerata_api_types::project::resolve_fix_model;
+
 /// Rank 10: the `output_config.effort` the fix call sends, on every model. The 5.x models think
 /// adaptively at `medium` unless told otherwise; the fix task is bounded by its evidence and
 /// re-checked, so `low` is the starting point (see `docs/TECHNICAL.md`, "Fix stage model and
 /// effort"). Raise it only when the give-up rate or a fix-quality sample says the fixes need
 /// more.
 pub const FIX_STAGE_EFFORT: &str = camerata_ui_core::scan::FIX_EFFORT;
-
-/// The model the fix stage runs on, in precedence order:
-///
-/// 1. `explicit`: the fix model the operator set (the project's fix step model, or
-///    `camerata inspect --fix-model`). Blank counts as unset.
-/// 2. With `fix_on_haiku` on: [`FIX_STAGE_HAIKU_MODEL`].
-/// 3. With it off: `calibration_model.or(model)`, exactly the pre-rank-10 choice (`None` lets
-///    the transport pick its default, as it always has).
-///
-/// The ONE place this is decided: the fix call and the spend-limit preflight
-/// ([`crate::cost_cap::models_the_run_will_use`]) both come through here, so the model that is
-/// checked for a price is the model that is called.
-pub fn resolve_fix_model<'a>(
-    explicit: Option<&'a str>,
-    fix_on_haiku: bool,
-    model: Option<&'a str>,
-    calibration_model: Option<&'a str>,
-) -> Option<&'a str> {
-    if let Some(explicit) = explicit.map(str::trim).filter(|m| !m.is_empty()) {
-        return Some(explicit);
-    }
-    if fix_on_haiku {
-        return Some(FIX_STAGE_HAIKU_MODEL);
-    }
-    calibration_model.or(model)
-}
 
 /// The effort the fix call asks for. ONE rule: [`FIX_STAGE_EFFORT`] whatever the fix model is,
 /// because the effort belongs to the STAGE, not the model (Opus 5.5 and Haiku 5.5 both default
