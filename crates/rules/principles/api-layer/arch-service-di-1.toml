@@ -1,5 +1,5 @@
 id = "ARCH-SERVICE-DI-1"
-version = 4
+version = 5
 title = "Services depend on repository abstractions injected at the composition root"
 domain = "api-layer"
 layer = "universal"
@@ -29,7 +29,7 @@ why = "A service that constructs its own concrete repository binds itself to a s
 [[option]]
 id = "inject-abstractions"
 label = "inject repository abstractions at the composition root"
-directive = "Services depend on repository abstractions (interfaces or traits), never on concrete persistence implementations. The concrete implementations are constructed once at the application's composition root and passed into services as dependencies. A service never instantiates its own repository, opens its own connection or reads its own datastore configuration; it receives an already-constructed abstraction that satisfies the capability it declares."
+directive = "Services depend on repository abstractions (interfaces or traits), never on concrete persistence implementations. The concrete implementations are constructed once at the application's composition root and passed into services as dependencies. A service never instantiates its own repository, opens its own connection or reads its own datastore configuration; it receives an already-constructed abstraction that satisfies the capability it declares. In an app on Nest, Angular, Spring or ASP.NET Core the rule for that framework decides how a service gets its parts, and this rule reports nothing there."
 remediation = """
 Change the service to receive its repository dependency as an injected abstraction (interface or trait) through its constructor, rather than instantiating a concrete repository or reading a datastore configuration itself. Wire the concrete implementation at the application's composition root instead. Verify by confirming the service's constructor takes the repository abstraction as a parameter and contains no direct construction of a concrete repository or connection.
 """
