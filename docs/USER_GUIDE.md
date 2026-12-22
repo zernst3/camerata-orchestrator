@@ -3130,7 +3130,9 @@ continues rather than restarting. A toast notifies the operator when a run pause
 Which rules escalate, and whether a condition **hard-pauses** (stops for the operator) or **soft-flags** (logs
 and continues), is driven entirely by the rule corpus: any rule whose selected option carries an
 escalation condition triggers this, not just test-tamper. The agent self-reports when its work meets a
-condition; a deterministic backstop catches the test-tamper case mechanically. See
+condition; a deterministic backstop catches the test-tamper case mechanically: an existing test or
+fixture that was modified, deleted, moved or renamed. After **Approve & resume** the approved test
+changes do not pause the run again, a test changed later does. See
 `docs/ESCALATION_RESUME_DESIGN.md` (the as-built design) and `docs/RULE_AUTHORING.md` (how to add an
 escalating rule).
 
@@ -3507,7 +3509,8 @@ project.
 
 After the dev agent finishes each iteration and Layer-2 checks run, the L3 reviewer:
 
-1. Runs `git diff HEAD` in the agent's worktree.
+1. Compares the agent's worktree with the commit the run started from: every edit, new file, deletion
+   and rename, committed or not. A file git ignores is not part of it.
 2. Sends the **story + selected rules + diff** to the configured model.
 3. Returns a ranked list of findings and a PASS or BOUNCE verdict.
 
@@ -3515,6 +3518,9 @@ The reviewer is adversarial: it looks for the way the change fails. Every findin
 MEDIUM or LOW and carries a concrete failure scenario, the rule or acceptance criterion it breaks
 and the place in the diff. A HIGH or MEDIUM finding is a BOUNCE. A reply the reviewer did not write
 in the agreed format is never read as a PASS: it bounces with one MEDIUM finding.
+
+When there is nothing to compare, no review is made and the run does not pass: a run whose agent
+changed nothing ends as failed with "The agent changed nothing" and never reaches QA.
 
 A BOUNCE feeds the findings back to the dev agent on the next iteration, with the same
 bounce-and-revise mechanism as Layer-2. A PASS is recorded as a `layer-3` gate event in the run log.
