@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use camerata_api_types::package_paths::DS_ALL_FINDINGS;
 use serde_json::json;
 
 use super::judge::*;
@@ -164,7 +165,7 @@ fn the_smoke_test_names_one_miss_and_one_wrong_report() {
             "rule_id": "SEC-ONE-1", "severity": "low", "kind": "defect"
         }
     ]);
-    let file = dir.path().join("all-findings.json");
+    let file = dir.path().join(DS_ALL_FINDINGS).with_extension("json");
     std::fs::write(&file, result.to_string()).unwrap();
     let mut input = run_from_path(&file).expect("the result reads");
     // A findings file on its own names only the repositories its rows name; both were inspected.
