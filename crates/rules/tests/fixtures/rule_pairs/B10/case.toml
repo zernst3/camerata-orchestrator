@@ -1,0 +1,45 @@
+entry = "B10"
+
+[[says]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+in = "finder"
+silent = [
+    "The log gets the error's code, the constraint name and the stack",
+    "with a correlation id that is also returned in the response",
+]
+reported = [
+    "never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint` text (`.details` in the Supabase client) into the response body",
+    "It gets no request headers, no request body and no `detail` field (`details` in the Supabase client)",
+    "the stack without the lines that repeat the message",
+    "the message only when the code is known to carry no value",
+]
+gone = ["full raw detail"]
+
+[[says]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+in = "qualifies"
+reported = ["without request headers, request bodies and the `detail` or `details` field"]
+gone = ["full raw detail"]
+
+[[says]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+in = "fix"
+reported = ["Do not log the whole error object", "the stack without the lines that repeat the message"]
+gone = ["raw\nexception's full detail"]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "raw_error"
+
+[[app.report]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+file = "app/api/members/route.ts"
+at = "message: (error as Error).message"
+
+[[app.report]]
+rule = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
+file = "lib/shipping.ts"
+at = "log.error({ config: (error as { config?: unknown }).config, orderId }"

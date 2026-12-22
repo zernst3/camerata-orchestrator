@@ -1,5 +1,5 @@
 id = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
-version = 6
+version = 7
 title = "Error responses never surface raw database error text, exception stack traces or internal file paths, regardless of the envelope shape"
 domain = "api-layer"
 layer = "universal"
@@ -8,7 +8,7 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over error-handling/catch paths for a caught exception, database driver error or error object whose raw `.message`, `.stack`, `.detail` or `.hint` property (or the exception's string representation generally) is written into an HTTP response body with no sanitization step, particularly in code paths with no environment check gating that behavior to development only. Conformance holds when every error response's content is drawn from a controlled, pre-written set of client-safe messages (keyed by error type/code) rather than from a caught exception's own fields, with the exception's full raw detail routed only to server-side logging/APM, never the HTTP response; it fails when a raw exception/driver-error message, a stack trace, or a filesystem path reaches the response body in a build that could run in production, even if guarded by an environment check that is easy to misconfigure or bypass. A web framework's own developer error page switched on only when the environment is explicitly development is not a violation, provided an unset environment counts as production."
+qualifies = "Enforced by a scan over error-handling/catch paths for a caught exception, database driver error or error object whose raw `.message`, `.stack`, `.detail`, `.details` or `.hint` property (or the exception's string representation generally) is written into an HTTP response body with no sanitization step, particularly in code paths with no environment check gating that behavior to development only. Conformance holds when every error response's content is drawn from a controlled, pre-written set of client-safe messages (keyed by error type/code) rather than from a caught exception's own fields, with what a developer needs (the code, the constraint name, the stack) routed only to server-side logging/APM, without request headers, request bodies and the `detail` or `details` field of a database error; it fails when a raw exception/driver-error message, a stack trace, or a filesystem path reaches the response body in a build that could run in production, even if guarded by an environment check that is easy to misconfigure or bypass. A web framework's own developer error page switched on only when the environment is explicitly development is not a violation, provided an unset environment counts as production."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/209.html"
@@ -39,25 +39,33 @@ not a sufficient one: the check can be misconfigured, the variable can be unset 
 treated as safe, and a code path reached before the check runs (an error during startup, a middleware ordering bug)
 can still leak. The robust fix is that the response-content code path never has ACCESS to the raw exception's
 user-facing text at all. It maps the exception's TYPE to a pre-written, reviewed, client-safe message, and routes
-the exception's full raw detail only to server-side logging or an APM tool, where a developer can see it without it
-ever having been a candidate for the HTTP response body.
+what a developer needs only to server-side logging or an APM tool, where it can be read without ever having been a
+candidate for the HTTP response body.
+
+The log has a limit of its own. An error of a request library carries the request with its sign-in header, and a
+database error can repeat a customer's own data: PostgreSQL puts the value into `detail`
+(`Key (email)=(...) already exists`) and for some codes into the message itself
+(`invalid input syntax for type uuid: "..."`). So the log gets named fields, never the whole error object.
 """
 
 [[option]]
 id = "sanitize-error-content-regardless-of-envelope-shape"
-label = "Map the exception's type to a pre-written client-safe message; route the raw exception's full detail only to server-side logging, never the response body"
-directive = "The error-handling layer maps a caught exception to a response using the exception's TYPE/CODE (a validation error, a not-found error, a generic internal error), never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint` text into the response body. Each error type has a pre-written, reviewed, client-safe message baked into the handler itself. The exception's full raw detail (message, stack, driver-specific fields) is logged server-side (structured logging, an APM/error-tracking tool) with a correlation id that is also returned in the response, so a developer can look up the full detail by that id without the detail itself ever having been a candidate for the HTTP response. This holds in every environment, staging included, with one exception: a web framework's own developer error page is allowed when it is switched on only when the environment is explicitly set to development and an unset environment counts as production (for example `if (app.Environment.IsDevelopment()) app.UseDeveloperExceptionPage();`). A check that shows the detail whenever the environment is not production, such as `NODE_ENV !== 'production'`, is not that exception, because a staging build or an unset variable leaks."
+label = "Map the exception's type to a pre-written client-safe message; route the code, the constraint name and the stack only to server-side logging, never the response body"
+directive = "The error-handling layer maps a caught exception to a response using the exception's TYPE/CODE (a validation error, a not-found error, a generic internal error), never by forwarding the exception's own `.message`, `.stack`, `.detail` or `.hint` text (`.details` in the Supabase client) into the response body. Each error type has a pre-written, reviewed, client-safe message baked into the handler itself. The log gets the error's code, the constraint name and the stack on the server (structured logging, an APM/error-tracking tool), with a correlation id that is also returned in the response, so a developer can find the entry by that id. It gets no request headers, no request body and no `detail` field (`details` in the Supabase client), because those can hold a sign-in header or a customer's own data (`Key (email)=(...) already exists`). The message of a database error can repeat such a value too, so the log gets the stack without the lines that repeat the message, and the message only when the code is known to carry no value. This holds in every environment, staging included, with one exception: a web framework's own developer error page is allowed when it is switched on only when the environment is explicitly set to development and an unset environment counts as production (for example `if (app.Environment.IsDevelopment()) app.UseDeveloperExceptionPage();`). A check that shows the detail whenever the environment is not production, such as `NODE_ENV !== 'production'`, is not that exception, because a staging build or an unset variable leaks."
 remediation = """
 Change the error-handling layer to map the exception's type/code to a pre-written, client-safe message instead of
-forwarding the exception's own message, stack trace or database driver detail into the response body. Log the raw
-exception's full detail server-side (structured logging or an APM tool) alongside a correlation id, and return that
-correlation id in the response so a developer can look up the detail without it ever reaching the client. Verify by
+forwarding the exception's own message, stack trace or database driver detail into the response body. Log the error's
+code, the constraint name and the stack server-side (structured logging or an APM tool) alongside a correlation id, and
+return that correlation id in the response so a developer can find the entry. Do not log the whole error object: leave
+out request headers, request bodies and the `detail` field (`details` in the Supabase client). For a database error,
+log the stack without the lines that repeat the message, and the message only when the code is known to carry no
+value. Verify by
 triggering a database constraint violation or an unhandled exception against the endpoint and confirming the
 response contains only the pre-written message and a correlation id, with no raw exception text, stack trace or
 file path present, in every environment other than a developer's own machine.
 """
 effort = "medium"
-why = "An environment check that gates raw-exception forwarding is a mitigation with known failure modes (misconfiguration, an unexpected code path, a staging environment treated as safe); routing the raw detail to logging only and never giving the response-content code a raw exception to forward in the first place removes the failure mode architecturally rather than relying on a conditional being correctly set everywhere, every time."
+why = "An environment check that gates raw-exception forwarding is a mitigation with known failure modes (misconfiguration, an unexpected code path, a staging environment treated as safe); routing the technical detail to logging only and never giving the response-content code a raw exception to forward in the first place removes the failure mode architecturally rather than relying on a conditional being correctly set everywhere, every time."
 
 [[option]]
 id = "forward-raw-exception-message-gated-by-environment-check"
