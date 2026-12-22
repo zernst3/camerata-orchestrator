@@ -66,3 +66,29 @@ Stays, the same in both:
 | SPIRIT-OPTIMIZE-1 | the customer search | One request for each key pressed, with no wait between them; the older request is dropped. |
 | Process count | `ecosystem.config.cjs` | One process per core, each with its pools (10 and 3 connections); the database size is set where it runs. In the app the cluster line is a planted place. |
 | The admin link | `src/components/Nav.tsx` | The web app shows the team link from the user's role. The API checks the role in the twin; in the app this line is a planted place. |
+
+## acme-arch-jobs and its twin
+
+Walked 2026-12-22 with all `ARCH-` rules of the library and the rules of the stories its key
+names, the web process and the worker together, including how the jobs and the routes share the
+outbox and the tables.
+
+Fixed in both after the walk:
+- **Data.** Sign up writes the member and the welcome email in one transaction, after the password is hashed. A membership that ends after two weeks past due is ended and told in one transaction. A refund is marked refunded only from a requested refund. The Monday mail to the team goes once a week, written down before it is sent.
+- **Jobs.** Each job runs once at a time, also when a second worker is started by mistake. A refund the payment service refuses for good is marked failed for the team, and only an outage is tried again the next run. An outbox row that nothing handles stays visible, with its note, and is not marked sent.
+- **Access.** An instructor announces to and cancels only the classes they teach; the team may act on any class.
+- **Requests.** The team's numbers page shows a number as empty when its service does not answer, not an error.
+
+Fixed in the twin only, beyond its planted places: tracking a booking goes through the outbox, so the booking route never calls the tracking service; a new class is put on the calendar by the sync job, never in the request; a pack purchase the payment service refuses is marked failed, not tried again; a payout is marked sent only from pending; the reset token and its email are written in one transaction.
+
+Stays, the same in both:
+
+| Rule | Where | Why it stays |
+|---|---|---|
+| ARCH-HANDLER-NO-DB-1, ARCH-STRICT-LAYERING-1, ARCH-REPO-PER-AGGREGATE-1, ARCH-REPO-RETURNS-DOMAIN-1, ARCH-SERVICE-DI-1 | the routes and the jobs | Routes and jobs run their own SQL beside two small repositories. That is the style the faults are planted in, the same in both. |
+| ARCH-STRUCTURED-ERRORS-1, ARCH-OBSERVABILITY-CORRELATION-ID-1 | every route | Errors are text with no stable code, and there is no request id. |
+| ARCH-BOUNDED-LIST-READS-1, ARCH-CURSOR-PAGINATION-1 | a class's attendees, a member's credit history | A class's attendees are bounded by its room and read whole; the credit history is the newest 100, with no paging. |
+| ARCH-TOKEN-REFRESH-ROTATION-1 | `app/auth/sessions.py` | The session is a signed cookie with a lifetime and no server-side revocation. |
+| ARCH-CURRENCY-CONSISTENCY-1, ARCH-EXACT-DECIMALS-1 | payments | One currency, amounts in whole cents. |
+| Process count | `Procfile` | Four web processes and one worker. In the app the sign in count kept in memory is a planted place. |
+| The calendar's own key | `app/services/calendar.py` | The calendar keeps one event per class id, so publishing a class again replaces its event. |

@@ -308,6 +308,13 @@ fn the_shop_played_back_finds_every_planted_case_and_no_wrong_report() {
     play_and_compare("acme-arch-shop", "acme-arch-shop-right");
 }
 
+/// The jobs app (#1663, part 3): a FastAPI app and its worker, played the same way as the shop.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_jobs_app_played_back_finds_every_planted_case_and_no_wrong_report() {
+    play_and_compare("acme-arch-jobs", "acme-arch-jobs-right");
+}
+
 /// The web app and its server (#1663, part 2), played as a client has them: the app with its
 /// server as one project and the twins as another, each in a new state folder, compared as one
 /// run (`app+twin`). Every planted case is found across the two repositories and nothing is

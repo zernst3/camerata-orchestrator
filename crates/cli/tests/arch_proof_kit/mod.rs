@@ -197,21 +197,59 @@ fn tree_paths(tree: &str) -> BTreeSet<String> {
 /// The app a room was built from. A room does not name its repository, and an app and its twin
 /// share most paths, so it is told by the files: the repository's whole file list when the room
 /// has one (`_camerata/context/tree.txt`, in a piece of a split repository), else its own files.
-/// The app whose files match the most of them and miss the fewest.
+/// The app whose files match the most of them and miss the fewest. An app and its twin can have
+/// the very same paths (`acme-arch-jobs`); then the text of the room's own files tells them
+/// apart, and a room whose files read the same in both is neither.
 fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
     let listed: BTreeSet<String> = match room.read("_camerata/context/tree.txt", 1, 100_000) {
         Ok(page) if page.lines_returned > 0 => tree_paths(&plain(&page.text)),
         _ => room.piece_files().iter().cloned().collect(),
     };
-    apps.iter()
+    let scored: Vec<(i64, &String)> = apps
+        .iter()
         .map(|(app, files)| {
             let hit = listed.intersection(files).count() as i64;
             let miss = listed.difference(files).count() as i64;
             (hit - 2 * miss, app)
         })
+        .collect();
+    let top = scored
+        .iter()
+        .map(|(score, _)| *score)
         .max()
-        .filter(|(score, _)| *score > 0)
-        .map(|(_, app)| app.clone())
+        .filter(|s| *s > 0)?;
+    let best: Vec<&String> = scored
+        .iter()
+        .filter(|(score, _)| *score == top)
+        .map(|(_, app)| *app)
+        .collect();
+    if let [one] = best.as_slice() {
+        return Some((*one).clone());
+    }
+    let mut by_text: Vec<(usize, &String)> = best
+        .into_iter()
+        .map(|app| (same_text(room, app), app))
+        .collect();
+    by_text.sort();
+    match by_text.as_slice() {
+        [.., (second, _), (first, app)] if first > second => Some((*app).clone()),
+        _ => None,
+    }
+}
+
+/// How many of the room's own files read exactly as `app`'s file at the same path.
+fn same_text(room: &Room, app: &str) -> usize {
+    let root = camerata::arch_proof::apps_root().join(app);
+    room.piece_files()
+        .iter()
+        .filter(|path| {
+            let Some(text) = room.piece_file_text(path) else {
+                return false;
+            };
+            std::fs::read_to_string(root.join(path.as_str()))
+                .is_ok_and(|disk| plain(&text).trim_end() == disk.trim_end())
+        })
+        .count()
 }
 
 /// The saved answers this room holds: those of its app whose file is in the room, at the one

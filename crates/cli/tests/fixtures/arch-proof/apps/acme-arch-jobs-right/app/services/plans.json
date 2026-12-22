@@ -1,0 +1,5 @@
+[
+  {"code": "monthly-8", "name": "Eight a month", "price_cents": 8900, "monthly_credits": 8},
+  {"code": "monthly-12", "name": "Twelve a month", "price_cents": 11900, "monthly_credits": 12},
+  {"code": "unlimited", "name": "Unlimited", "price_cents": 14900, "monthly_credits": 0}
+]
