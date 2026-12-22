@@ -306,4 +306,5 @@ fn problem_where_the_sides_differ(planted: &Files, right: &Files) -> Value {
     problem(1, path, at + 1, "medium", lines[at].trim())
 }
 
+mod db_connections;
 mod instance_state;

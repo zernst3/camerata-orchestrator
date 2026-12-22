@@ -1,0 +1,305 @@
+=== one-per-request | planted | src/routes/orders.ts
+import { Router } from "express";
+import { Client } from "pg";
+import { requireUser } from "../auth";
+
+export const orders = Router();
+
+orders.get("/orders", requireUser, async (req, res) => {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    const { rows } = await client.query("SELECT id, total FROM orders WHERE user_id = $1 LIMIT 50", [
+      res.locals.userId,
+    ]);
+    res.json(rows);
+  } finally {
+    await client.end();
+  }
+});
+=== one-per-request | right | src/routes/orders.ts
+import { Router } from "express";
+import { requireUser } from "../auth";
+import { ordersOf } from "../orders";
+
+export const orders = Router();
+
+orders.get("/orders", requireUser, async (req, res) => {
+  res.json(await ordersOf(res.locals.userId));
+});
+=== one-per-request | right | src/orders.ts
+import { Pool } from "pg";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+
+export async function ordersOf(userId: string) {
+  const { rows } = await pool.query("SELECT id, total FROM orders WHERE user_id = $1 LIMIT 50", [
+    userId,
+  ]);
+  return rows;
+}
+=== pool-in-a-function | planted | src/db.ts
+import mysql from "mysql2/promise";
+
+export function getDb() {
+  return mysql.createPool({ uri: process.env.DATABASE_URL, connectionLimit: 10 });
+}
+=== pool-in-a-function | planted | src/routes/products.ts
+import { Router } from "express";
+import { getDb } from "../db";
+
+export const products = Router();
+
+products.get("/products", async (req, res) => {
+  const [rows] = await getDb().query("SELECT id, name FROM products LIMIT 50");
+  res.json(rows);
+});
+=== pool-in-a-function | right | src/db.ts
+import mysql from "mysql2/promise";
+
+const pool = mysql.createPool({ uri: process.env.DATABASE_URL, connectionLimit: 10 });
+
+export function getDb() {
+  return pool;
+}
+=== pool-in-a-function | right | src/routes/products.ts
+import { Router } from "express";
+import { getDb } from "../db";
+
+export const products = Router();
+
+products.get("/products", async (req, res) => {
+  const [rows] = await getDb().query("SELECT id, name FROM products LIMIT 50");
+  res.json(rows);
+});
+=== serverless-direct | planted | lib/db.ts
+import { Pool } from "pg";
+
+export const db = new Pool({
+  host: "db.acme.example",
+  port: 5432,
+  password: process.env.DATABASE_PASSWORD,
+});
+=== serverless-direct | planted | app/api/products/route.ts
+import { db } from "@/lib/db";
+
+export async function GET() {
+  const { rows } = await db.query("SELECT id, name FROM products LIMIT 50");
+  return Response.json(rows);
+}
+=== serverless-direct | planted | vercel.json
+{ "regions": ["fra1"] }
+=== serverless-direct | right | lib/db.ts
+import { Pool } from "pg";
+
+export const db = new Pool({
+  host: "pooler.acme.example",
+  port: 6543,
+  password: process.env.DATABASE_PASSWORD,
+  max: 1,
+});
+=== serverless-direct | right | app/api/products/route.ts
+import { db } from "@/lib/db";
+
+export async function GET() {
+  const { rows } = await db.query("SELECT id, name FROM products LIMIT 50");
+  return Response.json(rows);
+}
+=== serverless-direct | right | vercel.json
+{ "regions": ["fra1"] }
+=== http-client | planted | supabase/functions/orders/index.ts
+import { Client } from "https://deno.land/x/postgres@v0.19.3/mod.ts";
+import { userOf } from "../_shared/user.ts";
+
+Deno.serve(async (request) => {
+  const user = await userOf(request);
+  if (!user) return new Response(null, { status: 401 });
+  const client = new Client(Deno.env.get("SUPABASE_DB_URL"));
+  await client.connect();
+  try {
+    const { rows } = await client.queryObject`SELECT id, total FROM orders WHERE user_id = ${user.id}`;
+    return Response.json(rows);
+  } finally {
+    await client.end();
+  }
+});
+=== http-client | right | supabase/functions/orders/index.ts
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+Deno.serve(async (request) => {
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: request.headers.get("Authorization") ?? "" } },
+  });
+  const { data, error } = await supabase.from("orders").select("id, total").limit(50);
+  if (error) return new Response(null, { status: 500 });
+  return Response.json(data);
+});
+=== framework-managed | planted | src/orders/orders.service.ts
+import { Injectable } from "@nestjs/common";
+import { DataSource } from "typeorm";
+import { Order } from "./order.entity";
+
+@Injectable()
+export class OrdersService {
+  async forUser(userId: string) {
+    const source = new DataSource({ type: "postgres", url: process.env.DATABASE_URL, entities: [Order] });
+    await source.initialize();
+    try {
+      return await source.getRepository(Order).find({ where: { userId }, take: 50 });
+    } finally {
+      await source.destroy();
+    }
+  }
+}
+=== framework-managed | right | src/orders/orders.service.ts
+import { Injectable } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { Order } from "./order.entity";
+
+@Injectable()
+export class OrdersService {
+  constructor(@InjectRepository(Order) private readonly orders: Repository<Order>) {}
+
+  forUser(userId: string) {
+    return this.orders.find({ where: { userId }, take: 50 });
+  }
+}
+=== framework-managed | right | src/app.module.ts
+import { Module } from "@nestjs/common";
+import { TypeOrmModule } from "@nestjs/typeorm";
+import { OrdersModule } from "./orders/orders.module";
+
+@Module({
+  imports: [
+    TypeOrmModule.forRoot({ type: "postgres", url: process.env.DATABASE_URL, autoLoadEntities: true }),
+    OrdersModule,
+  ],
+})
+export class AppModule {}
+=== script | planted | src/worker.ts
+import { Worker } from "bullmq";
+import { Client } from "pg";
+import { redis } from "./redis";
+
+new Worker(
+  "thumbnails",
+  async (job) => {
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query("UPDATE images SET ready = true WHERE id = $1", [job.data.imageId]);
+    } finally {
+      await client.end();
+    }
+  },
+  { connection: redis, concurrency: 50 },
+);
+=== script | right | scripts/refresh-images.ts
+import { Client } from "pg";
+
+const client = new Client({ connectionString: process.env.DATABASE_URL });
+await client.connect();
+try {
+  await client.query("UPDATE images SET ready = false WHERE format = 'gif'");
+} finally {
+  await client.end();
+}
+=== two-right-ways | planted | app/api/stock/route.ts
+import { PrismaClient } from "@prisma/client";
+import { requireUser } from "@/lib/session";
+
+export async function GET(request: Request) {
+  await requireUser(request);
+  const prisma = new PrismaClient();
+  const stock = await prisma.product.findMany({ select: { id: true, stock: true }, take: 50 });
+  await prisma.$disconnect();
+  return Response.json(stock);
+}
+=== two-right-ways | planted | app/api/profile/route.ts
+import { createClient } from "@/lib/supabase";
+
+export async function GET() {
+  const supabase = await createClient();
+  const { data } = await supabase.from("profiles").select("name").maybeSingle();
+  return Response.json(data);
+}
+=== two-right-ways | right | app/api/stock/route.ts
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/session";
+
+export async function GET(request: Request) {
+  await requireUser(request);
+  const stock = await prisma.product.findMany({ select: { id: true, stock: true }, take: 50 });
+  return Response.json(stock);
+}
+=== two-right-ways | right | lib/prisma.ts
+import { PrismaClient } from "@prisma/client";
+
+const kept = globalThis as unknown as { prisma?: PrismaClient };
+
+export const prisma = kept.prisma ?? new PrismaClient();
+
+if (process.env.NODE_ENV !== "production") kept.prisma = prisma;
+=== two-right-ways | right | app/api/profile/route.ts
+import { createClient } from "@/lib/supabase";
+
+export async function GET() {
+  const supabase = await createClient();
+  const { data } = await supabase.from("profiles").select("name").maybeSingle();
+  return Response.json(data);
+}
+=== pooler-per-request | planted | src/index.ts
+import { Client } from "pg";
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const client = new Client({ host: "db.acme.example", port: 5432, password: env.DB_PASSWORD });
+    await client.connect();
+    const { rows } = await client.query("SELECT code, name FROM countries");
+    await client.end();
+    return Response.json(rows);
+  },
+};
+=== pooler-per-request | planted | wrangler.toml
+name = "countries"
+main = "src/index.ts"
+=== pooler-per-request | right | src/index.ts
+import { Client } from "pg";
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+    await client.connect();
+    const { rows } = await client.query("SELECT code, name FROM countries");
+    await client.end();
+    return Response.json(rows);
+  },
+};
+=== pooler-per-request | right | wrangler.toml
+name = "countries"
+main = "src/index.ts"
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "0000"
+=== file-database | planted | src/notes.ts
+import postgres from "postgres";
+
+export async function notesOf(userId: string) {
+  const sql = postgres({ host: "db.acme.example", database: "notes" });
+  const rows = await sql`SELECT id, text FROM notes WHERE user_id = ${userId}`;
+  await sql.end();
+  return rows;
+}
+=== file-database | right | src/notes.ts
+import { DatabaseSync } from "node:sqlite";
+
+export function notesOf(userId: string) {
+  const db = new DatabaseSync("notes.db");
+  try {
+    return db.prepare("SELECT id, text FROM notes WHERE user_id = ?").all(userId);
+  } finally {
+    db.close();
+  }
+}

@@ -1,0 +1,337 @@
+=== one-per-request | planted | app/routes.py
+import os
+
+import psycopg
+from fastapi import APIRouter, Depends
+
+from app.auth import current_user
+
+router = APIRouter()
+
+
+@router.get("/orders")
+def orders(user=Depends(current_user)):
+    with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+        return connection.execute(
+            "SELECT id, total FROM orders WHERE user_id = %s LIMIT 50", (user.id,)
+        ).fetchall()
+=== one-per-request | right | app/routes.py
+from fastapi import APIRouter, Depends
+
+from app.auth import current_user
+from app.orders import orders_of
+
+router = APIRouter()
+
+
+@router.get("/orders")
+def orders(user=Depends(current_user)):
+    return orders_of(user.id)
+=== one-per-request | right | app/orders.py
+import os
+
+from psycopg_pool import ConnectionPool
+
+pool = ConnectionPool(os.environ["DATABASE_URL"], min_size=1, max_size=10)
+
+
+def orders_of(user_id):
+    with pool.connection() as connection:
+        return connection.execute(
+            "SELECT id, total FROM orders WHERE user_id = %s LIMIT 50", (user_id,)
+        ).fetchall()
+=== pool-in-a-function | planted | app/db.py
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+
+def get_session():
+    engine = create_engine(os.environ["DATABASE_URL"])
+    with Session(engine) as session:
+        yield session
+=== pool-in-a-function | planted | app/routes.py
+from fastapi import APIRouter, Depends
+
+from app.db import get_session
+from app.models import Product
+
+router = APIRouter()
+
+
+@router.get("/products")
+def products(session=Depends(get_session)):
+    return session.query(Product.id, Product.name).limit(50).all()
+=== pool-in-a-function | right | app/db.py
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+engine = create_engine(os.environ["DATABASE_URL"], pool_size=5, max_overflow=5)
+
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+=== pool-in-a-function | right | app/routes.py
+from fastapi import APIRouter, Depends
+
+from app.db import get_session
+from app.models import Product
+
+router = APIRouter()
+
+
+@router.get("/products")
+def products(session=Depends(get_session)):
+    return session.query(Product.id, Product.name).limit(50).all()
+=== serverless-direct | planted | app/db.py
+import os
+
+import psycopg2
+
+connection = None
+
+
+def connect():
+    global connection
+    if connection is None or connection.closed:
+        connection = psycopg2.connect(
+            host="db.acme.example", port=5432, password=os.environ["DATABASE_PASSWORD"]
+        )
+    return connection
+=== serverless-direct | planted | template.yaml
+Resources:
+  Products:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.products.handler
+      Runtime: python3.12
+=== serverless-direct | right | app/db.py
+import os
+
+import psycopg2
+
+connection = None
+
+
+def connect():
+    global connection
+    if connection is None or connection.closed:
+        connection = psycopg2.connect(
+            host="proxy.acme.example", port=5432, password=os.environ["DATABASE_PASSWORD"]
+        )
+    return connection
+=== serverless-direct | right | template.yaml
+Resources:
+  Products:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.products.handler
+      Runtime: python3.12
+  Proxy:
+    Type: AWS::RDS::DBProxy
+    Properties:
+      DBProxyName: shop
+      EngineFamily: POSTGRESQL
+=== http-client | planted | app/routes.py
+import os
+
+import asyncpg
+from fastapi import APIRouter, Depends
+
+from app.auth import current_user
+
+router = APIRouter()
+
+
+@router.get("/profile")
+async def profile(user=Depends(current_user)):
+    connection = await asyncpg.connect(os.environ["DATABASE_URL"])
+    try:
+        return await connection.fetchrow("SELECT name FROM profiles WHERE id = $1", user.id)
+    finally:
+        await connection.close()
+=== http-client | right | app/routes.py
+import os
+
+from fastapi import APIRouter, Depends
+from supabase import create_client
+
+from app.auth import bearer_token
+
+router = APIRouter()
+
+
+@router.get("/profile")
+def profile(token: str = Depends(bearer_token)):
+    client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_ANON_KEY"])
+    client.postgrest.auth(token)
+    return client.table("profiles").select("name").limit(1).execute().data
+=== framework-managed | planted | shop/views.py
+import psycopg2
+from django.conf import settings
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse
+
+
+@login_required
+def totals(request):
+    connection = psycopg2.connect(settings.DATABASE_URL)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT sum(total) FROM orders WHERE user_id = %s", [request.user.id])
+            return JsonResponse({"total": cursor.fetchone()[0]})
+    finally:
+        connection.close()
+=== framework-managed | right | shop/views.py
+from django.contrib.auth.decorators import login_required
+from django.db import connection
+from django.http import JsonResponse
+
+
+@login_required
+def totals(request):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT sum(total) FROM orders WHERE user_id = %s", [request.user.id])
+        return JsonResponse({"total": cursor.fetchone()[0]})
+=== script | planted | app/tasks.py
+import os
+
+import psycopg
+from celery import Celery
+
+app = Celery("shop", broker=os.environ["BROKER_URL"])
+
+
+@app.task
+def image_ready(image_id):
+    with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+        connection.execute("UPDATE images SET ready = true WHERE id = %s", (image_id,))
+=== script | right | scripts/refresh_images.py
+import os
+
+import psycopg
+
+if __name__ == "__main__":
+    with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+        connection.execute("UPDATE images SET ready = false WHERE format = 'gif'")
+=== two-right-ways | planted | app/routes.py
+import os
+
+from fastapi import APIRouter, Depends
+from pymongo import MongoClient
+from supabase import create_client
+
+from app.auth import current_user
+
+router = APIRouter(dependencies=[Depends(current_user)])
+
+
+@router.get("/stock")
+def stock():
+    client = MongoClient(os.environ["MONGO_URL"])
+    return list(client.shop.products.find({}, {"_id": 0, "sku": 1, "stock": 1}).limit(50))
+
+
+@router.get("/countries")
+def countries():
+    client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_ANON_KEY"])
+    return client.table("countries").select("code, name").execute().data
+=== two-right-ways | right | app/routes.py
+import os
+
+from fastapi import APIRouter, Depends
+from pymongo import MongoClient
+from supabase import create_client
+
+from app.auth import current_user
+
+router = APIRouter(dependencies=[Depends(current_user)])
+mongo = MongoClient(os.environ["MONGO_URL"], maxPoolSize=20)
+
+
+@router.get("/stock")
+def stock():
+    return list(mongo.shop.products.find({}, {"_id": 0, "sku": 1, "stock": 1}).limit(50))
+
+
+@router.get("/countries")
+def countries():
+    client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_ANON_KEY"])
+    return client.table("countries").select("code, name").execute().data
+=== pooler-per-request | planted | app/products.py
+import os
+
+import psycopg
+
+
+def handler(event, context):
+    with psycopg.connect(host="db.acme.example", password=os.environ["DB_PASSWORD"]) as connection:
+        rows = connection.execute("SELECT id, name FROM products LIMIT 50").fetchall()
+    return {"products": rows}
+=== pooler-per-request | planted | template.yaml
+Resources:
+  Products:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.products.handler
+      Runtime: python3.12
+=== pooler-per-request | right | app/products.py
+import os
+
+import psycopg
+
+
+def handler(event, context):
+    with psycopg.connect(host="proxy.acme.example", password=os.environ["DB_PASSWORD"]) as connection:
+        rows = connection.execute("SELECT id, name FROM products LIMIT 50").fetchall()
+    return {"products": rows}
+=== pooler-per-request | right | template.yaml
+Resources:
+  Products:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.products.handler
+      Runtime: python3.12
+  Proxy:
+    Type: AWS::RDS::DBProxy
+    Properties:
+      DBProxyName: shop
+      EngineFamily: POSTGRESQL
+=== file-database | planted | app/notes.py
+import os
+
+import pymysql
+
+
+def notes_of(user_id):
+    connection = pymysql.connect(host="db.acme.example", password=os.environ["DB_PASSWORD"])
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id, text FROM notes WHERE user_id = %s", (user_id,))
+            return cursor.fetchall()
+    finally:
+        connection.close()
+=== file-database | right | app/notes.py
+import sqlite3
+
+from flask import g
+
+
+def database():
+    if "database" not in g:
+        g.database = sqlite3.connect("notes.db")
+    return g.database
+
+
+def close_database(error=None):
+    opened = g.pop("database", None)
+    if opened is not None:
+        opened.close()
+
+
+def notes_of(user_id):
+    return database().execute("SELECT id, text FROM notes WHERE user_id = ?", (user_id,)).fetchall()
