@@ -6,7 +6,14 @@ use super::functions::is_ident_char;
 
 /// Calls that tell nothing about who the caller is.
 const NOT_A_DECISION: &[&str] = &[
-    "Boolean", "resolve", "if", "while", "switch", "return", "await", "typeof",
+    "Boolean",
+    "isSignedIn",
+    "resolve",
+    "if",
+    "while",
+    "return",
+    "await",
+    "typeof",
 ];
 
 /// Values that a comparison only uses to ask whether the caller is there at all.
@@ -21,6 +28,20 @@ const NOTHING: &[&str] = &[
     "``",
     "\"undefined\"",
     "'undefined'",
+];
+
+/// Logging calls: `console.info(`, `Sentry.setUser(`, a plain `log(`.
+const LOGGING: &[&str] = &["console.", "logger.", "Sentry.", "log("];
+
+/// What strict TypeScript asks for behind an id that may be missing.
+const FALLBACKS: &[&str] = &[
+    "?? \"\"",
+    "?? ''",
+    "?? ``",
+    "|| \"\"",
+    "|| ''",
+    "|| ``",
+    "as string",
 ];
 
 /// Split `text` at every `at` outside brackets.
@@ -73,13 +94,15 @@ pub(super) fn bound_names(param: &str) -> Vec<String> {
         .collect()
 }
 
-/// `body` without its calls to `console` and `logger`: a log line decides nothing.
+/// `body` without its [`LOGGING`] calls: a log line decides nothing.
 pub(super) fn without_logging(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
-    while let Some(at) = ["console.", "logger."]
+    while let Some(at) = LOGGING
         .iter()
-        .filter_map(|log| rest.find(log))
+        .flat_map(|log| rest.match_indices(log))
+        .map(|(at, _)| at)
+        .filter(|at| !rest[..*at].ends_with(|c| is_ident_char(c) || c == '.'))
         .min()
     {
         out.push_str(&rest[..at]);
@@ -125,7 +148,8 @@ fn aliases(name: &str, body: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every place where `name` stands as a whole word, with a following `.uid` as a part of it.
+/// Every place where `name` stands as a whole word, with a following `.uid`, a fallback for a missing
+/// id (`?? ""`) and brackets of its own (`(auth?.uid ?? "")`) as a part of it.
 fn uses<'a>(body: &'a str, name: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
     body.match_indices(name).filter_map(move |(start, _)| {
         let mut end = start + name.len();
@@ -147,8 +171,35 @@ fn uses<'a>(body: &'a str, name: &'a str) -> impl Iterator<Item = (usize, usize)
                 }
             }
         }
-        Some((start, end))
+        end += fallback(&body[end..]);
+        Some(with_own_brackets(body, start, end))
     })
+}
+
+/// The length of one of [`FALLBACKS`] at the start of `after`, with the white space before it.
+fn fallback(after: &str) -> usize {
+    let text = after.trim_start();
+    FALLBACKS
+        .iter()
+        .find(|f| starts_with_word(text, f))
+        .map_or(0, |f| after.len() - text.len() + f.len())
+}
+
+/// `start..end` with the plain brackets around it. The brackets of a call stay outside.
+fn with_own_brackets(body: &str, start: usize, end: usize) -> (usize, usize) {
+    let before = body[..start].trim_end();
+    let after = body[end..].trim_start();
+    let (Some(outer), true) = (before.strip_suffix('('), after.starts_with(')')) else {
+        return (start, end);
+    };
+    let outer_text = outer.trim_end();
+    let is_plain = !outer_text.ends_with(|c| is_ident_char(c) || matches!(c, ')' | ']' | '.'))
+        || ends_with_word(outer_text, "return")
+        || ends_with_word(outer_text, "await");
+    if !is_plain {
+        return (start, end);
+    }
+    with_own_brackets(body, outer.len(), body.len() - after.len() + 1)
 }
 
 /// The length of TypeScript's `!` behind a name, which is no part of a `!=`.
@@ -173,6 +224,14 @@ fn use_decides(body: &str, start: usize, end: usize) -> bool {
         if let Some(other) = before.strip_suffix(operator) {
             return !NOTHING.iter().any(|n| ends_with_word(other.trim_end(), n));
         }
+    }
+    if ["startsWith(", "endsWith("].iter().any(|test| {
+        after
+            .trim_start_matches('?')
+            .strip_prefix('.')
+            .is_some_and(|call| call.starts_with(test))
+    }) {
+        return true;
     }
     // Part of a text, which names a record, or a key looked up in a list.
     if before.ends_with("${")
