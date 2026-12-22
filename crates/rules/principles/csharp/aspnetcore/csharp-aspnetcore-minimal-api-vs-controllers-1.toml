@@ -1,5 +1,5 @@
 id = "CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1"
-version = 2
+version = 3
 title = "ASP.NET Core routing style: Minimal APIs or MVC controllers"
 domain = "csharp:aspnetcore"
 layer = "framework"
@@ -39,5 +39,5 @@ why = "Allowing both styles lets each developer or team use whichever model they
 
 
 [[sources]]
-url = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/apis?view=aspnetcore-9.0"
+url = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/apis"
 title = "Choose between controller-based APIs and minimal APIs | Microsoft Learn"

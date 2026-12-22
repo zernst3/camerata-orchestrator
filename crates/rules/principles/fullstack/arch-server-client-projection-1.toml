@@ -1,5 +1,5 @@
 id = "ARCH-SERVER-CLIENT-PROJECTION-1"
-version = 5
+version = 6
 title = "Server-rendered output and hydration payloads carry only the client-facing projected fields, never a full raw row, internal id or token"
 domain = "fullstack"
 layer = "universal"
@@ -15,7 +15,7 @@ url = "https://nextjs.org/docs/app/getting-started/server-and-client-components#
 title = "Next.js docs: Server and Client Components: props passed from a Server Component to a Client Component must be serializable, and are included in the client bundle's hydration payload"
 
 [[sources]]
-url = "https://owasp.org/www-project-api-security/"
+url = "https://owasp.org/projects/api-security-project"
 title = "OWASP API Security Top 10 (2023), API3: Broken Object Property Level Authorization (excessive data exposure): returning a full object representation rather than fields the client actually needs"
 
 [[sources]]

@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-EDGE-JWT-1"
-version = 4
+version = 5
 title = "An Edge Function with JWT verification disabled must have a compensating auth check in the function body"
 domain = "supabase:auth"
 layer = "platform"
@@ -21,7 +21,7 @@ url = "https://supabase.com/docs/guides/functions/auth"
 title = "Supabase docs: Edge Functions auth guide (verify_jwt default and disabling it for public/webhook functions)"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/cli/config"
+url = "https://supabase.com/docs/guides/local-development/cli/config"
 title = "Supabase docs: CLI config reference (functions.<name>.verify_jwt in supabase/config.toml)"
 
 [[sources]]

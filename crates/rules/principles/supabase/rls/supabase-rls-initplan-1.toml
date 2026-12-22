@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-INITPLAN-1"
-version = 6
+version = 7
 title = "RLS policy predicates should wrap auth.uid()/auth.jwt() in a scalar subselect so they evaluate once per query, not once per row"
 domain = "supabase:rls"
 layer = "platform"
@@ -31,7 +31,7 @@ verification = "grounded"
 qualifies = "Enforced by a statement-granular scan of CREATE POLICY bodies: an un-wrapped call to auth.uid() or auth.jwt() inside a USING/WITH CHECK clause is re-evaluated by the Postgres planner once PER ROW, instead of once per query when wrapped as (select auth.uid()). A documented query-planner optimization (the `initplan` re-use), not a security property. This is a PERFORMANCE rule, not a security rule, so it is opt-in only: it must never be pre-checked at onboarding even though it is grounded, and the architect opts in deliberately. Conformance holds when policy predicates wrap auth.*() calls in a scalar subselect; it fails (functionally, not insecurely) when they are called bare."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/database/database-advisors?lint=0003_auth_rls_initplan"
+url = "https://supabase.com/docs/guides/observability/advisors?lint=0003_auth_rls_initplan"
 title = "Supabase Database Linter: 0003_auth_rls_initplan (\"Slow security policy detected\")"
 linter = "splinter: auth_rls_initplan"
 

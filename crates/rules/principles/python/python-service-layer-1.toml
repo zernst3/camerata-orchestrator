@@ -1,5 +1,5 @@
 id = "PYTHON-SERVICE-LAYER-1"
-version = 4
+version = 5
 title = "Business logic lives in a service layer, not in views or route handlers"
 domain = "python"
 layer = "language"
@@ -23,7 +23,7 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://www.cosmicpython.com/book/chapter_04_service_layer.html"
+url = "https://www.cosmicpython.com/book/chapter_04_service_layer"
 title = "Cosmic Python (Percival & Gregory): Chapter 4 (Our First Use Case: Flask API and Service Layer)"
 
 [decision]

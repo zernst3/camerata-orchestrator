@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1"
-version = 5
+version = 6
 title = "Every Promise is awaited, returned or explicitly handled"
 domain = "javascript:typescript"
 layer = "language"
@@ -11,7 +11,7 @@ qualifies = "Enforced by the type-aware @typescript-eslint/no-floating-promises 
 verification = "grounded"
 
 [[sources]]
-url = "https://typescript-eslint.io/rules/no-floating-promises"
+url = "https://typescript-eslint.io/rules/no-floating-promises/"
 title = "typescript-eslint: @typescript-eslint/no-floating-promises rule"
 linter = "@typescript-eslint: no-floating-promises"
 

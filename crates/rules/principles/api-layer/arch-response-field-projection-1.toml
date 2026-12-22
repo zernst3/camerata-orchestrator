@@ -1,5 +1,5 @@
 id = "ARCH-RESPONSE-FIELD-PROJECTION-1"
-version = 4
+version = 5
 title = "REST and GraphQL responses expose an explicit, allowlisted set of fields the consumer needs, not a serialize-the-whole-model default"
 domain = "api-layer"
 layer = "universal"
@@ -11,8 +11,8 @@ verification = "grounded"
 qualifies = "Deterministically checkable, but no off-the-shelf linter enforces it: the predicate is 'does this endpoint/resolver's output include a field outside its documented client-facing contract,' and which fields belong in that contract is project-specific domain knowledge no generic tool carries. It requires a custom CI gate: a contract/schema test per endpoint or GraphQL type asserting the response field set against an approved allowlist, or a project-configured serializer convention (an explicit field list rather than a default-serialize-all-properties model/ORM-entity passthrough) checked by a project-specific static rule. Conformance holds when such a gate runs in CI and a response/resolver that adds a field outside the allowlist fails it; it fails when no such check exists and a model's own full property set is the only thing standing in for the API contract."
 
 [[sources]]
-url = "https://owasp.org/www-project-api-security/"
-title = "OWASP API Security Top 10 (2023), API3: Broken Object Property Level Authorization (formerly API3:2019 Excessive Data Exposure): 'Looking forward to shiny new gadgets... developers tend to expose all object properties without considering their individual sensitivity, relying on clients to filter the data'"
+url = "https://owasp.org/projects/api-security-project"
+title = "OWASP API Security Top 10 (2023), API3: Broken Object Property Level Authorization (formerly API3:2019 Excessive Data Exposure): missing authorization checks on single object properties lead to information exposure"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/213.html"
