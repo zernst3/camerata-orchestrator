@@ -1,0 +1,123 @@
+# Corpus review, Q1 2027, issue #1221. Domain: ui. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 3 rules. CURRENT 0, SHIFTED 2, UNCERTAIN 1.
+#
+# SHIFTED (2):
+# - UI-CONSENT-GATED-1 [Fact, medium, changes what is reported] was UNCERTAIN, source not reached
+#   Accept and add Schedule A1 as a source. Keep the finding for EU visitors and let a lawyer read
+#   the final text.
+# - UI-UTC-DATES-1 [Choice, medium, changes what is reported] was UNCERTAIN, source not reached
+#   Accept. A booking or calendar app that follows the present text shifts meetings when a country
+#   changes its clock rules.
+#
+# UNCERTAIN (1):
+# - UI-IMAGE-COMPONENT-1 [Choice, medium] was UNCERTAIN, sources disagree
+#   Accept the framework's image component as an equal answer in the default and keep the advice
+#   against a plain img element, which is the sourced part.
+#
+# Where the first verdict or its advice is wrong:
+# - UI-CONSENT-GATED-1: It doubted the duty to ask first, because only the text of 2002 was read.
+#   The consolidated text of 2009 settles that point.
+# - UI-IMAGE-COMPONENT-1: It rated this high because the framework component would be reported. For
+#   kind decision the reference (section 3.6) says that only inconsistency is reported, never the
+#   choice.
+
+[[entry]]
+rule = "UI-CONSENT-GATED-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. For the EU the duty is confirmed. Article 5(3) of the amended directive allows storage only after consent and the EDPB says that consent must be obtained before processing starts. For the United Kingdom, whose regulator the rule names, the law changed: Schedule A1 allows storage without consent when its sole purpose is statistics to improve the service, if the visitor is told and can object. The rule reports that as a fault."
+since = "2026-02-05 in the United Kingdom"
+should_say = "Add to the first directive: \"Under UK law, storage whose sole purpose is statistics about how the service is used needs no prior consent when the visitor is clearly informed, can object free of charge and the data goes to nobody else for their own purposes.\" In `why` replace \"a compliance violation\" with \"a likely breach of the EU rules, which a lawyer has to confirm\"."
+seriousness = "medium"
+recommend = "Fact. Accept and add Schedule A1 as a source. Keep the finding for EU visitors and let a lawyer read the final text."
+
+[[entry.sources]]
+title = "European Data Protection Board: Guidelines 05/2020 on consent, landing page and PDF"
+address = "https://www.edpb.europa.eu/documents/guideline/guidelines-052020-on-consent-under-regulation-2016679_en"
+cited = "https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en"
+version = "1.1, 2020-05-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "EUR-Lex: Directive 2002/58/EC, consolidated text, Article 5(3)"
+address = "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02002L0058-20091219"
+version = "2009-12-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "UK legislation: Privacy and Electronic Communications Regulations 2003, Schedule A1"
+address = "https://www.legislation.gov.uk/uksi/2003/2426/schedule/A1"
+version = "in force 2026-02-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "UI-IMAGE-COMPONENT-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. web.dev asks for width and height on every image and says nothing about a component of one's own. The Next.js page tells developers to use its Image component, which this rule forbids in feature code. The rule is a decision, so a project that uses the framework component everywhere is not called faulty, only a mix is."
+seriousness = "medium"
+recommend = "Choice. Accept the framework's image component as an equal answer in the default and keep the advice against a plain img element, which is the sourced part."
+
+[[entry.sources]]
+title = "No img element: Next.js"
+address = "https://nextjs.org/docs/messages/no-img-element"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Optimize Cumulative Layout Shift: Articles: web.dev"
+address = "https://web.dev/articles/optimize-cls"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "UI-UTC-DATES-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. RFC 3339 recommends UTC for timestamps of events, which supports the rule. Its introduction sets apart scheduling, where a local time and place are known but the relation to UTC can still change. W3C's note on time zones handles future and recurring events separately for the same reason. The rule says that UTC is stored everywhere."
+since = "unknown, a missing exception"
+should_say = "In the first directive replace \"Timestamps are stored and transmitted in UTC everywhere (database columns, API payloads) as the single unambiguous source of truth.\" with \"Moments that have happened are stored and transmitted in UTC (database columns, API payloads). An appointment that people agree on in local time also keeps its time zone name.\""
+seriousness = "medium"
+recommend = "Choice. Accept. A booking or calendar app that follows the present text shifts meetings when a country changes its clock rules."
+
+[[entry.sources]]
+title = "RFC 3339: Date and Time on the Internet: Timestamps"
+address = "https://www.rfc-editor.org/info/rfc3339/"
+cited = "https://www.rfc-editor.org/rfc/rfc3339#section-4.1"
+version = "2002-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Intl.DateTimeFormat: JavaScript: MDN"
+address = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Working with Time and Timezones"
+address = "https://www.w3.org/TR/timezone/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
