@@ -16,8 +16,12 @@ use std::collections::HashSet;
 
 use super::cargo_crates::Crates;
 use super::npm_packages::Workspaces;
+use super::package_names::PackageNames;
 use super::ts_extends::ExtendedTsConfigs;
-use super::{resolve_ecma, ResolvedImport, TsConfigs};
+use super::{
+    directory_of, normalize_join, resolve_ecma, try_ecma_extensions, ResolvedImport, TsConfigFile,
+    TsConfigs,
+};
 use crate::extract::{self, SourceLang};
 
 /// Why a manifest that defines names imports use could not be read, as the note writes it.
@@ -123,6 +127,91 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     WorkspaceEdges { edges: out, unread }
 }
 
+/// One specifier at a time, by the rules of the graph and of [`workspace_name_edges`] together: a
+/// relative path or the nearest config's own alias first, then an alias inherited through
+/// `extends`, then a workspace package's name. For a reader that follows names across files and
+/// holds the specifier already (#1640).
+///
+/// Two forms the graph drops are read here, both by TypeScript's own rules and so never a guess:
+/// a specifier that names the built file (`./orders.js` for `orders.ts`) and an alias in a config
+/// with comments or under another name (`tsconfig.app.json`, `jsconfig.json`). The names a
+/// `package.json` gives its own files ([`PackageNames`]) are read as well.
+pub(crate) struct NameResolver<'f> {
+    path_set: HashSet<&'f str>,
+    tsconfigs: TsConfigs,
+    /// Every other config that can hold an alias, read with its comments left out.
+    lenient: TsConfigs,
+    extended: ExtendedTsConfigs<'f>,
+    workspaces: Workspaces,
+    own_names: PackageNames,
+}
+
+impl<'f> NameResolver<'f> {
+    pub(crate) fn new(files: &'f [(String, String)]) -> Self {
+        let mut entries: Vec<(String, TsConfigFile)> = files
+            .iter()
+            .filter(|(p, _)| {
+                let name = p.rsplit('/').next().unwrap_or(p);
+                name.ends_with(".json")
+                    && (name.starts_with("tsconfig") || name.starts_with("jsconfig"))
+            })
+            .filter_map(|(p, text)| {
+                let config: TsConfigFile = serde_json::from_str(&without_jsonc(text)).ok()?;
+                let options = &config.compiler_options;
+                (!options.paths.is_empty() || options.base_url.is_some())
+                    .then(|| (directory_of(p).to_string(), config))
+            })
+            .collect();
+        entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        Self {
+            path_set: files.iter().map(|(p, _)| p.as_str()).collect(),
+            tsconfigs: TsConfigs::load(files),
+            lenient: TsConfigs { entries },
+            extended: ExtendedTsConfigs::new(files),
+            workspaces: Workspaces::load(files),
+            own_names: PackageNames::load(files),
+        }
+    }
+
+    /// The file `specifier`, written in `importer`, names, or `None`.
+    pub(crate) fn resolve(&self, importer: &str, specifier: &str) -> Option<String> {
+        self.as_written(importer, specifier)
+            .or_else(|| {
+                let source = [".js", ".jsx", ".mjs", ".cjs"]
+                    .iter()
+                    .find_map(|ext| specifier.strip_suffix(ext));
+                source.and_then(|source| self.as_written(importer, source))
+            })
+            .or_else(|| {
+                self.workspaces
+                    .resolve_source(importer, specifier, &self.path_set)
+            })
+    }
+
+    fn as_written(&self, importer: &str, specifier: &str) -> Option<String> {
+        resolve_ecma(importer, specifier, &self.path_set, &self.tsconfigs)
+            .or_else(|| resolve_ecma(importer, specifier, &self.path_set, &self.lenient))
+            .or_else(|| {
+                self.extended
+                    .resolve(importer, specifier, &self.tsconfigs, &self.path_set)
+            })
+            .or_else(|| self.workspaces.resolve(importer, specifier, &self.path_set))
+            .or_else(|| self.own_names.resolve(importer, specifier, &self.path_set))
+            .or_else(|| self.below_base_url(importer, specifier))
+    }
+
+    /// `src/lib/api` below the `baseUrl` of the nearest config, with no `paths` entry for it.
+    fn below_base_url(&self, importer: &str, specifier: &str) -> Option<String> {
+        if specifier.starts_with(['.', '/']) {
+            return None;
+        }
+        let (dir, config) = self.lenient.nearest(importer)?;
+        let base = config.compiler_options.base_url.as_deref()?;
+        let folder = normalize_join(dir, base);
+        try_ecma_extensions(&normalize_join(&folder, specifier), &self.path_set)
+    }
+}
+
 /// Why a `package.json` or `tsconfig.json` that `serde_json` rejects could not be read:
 /// [`COMMENTS_NOT_READ`] when the file would parse without its comments and trailing commas
 /// (JSONC, which `tsc --init` writes), else [`DOES_NOT_PARSE`]. Only names the reason: the file
@@ -138,7 +227,7 @@ pub(super) fn json_unread_reason(text: &str) -> &'static str {
 
 /// `text` without its `//` and `/* */` comments and the commas that close a list or an object,
 /// strings left as written.
-fn without_jsonc(text: &str) -> String {
+pub(crate) fn without_jsonc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -211,6 +300,106 @@ fn without_jsonc(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named(files: &[(&str, &str)], importer: &str, specifier: &str) -> Option<String> {
+        let files: Vec<(String, String)> = files
+            .iter()
+            .map(|(p, c)| ((*p).to_string(), (*c).to_string()))
+            .collect();
+        NameResolver::new(&files).resolve(importer, specifier)
+    }
+
+    #[test]
+    fn a_name_that_ends_in_js_finds_its_typescript_file_and_a_real_js_file_wins() {
+        let ts = [("src/a.ts", ""), ("src/orders.ts", "")];
+        assert_eq!(
+            named(&ts, "src/a.ts", "./orders.js").as_deref(),
+            Some("src/orders.ts")
+        );
+        let both = [
+            ("src/a.ts", ""),
+            ("src/orders.ts", ""),
+            ("src/orders.js", ""),
+        ];
+        assert_eq!(
+            named(&both, "src/a.ts", "./orders.js").as_deref(),
+            Some("src/orders.js")
+        );
+        assert_eq!(named(&ts, "src/a.ts", "./invoices.js"), None);
+        assert_eq!(named(&ts, "src/a.ts", "orders.js"), None, "a package");
+    }
+
+    #[test]
+    fn an_alias_is_read_from_a_config_with_comments_or_another_name() {
+        let config =
+            "{ // the app\n \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"], } } }";
+        for name in ["tsconfig.json", "tsconfig.app.json", "jsconfig.json"] {
+            let files = [(name, config), ("src/a.ts", ""), ("src/lib/b.ts", "")];
+            assert_eq!(
+                named(&files, "src/a.ts", "@/lib/b").as_deref(),
+                Some("src/lib/b.ts"),
+                "{name}"
+            );
+        }
+        // The same alias in a file no tool reads as a config.
+        let files = [
+            ("paths.json", config),
+            ("src/a.ts", ""),
+            ("src/lib/b.ts", ""),
+        ];
+        assert_eq!(named(&files, "src/a.ts", "@/lib/b"), None);
+    }
+
+    #[test]
+    fn a_name_below_the_base_url_is_found_and_a_package_is_not() {
+        let files = [
+            (
+                "web/tsconfig.json",
+                r#"{"compilerOptions":{"baseUrl":"."}}"#,
+            ),
+            ("web/src/a.ts", ""),
+            ("web/src/lib/api.ts", ""),
+            ("src/lib/other.ts", ""),
+        ];
+        assert_eq!(
+            named(&files, "web/src/a.ts", "src/lib/api").as_deref(),
+            Some("web/src/lib/api.ts")
+        );
+        assert_eq!(named(&files, "web/src/a.ts", "src/lib/other"), None);
+        assert_eq!(named(&files, "web/src/a.ts", "react"), None);
+        assert_eq!(named(&files[1..], "web/src/a.ts", "src/lib/api"), None);
+    }
+
+    #[test]
+    fn a_workspace_package_and_an_inherited_alias_are_found() {
+        let files = [
+            ("package.json", r#"{"workspaces":["packages/*"]}"#),
+            (
+                "packages/money/package.json",
+                r#"{"name":"@acme/money","main":"src/index.ts"}"#,
+            ),
+            ("packages/money/src/index.ts", ""),
+            (
+                "tsconfig.base.json",
+                r#"{"compilerOptions":{"paths":{"~/*":["./app/*"]}}}"#,
+            ),
+            (
+                "app/tsconfig.json",
+                r#"{"extends":"../tsconfig.base.json"}"#,
+            ),
+            ("app/a.ts", ""),
+            ("app/b.ts", ""),
+        ];
+        assert_eq!(
+            named(&files, "app/a.ts", "@acme/money").as_deref(),
+            Some("packages/money/src/index.ts")
+        );
+        assert_eq!(
+            named(&files, "app/a.ts", "~/b").as_deref(),
+            Some("app/b.ts")
+        );
+        assert_eq!(named(&files, "app/a.ts", "react"), None);
+    }
 
     #[test]
     fn a_json_file_is_told_apart_as_jsonc_or_broken() {
