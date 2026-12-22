@@ -380,7 +380,7 @@ impl<'p, 's> Exits<'p, 's> {
             Said::Status(status) | Said::Answer(status, _) if self.is_refusal(status, alone) => {
                 Way::Refuses
             }
-            Said::Status(status) if status == Status::Plain(200) => Way::GoesOn,
+            Said::Status(Status::Plain(200)) => Way::GoesOn,
             _ => Way::Answers,
         }
     }

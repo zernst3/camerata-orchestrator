@@ -245,8 +245,8 @@ impl<'s> Body<'_, 's> {
                 }
                 continue;
             }
-            let is_part = tree.subtree(value).any(|n| self.is_body(n));
-            if is_part || self.is_made_of_body(self.module.bare(value)) {
+            let mut inside = tree.subtree(value);
+            if inside.any(|n| self.is_body(n) || self.is_made_of_body(n)) {
                 let names: Vec<_> = tree
                     .subtree(name)
                     .filter_map(|n| self.module.key_of(tree.text(n), n))

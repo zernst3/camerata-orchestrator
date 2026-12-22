@@ -240,6 +240,29 @@ fn a_field_that_may_be_filled_in_before_it_is_asked_for_is_not_needed() {
     }
 }
 
+#[test]
+fn a_check_of_a_value_made_of_the_body_asks_for_a_field_that_is_not_shown() {
+    let of = |code: &str| {
+        let found = route(&[(
+            "server.ts",
+            &format!("{HEAD} app.post('/x', (req, res) => {{ {code} res.json({{}}); }});"),
+        )]);
+        shown(&found.needs)
+    };
+    // About something else than the body.
+    assert_eq!(
+        of("const n = limits.b; if (!n) return res.status(400).end();"),
+        ""
+    );
+    for code in [
+        "const n = req.body.a.b; if (!n) return res.status(400).end();",
+        "const n = Number(req.body.a); if (n < 3) return res.status(400).end();",
+        "const n = req.body.a.b; const m = n.c; if (!m) return res.status(400).end();",
+    ] {
+        assert!(of(code).ends_with(" and more"), "{code}: {}", of(code));
+    }
+}
+
 /// The fields a handler with this code gives.
 fn gives(code: &str) -> String {
     let found = route(&[(
@@ -339,6 +362,9 @@ fn a_bound_answer_is_harmless_only_where_it_is_wrapped() {
     open(&[
         "app.use((req, res, next) => { const send = res.json.bind(res);
            if (req.path === '/ping') return send({}); next(); });",
+        "app.use((req, res, next) => { const send = res.json.bind(res); later(send); next(); });",
+        // Bound to something the code does not show.
+        "app.use((req, res, next) => { const send = res.json.bind(shared); later(send); next(); });",
     ]);
 }
 

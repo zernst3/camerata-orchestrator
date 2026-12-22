@@ -274,6 +274,17 @@ Read on 2026-12-22 for the list in 2.5:
 | React: `useCallback` returns the function, `useMemo` returns what the function gives | https://react.dev/reference/react/useCallback and https://react.dev/reference/react/useMemo |
 | SWR: `mutate()` without data asks again, with data it writes to the cache. `trigger` gives the data back | https://github.com/vercel/swr-site/blob/main/content/docs/mutation.mdx and https://github.com/vercel/swr/blob/main/src/mutation/index.ts |
 | SWR: `onSuccess`, `use` and `fallbackData` get or replace the data | https://github.com/vercel/swr/blob/main/src/_internal/types.ts |
+| Express: the members of a request, of an answer and of an app. `param` runs its callback before a route, `query parser` takes a function | https://github.com/expressjs/express/tree/master/lib |
+| Fastify: the members of a request and a reply, the options of a server | https://github.com/fastify/fastify/tree/main/docs/Reference |
+| Hono: the members of a request and of the context. `createMiddleware` gives back the function it gets | https://github.com/honojs/hono/tree/main/src |
+| Node: the members of a request and an answer | https://github.com/nodejs/node/blob/main/doc/api/http.md |
+| Next.js: `cookies` and `nextUrl` of a request | https://github.com/vercel/next.js/blob/canary/docs/01-app/03-api-reference/04-functions/next-request.mdx |
+| Passport adds `logIn`, `logOut`, `isAuthenticated` and `isUnauthenticated` to a request | https://github.com/jaredhanson/passport/blob/master/lib/http/request.js |
+| `connect-history-api-fallback` sends every `GET` that takes `*/*` to one page | https://github.com/bripkens/connect-history-api-fallback |
+| `@fastify/under-pressure`: `exposeStatusRoute` adds `/status` | https://github.com/fastify/under-pressure |
+| `i18next-http-middleware`: `handle` only sets the language, `addRoute`, `getResourcesHandler` and `missingKeyHandler` answer | https://github.com/i18next/i18next-http-middleware |
+| `zod-express-middleware`: `validate...` changes nothing, `process...` puts the parsed value in the place of what was sent | https://github.com/Aquila169/zod-express-middleware |
+| Plugins for `next.config` that leave `rewrites`, `redirects` and `basePath` alone, read in their npm packages | https://www.npmjs.com, the list is `is_quiet_plugin` in `server/middleware/known.rs` |
 
 ### 2.5 What can change a request between the call and the handler
 
@@ -306,6 +317,35 @@ One rule for both sides: when anything can change the address, the method or the
 | Any other code between the call and the read that has something to do with the answer: a loop, a `catch`, a jump to a label, `case` with no number, a flag set later | The names are kept and the list may hold more |
 | The answer, or a function that gives it back, goes to code that is not read, or is exported under a name | The list may hold more |
 | `useSWR` with `onSuccess`, `use`, `fallbackData` or a setting that is not shown, also in `SWRConfig` | The list may hold more |
+
+**Server side.** The same rule: a router, a request and an answer are known only when every step on them is one the reader recognizes. Else the server is open below that place, the method is not shown or the list of fields may hold more. Each line has tests in `server/tests/on_the_way.rs`, `every_step.rs`, `methods.rs` or `fields.rs`, with twins that change nothing.
+
+| What happens on the way | What the map says |
+|---|---|
+| Middleware that proxies, answers some addresses, hands the request or the answer to code that is not read, or calls a method of either that the framework does not have | Open below its path, or everywhere when it has none. The methods and fields behind it are not shown |
+| Middleware that writes `url`, `path` or `nextUrl` | Open as a rewrite |
+| Middleware that writes `method`, or `method-override` | The methods behind it are not shown |
+| Middleware that writes to `body`, `query`, `params` or a header that says how the body is read, or gives one of them to code that is not read | The needed fields behind it may be others |
+| `res.json = ...` and the other methods that give an answer, `app.response.json = ...`, `express.response.json = ...`, `json replacer`, a serializer, `preSerialization`, `onSend` | The answer's fields behind it may be others |
+| `createMiddleware(...)` of Hono, `asyncHandler(...)` and a wrapper of the repository | What they were given decides |
+| A callback of `app.param` | Read like middleware |
+| `query parser`, `querystringParser`, a validator or content parser of its own | The needed fields may be others |
+| `rewriteUrl`, `getPath`, `defaultRoute`, `serverFactory` | Open as a rewrite |
+| A redirect | Open, unless the function hands every other request on, never reads the address asked for and leads to one written page (the sign-in). In front of Next.js one that leads below `/api` opens too, unless it leads to the sign-in there |
+| A router given to a function | Mounted when the function is in the repository. Harmless only for packages that serve, test or list it, known by their package and never by a name such as `serve`. Else open |
+| `app[method](...)`, `app.get(...entry)`, `app.search(...)`, `app.doc(...)` | Open below the path, or everywhere when it is not shown |
+| `server.on("request", handler)` beside a framework | Judged like a function in front of the server |
+| `exposeRoute` of `@fastify/swagger`, `exposeStatusRoute` of `@fastify/under-pressure`, `addRoute` of `i18next-http-middleware`, a fallback for a single page (`connect-history-api-fallback`) | Open |
+| `rewrites()` and `redirects()` of `next.config`, `basePath` | In the map. Not read: open |
+| A plugin around `next.config` that is not on the list | Open, and the base path is not shown |
+| A branch for one method that has a way out other than 405 or 501, or 400 or 404 as its only statement | The method is answered |
+| A field that is asked for under a condition, beside another one, after it may have been filled in or after another way out | Not needed, and the list may hold more |
+| The body or the request goes to code that is not read before the question, in a loop, a list or another name too | The same |
+| A schema with `allOf`, `anyOf`, `oneOf`, `$ref` or `content` | The list may hold more |
+| An answer given by a helper that is not read, with a status that is not one number, or through a name that only looks like `Response` | The list may hold more |
+| A registration under `process.env.NODE_ENV === "development"` and `src/setupProxy.js` | It answers for developers only, so it opens nothing. Under `!== "production"` it counts, since a server may run without the setting |
+
+The files of a host (`vercel.json`, `netlify.toml`, `_redirects`) and nginx are read with the matching (step 4).
 
 Not looked at: a browser extension, a proxy in front of the app (section 3.2), code a package runs by itself when it is only imported, the cache of SWR when another component reads the same key, what a cast (`as const`) hides from the compiler, and a client that is changed in a file the reader does not read (`.vue`, `.svelte`, `.astro`) or that imports it by an alias only the bundler's settings know.
 
@@ -358,7 +398,7 @@ Errs towards: missed. Without a proof there is no missing-address finding. A cal
 | Rewrites of the host | `vercel.json` and `netlify.toml` and `_redirects` the same way | Missed | as above |
 | `basePath` | `fetch` gets no prefix by itself, but reporting it would rest on a page that does not mention `fetch` | Missed | Both forms match. A call without the prefix is counted as "the app runs below a base path" |
 | Middleware and `proxy.ts` | One that only passes on, redirects or refuses (401 or 403) changes nothing. One that calls `NextResponse.rewrite`, answers in another way or comes from a package not on a short known list makes its `matcher` open, or everything when it has none. When the answer stands in a branch for one address (`pathname.startsWith("/ping")`), only that address is open. A matcher that leaves folders out (`/((?!api|_next).*)`) opens everything but those | Missed | Counted as "the app rewrites addresses while it runs" |
-| Middleware in Express, Hono and Fastify | Known helpers (`cors`, `helmet`, `express.json` and the like) and a function that calls `next` or refuses change nothing. Anything else that is mounted and not a router we read makes the server open below its path, or everywhere when it has none | Missed | Counted as "part of the server's addresses could not be read" |
+| Middleware in Express, Hono and Fastify | Known helpers (`cors`, `helmet`, `express.json` and the like) and a function that is shown to call `next` or to refuse, and to do nothing else (2.5), change nothing. Anything else that is mounted and not a router we read makes the server open below its path, or everywhere when it has none | Missed | Counted as "part of the server's addresses could not be read" |
 | Not found handlers | A final `*` or `notFound` handler is not a route | Reported | none. It is recognized only when it answers 404 or passes an error on, else it is a catch-all |
 | Several apps, one server | Each app is compared by its own proof | Missed | none |
 | One app, several servers | The proof picks the server. A call that fits exactly one server by full path and method counts for it | Missed | "the code does not show which server is called" |

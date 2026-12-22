@@ -64,6 +64,7 @@ pub(crate) fn front(
         style,
         hands_on,
         said: HashSet::new(),
+        asks_address: None,
         front: Front {
             passes_on: calls_next(program, function, style),
             ..Front::default()
@@ -114,6 +115,8 @@ struct Reading<'p, 's, 'h> {
     hands_on: &'h dyn Fn(At) -> bool,
     /// Calls that are read by their use of the answer.
     said: HashSet<At>,
+    /// Whether it reads the address asked for, once that was looked up.
+    asks_address: Option<bool>,
     front: Front,
 }
 
@@ -287,8 +290,8 @@ impl<'s> Reading<'_, 's, '_> {
                     [_] | ["raw", _] => self.answer(call, on_response(program, call, self.style)),
                     _ => self.hide(OpenReason::NotRead),
                 },
-                // `res.end.bind(res)`: the answer goes to a function of its own.
-                Act::Leaves(Some(call)) if bound(program, call).is_some_and(&is_wrapped) => {}
+                // The call of `bind` above decides.
+                Act::Leaves(Some(call)) if binds_to_itself(program, call) => {}
                 Act::Leaves(Some(call))
                     if runs_later(call) || (self.hands_on)(call) || self.only_looks(call) => {}
                 Act::Leaves(_) => match one.path.first().copied() {
@@ -361,14 +364,22 @@ impl<'s> Reading<'_, 's, '_> {
 
     /// Whether a redirect goes to one written address whatever was asked for, as the one to the
     /// sign-in does. One that depends on the address makes other addresses work.
-    fn sends_elsewhere(&self, target: Option<At>) -> bool {
+    fn sends_elsewhere(&mut self, target: Option<At>) -> bool {
         let is_written = target.is_some_and(|at| {
             Reader::new(self.program)
                 .read(at)
                 .iter()
                 .all(|text| plain(text).is_some())
         });
-        is_written && self.front.passes_on && !self.asks_address()
+        if !is_written || !self.front.passes_on {
+            return false;
+        }
+        let asks = match self.asks_address {
+            Some(known) => known,
+            None => self.asks_address(),
+        };
+        self.asks_address = Some(asks);
+        !asks
     }
 
     /// Whether the function, or one of the repository it calls, reads the address asked for.
@@ -511,18 +522,19 @@ fn is_check(program: &Program<'_>, call: At) -> bool {
         && !package_behind(program, call).is_some_and(|o| o.specifier.starts_with("ajv"))
 }
 
-/// The name of the method in `res.end.bind(res)`.
-fn bound<'s>(program: &Program<'s>, call: At) -> Option<&'s str> {
-    let module = program.module(call.file)?;
-    let tree = &module.tree;
-    let function = module.bare(tree.child(call.node, "function")?);
-    let method = module.bare(tree.child(function, "object")?);
-    let is_bind = tree.text(tree.child(function, "property")?) == "bind";
-    let of_itself = module
-        .arguments(call.node)
-        .first()
-        .is_some_and(|a| tree.child(method, "object").map(|o| tree.text(o)) == Some(tree.text(*a)));
-    (is_bind && of_itself).then(|| tree.child(method, "property").map(|p| tree.text(p)))?
+/// `res.end.bind(res)`.
+fn binds_to_itself(program: &Program<'_>, call: At) -> bool {
+    let object = || {
+        let module = program.module(call.file)?;
+        let tree = &module.tree;
+        let function = module.bare(tree.child(call.node, "function")?);
+        let is_bind = tree.text(tree.child(function, "property")?) == "bind";
+        let method = module.bare(tree.child(function, "object")?);
+        let object = tree.child(method, "object").filter(|_| is_bind)?;
+        let given = module.arguments(call.node).first().copied()?;
+        Some(tree.text(object) == tree.text(given))
+    };
+    object().unwrap_or(false)
 }
 
 /// The parts of a request, by what a change to one means for the handler.
@@ -544,9 +556,9 @@ pub(crate) enum PartOfRequest {
 }
 
 /// What the key of a request is, in Node, Express, Fastify, Hono and the web's `Request`. Read
-/// 2026-12-22 on https://expressjs.com/en/5x/api/request/, https://nodejs.org/api/http.html,
-/// https://fastify.dev/docs/latest/Reference/Request/, https://hono.dev/docs/api/request and
-/// https://nextjs.org/docs/app/api-reference/functions/next-request.
+/// 2026-12-22 in the publishers' repositories on github.com: `expressjs/express` (`lib/request.js`),
+/// `nodejs/node` (`doc/api/http.md`), `fastify/fastify` (`docs/Reference/Request.md`), `honojs/hono`
+/// (`src/request.ts`) and `vercel/next.js` (the page `next-request`).
 pub(crate) fn part_of_request(key: &str) -> PartOfRequest {
     match key {
         "url" | "originalUrl" | "path" | "baseUrl" | "_parsedUrl" | "nextUrl" | "pathname"
