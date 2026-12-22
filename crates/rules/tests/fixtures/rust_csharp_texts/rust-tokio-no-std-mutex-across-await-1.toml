@@ -1,0 +1,12 @@
+rule = "RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1"
+gone = [
+    "is only used in synchronous code",
+]
+
+[[silent]]
+code = "{ let mut hits = state.hits.lock().unwrap_or_else(|e| e.into_inner()); *hits += 1; } send(reply).await;"
+because = "std::sync::Mutex may be used in async code as long as its guard is dropped before the next await"
+
+[[reported]]
+code = "let guard = state.cache.lock().unwrap_or_else(|e| e.into_inner()); let row = db.load(guard.id).await;"
+because = "A std::sync::Mutex guard is held across an await point"
