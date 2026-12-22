@@ -3581,7 +3581,7 @@ Talk the design through in the node's chat (the box says "Describe requirements 
 
 ### Mockups per node
 
-A node can carry a UI **mockup**. Open the mockup panel and describe the UI the operator wants, or **leave the box blank**: a blank prompt still generates a mockup grounded in the node's own story plus its parent's context. The generated HTML previews live in a sandboxed frame and is saved on the node.
+A node can carry a UI **mockup**. Open the mockup panel and describe the UI the operator wants, or **leave the box blank**: a blank prompt still generates a mockup grounded in the node's own story plus its parent's context. The generated HTML previews live in a sandboxed frame, where it runs no script, and is saved on the node.
 
 ### Auto-save, archive and delete
 
