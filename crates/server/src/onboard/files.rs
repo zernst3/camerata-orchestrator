@@ -541,8 +541,20 @@ const GENERATED_NOISE_SUFFIXES: &[&str] = &[
 ];
 const GENERATED_NOISE_DIRS: &[&str] = &["generated", "__generated__"];
 
-/// True if a path has a code extension (from `CODE_EXTS`) or is a `CODE_BASENAMES` match.
+/// GitHub's workflow dependency lockfile. It fixes the steps it lists to a commit, so
+/// CICD-PIN-THIRD-PARTY-ACTIONS-1 can only be judged with this file next to the workflows. It is
+/// YAML in spite of its name.
+const WORKFLOW_LOCKFILE: &str = ".github/workflows/actions.lock";
+
+/// True if a path has a code extension (from `CODE_EXTS`), is a `CODE_BASENAMES` match or is the
+/// [`WORKFLOW_LOCKFILE`] of the repository (or of a project folder in it).
 pub(crate) fn has_code_ext(path: &str) -> bool {
+    if path
+        .strip_suffix(WORKFLOW_LOCKFILE)
+        .is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    {
+        return true;
+    }
     let basename = path.rsplit('/').next().unwrap_or(path);
     if CODE_BASENAMES
         .iter()

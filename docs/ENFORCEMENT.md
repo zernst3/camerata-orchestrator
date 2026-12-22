@@ -77,7 +77,7 @@ Rules currently implemented in `RULE_REGISTRY` (layer-1, mechanical):
 | `SEC-NO-PATH-ESCAPE-1` | path | Writes whose path escapes the workspace via a `..` traversal segment, or targets version-control / SSH internals (a `.git` or `.ssh` directory component). Matches on path *segments* (split on `/` and `\`), so `foo.git/` or `release..md` is not a false positive. |
 | `SEC-NO-HARDCODED-SECRETS-1` | content | Content containing a hardcoded credential literal: GitHub tokens (`ghp_`/`gho_`/`ghu_`/`ghs_`/`github_pat_`), Slack tokens (`xox[baprs]-`), AWS access keys (`AKIA…`), OpenAI/Stripe `sk-` keys, Google API keys (`AIza…`), PEM private-key headers. |
 | `SEC-NO-RAW-SQL-CONCAT-1` | content | Content that builds SQL via string concatenation (`" +`) or format interpolation (`{}`) on a line with a SQL keyword. Heuristic; complements (not replaces) a parameterised-query lint. |
-| `ARCH-NO-SECRETS-IN-URL-1` | content | A URL carrying a secret in its query string (`api_key`/`apikey`/`token`/`secret`/`password`/`access_token`). |
+| `ARCH-NO-SECRETS-IN-URL-1` | content | A URL carrying a secret in its query string (`api_key`/`apikey`/`token`/`secret`/`password`/`access_token`). A `token` filled from a variable in a reset, verify, confirm, invite, magic or sign-in link is left to the reviewer; a literal token there is still caught. |
 
 All five share one evaluator and one registry; adding a rule is one `check_*`
 function plus one `RuleEntry`. Unknown rule ids are a **safe no-op**: the gate
