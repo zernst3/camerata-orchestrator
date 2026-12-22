@@ -1,0 +1,12 @@
+rule = "RUST-ENTITIES-3"
+gone = [
+    "No prelude module that re-exports many entities",
+]
+
+[[silent]]
+code = "entities/src/prelude.rs: pub use super::orders::Entity as Orders; // written by sea-orm-cli"
+because = "files that the generator writes belong to this layout"
+
+[[reported]]
+code = "entities/src/billing/invoice.rs, entities/src/billing/payment.rs"
+because = "No grouping by domain concept inside the crate"
