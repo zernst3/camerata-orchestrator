@@ -69,7 +69,7 @@ fn exported_cell(rows: &[Vec<String>], rule: &str, path: &str, line: u64) -> Str
         .filter(|r| r.get(rule_ids).is_some_and(|c| c.contains(rule)))
         .filter(|r| {
             r.iter().any(|c| c.contains(&at))
-                || (r.iter().any(|c| c == path) && r.iter().any(|c| *c == line_text))
+                || (r.iter().any(|c| c == path) && r.contains(&line_text))
         })
         .collect();
     assert_eq!(
