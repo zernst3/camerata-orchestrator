@@ -36,6 +36,7 @@ create table tickets (
   body text not null,
   status text not null default 'open' check (status in ('open', 'pending', 'solved', 'closed')),
   priority text not null check (priority in ('low', 'normal', 'high', 'urgent')),
+  solved_at timestamptz,
   requester_email text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -81,6 +82,7 @@ create table invoices (
 create table invoice_lines (
   id uuid primary key default gen_random_uuid(),
   invoice_id uuid not null references invoices (id) on delete cascade,
+  position integer not null,
   description text not null,
   quantity integer not null,
   unit_cents integer not null

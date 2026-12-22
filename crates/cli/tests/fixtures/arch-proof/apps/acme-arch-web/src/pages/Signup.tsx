@@ -13,6 +13,7 @@ export function Signup() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (saving) return;
     if (password.length < 10) {
       setError("Use at least 10 characters for the password.");
       return;

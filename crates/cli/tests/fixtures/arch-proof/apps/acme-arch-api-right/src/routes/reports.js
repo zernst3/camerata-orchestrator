@@ -22,7 +22,7 @@ router.get(
     const [counts] = await query(
       `select count(*) filter (where status = 'open')::int as open,
               count(*) filter (where status = 'pending')::int as pending,
-              count(*) filter (where status = 'solved' and updated_at > now() - interval '7 days')::int as solved_this_week
+              count(*) filter (where status = 'solved' and solved_at > now() - interval '7 days')::int as solved_this_week
        from tickets where account_id = $1`,
       [req.user.account_id],
     );
@@ -50,7 +50,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const rows = await withReportConnection(async (client) => {
       const result = await client.query(
-        `select to_char(date_trunc('week', updated_at), 'YYYY-MM-DD') as label, count(*)::int as value
+        `select to_char(date_trunc('week', solved_at), 'YYYY-MM-DD') as label, count(*)::int as value
          from tickets where account_id = $1 and status = 'solved'
          group by 1 order by 1 desc limit 12`,
         [req.user.account_id],

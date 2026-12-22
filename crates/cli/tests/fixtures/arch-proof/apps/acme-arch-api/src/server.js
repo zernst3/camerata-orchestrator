@@ -16,6 +16,11 @@ const app = express();
 app.use(cors({ origin: config.webOrigin, credentials: true }));
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
+// Every answer of the API is about one signed in account, so no cache may keep it.
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
 app.get("/health", (req, res) => res.json({ ok: true }));
 
@@ -32,8 +37,14 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
-  console.error(error);
   if (res.headersSent) return next(error);
+  // A request the body parser refused (bad JSON, too large) is the caller's error, not ours.
+  const status = Number(error.status ?? error.statusCode);
+  if (status >= 400 && status < 500) {
+    const message = status === 413 ? "The request is too large." : "The request could not be read.";
+    return res.status(status).json({ error: message });
+  }
+  console.error(error);
   res.status(500).json({ error: "Something went wrong on our side." });
 });
 

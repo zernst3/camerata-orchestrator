@@ -1,11 +1,13 @@
 import { config } from "../config.js";
 
-export async function sendMail({ to, subject, text }) {
+// The key makes the mailer send a message once, however often it is sent.
+export async function sendMail({ to, subject, text, idempotencyKey }) {
   const response = await fetch(`${config.mailerUrl}/v1/messages`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${config.mailerToken}`,
       "content-type": "application/json",
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
     },
     body: JSON.stringify({ to, subject, text }),
   });

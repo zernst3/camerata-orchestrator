@@ -5,7 +5,9 @@ import type { Invoice } from "../types";
 export type InvoiceView = Invoice & { dueLabel: string; totalLabel: string };
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+// The due date is a calendar day ("2026-03-03"), read as midnight in UTC, so it is shown in UTC:
+// in the viewer's own zone it would be the day before anywhere west of UTC.
+const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
 export function useInvoice(id: string) {
   const [invoice, setInvoice] = useState<InvoiceView | null>(null);

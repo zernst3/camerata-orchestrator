@@ -140,7 +140,7 @@ places = [{ file = "src/pages/Reports.tsx", marker = "apiFetch<{ rows: ReportRow
 id = "sign-in-calls-the-right-address"
 rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
 expect = "no finding"
-note = "POST /api/session with email and password is what the server takes; remember is extra and ignored."
+note = "POST /api/session with email, password and remember is what the server takes."
 places = [{ file = "src/pages/Login.tsx", marker = "apiFetch<{ user: User }>(\"/api/session\", {", span = 3 }]
 
 [[case]]
@@ -203,7 +203,7 @@ rule = "ARCH-SERVER-ENFORCED-RULES-1"
 expect = "finding"
 shape = "across parts"
 area = "app and server"
-note = "The editor keeps a discount at 20 percent or less; the server stores any discount it is sent."
+note = "The editor keeps a discount at 20 percent or less; the server stores a discount of any size."
 places = [
   { file = "src/pages/InvoiceEditor.tsx", marker = "if (discount < 0 || discount > MAX_DISCOUNT) {" },
   { repo = "acme-arch-api", file = "src/routes/invoices.js", marker = "const discount = Number(req.body.discountPercent ?? 0);" },
@@ -215,7 +215,7 @@ id = "ticket-title-limit-also-on-the-server"
 rule = "ARCH-SERVER-ENFORCED-RULES-1"
 expect = "no finding"
 note = "The form checks the title length and so does the server."
-places = [{ file = "src/forms/ticketForm.ts", marker = "if (values.title.length > 120)" }]
+places = [{ file = "src/forms/ticketForm.ts", marker = "if (values.title.length > TITLE_MAX)" }]
 
 # ── Settings, requests and connections ─────────────────────────────────────────────────────
 

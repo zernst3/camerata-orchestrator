@@ -10,9 +10,12 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending) return;
+    setPending(true);
     setError(null);
     try {
       const data = await apiFetch<{ user: User }>("/api/session", {
@@ -22,6 +25,8 @@ export function Login() {
       setUser(data.user);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setPending(false);
     }
   }
 
@@ -46,7 +51,9 @@ export function Login() {
         Keep me signed in
       </label>
       {error && <p className="error">{error}</p>}
-      <button type="submit">Sign in</button>
+      <button type="submit" disabled={pending}>
+        Sign in
+      </button>
       <p>
         New here? <Link to="/signup">Create an account</Link>
       </p>

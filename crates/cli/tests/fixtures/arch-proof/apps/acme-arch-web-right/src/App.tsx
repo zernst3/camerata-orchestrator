@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Nav } from "./components/Nav";
 import { useSession } from "./session";
 import { Admin } from "./pages/Admin";
@@ -16,6 +17,7 @@ import { Tickets } from "./pages/Tickets";
 
 export function App() {
   const { user, loading } = useSession();
+  const location = useLocation();
   if (loading) return <p>Loading</p>;
   if (!user) {
     return (
@@ -29,19 +31,22 @@ export function App() {
     <div className="layout">
       <Nav />
       <main>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/tickets" element={<Tickets />} />
-          <Route path="/tickets/new" element={<NewTicketPage />} />
-          <Route path="/tickets/:id" element={<TicketDetail />} />
-          <Route path="/customers" element={<Customers />} />
-          <Route path="/customers/:id" element={<CustomerProfile />} />
-          <Route path="/invoices/:id" element={<InvoicePage />} />
-          <Route path="/invoices/:id/edit" element={<InvoiceEditor />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/admin" element={<Admin />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        {/* A page that fails shows its message under the menu; moving to another page starts it again. */}
+        <ErrorBoundary key={location.pathname}>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/tickets" element={<Tickets />} />
+            <Route path="/tickets/new" element={<NewTicketPage />} />
+            <Route path="/tickets/:id" element={<TicketDetail />} />
+            <Route path="/customers" element={<Customers />} />
+            <Route path="/customers/:id" element={<CustomerProfile />} />
+            <Route path="/invoices/:id" element={<InvoicePage />} />
+            <Route path="/invoices/:id/edit" element={<InvoiceEditor />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
     </div>
   );

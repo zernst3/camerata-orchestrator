@@ -9,6 +9,9 @@ export type TicketFormValues = {
   requesterEmail: string;
 };
 
+// The server holds the same limit on a title.
+export const TITLE_MAX = 120;
+
 export const emptyTicketForm: TicketFormValues = {
   title: "",
   body: "",
@@ -20,7 +23,7 @@ export const emptyTicketForm: TicketFormValues = {
 export function ticketFormErrors(values: TicketFormValues) {
   const errors: Partial<Record<keyof TicketFormValues, string>> = {};
   if (!values.title.trim()) errors.title = "Give the ticket a title.";
-  if (values.title.length > 120) errors.title = "Keep the title under 120 characters.";
+  if (values.title.length > TITLE_MAX) errors.title = `Keep the title under ${TITLE_MAX} characters.`;
   if (!values.body.trim()) errors.body = "Describe the problem.";
   return errors;
 }

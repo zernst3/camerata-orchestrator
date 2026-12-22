@@ -21,7 +21,7 @@ ARCH-MESSAGE-BOTH-ENDS-1: plain, behind a helper, across parts, other names, lon
 ARCH-MULTI-WRITE-ATOMIC-1: plain, behind a helper, split over files, across parts, other names
 ARCH-OPTIONAL-SERVICE-FAILURE-1: behind a helper, split over files, across parts, other names, long file
 ARCH-OUTBOUND-TIMEOUT-1: split over files, across parts, other names, long file
-ARCH-PARALLEL-INDEPENDENT-1: split over files, across parts, long file
+ARCH-PARALLEL-INDEPENDENT-1: behind a helper, split over files, across parts, long file
 ARCH-RETRY-BOUNDED-1: plain, split over files, across parts, other names, long file
 ARCH-SERVER-AUTHZ-1: behind a helper, split over files, long file
 ARCH-SERVER-ENFORCED-RULES-1: plain, behind a helper, split over files, other names, long file

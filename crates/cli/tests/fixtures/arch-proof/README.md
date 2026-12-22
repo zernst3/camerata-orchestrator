@@ -46,7 +46,8 @@ other runs by the minute it started and the commits it read, and is named as not
 
 A pair is inspected as two projects per run, the app with its server in `RUN/app` and the twins
 in `RUN/twin`, so the build prints two inspect lines per run for it, and its compare line joins the
-two state folders of a run with `+` (`RUN-1/app/state+RUN-1/twin/state`), read as one run.
+two state folders of a run with `+` (`RUN-1/app/state+RUN-1/twin/state`), read as one run. A
+joined run counts once: two runs that share a state folder are refused as one run.
 
 Then run the printed compare line, which reads the three state folders:
 

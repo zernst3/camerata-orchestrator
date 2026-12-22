@@ -7,8 +7,10 @@ export type User = {
   role: Role;
 };
 
-export type TicketStatus = "open" | "pending" | "solved" | "closed";
-export type TicketPriority = "low" | "normal" | "high" | "urgent";
+export const TICKET_STATUSES = ["open", "pending", "solved", "closed"] as const;
+export const TICKET_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
+export type TicketStatus = (typeof TICKET_STATUSES)[number];
+export type TicketPriority = (typeof TICKET_PRIORITIES)[number];
 
 export type Ticket = {
   id: string;
@@ -43,6 +45,8 @@ export type Customer = {
   phone?: string | null;
   company?: string | null;
   notes?: string | null;
+  // The version the API sent; a save is refused when someone changed the customer since.
+  updated_at?: string;
 };
 
 export type InvoiceLine = {

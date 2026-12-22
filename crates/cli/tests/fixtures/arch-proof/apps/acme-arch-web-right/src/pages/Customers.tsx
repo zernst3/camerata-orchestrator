@@ -4,7 +4,7 @@ import { useCustomerSearch } from "../hooks/useCustomerSearch";
 
 export function Customers() {
   const [term, setTerm] = useState("");
-  const { results, searching } = useCustomerSearch(term);
+  const { results, searching, error } = useCustomerSearch(term);
   return (
     <section>
       <h1>Customers</h1>
@@ -15,6 +15,7 @@ export function Customers() {
         onChange={(e) => setTerm(e.target.value)}
       />
       {searching && <p>Searching</p>}
+      {error && <p className="error">{error}</p>}
       <ul>
         {results.map((customer) => (
           <li key={customer.id}>

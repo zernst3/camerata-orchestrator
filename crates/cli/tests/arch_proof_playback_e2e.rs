@@ -350,16 +350,23 @@ fn the_web_app_and_its_server_played_back_find_every_planted_case_and_name_the_s
             }
         }
 
+        // The two inspections are one run, proven as the command line proves it: both finished,
+        // with this library, on the commits this checkout builds.
         let joined = format!("{}+{}", app_run.run.display(), twin_run.run.display());
-        let compared = compare(
+        let built = built_commits(&apps_root()).await.unwrap();
+        let compared = compare_built(
             &[joined.into()],
             &keys_root(),
             &apps_root(),
             &corpus().await,
             1,
             DEFAULT_SLACK,
+            &built,
         )
         .unwrap();
+        for never in ["not proven", "not assessed"] {
+            assert!(!compared.text.contains(never), "{never}: {}", compared.text);
+        }
         eprintln!("{}", compared.text);
         let verdicts = &compared.json["rules"];
         for rule in &key.rules {

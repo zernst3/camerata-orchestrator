@@ -8,6 +8,7 @@ const reportPool = new pg.Pool({
   max: 3,
   statement_timeout: 30000,
 });
+reportPool.on("error", (error) => console.error("report connection lost", error));
 
 export async function withReportConnection(work) {
   const client = await reportPool.connect();

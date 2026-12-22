@@ -13,11 +13,16 @@ export function Admin() {
   }, []);
 
   async function changeRole(user: User, role: Role) {
-    const data = await apiFetch<{ user: User }>(`/api/admin/users/${user.id}/role`, {
-      method: "PATCH",
-      body: { role },
-    });
-    setUsers((list) => list.map((u) => (u.id === user.id ? data.user : u)));
+    setError(null);
+    try {
+      const data = await apiFetch<{ user: User }>(`/api/admin/users/${user.id}/role`, {
+        method: "PATCH",
+        body: { role },
+      });
+      setUsers((list) => list.map((u) => (u.id === user.id ? data.user : u)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
 
   return (

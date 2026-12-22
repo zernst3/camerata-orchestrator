@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { apiFetch, ApiError } from "./api/client";
+import { apiFetch, ApiError, SESSION_ENDED } from "./api/client";
 import type { User } from "./types";
 
 type SessionState = {
@@ -22,6 +22,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (!(error instanceof ApiError && error.status === 401)) console.error(error);
       })
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const ended = () => setUser(null);
+    window.addEventListener(SESSION_ENDED, ended);
+    return () => window.removeEventListener(SESSION_ENDED, ended);
   }, []);
 
   async function signOut() {

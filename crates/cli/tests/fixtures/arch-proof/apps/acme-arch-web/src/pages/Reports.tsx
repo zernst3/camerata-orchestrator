@@ -19,6 +19,9 @@ export function Reports() {
 
   useEffect(() => {
     if (!selected) return;
+    // The rows and error of the report before are cleared, so they never show under this one.
+    setRows([]);
+    setError(null);
     const controller = new AbortController();
     apiFetch<{ rows: ReportRow[] }>(selected.href, { signal: controller.signal })
       .then((data) => setRows(data.rows))

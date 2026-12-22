@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTickets } from "../api/tickets";
-import type { Ticket, TicketStatus } from "../types";
+import { TICKET_STATUSES, type Ticket, type TicketStatus } from "../types";
 
-const FILTERS: Array<TicketStatus | "all"> = ["all", "open", "pending", "solved", "closed"];
+const FILTERS: Array<TicketStatus | "all"> = ["all", ...TICKET_STATUSES];
 
 export function Tickets() {
   const [filter, setFilter] = useState<TicketStatus | "all">("open");
@@ -12,6 +12,8 @@ export function Tickets() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setTickets([]);
+    setError(null);
     listTickets(filter === "all" ? undefined : filter, controller.signal)
       .then(setTickets)
       .catch((e: Error) => {
