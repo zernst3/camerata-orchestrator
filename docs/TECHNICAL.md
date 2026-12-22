@@ -90,7 +90,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-linter-registry` | lib | Citation validator: canonical linter rule-id lists per tool, plus a corpus-scan report used to ground `mechanical` rules to real linter ids (`Verification::Grounded`). |
 | `camerata-ai-detect` | lib | Leaf crate: the deterministic AI detection of stack detection (#370, #723). Given one file's path and text it returns the AI evidence in it (`ai_signals`); the server re-exports its `AiSignal` and `AiSignalKind`. Depends only on `serde`, `serde_json` and `toml`, no `camerata-*` crate; its own crate so a mutation run rebuilds it alone instead of the server (see "AI detection" below). |
 | `camerata-secrets` | lib | Leaf crate: the one secret-shape detector and redactor shared by the gateway, the scan floor, the chat scrubber and the export release gate. No `camerata-*` dependencies. |
-| `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
+| `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, looks up cited repo documents, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
 | `camerata-process-tree` | lib | The one way production code starts a tokio child process (#867): `spawn_tree`, `output_tree` and `status_tree` start the child as the leader of its own process group, and its owner (`TreeChild`) stops the whole group on every stop (SIGTERM, a grace, SIGKILL), so what the child started stops with it; `stop_every_tree` for the exits that run no destructors, `serve_until_stopped` for a process inside another tree (the gateway). Tokio and rustix only, no `camerata-*` dependencies. See "Child processes are reaped" in §3. |
@@ -8041,7 +8041,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
-| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | `check`: 0 printed, 1 the watermark file or the framework registry could not be read |
+| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check (`check-sources --strict` is the link check). | `check`: 0 printed, 1 the watermark file or the framework registry could not be read. `check-sources --strict`: 1 when any cited source did not check out |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
 | `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
@@ -10845,6 +10845,33 @@ asks for one. The only toolbar write outside `apply_rows` is the tech-debt bucke
 prompt is the Queue's own `QueueReasonPrompt`, whose
 `ToolbarReasonPrompt` carries the rows by value (snapshotted when the prompt opens). Keys act on
 the checked cards of the page on screen.
+
+*Reads that land late never undo a decision.* The results screen makes its reads side by side (the
+saved review, the open project, the decision store, the release gate) and their answers land in any
+order. Four rules keep a decision safe:
+
+- **The Queue waits for the decision store.** Until the first read answers
+  (`decision_availability` is `None`) the Queue says "Reading your decisions" and draws no table, so
+  a row decided earlier is never offered again and no decision is made before the answer that would
+  replace it.
+- **A decision made while Retry reads the store goes over the answer.** `apply_decision_load` lays
+  what changed on the screen meanwhile (`camerata_ui_core::decisions::changes_since`) over what it
+  read; the write-through then stores it like any other.
+- **The export panel reads the gate of the open project.** `ExportGateHost` mounts one keyed child
+  per project and inspection. The child keeps the reads it mounted with, so without the key a panel
+  drawn before the project was known asked for a blank project's gate for as long as the screen was
+  up and every group decision was refused. `HeldRows::read` (`GateRead`) says how the last read
+  went: while it is `Reading` the header's **Confirm all** and **False positive all** are off; when
+  it is `Failed` a group action is refused aloud and has the gate read again.
+- **Only the newest read of a view is shown.** Every review view (the shell's counts, the gate, the
+  tree and each rule's rows, the Escalations, the Engine Check) is read again after a decision.
+  `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but
+  the newest is dropped.
+
+Tests: `crates/ui/src/cockpit/scan/decision_load_tests.rs` (each read held back in turn, over a stub
+store that records what it was sent), `crates/ui/src/cockpit/stale_read_tests.rs` (two decisions, the
+older read lands last) and the click-through
+`confirm_all_is_kept_and_stored_when_the_decision_store_answers_late`.
 
 *The pane's prompt is bound to its row.* The pane's reason prompt commits to whichever row the
 cursor is on, so a table row click while it is open (which moves the cursor) would send the
