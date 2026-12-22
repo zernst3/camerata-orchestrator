@@ -42,6 +42,7 @@ fn page(runs: Vec<OutsideRun>, matched: usize, total: usize) -> OutsideRuns {
         runs,
         total,
         matched,
+        matched_other_project: 0,
         offset: 0,
         backends: vec!["Claude Code subscription".to_string()],
     }
@@ -153,6 +154,7 @@ fn the_table_has_the_columns_and_the_two_sentence_intro() {
         "When",
         "Folders or repositories",
         "Status",
+        "Project",
         "Started from",
         "Backend",
         "Session files",
@@ -285,7 +287,7 @@ fn one_page_of_many_is_drawn_with_where_it_is_and_the_way_to_the_next() {
 #[test]
 fn no_column_sorts_a_page_on_its_own() {
     let columns = outside_columns();
-    assert_eq!(columns.len(), 7);
+    assert_eq!(columns.len(), 8);
     assert!(columns.iter().all(|c| !c.sortable));
     let state = outside_state(&[row("r1", "acme/widget", "complete", 0, true)]);
     assert_eq!(state.page_size, PAGE_SIZE);
@@ -490,6 +492,165 @@ async fn a_refused_import_shows_the_reason_on_the_row() {
 
 // ── The import control itself, and on a project's Inspection screen (#906 round 1) ──────────────
 
+/// A page of two matches, one of them started in a project this data folder does not hold.
+fn mixed_page() -> OutsideRuns {
+    let mut elsewhere = row_json("r1", "acme/widget", "complete", 0, false);
+    elsewhere["other_project"] = serde_json::json!(true);
+    let mut none = row_json("r2", "acme/portal", "complete", 0, false);
+    none["other_project"] = serde_json::json!(false);
+    serde_json::from_value(serde_json::json!({
+        "runs": [elsewhere, none], "total": 2, "matched": 2, "offset": 0,
+        "matched_other_project": 1, "backends": ["Claude Code subscription"]
+    }))
+    .unwrap()
+}
+
+/// The row of a run that records a project this data folder does not hold says so, and the intro
+/// says what such a run may be. The row of a run with no project says nothing of the kind.
+#[test]
+fn a_run_started_in_another_project_says_so_on_its_row() {
+    let html = render(mixed_page());
+    assert_eq!(
+        html.matches("may be in another data folder").count(),
+        1,
+        "{html}"
+    );
+    assert!(
+        html.contains("may belong to a project in another Camerata data folder"),
+        "the intro: {html}"
+    );
+    assert!(!html.contains("belong to no project"), "{html}");
+}
+
+/// The click listeners of a fresh build of the list, in order.
+fn click_ids(vdom: &mut VirtualDom) -> Vec<ElementId> {
+    vdom.rebuild_to_vec()
+        .edits
+        .into_iter()
+        .filter_map(|e| match e {
+            Mutation::NewEventListener { name, id } if name == "click" => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The list over `page` with the confirmation of "Delete all matching" open. Each button is tried
+/// on a fresh build; asking sends nothing.
+fn asking_to_delete_all(page: OutsideRuns) -> VirtualDom {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    PAGE.with(|p| *p.borrow_mut() = (page, OutsideQuery::default(), 0));
+    let buttons = click_ids(&mut VirtualDom::new(list_app)).len();
+    for n in 0..buttons {
+        let mut vdom = VirtualDom::new(list_app);
+        let ids = click_ids(&mut vdom);
+        click(&mut vdom, ids[n]);
+        vdom.render_immediate_to_vec();
+        if dioxus_ssr::render(&vdom).contains("delete every run this view matches") {
+            return vdom;
+        }
+    }
+    panic!("no button opens the confirmation");
+}
+
+/// The confirmation names how many of the runs were started in a project that may be another data
+/// folder's, before anything is deleted.
+#[test]
+fn the_confirmation_names_how_many_runs_may_be_another_data_folders() {
+    let html = dioxus_ssr::render(&asking_to_delete_all(mixed_page()));
+    assert!(
+        html.contains(
+            "1 of them was started in a project and may belong to a project in another Camerata \
+             data folder."
+        ),
+        "{html}"
+    );
+}
+
+/// Changing the search closes an open confirmation: what it named may no longer be on the screen.
+#[test]
+fn changing_the_search_closes_an_open_confirmation() {
+    let mut vdom = asking_to_delete_all(mixed_page());
+    let mut fresh = VirtualDom::new(list_app);
+    let search = fresh
+        .rebuild_to_vec()
+        .edits
+        .into_iter()
+        .find_map(|e| match e {
+            Mutation::NewEventListener { name, id } if name == "input" => Some(id),
+            _ => None,
+        })
+        .expect("the search field");
+    let data: Box<dyn std::any::Any> = Box::new(dioxus::html::SerializedFormData::new(
+        "acme".to_string(),
+        Vec::new(),
+    ));
+    let platform: std::rc::Rc<dyn std::any::Any> =
+        std::rc::Rc::new(dioxus::html::PlatformEventData::new(data));
+    vdom.runtime().handle_event(
+        "input",
+        dioxus::dioxus_core::Event::new(platform, true),
+        search,
+    );
+    vdom.render_immediate_to_vec();
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        !html.contains("delete every run this view matches"),
+        "{html}"
+    );
+}
+
+/// A refused "Delete source" on a row shows the reason and the action stays, so it can be tried
+/// again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_refused_delete_source_shows_the_reason_and_keeps_the_action() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/r1/delete-source"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "ok": false, "code": "run_imported",
+            "message": "Run r1 was imported into a project. Delete the source from that project instead."
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    PAGE.with(|p| {
+        *p.borrow_mut() = (
+            page(vec![row("r1", "acme/widget", "complete", 2, false)], 1, 1),
+            OutsideQuery::default(),
+            0,
+        );
+    });
+    // The table draws its rows once more after the first build, so each try starts from a list that
+    // has settled: what the click then draws is the confirmation alone.
+    let mut asked = None;
+    let mut n = 0;
+    while asked.is_none() {
+        let mut vdom = VirtualDom::new(list_app);
+        let mut ids = click_ids(&mut vdom);
+        ids.extend(named(&listeners_after(&mut vdom, 50).await, "click"));
+        click(
+            &mut vdom,
+            *ids.get(n).expect("a button asks to delete the files"),
+        );
+        let opened: Vec<ElementId> = named(&listeners_after(&mut vdom, 50).await, "click");
+        if dioxus_ssr::render(&vdom).contains("Camerata will remove the Claude Code session files")
+        {
+            asked = Some((vdom, opened));
+        }
+        n += 1;
+    }
+    let (mut vdom, opened) = asked.expect("the confirmation is open");
+    // Cancel, then the confirm button.
+    click(&mut vdom, opened[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("was imported into a project"), "{html}");
+    assert!(html.contains(">Delete source<"), "{html}");
+}
+
 /// Every listener the edits of the next `ms` created, with its event name.
 async fn listeners_after(vdom: &mut VirtualDom, ms: u64) -> Vec<(String, ElementId)> {
     let mut found = Vec::new();
@@ -648,12 +809,12 @@ async fn a_chosen_project_is_sent_with_the_import() {
     );
 }
 
-fn saved_row(can_delete_source: bool) -> camerata_ui_core::saved_inspections::SavedInspection {
+fn saved_row() -> camerata_ui_core::saved_inspections::SavedInspection {
     serde_json::from_value(serde_json::json!({
         "id": "r9", "started": "2026-12-01T10:00:00Z", "repos": ["acme/widget"],
         "status": "complete", "origin": "cli", "remaining_parts": 0, "estimate_usd": 0.0,
         "resumable_here": false, "reasons": [],
-        "can_delete_source": can_delete_source, "can_import": true
+        "can_import": true
     }))
     .unwrap()
 }
@@ -681,12 +842,11 @@ fn render_screen(
 }
 
 /// On a project's Inspection screen, a command line run not yet imported has a row with "Import
-/// into a project", whether or not it kept Claude Code sessions (an API run keeps none and is
-/// complete, so it had no row before); a run with sessions has both actions. With no open
-/// project, no import is offered.
+/// into a project" and no "Delete source" of its own (the table on the Projects home deletes the
+/// session files of a run no project owns). With no open project, no import is offered.
 #[test]
 fn the_inspection_screen_lists_a_run_to_import_with_the_action() {
-    let html = render_screen(vec![saved_row(false)], Some("p1"));
+    let html = render_screen(vec![saved_row()], Some("p1"));
     assert!(
         html.contains("Command line runs to import into this project"),
         "{html}"
@@ -698,15 +858,7 @@ fn the_inspection_screen_lists_a_run_to_import_with_the_action() {
     assert!(html.contains(">Import into a project<"), "{html}");
     assert!(!html.contains("saved-run-delete-button"), "{html}");
 
-    let both = render_screen(vec![saved_row(true)], Some("p1"));
-    assert!(both.contains(">Delete source<"), "{both}");
-    assert!(both.contains(">Import into a project<"), "{both}");
-    assert!(
-        !both.contains("Command line runs to import into this project"),
-        "listed once: {both}"
-    );
-
-    assert_eq!(render_screen(vec![saved_row(false)], None), "");
+    assert_eq!(render_screen(vec![saved_row()], None), "");
 }
 
 /// The row on the Inspection screen, clicked: "Import into a project" says what it will do and
@@ -720,7 +872,7 @@ async fn import_on_the_inspection_screen_imports_into_the_open_project() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
 
-    SCREEN.with(|s| *s.borrow_mut() = (vec![saved_row(false)], Some("p1".to_string())));
+    SCREEN.with(|s| *s.borrow_mut() = (vec![saved_row()], Some("p1".to_string())));
     let mut vdom = VirtualDom::new(inspection_screen);
     let first: Vec<ElementId> = vdom
         .rebuild_to_vec()

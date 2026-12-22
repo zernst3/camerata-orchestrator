@@ -121,6 +121,10 @@ pub struct OutsideRun {
     /// Whether "Delete runs" may take it (the server's flag): no process is working on it.
     #[serde(default)]
     pub can_delete_run: bool,
+    /// Whether the run was started in a project that does not own it in this data folder (the
+    /// server's flag): it may be a real run of a project in another one.
+    #[serde(default)]
+    pub other_project: bool,
 }
 
 /// The body of `GET /api/inspections/outside`: one page of the runs the query matches, newest
@@ -136,6 +140,10 @@ pub struct OutsideRuns {
     /// The runs the query matches (the page is part of them).
     #[serde(default)]
     pub matched: usize,
+    /// How many of the matches were started in a project that does not own them here
+    /// ([`OutsideRun::other_project`]).
+    #[serde(default)]
+    pub matched_other_project: usize,
     /// Where the page starts among the matches.
     #[serde(default)]
     pub offset: usize,
@@ -148,8 +156,13 @@ pub struct OutsideRuns {
 pub const HEADING: &str = "Runs outside every project";
 
 /// What the list is, under the heading: two short sentences.
-pub const LEDE: &str = "Saved runs that belong to no project, from the command line or the app. \
-    Import a complete command line run into a project with the same repositories.";
+pub const LEDE: &str = "Saved runs no project in this data folder owns, from the command \
+    line or the app. Import a complete command line run into a project with the same repositories.";
+
+/// The warning under it when a run the table matches was started in a project that is not here.
+pub const OTHER_PROJECT_WARNING: &str =
+    "A run started in a project that is not here may belong to \
+    a project in another Camerata data folder. Deleting it here deletes it there too.";
 
 /// What "Import into a project" does on a project's Inspection screen, before it is confirmed.
 pub const INTO_THIS_PROJECT: &str = "Camerata will import this run's findings into this project \
@@ -176,6 +189,15 @@ impl OutsideRun {
             SessionFiles::None => Some(0),
             SessionFiles::Listed { left, .. } => *left,
             SessionFiles::Unreadable { .. } => None,
+        }
+    }
+
+    /// The "Project" cell: empty for a run that records no project, else where its project may be.
+    pub fn project_cell(&self) -> &'static str {
+        if self.other_project {
+            "may be in another data folder"
+        } else {
+            ""
         }
     }
 
@@ -270,6 +292,7 @@ mod tests {
         for text in [
             HEADING,
             LEDE,
+            OTHER_PROJECT_WARNING,
             MATCHING_PROJECT,
             INTO_THIS_PROJECT,
             UNREADABLE_NOTE,

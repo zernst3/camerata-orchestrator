@@ -462,3 +462,56 @@ async fn the_outside_list_is_filtered_and_paged_on_the_server() {
     let (_, body) = page("status=all").await;
     assert_eq!(body["total"], 4, "nothing was deleted: {body}");
 }
+
+/// A run that records a project this data folder does not hold may be a real run of a project in
+/// another data folder (all of a user's data folders share one run store): its row says so, and
+/// the page counts how many of the matches are of that kind, so a delete can name the number. A
+/// run that records no project and a repeatability pass are not of that kind.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_and_the_page_say_which_runs_were_started_in_another_project() {
+    let fx = fixture();
+    let _state = use_fixture_state_dir(&fx);
+    let own = "20261219T100000Z-own001";
+    put(&fx, own, Some(&fx.project_id), "cockpit", "complete");
+    // A project id this folder does not know, and this folder's own id over another repository.
+    let unknown = "20261202T000500Z-left05";
+    put(&fx, unknown, Some("proj-77"), "cockpit", "complete");
+    let elsewhere = "20261202T000400Z-left04";
+    let json = put(
+        &fx,
+        elsewhere,
+        Some(&fx.project_id),
+        "cockpit",
+        "incomplete",
+    );
+    patch(&json, "/repos/0/name", serde_json::json!("acme/elsewhere"));
+    patch(&json, "/repos/0/dir", serde_json::json!("/gone/elsewhere"));
+    let none = "20261202T000300Z-left03";
+    put(&fx, none, None, "cli", "complete");
+    let pass = "20261202T000200Z-left02";
+    put(&fx, pass, Some("proj-77"), "repeatability", "complete");
+    let app = crate::router(fx.state.clone());
+
+    let (status, body) = call(&app, "GET", "/api/inspections/outside?status=all", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body["runs"]), [unknown, elsewhere, none, pass]);
+    let flags: Vec<bool> = body["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            r["other_project"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("{r}"))
+        })
+        .collect();
+    assert_eq!(flags, [true, true, false, false]);
+    assert_eq!(body["matched_other_project"], 2, "{body}");
+    // The count is of the matches, on every page of them.
+    let narrowed = "/api/inspections/outside?status=complete&offset=1&limit=1";
+    let (_, body) = call(&app, "GET", narrowed, None).await;
+    assert_eq!(ids(&body["runs"]), [none]);
+    assert_eq!(body["matched"], 3, "{body}");
+    assert_eq!(body["matched_other_project"], 1, "{body}");
+}

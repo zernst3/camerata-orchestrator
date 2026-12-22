@@ -2523,11 +2523,6 @@ pub struct InspectionSummary {
     /// The refusal for [`Self::other_build`], in the words a resume would refuse with
     /// ([`engine_pin::other_build_refusal`]), naming the kept folder when it is known.
     pub build_refusal: Option<String>,
-    /// Whether the app offers "Delete source" on this row (#889): no project owns the run and it
-    /// kept a list of Claude Code sessions. The list route clears it for a run imported into a
-    /// project (that project's own delete reaches its sessions) and for a live run.
-    #[serde(default)]
-    pub can_delete_source: bool,
     /// Whether the app offers "Import into a project" on this row (#906): a `camerata inspect`
     /// run no process works on. The list route clears it for a run already imported. The import
     /// itself refuses, with the reason, a run that is not complete.
@@ -2695,9 +2690,6 @@ fn inspection_summary(
         built_from: record.pin.as_ref().and_then(|p| p.build.built_from.clone()),
         other_build,
         build_refusal,
-        can_delete_source: record.project_id.is_none()
-            && status != InspectionStatus::Live
-            && crate::session_lists::run_list_path(dir).is_file(),
         can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
     }
 }

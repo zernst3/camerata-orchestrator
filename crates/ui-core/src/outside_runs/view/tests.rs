@@ -20,6 +20,7 @@ fn run(id: &str, status: OutsideStatus) -> OutsideRun {
         can_delete_source: true,
         can_import: status == OutsideStatus::Complete,
         can_delete_run: status != OutsideStatus::Live,
+        other_project: false,
     }
 }
 
@@ -209,12 +210,12 @@ fn the_confirmation_is_the_same_for_one_row_and_many_with_the_count() {
 #[test]
 fn the_delete_runs_confirmations_name_the_count_and_that_it_cannot_be_undone() {
     assert_eq!(
-        delete_runs_confirm_line(1),
+        delete_runs_confirm_line(1, 0),
         "Camerata will delete this run from this machine: the saved run folder, with its \
          findings and reports, and the Claude Code session files listed for it. This cannot be \
          undone."
     );
-    let many = delete_runs_confirm_line(3);
+    let many = delete_runs_confirm_line(3, 0);
     assert!(
         many.starts_with("Camerata will delete these 3 runs"),
         "{many}"
@@ -224,12 +225,48 @@ fn the_delete_runs_confirmations_name_the_count_and_that_it_cannot_be_undone() {
         status: Some(OutsideStatus::Incomplete),
         ..OutsideQuery::default()
     };
-    let all = delete_all_confirm_line(11_323, &q);
+    let all = delete_all_confirm_line(11_323, 0, &q);
     assert!(
         all.contains("(11323 runs that did not finish)"),
         "the count and the filter: {all}"
     );
     assert!(all.ends_with("This cannot be undone."), "{all}");
+}
+
+/// A delete that takes runs started in a project names how many of them may belong to a project in
+/// another data folder, before it is confirmed: for a mixed selection, for one run and for every
+/// match. Only the selected rows are counted.
+#[test]
+fn a_mixed_delete_names_how_many_runs_may_be_another_data_folders() {
+    let mut shown: Vec<OutsideRun> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|id| run(id, OutsideStatus::Complete))
+        .collect();
+    for i in [0, 1, 3] {
+        shown[i].other_project = true;
+    }
+    let picked: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+    let other = other_project_count(&picked, &shown);
+    assert_eq!(other, 2);
+    let line = delete_runs_confirm_line(picked.len(), other);
+    assert!(
+        line.ends_with(
+            " 2 of them were started in a project and may belong to a project in another Camerata \
+             data folder. This cannot be undone."
+        ),
+        "{line}"
+    );
+    let one = delete_runs_confirm_line(1, 1);
+    assert!(
+        one.contains(" It was started in a project and may belong to"),
+        "{one}"
+    );
+    let all = delete_all_confirm_line(12_000, 1_204, &OutsideQuery::default());
+    assert!(
+        all.contains(" 1,204 of them were started in a project"),
+        "{all}"
+    );
+    assert!(!delete_all_confirm_line(12, 0, &OutsideQuery::default()).contains("data folder"));
 }
 
 #[test]
@@ -286,9 +323,9 @@ fn the_words_have_no_dashes() {
         page_line(0, 50, 900),
         delete_confirm_line(1),
         delete_confirm_line(4),
-        delete_runs_confirm_line(1),
-        delete_runs_confirm_line(4),
-        delete_all_confirm_line(9, &q),
+        delete_runs_confirm_line(1, 0),
+        delete_runs_confirm_line(4, 2),
+        delete_all_confirm_line(9, 1, &q),
         bulk_result_line(1, &[("a".into(), "b".into())]),
         deleted_runs_line(1, &[("a".into(), "b".into())]),
     ] {

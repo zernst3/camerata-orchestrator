@@ -101,6 +101,12 @@ pub struct OutsideRun {
     /// still refuses, with the reason, a run a project owns or one a process took since.
     #[serde(default)]
     pub can_delete_run: bool,
+    /// Whether the run was started in a project that does not own it here: it records a project id
+    /// this data folder does not have, or has over other repositories. Every data folder of the
+    /// user shares one run store, so it may be a real run of a project in another one, and a
+    /// delete says so. False for a repeatability pass, which is no project's own run anywhere.
+    #[serde(default)]
+    pub other_project: bool,
 }
 
 /// The backend a run recorded, in plain words.
@@ -256,6 +262,7 @@ fn unreadable_row(owners: &RunOwnership, dir: &Path) -> Option<OutsideRun> {
         can_delete_source: !live,
         can_import: false,
         can_delete_run: !live,
+        other_project: false,
     })
 }
 
@@ -307,6 +314,8 @@ fn outside_rows(state: &AppState) -> Vec<(OutsideRun, PathBuf)> {
                 can_delete_source: !live && keeps_list(&dir),
                 can_import: !live && record.origin == RunOrigin::Cli,
                 can_delete_run: !live,
+                other_project: record.project_id.is_some()
+                    && record.origin != RunOrigin::Repeatability,
             };
             out.push((row, dir));
         }
@@ -456,6 +465,10 @@ pub struct OutsidePage {
     pub total: usize,
     /// The runs the filter matches.
     pub matched: usize,
+    /// How many of the matches were started in a project that does not own them here
+    /// ([`OutsideRun::other_project`]): what "Delete all matching" names before it deletes.
+    #[serde(default)]
+    pub matched_other_project: usize,
     /// Where the page starts among the matches.
     pub offset: usize,
     /// Every backend among all the runs, in plain words, for the backend filter.
@@ -496,6 +509,7 @@ pub fn outside_page(
             .collect(),
         total: rows.len(),
         matched: matched.len(),
+        matched_other_project: matched.iter().filter(|(run, _)| run.other_project).count(),
         offset,
         backends: backends.into_iter().map(str::to_string).collect(),
     })
@@ -651,6 +665,12 @@ pub fn render_text(runs: &[OutsideRun]) -> String {
             run.backend_label,
             run.session_files_line
         ));
+        if run.other_project {
+            out.push_str(
+                "  Started in a project that does not own it here. It may belong to a project in \
+                 another Camerata data folder.\n",
+            );
+        }
     }
     out.push_str(
         "\nRemove a run's Claude Code session files with `camerata run delete-source --run <id>`.\n\

@@ -61,13 +61,6 @@ name = "clickthrough_rule_library"
 path = "tests/clickthrough_rule_library.rs"
 required-features = ["liveview-review"]
 
-# #889: "Delete source" on the row of a saved run no project owns. Its own binary, because the
-# server in this process is given a Claude Code session folder through the environment.
-[[test]]
-name = "clickthrough_run_delete_source"
-path = "tests/clickthrough_run_delete_source.rs"
-required-features = ["liveview-review"]
-
 # #906: the Projects home's list of command line runs outside every project, and Delete source
 # from it. Its own binary, for the same reason.
 [[test]]

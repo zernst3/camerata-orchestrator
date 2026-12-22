@@ -10261,6 +10261,44 @@ read (`draft::needs_rule_repair`, `repair_rule_selection`) and saved; the rest o
 kept. Tests: `inspections/selected_rules_tests.rs`, `selection_open_tests.rs`,
 `selection_record_tests.rs`, `draft_tests.rs` and the app's `continue_restore_tests.rs`.
 
+### Request body limits (`crates/server/src/body_limit.rs`, #1579)
+
+axum refuses any request body over 2 MB by default, with a bare `413` and no words. Every route
+keeps that default except the ones that carry a whole review, which get their own explicit limit
+through `body_limit::limited` (a `DefaultBodyLimit` raised to the limit, plus a guard in front of
+it). The limits are sized for an inspection of `LARGEST_INSPECTION_FINDINGS` (20,000) findings that
+are all at the heavy end (an ordinary inspection of 30,000 findings fits too, and one that does not
+is refused in words), from these per-row budgets: one finding as JSON `FINDING_BYTES` (2 KiB, the
+heavy end: a 600 character detail, a 500 character fix, a 200 character snippet; the sample
+inspection fixture's findings average under 800 bytes), one disposition with its site key
+`DECISION_BYTES` (512 bytes), one review-log row `REVIEW_ROW_BYTES` (256 bytes).
+
+| Route(s) | Limit | Arithmetic |
+|---|---|---|
+| `POST /api/onboard/draft` | `DRAFT`, 96 MB | The draft holds the scan and the review (two copies of every finding), the decision state of each row and its review-log row: 20,000 x (2 x 2,048 + 512 + 256) bytes = 92.8 MB, plus 1 MB for selections, custom rules and view state. |
+| `POST /api/projects/:id/audit-report`, `POST /api/projects/:id/product-export`, `POST /api/projects/:id/remediation/plan`, `POST /api/projects/:id/remediation/create`, `POST /api/projects/:id/decisions` (a draft migration) | `DISPOSITIONS`, 16 MB | One disposition per finding: 20,000 x 512 bytes = 9.8 MB, plus 1 MB for the options. |
+| `POST /api/onboard/ignore` | `IGNORED_FINDINGS`, 48 MB | Every finding of one inspection as rows: 20,000 x 2,048 bytes = 39.1 MB, plus 1 MB for the reason. |
+
+(MB here is 1,048,576 bytes.) The guard refuses a body whose declared `Content-Length` is over the
+limit before reading any of it, and counts a body with no declared length as it arrives. The
+refusal is `413` with `{ ok: false, code: "body_too_large", message }`; the message names what the
+body is, its size and the limit ("The review draft is 101 MB, over the limit of 96 MB for one
+save. It was not saved."; the decisions and the findings to ignore "are" over the limit "for one
+request. Nothing was changed."), or "is over the limit of ..." when no length was declared. The review
+screen shows a refused draft save on screen as one line, "Draft not saved: <reason>", in place of
+the "Auto-saved at" check (`save_onboarding_draft` returns the reason; the exports and the
+remediation plan and the decision migration already show the server's `message`). A draft the
+server took but could not write to its file is a failed save too: `onboard_draft_save` answers 500
+`draft_not_written` with the reason (`DraftStore::save_checked`), the draft stays in memory for the
+session and the next save that reaches the disk writes all of it.
+
+Routes left at the 2 MB default, checked for #1579: `POST /api/onboard/ticket` (selected findings
+filed as one GitHub issue, whose body GitHub caps at 65,536 characters, so a larger request could
+never be filed), `POST /api/onboard/finding-context/batch` (at most `MAX_BATCH_ITEMS`, 200,
+coordinates), the chat routes (their own model budget), project import (a ruleset, no findings)
+and every other `Json` route (settings and single records). The source gate (`scope_gate`) reads
+the body of the routes it guards with its own 64 MB ceiling.
+
 ### Client source lifecycle: delete and re-fetch (`crates/server/src/client_source/`)
 
 Design: `docs/design/2026-10-24_delete-and-refetch-client-source.md`. Decision record:
@@ -10483,13 +10521,17 @@ a record or a session list) and deletes the sessions its list names; it skips th
 project" check only because the record that would say so cannot be read, and still refuses an
 imported run and a locked one. Dated rows come first, newest first, then the undated. Session files are read only for the rows a page shows (`with_session_files`, one
 `present_session_ids` walk per page), so a store of 12,000 runs costs one record read each.
-`can_delete_run` is "not live". Routes:
+`can_delete_run` is "not live". `other_project` says that the run records a project id although no
+project owns it here (never for a repeatability pass): every data folder of the user shares one run
+store, so it may be a real run of a project in another data folder. The app and the command line
+say so on the row. Routes:
 `GET /api/inspections/outside?status=&backend=&q=&offset=&limit=` (`OutsideQuery`,
 `deny_unknown_fields`; `outside_page`): `status` is a key of `OutsideStatus::key` or `all`, and an
 unknown one is 400, never read as every status; `backend` is a row's `backend_label`; `q` is a
 case-insensitive substring of a repository name. The answer is `OutsidePage { runs, total,
-matched, offset, backends }`: the page (at most `limit`, default and cap `OUTSIDE_PAGE_MAX` = 500),
-every run outside every project, the matches and every backend label for the filter.
+matched, matched_other_project, offset, backends }`: the page (at most `limit`, default and cap
+`OUTSIDE_PAGE_MAX` = 500), every run outside every project, the matches, how many of the matches are
+`other_project` (both delete confirmations name their number) and every backend label for the filter.
 `POST /api/inspections/outside/delete` (`delete_route`, body `DeleteRunsBody`,
 `deny_unknown_fields`): `{"run_ids": [...]}` deletes those runs; `{"matching": OutsideFilter,
 "expected": N}` deletes every run the filter matches now only if that is still N, else 409
@@ -10545,14 +10587,14 @@ none on the project within the budget), `run_store/ownership.rs` (the rule case 
 `crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
 (the 500-run click-through, and the 12,000-run one with Delete runs and Delete all matching). Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
-`InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
-an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
+A project's Inspection screen has no "Delete source" for a single run: it lists only runs the project
+owns, whose sessions the project's own "Delete source" reaches (#1557). `run_import::import_cli_run`
 merges the run's list into the report's `provenance.model_sessions`
 (`session_lists::merge_run_sessions`) so the project's inspection carries it. The server's test
 seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled only under `test`/`test-support`) fails the
 job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
 `client_source/session_list_round2_tests.rs`, `run_store/tests/prune_sessions.rs` and
-`crates/ui/tests/clickthrough_run_delete_source.rs` and
+`crates/ui/tests/clickthrough_outside_runs.rs` and
 `crates/ui/tests/clickthrough_finish_deleting.rs`.
 
 Kept on purpose: the

@@ -198,32 +198,60 @@ pub fn delete_confirm_line(count: usize) -> String {
     }
 }
 
-/// The confirmation before "Delete runs" for `count` selected runs.
-pub fn delete_runs_confirm_line(count: usize) -> String {
+/// How many of the runs `run_ids` in the `shown` rows were started in a project that does not own
+/// them here ([`OutsideRun::other_project`]).
+pub fn other_project_count(run_ids: &[String], shown: &[OutsideRun]) -> usize {
+    shown
+        .iter()
+        .filter(|run| run.other_project && run_ids.contains(&run.id))
+        .count()
+}
+
+/// The sentence of a delete's confirmation, with the space before it, that says how many of its
+/// `count` runs may be real runs of a project in another data folder. Empty when none is.
+fn other_project_sentence(count: usize, other: usize) -> String {
+    let who = match (count, other) {
+        (_, 0) => return String::new(),
+        (1, _) => "It was".to_string(),
+        (_, 1) => "1 of them was".to_string(),
+        (_, n) => format!("{} of them were", thousands(n)),
+    };
+    format!(
+        " {who} started in a project and may belong to a project in another Camerata data folder."
+    )
+}
+
+/// The confirmation before "Delete runs" for `count` selected runs, `other` of them started in a
+/// project that does not own them here.
+pub fn delete_runs_confirm_line(count: usize, other: usize) -> String {
+    let warning = other_project_sentence(count, other);
     if count == 1 {
-        return "Camerata will delete this run from this machine: the saved run folder, with its \
-                findings and reports, and the Claude Code session files listed for it. This \
-                cannot be undone."
-            .to_string();
+        return format!(
+            "Camerata will delete this run from this machine: the saved run folder, with its \
+             findings and reports, and the Claude Code session files listed for it.{warning} This \
+             cannot be undone."
+        );
     }
     format!(
         "Camerata will delete these {count} runs from this machine: each saved run folder, with \
-         its findings and reports, and the Claude Code session files listed for it. This cannot \
-         be undone."
+         its findings and reports, and the Claude Code session files listed for it.{warning} This \
+         cannot be undone."
     )
 }
 
 /// The confirmation before "Delete all matching": the count the server found and the filter, in
-/// words. The delete is refused if the count is no longer the same when it runs.
-pub fn delete_all_confirm_line(matched: usize, query: &OutsideQuery) -> String {
+/// words, and how many of them (`other`) were started in a project that does not own them here. The
+/// delete is refused if the count is no longer the same when it runs.
+pub fn delete_all_confirm_line(matched: usize, other: usize, query: &OutsideQuery) -> String {
     let what = count_line(matched, query, matched);
     let what = what
         .rsplit_once(", ")
         .map_or(what.clone(), |(head, _)| head.to_string());
+    let warning = other_project_sentence(matched, other);
     format!(
         "Camerata will delete every run this view matches ({what}) from this machine: each saved \
          run folder, with its findings and reports, and the Claude Code session files listed for \
-         it. This cannot be undone."
+         it.{warning} This cannot be undone."
     )
 }
 

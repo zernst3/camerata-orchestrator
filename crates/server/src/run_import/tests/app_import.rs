@@ -233,9 +233,9 @@ async fn a_run_outside_every_project_is_imported_from_the_list_outside_every_pro
     let row =
         row_of(&screen["inspections"]).expect("listed under the project it was imported into");
     assert_eq!(row["can_import"], false, "{row}");
-    assert_eq!(
-        row["can_delete_source"], false,
-        "an API run keeps no sessions"
+    assert!(
+        row.get("can_delete_source").is_none(),
+        "a project's list has no Delete source of its own: {row}"
     );
     let outside = get(&router, "/api/inspections/outside").await;
     assert!(row_of(&outside["runs"]).is_none(), "{outside}");

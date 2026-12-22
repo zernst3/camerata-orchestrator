@@ -19,7 +19,8 @@
 //! a project" (`POST /api/inspections/:id/import`, the command line's import). Selected rows can be
 //! deleted together ("Delete source" for their session files, "Delete runs" for the whole saved
 //! runs), and "Delete all matching" deletes every run the view matches on every page; each asks
-//! first, with the count, and nothing is deleted automatically. After a delete the page is read
+//! first, with the count and how many of the runs may belong to a project in another data folder
+//! (they record a project that does not own them here), and nothing is deleted automatically. After a delete the page is read
 //! again; an imported run leaves the list and its result line stays above the table. The panel
 //! renders nothing when there is no such run or the server cannot be reached.
 
@@ -27,11 +28,13 @@ use super::saved_inspections::delete_run_source;
 use super::*;
 use camerata_ui_core::outside_runs::view::{
     bulk_delete_plan, bulk_result_line, count_line, delete_all_confirm_line, delete_confirm_line,
-    delete_runs_confirm_line, delete_runs_plan, deleted_runs_line, next_offset, page_line,
-    previous_offset, query_pairs, thousands, OutsideQuery, PAGE_SIZE,
+    delete_runs_confirm_line, delete_runs_plan, deleted_runs_line, next_offset,
+    other_project_count, page_line, previous_offset, query_pairs, thousands, OutsideQuery,
+    PAGE_SIZE,
 };
 use camerata_ui_core::outside_runs::{
     OutsideRun, OutsideRuns, OutsideStatus, HEADING, INTO_THIS_PROJECT, LEDE, MATCHING_PROJECT,
+    OTHER_PROJECT_WARNING,
 };
 use chorale_dioxus::UseTableHandle;
 
@@ -194,10 +197,15 @@ pub(super) fn RunImport(
 #[derive(Debug, Clone, PartialEq)]
 enum PendingDelete {
     Source(Vec<String>),
-    Runs(Vec<String>),
+    /// `other_project` of the runs were started in a project that does not own them here.
+    Runs {
+        ids: Vec<String>,
+        other_project: usize,
+    },
     AllMatching {
         query: OutsideQuery,
         expected: usize,
+        other_project: usize,
     },
 }
 
@@ -286,6 +294,13 @@ fn outside_columns() -> Vec<ColumnDef<OutsideRun>> {
         })
         .render_kind(RenderKind::Badge(status))
         .initial_width(130.0),
+        ColumnDef::new(ColumnId("project"), "Project", |r: &OutsideRun| {
+            match r.project_cell() {
+                "" => CellValue::Empty,
+                cell => CellValue::Text(cell.to_string()),
+            }
+        })
+        .initial_width(220.0),
         ColumnDef::new(ColumnId("origin"), "Started from", |r: &OutsideRun| {
             CellValue::Text(r.origin_label().to_string())
         })
@@ -398,13 +413,15 @@ async fn carry_out(delete: PendingDelete) -> (bool, String) {
             };
             (removed == 0, line)
         }
-        PendingDelete::Runs(ids) => {
+        PendingDelete::Runs { ids, .. } => {
             match delete_runs_request(serde_json::json!({ "run_ids": ids })).await {
                 Ok((deleted, refused)) => (deleted == 0, deleted_runs_line(deleted, &refused)),
                 Err(why) => (true, why),
             }
         }
-        PendingDelete::AllMatching { query, expected } => {
+        PendingDelete::AllMatching {
+            query, expected, ..
+        } => {
             let body = serde_json::json!({
                 "matching": query.filter_json(),
                 "expected": expected,
@@ -421,9 +438,16 @@ async fn carry_out(delete: PendingDelete) -> (bool, String) {
 fn confirmation(delete: &PendingDelete) -> (String, &'static str) {
     match delete {
         PendingDelete::Source(ids) => (delete_confirm_line(ids.len()), "Delete source code"),
-        PendingDelete::Runs(ids) => (delete_runs_confirm_line(ids.len()), "Delete runs"),
-        PendingDelete::AllMatching { query, expected } => (
-            delete_all_confirm_line(*expected, query),
+        PendingDelete::Runs { ids, other_project } => (
+            delete_runs_confirm_line(ids.len(), *other_project),
+            "Delete runs",
+        ),
+        PendingDelete::AllMatching {
+            query,
+            expected,
+            other_project,
+        } => (
+            delete_all_confirm_line(*expected, *other_project, query),
             "Delete all matching",
         ),
     }
@@ -496,15 +520,23 @@ pub(super) fn OutsideRunsList(
     };
     let ask_runs = {
         let ids = runs_plan.clone();
-        move |_| pending.set(Some(PendingDelete::Runs(ids.clone())))
+        let other_project = other_project_count(&ids, &shown);
+        move |_| {
+            pending.set(Some(PendingDelete::Runs {
+                ids: ids.clone(),
+                other_project,
+            }))
+        }
     };
     let ask_all = {
         let query = query.clone();
         let expected = page.matched;
+        let other_project = page.matched_other_project;
         move |_| {
             pending.set(Some(PendingDelete::AllMatching {
                 query: query.clone(),
                 expected,
+                other_project,
             }))
         }
     };
@@ -520,6 +552,13 @@ pub(super) fn OutsideRunsList(
             on_changed.call(());
         });
     };
+    // Another search, filter or page: a confirmation left open would name rows no longer shown.
+    let on_query = EventHandler::new(move |asked: (OutsideQuery, usize)| {
+        if !busy() {
+            pending.set(None);
+        }
+        on_query.call(asked);
+    });
     let search_query = query.clone();
     let status_query = query.clone();
     let backend_query = query.clone();
@@ -529,6 +568,9 @@ pub(super) fn OutsideRunsList(
         div { class: "outside-runs",
             h2 { class: "outside-runs-title", "{HEADING}" }
             p { class: "lede outside-runs-lede", "{LEDE}" }
+            if page.matched_other_project > 0 {
+                p { class: "onboard-gate-hint outside-runs-other-project", "{OTHER_PROJECT_WARNING}" }
+            }
             if let Some(line) = imported {
                 p { class: "onboard-gate-hint outside-run-import-result", "{line}" }
             }

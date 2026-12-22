@@ -1722,15 +1722,13 @@ pub(crate) async fn list_saved_inspections(
     })
     .await
     .unwrap_or_default();
-    // A run imported into a project has its sessions on that project's inspection: the project's
-    // own "Delete source" reaches them, so the run offers no action of its own (#889), and there
-    // is nothing left to import (#906).
+    // A run imported into a project has nothing left to import (#906). Its sessions are on that
+    // project's inspection, where the project's own "Delete source" reaches them.
     let inspections: Vec<_> = listed
         .inspections
         .into_iter()
         .map(|mut row| {
             if imported.contains_key(&row.id) {
-                row.can_delete_source = false;
                 row.can_import = false;
             }
             row
