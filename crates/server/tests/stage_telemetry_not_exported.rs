@@ -71,6 +71,7 @@ fn report(ledger: ScanLedger) -> ScanReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 

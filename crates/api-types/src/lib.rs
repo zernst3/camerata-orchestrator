@@ -76,6 +76,8 @@ pub mod edits;
 pub mod feedback;
 pub mod fingerprint;
 pub mod governance;
+/// #1124: how sure a saved inspection's remaining-cost figure is (known, at least, not known).
+pub mod inspection_estimate;
 pub mod lifecycle;
 pub mod limits;
 pub mod llm;

@@ -205,6 +205,7 @@ fn minimal_report(
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 

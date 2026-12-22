@@ -135,6 +135,11 @@ fn a_resume_its_spend_limit_cannot_count_is_refused_and_start_is_off_and_nothing
             ),
         "the offer names what stopped the run"
     );
+    let offer = stack.text(".saved-inspection-offer .onboard-gate-b");
+    assert!(
+        offer.contains("the cost of finishing it is not known") && !offer.contains('$'),
+        "the offer names the cost as not known, with no dollar figure: {offer}"
+    );
     let folder_before = files_under(&run_dir);
     let runs_before = files_under(&runs).len();
 

@@ -121,6 +121,7 @@ fn report(findings: Vec<Finding>, ledger: ScanLedger) -> ScanReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 
