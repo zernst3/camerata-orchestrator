@@ -50,7 +50,7 @@ use serde_json::{json, Value};
 use super::script::{PullRequestEnd, Script};
 use super::seed::shop_project;
 use super::shop_planted::{self, PROJECT, REPOSITORIES};
-use super::support::{get_json, js_str, Screen, Seed, Stack};
+use super::support::{get_json, js_str, Screen, Seed, Stack, INSPECTION};
 
 /// How long a step waits for what the flow says it shows: the harness's own patience with a page.
 const STEP_PATIENCE: Duration = Duration::from_secs(30);
@@ -60,11 +60,7 @@ const BUDGET: &str = "50";
 
 /// Where the shop project lands when it is opened: its Inspection tab, on the results of the
 /// sealed inspection (the seed saved them as the project's onboarding draft).
-const LANDING: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+const LANDING: Screen = INSPECTION;
 
 // ── The steps and who builds them ─────────────────────────────────────────────────────────
 

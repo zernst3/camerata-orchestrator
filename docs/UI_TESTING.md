@@ -186,6 +186,24 @@ Two mounts:
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
   start an inspection and land on Review.
 
+**Reaching the inspection (#1509).** The Inspection page becomes a main screen with sub-screens
+(#1178), so a test never presses the page's own navigation: it calls a helper of `support.rs`, and
+a story that moves something changes that helper only.
+
+| To | Call |
+|---|---|
+| go to a place of the page (`Main`, `ReviewFindings`, `ClientPackage`, `SavedInspections`, `Schedule`, `ChooseRules`, `InspectionSettings`, `ProjectSettings`) | `Stack::open_inspection(InspectionPlace::Schedule)`; `Main` also leaves the place that shows |
+| open a project on the tab | `Stack::open_project(name, &INSPECTION)`, the one copy of that screen |
+| add the seeded repository and propose rules | `Stack::propose_rules` |
+| press **Inspect code against selected rules** | `Stack::press_inspect` (waits for the figures), `press_inspect_button` (waits for nothing), `open_preflight` (from the empty page) and `inspect_is_on` |
+| start the inspection | `Stack::start_and_finish` (waits for the end) or `wait_for_start_on` with `press_start`; `support::PREFLIGHT_START` to read the button |
+| see the results | `Stack::open_review`, `wait_for_review_reporting`, `open_queue_tab` |
+
+`scripts/check-clickthrough-nav-seam.sh` fails when any other file under `crates/ui/tests` names one
+of those selectors or copies the `INSPECTION` screen, and says which helper to use. Its own test,
+`scripts/test-check-clickthrough-nav-seam.sh`, runs it on the repository in the script tests job.
+`clickthrough/inspection_places.rs` opens every place through the helper.
+
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,
 `Stack::open_project` and `Stack::open_screen` return only once the screen has settled: every boot

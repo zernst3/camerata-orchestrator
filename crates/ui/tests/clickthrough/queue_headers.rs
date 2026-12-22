@@ -12,24 +12,11 @@ fn open_queue() -> Stack {
     let stack = Stack::open_app(Seed::Inspect);
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.open_project("Acme Portal", &super::full_app::INSPECTION);
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
-    stack.click("#preflight-start", "Start inspection");
-    stack.wait_for(
-        "the results' Queue tab",
-        "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
-    );
-    stack.click(".kind-tab", "Queue");
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
+    stack.press_start();
+    stack.open_queue_tab();
     stack
 }
 
@@ -189,11 +176,7 @@ fn open_saved_queue() -> Stack {
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
     stack.click("button", "Continue where you left off");
-    stack.wait_for(
-        "the saved inspection's Queue tab",
-        "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
-    );
-    stack.click(".kind-tab", "Queue");
+    stack.open_queue_tab();
     stack.wait_for(
         "the deviation rule's header",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
