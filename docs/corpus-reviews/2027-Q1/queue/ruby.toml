@@ -1,0 +1,870 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: ruby.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
+#
+# Counts: 20 rules. CURRENT 0, SHIFTED 17, UNCERTAIN 3.
+#
+# SHIFTED (17); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - RUBY-RAILS-CSRF-1 [Fact, high, changes what is reported]
+#   Accept before the first inspection: today every normal Rails application of the last years would get
+#   a false defect.
+# - RUBY-RAILS-NO-STRING-SQL-1 [Fact, high, changes what is reported]
+#   Accept before the first inspection: a client who copies the example gets an exception and safe code
+#   that uses the documented Rails methods would be called a defect.
+# - RUBY-RAILS-STRONG-PARAMS-1 [Fact, high, changes what is reported]
+#   Accept before the first inspection: otherwise code that follows the current Rails scaffold is
+#   reported.
+# - RUBY-TESTING-DESCRIBE-NAMING-1 [Fact, high, changes what is reported]
+#   Accept before the first inspection. Consider kind `default_with_exceptions` as well: the sources call
+#   this a style guideline and `defect` is too strong for a name.
+# - RUBY-FROZEN-STRING-LITERAL-1 [Fact, medium]
+#   Accept: a client who follows the text with `.clone` gets an exception at run time. Findings do not
+#   change.
+# - RUBY-RAILS-BACKGROUND-JOBS-1 [Fact, medium]
+#   Accept: a client who moves work into a job because of this rule would otherwise believe that failures
+#   repair themselves.
+# - RUBY-RAILS-EAGER-LOAD-1 [Fact, medium, changes what is reported]
+#   Accept: it removes a false finding and the rest of the rule stands.
+# - RUBY-RAILS-SKINNY-CONTROLLERS-1 [Fact, medium, changes what is reported]
+#   Accept: otherwise the code that Rails generates is a finding.
+# - RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1 [Fact, medium, changes what is reported]
+#   Accept: a project that uses the rspec-rails default for the database must not be reported for it.
+# - RUBY-TESTING-INTEGRATION-LOCATION-1 [Fact, medium]
+#   Accept: a client who only moves the file gets a spec without `get` and `visit`.
+# - RUBY-TESTING-UNIT-FILE-LOCATION-1 [Fact, medium, changes what is reported]
+#   Accept: it removes false findings for lib/ specs and for specs split by method.
+# - RUBY-AVOID-EVAL-SEND-1 [Fact, low]
+#   Accept: only the parameter name in the examples changes, no finding does.
+# - RUBY-TESTING-FACTORIES-OVER-FIXTURES-1 [Choice, high, changes what is reported]
+#   Accept before the first inspection: a Rails project that uses the test data method of Rails itself
+#   must not get a fault for it.
+# - RUBY-CONCERNS-JUDICIOUSLY-1 [Choice, medium, changes what is reported]
+#   Accept: the count of three stays for models and the file that Rails generates is no longer a finding.
+#   Say in the rule that 3 models and 50 lines are your own limits.
+# - RUBY-TESTING-MOCK-AT-BOUNDARY-1 [Choice, medium, changes what is reported]
+#   Accept. Consider kind `default_with_exceptions`: RSpec documents plain doubles as normal use, so
+#   `defect` is stronger than the source.
+# - RUBY-RAILS-MODEL-VALIDATIONS-1 [Wording or source, medium]
+#   Accept. You may also add insert_all, upsert_all and update_attribute to the list of calls that skip
+#   validations.
+# - RUBY-TESTING-AAA-STRUCTURE-1 [Wording or source, low]
+#   Accept: it makes the rule agree with itself. The choice of the pattern stays yours.
+#
+# UNCERTAIN (1); facts first, then choices, then wording; the question for the owner is in recommend:
+# - RUBY-SMALL-METHODS-1 [Choice, low]
+#   Question: on what does the limit of 20 lines rest? Suggested: keep 20 and add to the directive that
+#   it is the limit of this corpus and that the default of the cited cop is 10.
+#
+# UNCERTAIN only because the cited page is on a blocked host (2). The publisher's released copy of the
+# same text or code supports each rule. Nothing to decide: open the page, then CURRENT if it matches.
+#   RUBY-RAILS-NO-SECRETS-IN-CODE-1, RUBY-RAILS-SCOPES-1
+#
+# Across this domain:
+# - Every cited Ruby address is on a blocked host, so no rule can be CURRENT. The verdicts rest on
+#   released packages: Rails 8.1.4.1, RuboCop 1.93.0, rubocop-rspec 3.11.0, rspec-rails 8.1.0, Brakeman
+#   8.1.1 and Solid Queue 1.7.2.
+# - The rules were written for Rails before version 8. `params.expect`, the authentication generator and
+#   Solid Queue are missing.
+# - Contradiction: RUBY-TESTING-DESCRIBE-NAMING-1 forbids a string in the top-level describe,
+#   RUBY-TESTING-INTEGRATION-LOCATION-1 asks for request and system specs, which have no class to name.
+# - Contradictions inside one rule: RUBY-TESTING-MOCK-AT-BOUNDARY-1 (why and directive),
+#   RUBY-TESTING-UNIT-FILE-LOCATION-1 (pattern and example), RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1
+#   (transactional fixtures are fine in one option and part of a fault in the other).
+# - Severity: RUBY-TESTING-DESCRIBE-NAMING-1 and RUBY-TESTING-MOCK-AT-BOUNDARY-1 have kind defect, while
+#   their sources are style guides and lint rules.
+# - The CSRF protection by request header that newer Rails documentation may describe is not in 8.1.4.1,
+#   the newest release today.
+
+[[entry]]
+rule = "RUBY-AVOID-EVAL-SEND-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The rule itself holds and Brakeman still checks it. Both code examples are faulty inside Rails: they read `params[:action]`, which Rails fills with the name of the running controller action and not with user input. So the second example only ever sees the action that is already running and would call it again without end if the list contains it."
+since = "unknown"
+should_say = "In the directive of the default option replace \"send(ACTIONS[params[:action]]) if ACTIONS.key?(params[:action]).\" with \"send(ACTIONS[params[:operation]]) if ACTIONS.key?(params[:operation]).\". In the directive of the option permitted-symbols replace \"send(params[:action].to_sym) if ALLOWED_METHODS.include?(params[:action].to_sym).\" with \"send(params[:operation].to_sym) if ALLOWED_METHODS.include?(params[:operation].to_sym).\"."
+seriousness = "low"
+recommend = "Fact. Accept: only the parameter name in the examples changes, no finding does."
+
+[[entry.sources]]
+title = "Brakeman: gem 8.1.1"
+address = "https://rubygems.org/downloads/brakeman-8.1.1.gem"
+version = "8.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Rails: actionpack gem 8.1.4.1"
+address = "https://rubygems.org/downloads/actionpack-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://brakemanscanner.org/docs/warning_types/dangerous_eval/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://brakemanscanner.org/docs/warning_types/dangerous_send/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-CONCERNS-JUDICIOUSLY-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule wants a concern only when three or more models include it and its remediation says to verify this for every remaining concern. The authentication generator of Rails itself writes a 52 line concern that only ApplicationController includes, so an untouched Rails file would be reported."
+since = "Rails 8.0"
+should_say = "In `title` replace \"large concerns or single-use concerns are flags\" with \"large or single-use model concerns are flags\". In the directive of the default option replace \"A Concern is created only when the code is reused across multiple (3+) models\" with \"A model concern is created only when the code is reused across multiple (3+) models\". In the directive of the default option replace \"Large concerns are extracted into service classes; single-use Concerns are inlined into the model.\" with \"Large concerns are extracted into service classes; single-use model concerns are inlined into the model. A controller concern is judged on having one clear responsibility and not on the count: the Rails authentication generator writes one that only ApplicationController includes.\". In the remediation of the default option replace \"Verify by confirming every remaining Concern is included by three or more models and each one describes one orthogonal behavior.\" with \"Verify by confirming every remaining model concern is included by three or more models and each one describes one orthogonal behavior. Leave app/controllers/concerns/authentication.rb alone when Rails generated it.\"."
+seriousness = "medium"
+recommend = "Choice. Accept: the count of three stays for models and the file that Rails generates is no longer a finding. Say in the rule that 3 models and 50 lines are your own limits."
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.0.5.2 with the 8.0 changelog"
+address = "https://rubygems.org/downloads/railties-8.0.5.2.gem"
+version = "8.0.5.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: activesupport gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activesupport-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://api.rubyonrails.org/classes/ActiveSupport/Concern.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/engines.html#concerns"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-FROZEN-STRING-LITERAL-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The advice to use `.clone` for a mutable copy fails: a clone of a frozen string is frozen too and raises FrozenError. Rails generators do not add the comment and the Rails RuboCop preset switches the cop's whole group off. The cop has another name, accepts a comment set to false by default and is announced as off by default in the next major version of RuboCop. Changing one literal also never changes another equal one, as `why` claims."
+since = "unknown"
+should_say = "In `qualifies` replace \"Enforced by RuboCop with the FrozenStringLiteral cop enabled (default in modern Rails).\" with \"Enforced by RuboCop with the Style/FrozenStringLiteralComment cop enabled and set to `EnforcedStyle: always_true`, because the default style also accepts a comment set to false. The Rails preset rubocop-rails-omakase does not enable this cop.\". In `why` replace \"When the same string literal appears in multiple places (e.g., the constant 'ERROR' used as a hash key in ten methods), a mutation in one place mutates all references, causing subtle bugs.\" with \"When one string object is shared (e.g., the constant ERROR = 'error' read in ten methods), a mutation in one place is seen by all of them, causing subtle bugs.\". In `why` replace \"This is a Ruby best practice enforced by Rails generators (Rails 6+) and recommended by the Ruby style guide.\" with \"Rails generators do not write this comment. RuboCop checks for it by default today and expects to switch the check off by default in its next major version.\". In the directive of the default option replace \"All string literals in the file are frozen and immutable. Methods that need to mutate a string call .dup or .clone first. This is the standard in Rails 6+ and modern Ruby projects.\" with \"All string literals without interpolation are frozen and immutable. Code that needs to mutate a string starts from .dup or unary plus (+'text'). A .clone keeps the frozen state and fails.\". In the remediation of the default option replace \"replace any in-place string mutation with .dup or .clone where a mutable copy is genuinely needed\" with \"replace any in-place string mutation with .dup or unary plus where a mutable copy is genuinely needed\"."
+seriousness = "medium"
+recommend = "Fact. Accept: a client who follows the text with `.clone` gets an exception at run time. Findings do not change."
+
+[[entry.sources]]
+title = "RuboCop: gem 1.93.0"
+address = "https://rubygems.org/downloads/rubocop-1.93.0.gem"
+version = "1.93.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rails: rubocop-rails-omakase gem 1.1.0"
+address = "https://rubygems.org/downloads/rubocop-rails-omakase-1.1.0.gem"
+version = "1.1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Ruby core API documentation as shipped in the rbs gem 4.3.0"
+address = "https://rubygems.org/downloads/rbs-4.3.0.gem"
+version = "4.3.0"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/style/frozen_string_literal_comment.rb"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rubystyle.guide/#magic-comments"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-BACKGROUND-JOBS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The main advice holds, but the promise that failed jobs are retried without anyone doing anything is wrong. Active Job retries only the errors a job class names in `retry_on` and Solid Queue, which new Rails apps install, says it has no automatic retry. The claim that an error in a raw thread is swallowed is also out of date: Ruby prints it to standard error since 2.5."
+since = "unknown"
+should_say = "In `why` replace \"the worker executes the job with retries. The user gets a fast response; failures are retried without user involvement.\" with \"the worker executes the job. The user gets a fast response. Retries have to be arranged: Active Job retries only the errors a job class names in `retry_on` and Solid Queue has no automatic retry of its own, while Sidekiq retries failed jobs by default.\". In the why of the default option replace \"enables automatic retries on transient failure\" with \"makes retries on transient failure possible\". In the remediation of the default option replace \"rather than running it inline or spawning a raw thread.\" with \"rather than running it inline or spawning a raw thread. Declare `retry_on` for the transient errors the job can meet, unless the backend retries on its own. Set `enqueue_after_transaction_commit = true` on a job that is enqueued inside a database transaction, because it is off by default.\". In the why of the option thread-spawn replace \"an unhandled error inside the thread is swallowed and the request still returns success\" with \"an unhandled error inside the thread only reaches standard error and the request still returns success\"."
+seriousness = "medium"
+recommend = "Fact. Accept: a client who moves work into a job because of this rule would otherwise believe that failures repair themselves."
+
+[[entry.sources]]
+title = "Rails: activejob gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activejob-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Solid Queue: README of gem 1.7.2"
+address = "https://rubygems.org/downloads/solid_queue-1.7.2.gem"
+version = "1.7.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Sidekiq: gem 8.1.8"
+address = "https://rubygems.org/downloads/sidekiq-8.1.8.gem"
+version = "8.1.8"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Ruby core API documentation as shipped in the rbs gem 4.3.0"
+address = "https://rubygems.org/downloads/rbs-4.3.0.gem"
+version = "4.3.0"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/active_job_basics.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-CSRF-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Since the 5.2 defaults Rails turns the protection on inside ActionController::Base and the ApplicationController that Rails generates has no `protect_from_forgery` line. The rule asks for that line and calls its removal a fault, so it would report protected applications and API-only applications, which need no such protection."
+since = "Rails 5.2 defaults, read in 8.1.4.1"
+should_say = "In `why` replace \"Rails includes `protect_from_forgery with: :exception` in ApplicationController by default, which requires a valid authenticity token on every non-GET/HEAD/OPTIONS/TRACE request.\" with \"With `load_defaults 5.2` or later Rails calls `protect_from_forgery with: :exception` on ActionController::Base itself, so a generated ApplicationController shows no such line. The check requires a valid authenticity token on every request other than GET and HEAD.\". In the directive of the default option replace \"ApplicationController includes `protect_from_forgery with: :exception` (or `:null_session` for JSON API responses).\" with \"Protection is active for every controller that inherits from ActionController::Base, either through the framework default (`load_defaults 5.2` or later) or through `protect_from_forgery with: :exception` (or `:null_session` for JSON API responses) in ApplicationController. A missing line alone is not a finding. Controllers that inherit from ActionController::API do not include the protection and need none while they use no cookie or session login.\". In the remediation of the default option replace \"Confirm ApplicationController still includes protect_from_forgery with: :exception (or :null_session)\" with \"Confirm that protection is active, by the framework default or by protect_from_forgery with: :exception (or :null_session)\". In the directive of the option csrf-disabled-globally replace \"in ApplicationController or by removing `protect_from_forgery`.\" with \"or `skip_forgery_protection` in ApplicationController or by `allow_forgery_protection = false` outside the test environment. It is also off when the framework default is not active (`load_defaults` below 5.2 or `default_protect_from_forgery = false`) and no controller calls `protect_from_forgery`.\"."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection: today every normal Rails application of the last years would get a false defect."
+
+[[entry.sources]]
+title = "Rails: actionpack gem 8.1.4.1"
+address = "https://rubygems.org/downloads/actionpack-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Brakeman: gem 8.1.1"
+address = "https://rubygems.org/downloads/brakeman-8.1.1.gem"
+version = "8.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/security.html#cross-site-request-forgery-csrf"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-EAGER-LOAD-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. The directive says the query must call `includes` or `eager_load`. Rails documents a third method for the same purpose, `preload`. Its `strict_loading` raises an error on lazy loading and is not named either. Code that uses `preload` is correct and would be reported."
+since = "unknown"
+should_say = "In `title` replace \"with includes or eager_load at the query site\" with \"with includes, preload or eager_load at the query site\". In the directive of the default option replace \"must call `.includes(:association)` (or `.eager_load(:association)` when the association is also referenced in a WHERE or ORDER clause)\" with \"must call `.includes(:association)` or `.preload(:association)` (or `.eager_load(:association)` when the association is also referenced in a WHERE or ORDER clause)\". In the directive of the default option replace \"Bullet is enabled in development and test environments so unguarded association traversals raise or log warnings.\" with \"Bullet or Rails' own `strict_loading` is enabled in development and test environments so unguarded association traversals raise or log warnings.\". In the directive of the default option replace \"without a corresponding `.includes` at the query site\" with \"without a corresponding `.includes`, `.preload` or `.eager_load` at the query site\". In the remediation of the default option replace \"Add .includes(:association) (or .eager_load(:association) when\" with \"Add .includes(:association) or .preload(:association) (or .eager_load(:association) when\"."
+seriousness = "medium"
+recommend = "Fact. Accept: it removes a false finding and the rest of the rule stands."
+
+[[entry.sources]]
+title = "Rails: activerecord gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activerecord-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Bullet: gem 8.3.1"
+address = "https://rubygems.org/downloads/bullet-8.3.1.gem"
+version = "8.3.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/flyerhzm/bullet"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-MODEL-VALIDATIONS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The main advice holds. One argument is wrong: Rails does not hand the application a raw driver error, it raises its own classes such as RecordNotUnique and NotNullViolation for every adapter. The rule also treats the database constraint as optional, while Rails says a uniqueness validation cannot prevent duplicates without a unique index."
+since = "unknown"
+should_say = "In `why` replace \"returning a raw database error\" with \"raising an exception such as ActiveRecord::RecordNotUnique instead of an error on the field\". In the remediation of the default option replace \"Mirror the rule with a matching database constraint where practical\" with \"Mirror the rule with a matching database constraint where practical and always add a unique index for a uniqueness rule, because two requests at the same moment can both pass the validation\". In the why of the option database-constraints-only replace \"what comes back is a raw database adapter error rather than a message tied to a field, so the application has to translate driver-specific exceptions before it can tell a user what went wrong\" with \"what comes back is an exception such as ActiveRecord::RecordNotUnique or ActiveRecord::NotNullViolation rather than a message tied to a field, so the application has to rescue it and connect it to the field before it can tell a user what went wrong\"."
+seriousness = "medium"
+recommend = "Wording or source. Accept. You may also add insert_all, upsert_all and update_attribute to the list of calls that skip validations."
+
+[[entry.sources]]
+title = "Rails: activerecord gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activerecord-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RuboCop Rails: gem 2.38.0"
+address = "https://rubygems.org/downloads/rubocop-rails-2.38.0.gem"
+version = "2.38.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/active_record_validations.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/action_controller_overview.html#strong-parameters"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-NO-SECRETS-IN-CODE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: railties 8.1.4.1 documents encrypted credentials, the master key outside the repository and the files per environment, `credentials.fetch` raises on a missing key and the Gitleaks 8.30.1 README says it finds passwords, API keys and tokens in repositories and files."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match. Question besides: the options plain-config-files and dotenv-committed carry no fault mark although the title says never. Suggested: check that another rule reports a committed secret, else mark both."
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Rails: activesupport gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activesupport-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Gitleaks: module 8.30.1"
+address = "https://proxy.golang.org/github.com/zricethezav/gitleaks/v8/@v/v8.30.1.zip"
+version = "8.30.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://github.com/gitleaks/gitleaks"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/security.html#custom-credentials"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-NO-STRING-SQL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The code example in the directive raises an error, because one string cannot mix `?` and `:name`. Values as further arguments work for `where` and `having` only. The rule calls `sanitize_sql_for_conditions` a fault although Rails documents this method family for the purpose and Brakeman treats it as safe. RuboCop Rails has no cop for SQL injection."
+since = "unknown"
+should_say = "In `qualifies` replace \"Enforced by brakeman (SQL injection findings) and a Rubocop-Rails rule.\" with \"Enforced by brakeman (SQL injection findings).\". In `qualifies` replace \"Any site where a Ruby variable or expression is interpolated directly into a SQL fragment string fails.\" with \"Any site where a Ruby variable or expression is interpolated directly into a SQL fragment string fails, unless it is a column or table name from a fixed allow-list or the result of the `sanitize_sql_array` family or of a `connection.quote` method.\". In the directive of the default option replace \"whose values are passed as subsequent arguments (`where('status = ? AND role = :role', 'active', role: role)`).\" with \"whose values are passed separately. Use one kind of placeholder per string: `where('status = ? AND role = ?', 'active', role)` or `where('status = :status AND role = :role', status: 'active', role: role)`. Only `.where` and `.having` take the values as further arguments. `.order` takes an array (`order([Arel.sql('field(id, ?)'), ids])`). `.joins` and `.group` bind nothing, so a value there goes through `sanitize_sql_array`.\". In the label of the option sanitize-sql-for-conditions replace \"manually sanitize with sanitize_sql_for_conditions\" with \"sanitize with the sanitize_sql_array family in array form\". Remove `violates = true` from the option sanitize-sql-for-conditions."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection: a client who copies the example gets an exception and safe code that uses the documented Rails methods would be called a defect."
+
+[[entry.sources]]
+title = "Rails: activerecord gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activerecord-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Brakeman: gem 8.1.1"
+address = "https://rubygems.org/downloads/brakeman-8.1.1.gem"
+version = "8.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RuboCop Rails: gem 2.38.0"
+address = "https://rubygems.org/downloads/rubocop-rails-2.38.0.gem"
+version = "2.38.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://brakemanscanner.org/docs/warning_types/sql_injection/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/security.html#sql-injection"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-SCOPES-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: activerecord 8.1.4.1 describes `scope` as a class method that returns a composable relation, says it equals a class method, shows chained scopes and documents `default_scope` and `unscoped` as the rule does."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches."
+
+[[entry.sources]]
+title = "Rails: activerecord gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activerecord-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/active_record_querying.html#scopes"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-SKINNY-CONTROLLERS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The aim holds, but the rule wants no database query in an action and calls one there a fault. The scaffold that Rails generates and the sample controller in the Rails documentation both query the model in the action, for example `Post.all`. The sentence about a modern consensus rests on no cited page."
+since = "unknown"
+should_say = "In `why` replace \"the modern consensus is service objects for cross-resource orchestration and model methods for single-resource domain logic, with controllers delegating to one of the two.\" with \"this rule takes service objects for cross-resource orchestration and model methods for single-resource domain logic, with controllers delegating to one of the two.\". In the remediation of the default option replace \"with no direct database query or multi-step business rule inline\" with \"with no hand-written SQL or multi-step business rule inline. A plain model call such as Post.all, Post.find or @post.save may stay\". In the directive of the option fat-controller replace \"Controller actions contain business rules, database queries and cross-resource coordination inline\" with \"Controller actions contain business rules, queries built over several steps and cross-resource coordination inline\"."
+seriousness = "medium"
+recommend = "Fact. Accept: otherwise the code that Rails generates is a finding."
+
+[[entry.sources]]
+title = "Rails: actionpack gem 8.1.4.1"
+address = "https://rubygems.org/downloads/actionpack-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/action_controller_overview.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-RAILS-STRONG-PARAMS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Since Rails 8.0 `params.expect` is the preferred way and the scaffold uses it. The rule counts only `require` with `permit` as correct, so new Rails code would fail. A plain `params.permit`, which Rails itself generates, would fail as well. `update_attributes` no longer exists and Brakeman's mass assignment check for unfiltered params is off for Rails 4 and later."
+since = "Rails 8.0"
+should_say = "In `qualifies` replace \"Enforced by the brakeman scanner (mass-assignment finding) and the Rails runtime:\" with \"Enforced by the Rails runtime, with brakeman reporting `permit!` and `permit_all_parameters`:\". In `qualifies` replace \"to `.new`, `.create`, `.update` or `.update_attributes` raises\" with \"to `.new`, `.create` or `.update` raises\". In `qualifies` replace \"calls `.require(...)` and `.permit(...)` on params before passing them to the model\" with \"filters params with `params.expect(...)`, `params.require(...).permit(...)` or `params.permit(...)` before passing them to the model\". In the label of the default option replace \"require + permit on every inbound params hash\" with \"expect, or require and permit, on every inbound params hash\". In the directive of the default option replace \"calls `.require(:resource_name).permit(:field1, :field2, ...)` on the params object before passing the result to a model method. Nested attributes are nested inside `permit`.\" with \"filters the params object before passing the result to a model method: `params.expect(resource_name: [:field1, :field2])` on Rails 8.0 and later, `params.require(:resource_name).permit(:field1, :field2)` on older versions. The older form still conforms and so does `params.permit(...)` for a form without a root key. Nested attributes are nested inside the list. With `expect` an array of hashes takes double brackets.\". In the directive of the default option replace \"to `.new`, `.create`, `.update` or `.update_attributes` is forbidden\" with \"to `.new`, `.create` or `.update` is forbidden\". In the remediation of the default option replace \"Add .require(:resource_name).permit(:field1, :field2, ...) on the params object in the controller action\" with \"Add params.expect(resource_name: [:field1, :field2]) on Rails 8.0 and later, or params.require(:resource_name).permit(:field1, :field2) on older versions, in the controller action\". In the directive of the option no-mass-assignment-protection replace \"without calling `.permit`\" with \"without calling `.expect` or `.permit`\"."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection: otherwise code that follows the current Rails scaffold is reported."
+
+[[entry.sources]]
+title = "Rails: actionpack gem 8.1.4.1"
+address = "https://rubygems.org/downloads/actionpack-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: actionpack gem 8.0.5.2 with the 8.0 changelog"
+address = "https://rubygems.org/downloads/actionpack-8.0.5.2.gem"
+version = "8.0.5.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Brakeman: gem 8.1.1"
+address = "https://rubygems.org/downloads/brakeman-8.1.1.gem"
+version = "8.1.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://brakemanscanner.org/docs/warning_types/mass_assignment/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/action_controller_overview.html#strong-parameters"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-SMALL-METHODS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "inconclusive"
+reason = "Cited pages not reachable from here. RuboCop's released copy supports short methods but not the number: the cop that the rule cites stops at 10 lines, while the rule accepts 10 to 20. RuboCop also expects to switch this cop off by default in its next major version, because a third of projects reject it and the others disagree on the limit."
+seriousness = "low"
+recommend = "Choice. Question: on what does the limit of 20 lines rest? Suggested: keep 20 and add to the directive that it is the limit of this corpus and that the default of the cited cop is 10."
+
+[[entry.sources]]
+title = "RuboCop: gem 1.93.0"
+address = "https://rubygems.org/downloads/rubocop-1.93.0.gem"
+version = "1.93.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://rubystyle.guide/#short-methods"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rubocop.org/rubocop/cops_metrics.html#metricsmethodlength"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-AAA-STRUCTURE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule contradicts itself and the cop it cites. `why` puts let first and subject second, while the directive and RSpec/LeadingSubject put subject first. The remediation demands exactly one expectation, while the directive and RSpec/MultipleExpectations accept a group with aggregate_failures. The three cops also do not check that let stands before hooks."
+since = "unknown"
+should_say = "In `why` replace \"let blocks at the top, subject next\" with \"subject at the top, let blocks next\". In the directive of the default option replace \"RSpec/HooksBeforeExamples and RSpec/LeadingSubject enforce placement order.\" with \"RSpec/HooksBeforeExamples and RSpec/LeadingSubject enforce that subject comes first and that let and hooks come before the examples. They do not check that let comes before hooks.\". In the remediation of the default option replace \"the it block contains a single action followed by one expect().\" with \"the it block contains a single action followed by one expect() or one aggregate_failures group.\". In the remediation of the default option replace \"Verify by confirming the example has exactly one expectation and its setup\" with \"Verify by confirming the example has one expectation (or related ones grouped with aggregate_failures) and its setup\"."
+seriousness = "low"
+recommend = "Wording or source. Accept: it makes the rule agree with itself. The choice of the pattern stays yours."
+
+[[entry.sources]]
+title = "RuboCop RSpec: gem 3.11.0"
+address = "https://rubygems.org/downloads/rubocop-rspec-3.11.0.gem"
+version = "3.11.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.fastruby.io/blog/testing/the-aaa-pattern-writing-robust-tests-for-any-project-with-confidence.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.betterspecs.org/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rspec.rubystyle.guide/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-DESCRIBE-NAMING-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule never allows a string in the top-level describe. The cop it cites leaves out request, system, feature, routing and view specs and the generators of rspec-rails write a string there, so every generated request spec would be a defect. RSpec/DescribeMethod reads only the second argument of the top-level describe and does not check nested describes, as the rule claims."
+since = "unknown"
+should_say = "In `title` replace \"describe uses the class constant\" with \"describe uses the class constant in unit specs\". In `qualifies` replace \"RSpec/DescribeClass (top-level describe must be a constant)\" with \"RSpec/DescribeClass (top-level describe must be a constant, except in request, system, feature, routing and view specs)\". In `qualifies` replace \"RSpec/DescribeMethod (#/. prefix on method name)\" with \"RSpec/DescribeMethod (#/. prefix on a method name given as second argument of the top-level describe, a nested describe is not checked)\". In `why` replace \"mechanically enforce all four conventions\" with \"enforce these conventions, except the prefix on a nested describe, which is left to review\". In the directive of the default option replace \"Top-level describe takes the class constant (never a string like 'User'): describe User do.\" with \"In unit specs the top-level describe takes the class constant (not a string like 'User'): describe User do. Request, system, feature, routing and view specs have no class under test and take a string: RSpec.describe 'Users', type: :request do.\". In the directive of the option freeform-strings replace \"Describe blocks take any string\" with \"In unit specs describe blocks take any string\"."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection. Consider kind `default_with_exceptions` as well: the sources call this a style guideline and `defect` is too strong for a name."
+
+[[entry.sources]]
+title = "RuboCop RSpec: gem 3.11.0"
+address = "https://rubygems.org/downloads/rubocop-rspec-3.11.0.gem"
+version = "3.11.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "RSpec Rails: gem 8.1.0"
+address = "https://rubygems.org/downloads/rspec-rails-8.1.0.gem"
+version = "8.1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://www.betterspecs.org/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rspec.rubystyle.guide/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/DescribeClass"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/ContextWording"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The option that marks a fault describes relying on the automatic rollback of Active Record as part of the fault. That is what transactional fixtures do, which the default option allows and rspec-rails switches on in every new project. The remark that defined order was the default before is wrong: it is still the default of RSpec."
+since = "unknown"
+should_say = "In the label of the option fixed-order-no-cleanup replace \"Run tests in defined order; rely on AR rollback implicitly\" with \"Run tests in defined order with nothing that resets the database\". In the directive of the option fixed-order-no-cleanup replace \"Tests run in definition order (default before config.order = :random was added). No explicit DatabaseCleaner configuration; rely on ActiveRecord rollback happening automatically.\" with \"Tests run in definition order, which is what RSpec does unless config.order is set. Nothing resets the database between examples, neither transactional fixtures nor DatabaseCleaner.\". In the why of the option fixed-order-no-cleanup replace \"database rows leak between examples in the same transaction group\" with \"database rows leak from one example into the next\"."
+seriousness = "medium"
+recommend = "Fact. Accept: a project that uses the rspec-rails default for the database must not be reported for it."
+
+[[entry.sources]]
+title = "RSpec: rspec-core gem 3.13.7"
+address = "https://rubygems.org/downloads/rspec-core-3.13.7.gem"
+version = "3.13.7"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RSpec Rails: gem 8.1.0"
+address = "https://rubygems.org/downloads/rspec-rails-8.1.0.gem"
+version = "8.1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RuboCop RSpec: gem 3.11.0"
+address = "https://rubygems.org/downloads/rubocop-rspec-3.11.0.gem"
+version = "3.11.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://www.fastruby.io/blog/rspec/debug/how-to-debug-non-deterministic-specs.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://evilmartians.com/chronicles/flaky-tests-be-gone-long-lasting-relief-chronic-ci-retry-irritation"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-FACTORIES-OVER-FIXTURES-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Rails documents fixtures as its own way to supply test data and its generators write them, yet the rule marks them as a fault. Two of its three arguments are wrong: fixtures can hold dynamic values through ERB and can share defaults, so a new column does not touch every file. The cited GETTING_STARTED.md calls itself deprecated."
+since = "unknown"
+should_say = "In `title` replace \"avoid Rails fixtures and bare ActiveRecord.create calls in specs\" with \"prefer them to Rails fixtures and to bare ActiveRecord.create calls in specs\". In `why` replace \"they cannot express dynamic values like unique emails or computed dates\" with \"dynamic values like computed dates need ERB, which the Rails documentation itself calls a code smell in fixtures\". In `why` replace \"adding a new required column means touching every fixture file\" with \"a new required column has to be added to the fixture file of that model, by hand or through YAML defaults\". In the directive of the default option replace \"Avoid fixtures (test/fixtures/) and bare Model.create calls in spec bodies.\" with \"Where the project uses factories, avoid fixtures (test/fixtures/) and bare Model.create calls in spec bodies. A suite that uses Rails fixtures throughout is a valid choice and not a finding.\". In the remediation of the default option replace \"one file per model,, specifying\" with \"one file per model, specifying\". Remove `violates = true` from the option rails-fixtures. Cite https://thoughtbot.github.io/factory_bot in place of GETTING_STARTED.md once someone has opened it: the gem names it as the successor and it could not be opened here."
+seriousness = "high"
+recommend = "Choice. Accept before the first inspection: a Rails project that uses the test data method of Rails itself must not get a fault for it."
+
+[[entry.sources]]
+title = "Rails: activerecord gem 8.1.4.1"
+address = "https://rubygems.org/downloads/activerecord-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "RSpec Rails: gem 8.1.0"
+address = "https://rubygems.org/downloads/rspec-rails-8.1.0.gem"
+version = "8.1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "FactoryBot: gem 6.7.0"
+address = "https://rubygems.org/downloads/factory_bot-6.7.0.gem"
+version = "6.7.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://github.com/thoughtbot/factory_bot"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/thoughtbot/factory_bot/blob/main/GETTING_STARTED.md"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.betterspecs.org/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-INTEGRATION-LOCATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The split still holds. Moving a file into spec/requests/ or spec/system/ is no longer enough: since rspec-rails 7.1 new projects do not infer the type from the folder and that inference is called legacy, so a moved spec needs `type:`. Controller specs are discouraged and not deprecated. Since Rails 8.1 the scaffold generator creates system tests only on request."
+since = "rspec-rails 7.1.0, 2024-11-09"
+should_say = "In `why` replace \"The RSpec core team deprecated this approach because it tests\" with \"The Rails and RSpec teams discourage this approach since RSpec 3.5, because it tests\". In `why` replace \"Rails 5.1 adopted this as the canonical end-to-end test layer and rspec-rails ships first-class support for it.\" with \"Rails has this layer since 5.1 and rspec-rails recommends it over feature specs. Since Rails 8.1 the scaffold generator creates system tests only on request.\". In the directive of the default option replace \"Both directories are subdirectories under spec/ and inherit the _spec.rb naming convention.\" with \"Both directories are subdirectories under spec/ and inherit the _spec.rb naming convention. Each file names its type in the top-level describe (`type: :request` or `type: :system`), because new rspec-rails projects do not infer it from the directory.\". In the remediation of the default option replace \"or the browser-driving test into spec/system/\" with \"or the browser-driving test into spec/system/ and set `type: :request` or `type: :system` on its top-level describe\"."
+seriousness = "medium"
+recommend = "Fact. Accept: a client who only moves the file gets a spec without `get` and `visit`."
+
+[[entry.sources]]
+title = "RSpec Rails: gem 8.1.0"
+address = "https://rubygems.org/downloads/rspec-rails-8.1.0.gem"
+version = "8.1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rails: railties gem 8.1.4.1"
+address = "https://rubygems.org/downloads/railties-8.1.4.1.gem"
+version = "8.1.4.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://rspec.info/features/6-0/rspec-rails/directory-structure/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.codewithjason.com/difference-system-specs-feature-specs/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/testing.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-MOCK-AT-BOUNDARY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says the verified half holds when RSpec/VerifiedDoubles reports nothing. By default that cop lets every double without a name pass, such as `double(charge: true)`. The rule also contradicts itself: `why` allows a controller spec to replace a service, while the directive allows doubles only at the edge of the system."
+since = "unknown"
+should_say = "In `qualifies` replace \"it flags plain double('ClassName') and requires the verifying forms (instance_double/class_double/object_double)\" with \"it flags double('ClassName') and asks for the verifying forms (instance_double/class_double/object_double), but lets a double without a name such as double(charge: true) pass unless `IgnoreNameless: false` is set\". In `qualifies` replace \"holds mechanically when RSpec/VerifiedDoubles reports no offenses\" with \"holds mechanically when RSpec/VerifiedDoubles reports no offenses with `IgnoreNameless: false`\". In the directive of the default option replace \"Introduce doubles only at system boundaries:\" with \"Introduce doubles only at system boundaries or at the seam between major layers, such as a controller spec that replaces a service. System boundaries are\". In the directive of the default option replace \"Within the application, use real objects and FactoryBot-created records.\" with \"Within a layer, use real objects and FactoryBot-created records.\"."
+seriousness = "medium"
+recommend = "Choice. Accept. Consider kind `default_with_exceptions`: RSpec documents plain doubles as normal use, so `defect` is stronger than the source."
+
+[[entry.sources]]
+title = "RuboCop RSpec: gem 3.11.0"
+address = "https://rubygems.org/downloads/rubocop-rspec-3.11.0.gem"
+version = "3.11.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RSpec: rspec-mocks gem 3.13.9"
+address = "https://rubygems.org/downloads/rspec-mocks-3.13.9.gem"
+version = "3.13.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "RSpec: rspec-core gem 3.13.7"
+address = "https://rubygems.org/downloads/rspec-core-3.13.7.gem"
+version = "3.13.7"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://rspec.info/features/3-12/rspec-mocks/verifying-doubles/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/VerifiedDoubles"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.betterspecs.org/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/rspec/rspec-mocks"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUBY-TESTING-UNIT-FILE-LOCATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says RSpec/SpecFilePathFormat enforces the exact mirror. The cop only checks that the path ends with the name of the described class. The text also contradicts itself for lib/: the pattern leads to spec/importers/, the example to spec/lib/importers/ and the cop accepts both. A file per method is good to the cop and would be a finding here."
+since = "unknown"
+should_say = "In `qualifies` replace \"Enforced by RuboCop RSpec/SpecFilePathFormat (rubocop-rspec) for RSpec projects.\" with \"Partly enforced by RuboCop RSpec/SpecFilePathFormat (rubocop-rspec) for RSpec projects: it checks that the path ends with the name of the described class, not that it mirrors app/ or lib/. Request, system, feature and routing specs have no single source file and are outside this rule.\". In the directive of the default option replace \"lib/importers/csv_importer.rb → spec/lib/importers/csv_importer_spec.rb.\" with \"lib/importers/csv_importer.rb → spec/lib/importers/csv_importer_spec.rb or spec/importers/csv_importer_spec.rb. One file per method, such as spec/models/user/authenticate_spec.rb, conforms too.\". In the directive of the default option replace \"RuboCop RSpec/SpecFilePathFormat enforces this automatically; add it to .rubocop.yml.\" with \"RuboCop RSpec/SpecFilePathFormat is on by default when rubocop-rspec is loaded and checks the end of the path.\". In the remediation of the default option replace \"Verify by confirming the spec file's path matches the source file's path one-to-one under the spec/ or test/ root.\" with \"Verify by confirming the spec file's path matches the source file's path under the spec/ or test/ root, with or without the lib/ part.\"."
+seriousness = "medium"
+recommend = "Fact. Accept: it removes false findings for lib/ specs and for specs split by method."
+
+[[entry.sources]]
+title = "RuboCop RSpec: gem 3.11.0"
+address = "https://rubygems.org/downloads/rubocop-rspec-3.11.0.gem"
+version = "3.11.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://rspec.info/features/6-0/rspec-rails/directory-structure/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/SpecFilePathFormat"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://guides.rubyonrails.org/testing.html"
+why = "host not allowed by the session's network settings"
