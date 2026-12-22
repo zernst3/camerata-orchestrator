@@ -92,7 +92,7 @@ fn fill_counted(repo: &RepoView<'_>, map: &mut AiInventory) -> usize {
             map.call_sites_mut()[index].limits = limits;
         }
     }
-    steps
+    steps + shared.files_read()
 }
 
 /// The limits of the call sites of one file, in the order of `sites`, and the steps taken.
@@ -246,16 +246,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
     /// Whether the code sets an output limit on a model object after it is made: bound
     /// in any file, or given to one of its calls in this one.
     fn set_later(&self) -> bool {
-        // Every spelling the table's libraries use, since each passes unknown keys on.
-        let keys = &[
-            "maxTokens",
-            "maxCompletionTokens",
-            "maxOutputTokens",
-            "max_tokens",
-            "max_completion_tokens",
-            "max_output_tokens",
-        ];
-        if self.repo.binds_later(keys) {
+        if self.repo.binds_later() {
             return true;
         }
         const CALLS: &[&str] = &[
@@ -269,7 +260,8 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
             ".chat(",
         ];
         self.reader.source.lines().any(|line| {
-            CALLS.iter().any(|c| line.contains(c)) && keys.iter().any(|k| line.contains(k))
+            CALLS.iter().any(|c| line.contains(c))
+                && clients::OUTPUT_KEYS.iter().any(|k| line.contains(k))
         })
     }
 
@@ -625,10 +617,14 @@ fn all_open(why: &str) -> CallLimits {
 /// so no other extractor runs.
 #[cfg(test)]
 pub(crate) fn steps_for_tests(path: &str, source: &str) -> usize {
-    let files = vec![(path.to_string(), source.to_string())];
+    steps_for_files(&[(path.to_string(), source.to_string())])
+}
+
+#[cfg(test)]
+pub(crate) fn steps_for_files(files: &[(String, String)]) -> usize {
     let repo = RepoView {
         spec: "acme/acme-shop",
-        files: &files,
+        files,
     };
     let calls: Vec<Box<dyn crate::ai_app::registry::AiExtractor>> =
         vec![Box::new(crate::model_calls::ModelCallExtractor)];

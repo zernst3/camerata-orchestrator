@@ -386,6 +386,24 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/bounded_work.rs",
+        "the limits extractor's tests for bounded work (#382): made-up client source that calls a \
+         model API host, counted in steps and never sent (`.post(` is inside a fixture string)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/time_limit.rs",
+        "the limits extractor's time limit tests (#382): made-up client source that calls a model \
+         API host, read as text (`.post(` is inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/map_checker/tests.rs",
+        "the tests of the checker that runs the AI map's rules (#382): made-up client source that \
+         calls a model API host with fetch, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/checks/unbounded_use/tests.rs",
         "the bounded use rule's tests (#382): made-up client source that calls a model API host \
          with fetch, read as text",

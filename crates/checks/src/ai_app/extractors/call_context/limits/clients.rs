@@ -6,7 +6,7 @@
 //! itself or passes it on. Anything else (a package, two candidate files, a wrapper around the
 //! client) leaves the client unknown, so its limits are not determined.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use camerata_ai_detect::provider_host_of;
@@ -42,6 +42,17 @@ pub(crate) enum Clients {
     Unknown(String),
 }
 
+/// Every spelling of the output limit the table's libraries use, since each passes a key it does
+/// not know on.
+pub(crate) const OUTPUT_KEYS: &[&str] = &[
+    "maxTokens",
+    "maxCompletionTokens",
+    "maxOutputTokens",
+    "max_tokens",
+    "max_completion_tokens",
+    "max_output_tokens",
+];
+
 const ELSEWHERE: &str = "the client is made in a place that is not followed";
 
 /// The repository's files, to follow an import, and the clients already read from them.
@@ -50,6 +61,11 @@ pub(crate) struct Repo<'r> {
     by_path: HashMap<&'r str, &'r str>,
     /// `None` while it is being read, which ends a circle of files.
     seen: RefCell<HashMap<(String, String), Option<Clients>>>,
+    /// The answers to questions about every file, each asked of the files once.
+    holds: RefCell<HashMap<&'static str, bool>>,
+    binds: Cell<Option<bool>>,
+    /// How many files those questions read, for the test on bounded work.
+    files_read: Cell<usize>,
 }
 
 impl<'r> Repo<'r> {
@@ -62,23 +78,48 @@ impl<'r> Repo<'r> {
                 .map(|(p, s)| (p.as_str(), s.as_str()))
                 .collect(),
             seen: RefCell::new(HashMap::new()),
+            holds: RefCell::new(HashMap::new()),
+            binds: Cell::new(None),
+            files_read: Cell::new(0),
         }
     }
 
-    /// Whether any file the map reads holds one of `texts`.
-    pub(crate) fn any_file_holds(&self, texts: &[&str]) -> bool {
+    pub(crate) fn files_read(&self) -> usize {
+        self.files_read.get()
+    }
+
+    /// The source files the map reads.
+    fn sources(&self) -> impl Iterator<Item = &'r str> + '_ {
         self.files
             .iter()
             .filter(|(path, _)| {
                 crate::model_calls::source_language(path).is_some()
                     && !crate::model_calls::skipped(path)
             })
-            .any(|(_, source)| texts.iter().any(|t| source.contains(t)))
+            .map(|(_, source)| {
+                self.files_read.set(self.files_read.get() + 1);
+                source.as_str()
+            })
     }
 
-    /// Whether any file sets one of `keys` on a model object after it is made
+    /// Whether any file the map reads holds one of `texts`.
+    pub(crate) fn any_file_holds(&self, texts: &[&'static str]) -> bool {
+        texts.iter().any(|text| {
+            if let Some(known) = self.holds.borrow().get(text) {
+                return *known;
+            }
+            let found = self.sources().any(|source| source.contains(text));
+            self.holds.borrow_mut().insert(text, found);
+            found
+        })
+    }
+
+    /// Whether any file sets an output limit on a model object after it is made
     /// (`llm.bind({ maxTokens: 500 })`).
-    pub(crate) fn binds_later(&self, keys: &[&str]) -> bool {
+    pub(crate) fn binds_later(&self) -> bool {
+        if let Some(known) = self.binds.get() {
+            return known;
+        }
         const BINDERS: &[&str] = &[
             ".bind(",
             ".withConfig(",
@@ -88,20 +129,19 @@ impl<'r> Repo<'r> {
         ];
         /// How far after the call's name the key is looked for.
         const NEAR: usize = 400;
-        self.files
-            .iter()
-            .filter(|(path, _)| crate::model_calls::source_language(path).is_some())
-            .any(|(_, source)| {
-                BINDERS.iter().any(|binder| {
-                    source.match_indices(binder).any(|(at, _)| {
-                        let mut end = (at + NEAR).min(source.len());
-                        while !source.is_char_boundary(end) {
-                            end -= 1;
-                        }
-                        keys.iter().any(|key| source[at..end].contains(key))
-                    })
+        let found = self.sources().any(|source| {
+            BINDERS.iter().any(|binder| {
+                source.match_indices(binder).any(|(at, _)| {
+                    let mut end = (at + NEAR).min(source.len());
+                    while !source.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    OUTPUT_KEYS.iter().any(|key| source[at..end].contains(key))
                 })
             })
+        });
+        self.binds.set(Some(found));
+        found
     }
 
     /// The one file an import of `module` in the file at `from` means.

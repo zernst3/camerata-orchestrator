@@ -54,3 +54,33 @@ fn the_steps_grow_with_the_file() {
     assert!(many <= few * 9, "{few} steps for 10 calls, {many} for 80");
     assert!(few <= 10 * 400, "{few} steps for 10 calls");
 }
+
+/// A question about every file is asked once, however many calls need the answer.
+#[test]
+fn the_files_are_read_once_for_all_calls() {
+    let call = "axios.post(\"https://api.openai.com/v1/chat/completions\", { model: \"gpt-4o\", messages: [], max_tokens: 5 })";
+    let file = |calls: usize| {
+        let mut source = String::from("import axios from \"axios\";\n");
+        for i in 0..calls {
+            source.push_str(&format!("export const ask{i} = () => {call};\n"));
+        }
+        source
+    };
+    let steps_with_files = |calls: usize| {
+        let mut files = vec![("src/ask.ts".to_string(), file(calls))];
+        for i in 0..200 {
+            files.push((
+                format!("src/other{i}.ts"),
+                "export const x = 1;\n".to_string(),
+            ));
+        }
+        super::super::steps_for_files(&files)
+    };
+    let alone = steps_for_tests("src/ask.ts", &file(20));
+    let among_many = steps_with_files(20);
+    // Two texts are looked for, each in 200 more files, once.
+    assert!(
+        among_many <= alone + 2 * 201,
+        "{alone} alone, {among_many} among 200 files"
+    );
+}

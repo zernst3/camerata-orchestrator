@@ -10,8 +10,8 @@
 //! A coverage note becomes a `NotAssessed` row at the call it is about, with the reason. It is
 //! never a finding, and the row says why the rule has no answer there.
 //!
-//! The write-time gate does not run it: a call that has no limit yet is unfinished work, not a
-//! violation to bounce. The inspection and the CI check do.
+//! Like every checker, it also runs in the CI check and at write time, where a `NotAssessed` row
+//! never bounces an agent.
 
 use super::inventory::Location;
 use super::patterns::browser_provider::BrowserProviderChecker;
@@ -81,10 +81,6 @@ impl ArchChecker for AiMapChecker {
             }
         }
         rows
-    }
-
-    fn runs_at_write_time(&self) -> bool {
-        false
     }
 }
 
