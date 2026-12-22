@@ -254,6 +254,7 @@ mod more_than_one_server;
 mod no_convention;
 mod one_piece;
 mod one_row;
+mod outside_services;
 mod resume;
 mod rule_index;
 mod setup;
