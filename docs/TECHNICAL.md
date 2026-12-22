@@ -2173,7 +2173,7 @@ The review read model carries them on `SiteRow::framework_references`, a
 `FrameworkReferencesView` (the references and the disclaimer, `FRAMEWORK_REFERENCES_DISCLAIMER`,
 sent by the server so the sentence lives in one place) that is `None` and left out of the JSON for
 an unmapped row, so an unmapped row's wire form and its pane are byte for byte what they were. The
-composer's corpus is the inspection's snapshot (`load_review_corpus`), never the live library. The
+composer's corpus is the inspection's snapshot (`review_corpus_with_problem`), never the live library. The
 Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
 `GET /api/projects/:id/review/framework-references` (`SnapshotFrameworkReferences`: the run id,
 the disclaimer, every mapped rule of the snapshot by id with its references and every mapped row
@@ -2181,7 +2181,7 @@ by site key with the rule it counts under), once per inspection, shared as conte
 `cockpit/framework_refs.rs::use_provide_snapshot_refs`; a run id other than the one on screen
 shows nothing, a project with no inspection shows nothing, and any other refusal shows one
 sentence instead of the block. The route reads the snapshot as the export gate does
-(`load_review_corpus_checked`): rules that cannot be used come back as `problem`, with empty
+(`review_corpus_with_problem`): rules that cannot be used come back as `problem`, with empty
 maps, and show that sentence too, never an empty view that reads as unmapped. Its `run_id` is the
 report's run id, the value the Queue holds as `ScanReportView::run_id`
 (`tests/framework_refs_route_e2e.rs`). What the block shows is

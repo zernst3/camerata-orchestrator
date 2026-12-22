@@ -1412,7 +1412,7 @@ impl Stack {
         // Chrome and its watchdog are up before anything else is written to the run's scratch
         // folder, so every exit path removes it.
         let _ = shared_chrome();
-        let (_camerata, server_bin) = binaries();
+        let (camerata, server_bin) = binaries();
         let work = test_folder("work");
         let data = test_folder("data");
         let logs = test_folder("logs");

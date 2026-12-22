@@ -438,11 +438,16 @@ impl TsConfigs {
 
     /// The aliases the importer's nearest config resolves through.
     fn nearest(&self, importer: &str) -> Option<&TsAliases> {
+        self.nearest_entry(importer)
+            .and_then(|(d, _)| self.aliases.get(d))
+    }
+
+    /// The importer's nearest config as it is written, with its folder.
+    fn nearest_entry(&self, importer: &str) -> Option<&(String, TsConfigFile)> {
         let dir = directory_of(importer);
         self.entries
             .iter()
             .find(|(d, _)| d.is_empty() || dir == d || dir.starts_with(&format!("{d}/")))
-            .and_then(|(d, _)| self.aliases.get(d))
     }
 }
 

@@ -141,7 +141,7 @@ pub(crate) type Unread = BTreeMap<String, &'static str>;
 pub(crate) const TOO_DEEP: &str = "the file is nested too deeply to read";
 /// The rest of the file is read. What stands in the damaged part may be missing.
 pub(crate) const DAMAGED: &str = "a part of the file could not be read";
-pub(crate) const TOO_MUCH: &str = "the repository holds more code than one map reads";
+pub(crate) const TOO_MUCH: &str = "the repo holds more code than one map reads";
 
 impl<'s> Program<'s> {
     /// Parse every JavaScript and TypeScript file `wanted` names, in parallel. A file that cannot

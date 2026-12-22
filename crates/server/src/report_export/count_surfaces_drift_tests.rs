@@ -59,7 +59,7 @@ const RENAMED_PATTERN_KEYS: [(&str, &str); 2] =
 /// version (the hash of the rule library, provenance like the build commit, not a count); the
 /// snapshot holds the counts as they were, so the test reads today's version as this one.
 const SNAPSHOT_CORPUS_VERSION: &str =
-    "sha256:ec477e7f69327c5b2ad8c49ba9aead396d30bf76f9f45dfb17467ba0310a4fd6";
+    "sha256:44e1cf9b640a001c086931d7b1f1939e9af7b812d6a3ec9ef46dd180660e2502";
 
 /// Every word a Fix order or class prints as.
 fn class_words() -> [&'static str; 6] {

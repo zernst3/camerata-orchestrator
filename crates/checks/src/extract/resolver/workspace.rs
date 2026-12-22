@@ -16,7 +16,7 @@
 //! inspection does not read, an entry that is a built file, a name two packages claim and an
 //! entry two files could be all add nothing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::cargo_crates::Crates;
 use super::jsonc::strip_jsonc;
@@ -24,8 +24,8 @@ use super::npm_packages::Workspaces;
 use super::package_names::PackageNames;
 use super::ts_extends::ExtendedTsConfigs;
 use super::{
-    directory_of, normalize_join, resolve_ecma, try_ecma_extensions, ResolvedImport, TsConfigFile,
-    TsConfigs,
+    directory_of, normalize_join, resolve_ecma, try_ecma_extensions, ResolvedImport, TsAliases,
+    TsConfigFile, TsConfigs,
 };
 use crate::extract::{self, SourceLang};
 
@@ -130,20 +130,19 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
 }
 
 /// One specifier at a time, by the rules of the graph and of [`workspace_name_edges`] together: a
-/// relative path or the nearest config's own alias first, then an alias inherited through
-/// `extends`, then a workspace package's name. For a reader that follows names across files and
+/// relative path or an alias of the nearest `tsconfig.json` first (its own or inherited through
+/// `extends`), then a workspace package's name. For a reader that follows names across files and
 /// holds the specifier already (#1640).
 ///
 /// Two forms the graph drops are read here, both by TypeScript's own rules and so never a guess:
 /// a specifier that names the built file (`./orders.js` for `orders.ts`) and an alias in a config
-/// with comments or under another name (`tsconfig.app.json`, `jsconfig.json`). The names a
+/// under another name (`tsconfig.app.json`, `jsconfig.json`). The names a
 /// `package.json` gives its own files ([`PackageNames`]) are read as well.
 pub(crate) struct NameResolver<'f> {
     path_set: HashSet<&'f str>,
     tsconfigs: TsConfigs,
-    /// Every other config that can hold an alias, read with its comments left out.
+    /// Every config that writes an alias of its own, under any name; `extends` is not followed.
     lenient: TsConfigs,
-    extended: ExtendedTsConfigs<'f>,
     workspaces: Workspaces,
     own_names: PackageNames,
 }
@@ -165,11 +164,18 @@ impl<'f> NameResolver<'f> {
             })
             .collect();
         entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        // A folder can hold two of them: its aliases are those of the first, the entry that
+        // `nearest_entry` finds.
+        let mut aliases = HashMap::new();
+        for (dir, config) in &entries {
+            aliases
+                .entry(dir.clone())
+                .or_insert_with(|| TsAliases::own(dir, config));
+        }
         Self {
             path_set: files.iter().map(|(p, _)| p.as_str()).collect(),
             tsconfigs: TsConfigs::load(files),
-            lenient: TsConfigs { entries },
-            extended: ExtendedTsConfigs::new(files),
+            lenient: TsConfigs { entries, aliases },
             workspaces: Workspaces::load(files),
             own_names: PackageNames::load(files),
         }
@@ -193,10 +199,6 @@ impl<'f> NameResolver<'f> {
     fn as_written(&self, importer: &str, specifier: &str) -> Option<String> {
         resolve_ecma(importer, specifier, &self.path_set, &self.tsconfigs)
             .or_else(|| resolve_ecma(importer, specifier, &self.path_set, &self.lenient))
-            .or_else(|| {
-                self.extended
-                    .resolve(importer, specifier, &self.tsconfigs, &self.path_set)
-            })
             .or_else(|| self.workspaces.resolve(importer, specifier, &self.path_set))
             .or_else(|| self.own_names.resolve(importer, specifier, &self.path_set))
             .or_else(|| self.below_base_url(importer, specifier))
@@ -207,7 +209,7 @@ impl<'f> NameResolver<'f> {
         if specifier.starts_with(['.', '/']) {
             return None;
         }
-        let (dir, config) = self.lenient.nearest(importer)?;
+        let (dir, config) = self.lenient.nearest_entry(importer)?;
         let base = config.compiler_options.base_url.as_deref()?;
         let folder = normalize_join(dir, base);
         try_ecma_extensions(&normalize_join(&folder, specifier), &self.path_set)

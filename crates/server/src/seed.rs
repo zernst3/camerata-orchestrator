@@ -1083,9 +1083,12 @@ impl Seeding {
                 // it: the member list a screen would have sent for this node (#1215).
                 let (_, reviewed) =
                     crate::edits::routes::review_of(&self.state, &self.project_id, &latest);
-                let corpus =
-                    crate::routes::load_review_corpus(&self.state, &self.project_id, &latest);
-                let held = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref())
+                let (corpus, _) = crate::routes::review_corpus_with_problem(
+                    &self.state,
+                    &self.project_id,
+                    latest.report.run_id.as_deref(),
+                );
+                let held = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_deref())
                     .awaiting_a_ruling;
                 let tree = reviewed.report().tree.as_ref();
                 let node = tree

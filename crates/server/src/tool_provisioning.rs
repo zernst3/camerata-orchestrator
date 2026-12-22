@@ -604,7 +604,10 @@ pub(crate) async fn eslint_tree_unchanged(workspace: &Path) -> Result<bool, Prov
     .await
     .map_err(|e| ProvisionError::InstallFailed {
         tool: "eslint",
-        detail: format!("the install check task failed: {e}"),
+        detail: format!(
+            "the install check task failed: {}",
+            crate::crash_text::of_join(&e)
+        ),
     })?;
     checked
         .map(|()| true)
@@ -1073,7 +1076,10 @@ async fn build_eslint_tree(dir: &Path, npm: &NpmCommand) -> Result<(), Provision
         .await
         .map_err(|e| ProvisionError::InstallFailed {
             tool: "eslint",
-            detail: format!("the install record task failed: {e}"),
+            detail: format!(
+                "the install record task failed: {}",
+                crate::crash_text::of_join(&e)
+            ),
         })??;
     Ok(())
 }

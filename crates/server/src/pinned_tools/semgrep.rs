@@ -112,7 +112,10 @@ pub(crate) async fn semgrep_trees_unchanged(env: &ToolEnv) -> Result<(), Provisi
         .await
         .map_err(|e| ProvisionError::InstallFailed {
             tool: "semgrep",
-            detail: format!("the install check task failed: {e}"),
+            detail: format!(
+                "the install check task failed: {}",
+                crate::crash_text::of_join(&e)
+            ),
         })?
         .map_err(|d| ProvisionError::InstallChanged {
             tool: "semgrep",
@@ -240,7 +243,10 @@ pub async fn ensure_semgrep(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
         .await
         .map_err(|e| ProvisionError::InstallFailed {
             tool: "semgrep",
-            detail: format!("the install record task failed: {e}"),
+            detail: format!(
+                "the install record task failed: {}",
+                crate::crash_text::of_join(&e)
+            ),
         })??;
     tokio::fs::write(dir.join(INSTALL_MARKER), marker_text()).await?;
     Ok(bin)

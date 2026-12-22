@@ -514,25 +514,18 @@ pub(crate) async fn get_framework_references(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
-        Ok(Some(shown)) => shown.entry.report.run_id,
-        // An unknown id is refused below, before anything is composed.
-        _ => None,
-    };
-    let (corpus, problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
-    with_composer_using(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
-        corpus.as_ref(),
-        |c, _| {
+        |c, shown| {
             let mut view = c.framework_references();
-            if problem.is_some() {
+            if shown.corpus_problem.is_some() {
                 // Nothing read from rules that cannot be used is shown as a mapping.
                 view.rules.clear();
                 view.sites.clear();
-                view.problem = problem;
+                view.problem = shown.corpus_problem;
             }
             Json(view).into_response()
         },

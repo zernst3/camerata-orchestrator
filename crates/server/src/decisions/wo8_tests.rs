@@ -1111,9 +1111,10 @@ pub(super) fn reviewed_members(state: &AppState, pid: &str, node_id: &str) -> Ve
 pub(super) fn reviewed_seen_members(state: &AppState, pid: &str, node_id: &str) -> Vec<SeenMember> {
     let latest = state.inspections.latest(pid).expect("an inspection");
     let (_, reviewed) = crate::edits::routes::review_of(state, pid, &latest);
-    let corpus = crate::routes::load_review_corpus(state, pid, &latest);
+    let (corpus, _) =
+        crate::routes::review_corpus_with_problem(state, pid, latest.report.run_id.as_deref());
     let held =
-        crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref()).awaiting_a_ruling;
+        crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_deref()).awaiting_a_ruling;
     reviewed
         .report()
         .tree

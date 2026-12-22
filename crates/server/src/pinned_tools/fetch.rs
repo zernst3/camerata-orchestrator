@@ -401,8 +401,8 @@ pub fn offline(tool: &'static str, tooling: &Path) -> ProvisionError {
     }
 }
 
-/// Unpack (or write) the verified bytes into `staging`, check the listed files and record their
-/// hashes. The marker is written by [`ensure_artifact_started`], once the install is in place.
+/// Unpack (or write) the verified bytes into `staging`, check the listed files and record the
+/// whole tree (#709). The marker is written by [`ensure_artifact_started`], once the install is in place.
 async fn build_install(
     staging: &Path,
     artifact: &'static ArtifactPins,
