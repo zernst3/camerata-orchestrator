@@ -888,6 +888,20 @@ fn build_alternatives_block_includes_every_option_and_marks_the_selected_one() {
     );
 }
 
+/// #1706: a way that is always wrong is marked for a choice rule, and for no other kind.
+#[test]
+fn build_alternatives_block_marks_the_fault_of_a_choice_rule() {
+    use camerata_rules::RuleKind;
+    let mut alt = two_option_alternatives_opt_b_violates("MULTI-RULE-1", None);
+    alt.kind = Some(RuleKind::DecisionWithFloor);
+    let block = build_alternatives_block(std::slice::from_ref(&alt));
+    assert!(block.contains("Do it the B way. [ALWAYS WRONG]"), "{block}");
+    assert_eq!(block.matches("[ALWAYS WRONG]").count(), 1, "{block}");
+    alt.kind = Some(RuleKind::DefaultWithExceptions);
+    let block = build_alternatives_block(&[alt]);
+    assert!(!block.contains("ALWAYS WRONG"), "{block}");
+}
+
 #[test]
 fn build_alternatives_block_marks_none_selected_when_nothing_is_chosen() {
     let alt = two_option_alternatives("MULTI-RULE-1", None);

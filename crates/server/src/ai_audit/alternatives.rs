@@ -166,12 +166,6 @@ pub(super) fn build_alternatives_block(alternatives: &[RuleAlternatives]) -> Str
     b
 }
 
-/// [`build_alternatives_block`] for the choice rule tests, which live beside the shared text.
-#[cfg(test)]
-pub(crate) fn alternatives_block_for_test(alternatives: &[RuleAlternatives]) -> String {
-    build_alternatives_block(alternatives)
-}
-
 /// Fail-soft recommendations for every listed rule, all pointing at the currently-selected
 /// (or, absent that, the first-listed) option and flagged `hallucinated` so the caller can
 /// tell this was a fallback rather than a genuine model answer. Used when the model's raw

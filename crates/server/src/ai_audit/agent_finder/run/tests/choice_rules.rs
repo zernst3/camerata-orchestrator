@@ -314,3 +314,25 @@ async fn nothing_is_refused_where_the_project_chose_a_way_itself() {
     assert_eq!(refused, 0);
     assert!(kept.iter().any(|f| f.line == 5), "{kept:?}");
 }
+
+/// Where the code mixes the ways, only the mix is known: a problem with a label of its own stays.
+#[tokio::test]
+async fn in_a_mix_a_problem_with_a_label_of_its_own_stays_a_problem() {
+    let r = review(
+        &choice_corpus(),
+        json!([
+            {"id": "component", "count": 3, "places": [place(2)]},
+            {"id": "primitive", "count": 3, "places": [place(5)]}
+        ]),
+        vec![labeled(wrong_at(5, "medium"), "missing check")],
+        None,
+    )
+    .await;
+    let (kept, refused) = split(&r);
+    assert_eq!(refused, 0);
+    assert!(
+        kept.iter()
+            .any(|f| f.rule_id == "AI-MISSING-CHECK" && f.line == 5),
+        "{kept:?}"
+    );
+}

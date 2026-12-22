@@ -703,7 +703,7 @@ fn rekey_non_departing(
 ///
 /// - the agent wrote it from the rule (its label is the rule's own id), so without the rule there
 ///   is no problem;
-/// - the agent listed the problem's place under a way the rule accepts.
+/// - the code uses one way throughout and the agent listed the problem's place under it.
 ///
 /// The second case spares a problem rated high or critical that has a label of its own: a serious
 /// defect at that line that was cited to the wrong rule must reach the reviewer as a problem.
@@ -727,7 +727,7 @@ fn calls_accepted_way_wrong(
         && records
             .iter()
             .find(|c| c.rule_id.eq_ignore_ascii_case(&rule))
-            .is_some_and(|c| follows_accepted_way(f, c))
+            .is_some_and(|c| c.observed_option_id.is_some() && follows_accepted_way(f, c))
 }
 
 /// The listed places of the problems as rows (`findings` and `problems` are in the same order).

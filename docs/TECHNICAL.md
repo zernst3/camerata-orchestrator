@@ -6645,8 +6645,8 @@ project keeps the default as its option for every rule it adopted.
 
 Such a rule has its option counts checked whatever its enforcement tier or family, unless the gate
 answers it. A problem that belongs under no rule it was cited to is refused when it only calls an
-accepted way wrong: its label is the rule's own id, or the agent listed its place under an accepted
-way that does not depart from the convention. A refused problem is marked
+accepted way wrong: its label is the rule's own id, or the code uses one accepted way throughout and
+the agent listed its place under it. A refused problem is marked
 `engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. A problem
 rated high or critical with a label of its own is never refused, and nothing is refused where the
 project chose a way itself. The rule by rule finder has no option counts in its answers, so there

@@ -274,24 +274,6 @@ fn the_short_text_keeps_its_meaning_when_a_list_cuts_it() {
 }
 
 #[test]
-fn the_options_stage_marks_a_fault_of_a_choice_rule_and_no_other_kind() {
-    let r = rule(Some(RuleKind::DecisionWithFloor), true);
-    let mut set = RuleSet::default();
-    set.push(r);
-    let mut alternatives = crate::onboard::build_rule_alternatives(
-        &set,
-        ["ACME-IMAGES-1"].into_iter(),
-        &std::collections::HashMap::new(),
-    );
-    let text = crate::ai_audit::alternatives_block_for_test(&alternatives);
-    assert_eq!(text.matches("[ALWAYS WRONG]").count(), 1, "{text}");
-    assert!(text.contains("Hotlink the image. [ALWAYS WRONG]"), "{text}");
-    alternatives[0].kind = Some(RuleKind::DefaultWithExceptions);
-    let text = crate::ai_audit::alternatives_block_for_test(&alternatives);
-    assert!(!text.contains("ALWAYS WRONG"), "{text}");
-}
-
-#[test]
 fn the_chat_is_told_that_the_rule_is_a_choice_and_which_way_is_wrong() {
     let text = crate::chat_finding::rule_section(
         "ACME-IMAGES-1",
