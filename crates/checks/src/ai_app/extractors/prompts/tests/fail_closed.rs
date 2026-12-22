@@ -103,3 +103,21 @@ fn an_empty_literal_message_list_is_complete_and_empty() {
     let prompts = complete_prompts(&[("src/f.ts", &source)]);
     assert!(prompts.is_empty(), "{prompts:#?}");
 }
+
+/// A path put together from names that each hold the one before a hundred times has more parts
+/// than the trace follows: its kind is not determined, and the trace finishes.
+#[test]
+fn a_file_path_with_too_many_parts_is_not_determined() {
+    let mut names = String::from("  const p0 = \"a\";\n");
+    for i in 1..4 {
+        let parts = vec![format!("p{}", i - 1); 100].join(", ");
+        names.push_str(&format!("  const p{i} = path.join({parts});\n"));
+    }
+    let source = format!(
+        "import fs from \"node:fs\";\nimport path from \"node:path\";\n{OPENAI}export async function f() {{\n{names}  const text = fs.readFileSync(p3, \"utf8\");\n  return client.chat.completions.create({{\n    model: \"acme-chat-small-1\",\n    messages: [{{ role: \"system\", content: text }}],\n  }});\n}}\n"
+    );
+    let prompts = complete_prompts(&[("src/f.ts", &source)]);
+    let instruction = in_role(&prompts, PromptRole::Instruction);
+    let reason = reason_of(&instruction.kind);
+    assert!(reason.contains("builds at runtime"), "{reason}");
+}

@@ -17,6 +17,7 @@ mod bound;
 mod elements;
 mod uses;
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
@@ -39,6 +40,15 @@ pub const RUNTIME: &str = "tools set at runtime, not enumerated";
 
 /// How many names deep a list or a tool is followed before the reader stops.
 const MAX_HOPS: usize = 8;
+
+/// How many values and uses are looked at for one call site. Names that each hold the one
+/// before several times (`more = base + base`) give more ways to a tool with every name, so the
+/// reader stops here and says so instead of following each way.
+const MAX_STEPS: usize = 20_000;
+
+/// Why a tool list the reader stopped at [`MAX_STEPS`] in is not whole.
+const TOO_MANY: &str = "the tools are put together from more values than this extractor follows, \
+                        so they are not enumerated";
 
 /// What a read found: the tools, and why the list may not be whole.
 #[derive(Default)]
@@ -67,6 +77,8 @@ pub(super) struct ToolReader<'a, 't, S: Syntax> {
     by_value: HashMap<usize, usize>,
     /// The node ids of this file's model call sites.
     model_calls: HashSet<usize>,
+    /// The steps left for the call site being read, of [`MAX_STEPS`].
+    steps_left: Cell<usize>,
     _syntax: std::marker::PhantomData<S>,
 }
 
@@ -94,6 +106,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
             file,
             by_value,
             model_calls,
+            steps_left: Cell::new(MAX_STEPS),
             _syntax: std::marker::PhantomData,
         }
     }
@@ -106,10 +119,14 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                 return Traced::complete(Vec::new());
             }
         }
+        self.steps_left.set(MAX_STEPS);
         let mut found = Found::default();
         self.request(call, &mut found);
         if self.makes_model_object(call) {
             self.bound(call, &mut found);
+        }
+        if self.steps_left.get() == 0 {
+            found.not_whole(TOO_MANY);
         }
         let reasons: Vec<String> = found.reasons.into_iter().collect();
         if reasons.is_empty() {
@@ -117,6 +134,13 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
         } else {
             Traced::partial(found.items, because(joined(&reasons)))
         }
+    }
+
+    /// Take one step, or say that none is left.
+    fn step(&self) -> bool {
+        let left = self.steps_left.get();
+        self.steps_left.set(left.saturating_sub(1));
+        left > 0
     }
 
     // ── The call's own arguments ──────────────────────────────────────────────────────────
@@ -158,6 +182,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
 
     /// The members of an options object.
     fn options(&self, object: Node<'t>, found: &mut Found, hops: usize) {
+        if !self.step() {
+            return;
+        }
         for member in S::members(object, self.source) {
             match member {
                 Member::Pair { key, value, .. } => self.option(key, value, found),
@@ -255,6 +282,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     // ── Tool lists ────────────────────────────────────────────────────────────────────────
 
     fn list(&self, value: Node<'t>, kind: ListKind, found: &mut Found, hops: usize) {
+        if !self.step() {
+            return;
+        }
         let value = S::inner(value);
         if hops > MAX_HOPS {
             found.runtime(value);
@@ -316,6 +346,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     /// A Vercel AI SDK tool set: `{ weather: tool({...}), search }`, each key a tool's name.
     fn keyed(&self, object: Node<'t>, found: &mut Found, hops: usize) {
         for member in S::members(object, self.source) {
+            if !self.step() {
+                return;
+            }
             match member {
                 Member::Pair {
                     key,

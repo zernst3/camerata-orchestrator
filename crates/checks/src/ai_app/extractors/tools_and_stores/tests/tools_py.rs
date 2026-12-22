@@ -331,3 +331,22 @@ def answer(messages):
         complete_tools(site, &["search_orders"]);
     }
 }
+
+/// The same shape in Python, with `*`.
+#[test]
+fn a_list_put_together_from_too_many_values_is_not_enumerated_py() {
+    let mut source = String::from(
+        "from openai import OpenAI\n\nclient = OpenAI()\n\ndef answer():\n    t0 = [{\"type\": \"function\", \"function\": {\"name\": \"search_orders\"}}]\n",
+    );
+    for i in 1..8 {
+        let spread = vec![format!("*t{}", i - 1); 10].join(", ");
+        source.push_str(&format!("    t{i} = [{spread}]\n"));
+    }
+    source.push_str(
+        "    return client.chat.completions.create(model=\"acme-chat-4\", messages=[], tools=t7)\n",
+    );
+    tools_not_determined(
+        &one("app/agent.py", &source),
+        "more values than this extractor follows",
+    );
+}

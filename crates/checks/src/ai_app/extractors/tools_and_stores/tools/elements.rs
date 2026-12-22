@@ -16,6 +16,9 @@ impl<'t, S: Syntax> ToolReader<'_, 't, S> {
         defined: Option<u32>,
         hops: usize,
     ) {
+        if !self.step() {
+            return;
+        }
         let e = S::inner(e);
         let at = defined.unwrap_or_else(|| line(e));
         if hops > MAX_HOPS {

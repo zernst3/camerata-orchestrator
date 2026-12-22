@@ -373,3 +373,23 @@ export async function answer(messages: any[]) {
         complete_tools(site, &["search_orders"]);
     }
 }
+
+/// Lists that each hold the one before ten times give ten times as many ways to a tool with
+/// every name: the reader stops, and the list is not enumerated instead of never finished.
+#[test]
+fn a_list_put_together_from_too_many_values_is_not_enumerated_ts() {
+    let mut source = String::from(
+        "import OpenAI from \"openai\";\nconst client = new OpenAI();\nconst t0 = [{ type: \"function\", function: { name: \"search_orders\" } }];\n",
+    );
+    for i in 1..8 {
+        let spread = vec![format!("...t{}", i - 1); 10].join(", ");
+        source.push_str(&format!("const t{i} = [{spread}];\n"));
+    }
+    source.push_str(
+        "client.chat.completions.create({ model: \"acme-chat-4\", messages: [], tools: t7 });\n",
+    );
+    tools_not_determined(
+        &one("src/agent.ts", &source),
+        "more values than this extractor follows",
+    );
+}

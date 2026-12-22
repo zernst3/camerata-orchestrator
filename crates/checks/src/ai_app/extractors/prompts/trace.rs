@@ -197,7 +197,8 @@ impl<'a> Tracer<'a> {
         self.eval(expr, scope, &mut visiting)
     }
 
-    fn spend(&self) -> bool {
+    /// Take one step of the budget, or say that none is left.
+    pub(super) fn spend(&self) -> bool {
         let left = self.budget.get();
         if left == 0 {
             return false;
@@ -345,7 +346,12 @@ impl<'a> Tracer<'a> {
                     .filter(|_| own)
                     .and_then(|a| a.get(name));
                 match given {
-                    Some(given) => out.extend(given.iter().cloned()),
+                    Some(given) => {
+                        out.extend(given.iter().take_while(|_| self.spend()).cloned());
+                        if self.budget.get() == 0 {
+                            out.push(Val::new(Origin::Outside(Outside::Deep), at));
+                        }
+                    }
                     None => out.push(self.param(param, function.route, at)),
                 }
             }

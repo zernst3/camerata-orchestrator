@@ -36,6 +36,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
                 Held::List => self.tool_slot_use(*use_, 0),
                 Held::Request => self.request_use(*use_, 0),
             };
+            if !safe && self.steps_left.get() == 0 {
+                return Some(TOO_MANY.to_string());
+            }
             if !safe {
                 let what = match held {
                     Held::List => "the list",
@@ -77,6 +80,9 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
 
     /// Whether a use of a tool list reads it into a tool slot.
     fn tool_slot_use(&self, use_: Node<'t>, hops: usize) -> bool {
+        if !self.step() {
+            return false;
+        }
         // Through a list literal, a spread in one, or a `+` (`[...base, extra]`, `base + [x]`).
         let mut node = S::outer(use_);
         for _ in 0..MAX_HOPS {
@@ -138,7 +144,7 @@ impl<'a, 't, S: Syntax> ToolReader<'a, 't, S> {
     /// the inventory reads it: a model call's argument, a binder or factory call, a config key,
     /// a spread into another request, or a name whose own uses are all such.
     pub(super) fn request_use(&self, node: Node<'t>, hops: usize) -> bool {
-        if hops > MAX_HOPS {
+        if hops > MAX_HOPS || !self.step() {
             return false;
         }
         let inner = S::inner(node);

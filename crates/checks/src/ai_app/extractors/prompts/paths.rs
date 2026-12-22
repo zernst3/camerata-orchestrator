@@ -33,7 +33,9 @@ pub(crate) fn static_path(expr: &Expr, tracer: &Tracer<'_>, scope: &Scope) -> St
 }
 
 fn text(expr: &Expr, tracer: &Tracer<'_>, scope: &Scope, hops: usize) -> Option<String> {
-    if hops > MAX_HOPS {
+    // A path put together from names that each hold the one before several times has more parts
+    // with every name, so each part takes a step of the trace.
+    if hops > MAX_HOPS || !tracer.spend() {
         return None;
     }
     let next = |e: &Expr| text(e, tracer, scope, hops + 1);
