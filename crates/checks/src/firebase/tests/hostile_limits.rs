@@ -28,7 +28,7 @@ fn a_condition_that_an_ordinary_account_passes_is_no_limit() {
         format!("{ME}.role != 'guest'"),
         format!("{ME}.size() > 0"),
         format!("{ME} != null"),
-        format!("exists(/databases/$(database)/documents/people/$(request.auth.uid))"),
+        "exists(/databases/$(database)/documents/people/$(request.auth.uid))".into(),
         "(request.auth.uid in resource.data.blocked) == false".into(),
         "resource.data.members[request.auth.uid] != 'blocked'".into(),
         "resource.data.roles[request.auth.uid] in ['viewer', 'editor']".into(),
