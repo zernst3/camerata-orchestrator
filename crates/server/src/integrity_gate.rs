@@ -49,8 +49,8 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::scan_ledger::{
-    RuleTier, ScanLedger, ADVISORY_UNAVAILABLE_NOTE, CORPUS_LOAD_FAILED_NOTE,
-    CORPUS_LOAD_FAILED_REASON, NO_WIRED_DETECTOR_REASON,
+    RuleTier, ScanLedger, ADVISORY_UNAVAILABLE_NOTE, ADVISORY_UNAVAILABLE_NOTE_BEFORE_1129,
+    CORPUS_LOAD_FAILED_NOTE, CORPUS_LOAD_FAILED_REASON, NO_WIRED_DETECTOR_REASON,
 };
 
 /// Why a rule did not run, reduced to the only question the gate asks: was the skip
@@ -200,7 +200,14 @@ impl SkipClass {
         // not requested or was blocked (the seam only records this reason when no model was
         // available for the scan), which is the same disclosed scope choice as the phrases
         // above. A judgment that was attempted and failed uses its own, unrecognised wording.
-        if lower.contains(&ADVISORY_UNAVAILABLE_NOTE.to_ascii_lowercase()) {
+        // A run saved before #1129 carries the note in its old words.
+        if [
+            ADVISORY_UNAVAILABLE_NOTE,
+            ADVISORY_UNAVAILABLE_NOTE_BEFORE_1129,
+        ]
+        .iter()
+        .any(|note| lower.contains(&note.to_ascii_lowercase()))
+        {
             return SkipClass::ScopedOut;
         }
 

@@ -61,10 +61,10 @@ fn the_over_budget_page_draws_the_head_the_line_and_the_band_with_their_sentence
         "the over-budget band says {sentence:?}: {html}"
     );
     for r in &over {
-        // R-3: the severe reasons go over budget at high as well as critical.
+        // #1133: a reason goes over budget at high or critical, a major problem.
         assert!(
             r.candidate.severity == "critical"
-                || (r.candidate.severity == "high" && r.candidate.reason.is_severe_at_high())
+                || r.candidate.severity == "high"
                 || r.candidate.reason
                     == camerata_api_types::review::EscalationReason::EvidenceUnverified,
             "{} at {} is under a band that would claim a severity it does not have",

@@ -40,6 +40,7 @@ fn package_with_dispositions_via(
 ) -> ProductPackage {
     let sealed = report.seal();
     let options = client_options();
+    let dispositions = &with_highs_decided(&sealed, dispositions);
     let reviewed = || {
         if unfold {
             crate::report_export::ReviewedReport::unreviewed(&sealed, dispositions)
@@ -57,6 +58,34 @@ fn package_with_dispositions_via(
         (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
     )
     .expect("the package assembles")
+}
+
+/// `dispositions`, and a confirmation for every high row none of them decides. These tests are
+/// about the counts and the Tasks, which name the tiers, so their rows are rated high on purpose;
+/// the release gate refuses an undecided high (#1133), so a package that must clear it is one the
+/// reviewer decided them in. A critical or unsure row is left as the test wrote it, and the gate's
+/// own tests (`needs_decision_tests.rs`, `major_decision_tests.rs`) build their packages without
+/// this.
+fn with_highs_decided(
+    sealed: &crate::onboard::SealedReport,
+    dispositions: &HashMap<String, crate::report_export::DispositionWire>,
+) -> HashMap<String, crate::report_export::DispositionWire> {
+    let mut all = dispositions.clone();
+    for f in &sealed.findings {
+        // `why` reads the severity first, so an unsure high reads as High: it is left undecided
+        // like every unsure row.
+        let unsure = f.needs_review || f.confidence.as_deref() == Some("needs-review");
+        if !unsure && crate::release_gate::needs_decision::why(f) == Some(needs_decision::Why::High)
+        {
+            all.entry(crate::report_export::finding_key(f))
+                .or_insert_with(|| crate::report_export::DispositionWire {
+                    state: "Confirmed".to_string(),
+                    reason: "read it in person".to_string(),
+                    ..crate::report_export::DispositionWire::default()
+                });
+        }
+    }
+    all
 }
 
 pub(super) fn entries_of(package: ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {

@@ -122,6 +122,8 @@ pub fn group_semantic(
     alloc: &mut SubgroupAllocator,
 ) -> (Vec<Finding>, Vec<TreeNode>) {
     for f in &mut findings {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         prepare_row(f);
     }
     crate::inspections::backfill_site_keys(&mut findings);
@@ -131,15 +133,31 @@ pub fn group_semantic(
         .iter()
         .map(|(p, c)| (p.as_str(), c.as_str()))
         .collect();
-    let placements: Vec<RulePlacement> = findings.iter().map(|f| place_row(f, tools)).collect();
+    let placements: Vec<RulePlacement> = findings
+        .iter()
+        .map(|f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
+            place_row(f, tools)
+        })
+        .collect();
     let rule_category = super::build::resolve_rule_categories(&placements);
-    let families: Vec<String> = findings.iter().map(|f| family_of(f, tools)).collect();
+    let families: Vec<String> = findings
+        .iter()
+        .map(|f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
+            family_of(f, tools)
+        })
+        .collect();
 
     let (component_of, edges) = cluster_rows(&findings, &content_of);
 
     // Components and the cause that holds each together.
     let mut cause_of_component: HashMap<usize, CauseSignal> = HashMap::new();
     for e in &edges {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         let root = component_of[e.a];
         let entry = cause_of_component.entry(root).or_insert(e.signal);
         if e.signal < *entry {
@@ -149,11 +167,20 @@ pub fn group_semantic(
 
     // Sub-groups: the members of one component that share a rule node, when there are two or
     // more of them. Everything else is the rule's residual sub-group.
-    let mut rule_ids_sorted: Vec<&str> = placements.iter().map(|p| p.rule.as_str()).collect();
+    let mut rule_ids_sorted: Vec<&str> = placements
+        .iter()
+        .map(|p| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
+            p.rule.as_str()
+        })
+        .collect();
     rule_ids_sorted.sort_unstable();
     rule_ids_sorted.dedup();
     let mut members_by_rule_component: BTreeMap<(&str, usize), Vec<usize>> = BTreeMap::new();
     for i in 0..n {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         members_by_rule_component
             .entry((placements[i].rule.as_str(), component_of[i]))
             .or_default()
@@ -163,11 +190,15 @@ pub fn group_semantic(
     let mut sub_of_row: Vec<Option<String>> = vec![None; n];
     let mut sub_nodes: Vec<TreeNode> = Vec::new();
     for ((rule, root), members) in &members_by_rule_component {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         if members.len() < 2 {
             continue;
         }
         let id = alloc.next_id(rule);
         for &i in members {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             sub_of_row[i] = Some(id.clone());
         }
         let cause = cause_of_component
@@ -175,12 +206,20 @@ pub fn group_semantic(
             .map_or("a shared cause", |s| s.cause());
         let primary = *members
             .iter()
-            .max_by_key(|&&i| primary_rank(&findings[i], n, i))
+            .max_by_key(|&&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::GroupSemantic);
+                primary_rank(&findings[i], n, i)
+            })
             .unwrap_or(&members[0]);
         let outliers: Vec<Outlier> = members
             .iter()
             .copied()
-            .filter(|&i| i != primary && objects_conflict(&findings[i], &findings[primary]))
+            .filter(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::GroupSemantic);
+                i != primary && objects_conflict(&findings[i], &findings[primary])
+            })
             .map(|i| Outlier {
                 key: findings[i].site_key.clone(),
                 reason: OutlierReason::DifferentObject,
@@ -191,8 +230,15 @@ pub fn group_semantic(
         let mut rule_ids: Vec<String> = members
             .iter()
             .flat_map(|&i| {
-                std::iter::once(findings[i].rule_id.clone())
-                    .chain(findings[i].flagged_by.iter().map(|b| b.rule_id.clone()))
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::GroupSemantic);
+                std::iter::once(findings[i].rule_id.clone()).chain(
+                    findings[i].flagged_by.iter().map(|b| {
+                        #[cfg(test)]
+                        super::work_count::tick(super::work_count::Site::GroupSemantic);
+                        b.rule_id.clone()
+                    }),
+                )
             })
             .collect();
         rule_ids.sort();
@@ -207,7 +253,11 @@ pub fn group_semantic(
             cause: Some(cause.to_string()),
             members: members
                 .iter()
-                .map(|&i| findings[i].site_key.clone())
+                .map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::GroupSemantic);
+                    findings[i].site_key.clone()
+                })
                 .collect(),
             outliers,
             summary: None,
@@ -222,6 +272,8 @@ pub fn group_semantic(
     // Write the place of every row, and its role inside its sub-group.
     let mut groups: BTreeMap<(usize, String), Vec<usize>> = BTreeMap::new();
     for i in 0..n {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         let rule = &placements[i].rule;
         let sub = sub_of_row[i]
             .clone()
@@ -238,9 +290,15 @@ pub fn group_semantic(
         let primary = members
             .iter()
             .copied()
-            .max_by_key(|&i| primary_rank(&findings[i], n, i))
+            .max_by_key(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::GroupSemantic);
+                primary_rank(&findings[i], n, i)
+            })
             .unwrap_or(members[0]);
         for &i in members {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             findings[i].group_role = if i == primary {
                 GroupRole::Primary
             } else {
@@ -265,6 +323,8 @@ pub(super) fn cluster_rows(
     // Candidate pairs, repo by repo.
     let mut by_repo: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, f) in findings.iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         by_repo.entry(f.repo.as_str()).or_default().push(i);
     }
     let mut uf = UnionFind::new(n);
@@ -285,15 +345,21 @@ pub(super) fn cluster_rows(
             }
         };
     for rows in by_repo.values() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::GroupSemantic);
         // Rows of one file.
         let mut by_path: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for &i in rows {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             by_path
                 .entry(findings[i].path.as_str())
                 .or_default()
                 .push(i);
         }
         for members in by_path.values_mut() {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             if members.len() <= FULL_PAIR_CAP {
                 for (k, &a) in members.iter().enumerate() {
                     for &b in &members[k + 1..] {
@@ -309,6 +375,8 @@ pub(super) fn cluster_rows(
                 }
                 let mut last_of_rule: HashMap<&str, usize> = HashMap::new();
                 for &i in members.iter() {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::GroupSemantic);
                     if let Some(prev) = last_of_rule.insert(findings[i].rule_id.as_str(), i) {
                         test(prev, i, findings, &mut uf, &mut edges);
                     }
@@ -319,6 +387,8 @@ pub(super) fn cluster_rows(
         // sibling rows) are one cause, in whatever files they lie: they share one fix.
         let mut by_problem: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
         for &i in rows {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             let captures = &findings[i].captures;
             if let (Some(piece), Some(problem)) = (
                 captures.get(crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE),
@@ -331,7 +401,11 @@ pub(super) fn cluster_rows(
             }
         }
         for members in by_problem.values().filter(|m| m.len() > 1) {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             for pair in members.windows(2) {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::GroupSemantic);
                 let (a, b) = (pair[0], pair[1]);
                 if findings[a].rule_id == findings[b].rule_id {
                     uf.union(a, b);
@@ -346,15 +420,21 @@ pub(super) fn cluster_rows(
         // Rows of different files that name the same captured object.
         let mut by_value: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for &i in rows {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             let mut values: Vec<String> = normalized_capture_values(&findings[i])
                 .into_iter()
                 .collect();
             values.sort();
             for v in values {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::GroupSemantic);
                 by_value.entry(v).or_default().push(i);
             }
         }
         for members in by_value.values() {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
             if members.len() < 2 {
                 continue;
             }
@@ -372,7 +452,13 @@ pub(super) fn cluster_rows(
         }
     }
 
-    let component_of: Vec<usize> = (0..n).map(|i| uf.find(i)).collect();
+    let component_of: Vec<usize> = (0..n)
+        .map(|i| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::GroupSemantic);
+            uf.find(i)
+        })
+        .collect();
     (component_of, edges)
 }
 
@@ -394,6 +480,8 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
     let mut best: Vec<Option<Best>> = vec![None; n];
     let rank = |findings: &[Finding], i: usize| primary_rank(&findings[i], n, i);
     let mut offer = |findings: &[Finding], row: usize, target: usize, priority: u8, hint: &str| {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::WriteLinks);
         // Only the lower-ranked row of a pair carries the link.
         if rank(findings, target) <= rank(findings, row) {
             return;
@@ -416,6 +504,8 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
     // Different rule families at one place.
     let mut same_line: HashMap<(&str, &str, usize), Vec<usize>> = HashMap::new();
     for (i, f) in findings.iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::WriteLinks);
         if f.line != 0 {
             same_line
                 .entry((f.repo.as_str(), f.path.as_str(), f.line))
@@ -424,6 +514,8 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
         }
     }
     for rows in same_line.values() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::WriteLinks);
         if rows.len() < 2 {
             continue;
         }
@@ -431,9 +523,15 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
             let top = rows
                 .iter()
                 .copied()
-                .max_by_key(|&i| rank(findings, i))
+                .max_by_key(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::WriteLinks);
+                    rank(findings, i)
+                })
                 .unwrap_or(rows[0]);
             for &i in rows {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::WriteLinks);
                 if families[i] != families[top] {
                     offer(findings, i, top, 0, "same_line");
                 }
@@ -441,7 +539,11 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
             continue;
         }
         for &a in rows {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::WriteLinks);
             for &b in rows {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::WriteLinks);
                 if a != b && families[a] != families[b] {
                     offer(findings, a, b, 0, "same_line");
                 }
@@ -450,6 +552,8 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
     }
     // Pairs the same-cause test accepted that are not one family.
     for e in edges {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::WriteLinks);
         if families[e.a] != families[e.b] {
             offer(findings, e.a, e.b, 1, e.signal.hint());
             offer(findings, e.b, e.a, 1, e.signal.hint());
@@ -459,8 +563,17 @@ fn write_links(findings: &mut [Finding], edges: &[Edge], families: &[String]) {
             offer(findings, e.b, e.a, 2, "same_object_same_file");
         }
     }
-    let keys: Vec<String> = findings.iter().map(|f| f.site_key.clone()).collect();
+    let keys: Vec<String> = findings
+        .iter()
+        .map(|f| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::WriteLinks);
+            f.site_key.clone()
+        })
+        .collect();
     for (i, b) in best.into_iter().enumerate() {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::WriteLinks);
         findings[i].possible_duplicate_of =
             b.map(|(_, _, target, hint)| super::types::DuplicateLink {
                 key: keys[target].clone(),

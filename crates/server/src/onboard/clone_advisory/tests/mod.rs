@@ -195,7 +195,7 @@ pub(super) fn request<'a>(files: &'a [(String, String)], set: CandidateSet) -> J
         set,
         judge_model: JUDGE,
         corpus: None,
-        unavailable_reason: "deterministic-only scan",
+        unavailable_reason: DETERMINISTIC_ONLY_REASON,
     }
 }
 

@@ -28,20 +28,23 @@ use super::super::viewer::{ViewerRoot, ViewerSlot, FOCUS_LOG, VIEWER_ID};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
+/// A medium row: a group action decides it. A major row (critical or high) needs a decision of its
+/// own (#1133), which `a_toolbar_batch_over_critical_rows_decides_none_and_says_why` covers.
 pub(super) fn deviation(line: usize) -> FindingView {
     serde_json::from_value(serde_json::json!({
         "repo": "me/api", "path": "src/a.rs", "line": line, "rule_id": "API-1",
-        "severity": "high", "snippet": format!("code at {line}"), "detail": "d",
+        "severity": "medium", "snippet": format!("code at {line}"), "detail": "d",
         "status": "active", "kind": "deviation", "deviating_sites": 3,
         "assessed_sites": 40, "convention_label": "URI versioning"
     }))
     .expect("fixture")
 }
 
+/// A medium row, for the same reason as [`deviation`].
 pub(super) fn defect(line: usize) -> FindingView {
     serde_json::from_value(serde_json::json!({
         "repo": "me/api", "path": "src/a.rs", "line": line, "rule_id": "SQL-1",
-        "severity": "high", "snippet": format!("code at {line}"), "detail": "d",
+        "severity": "medium", "snippet": format!("code at {line}"), "detail": "d",
         "status": "active", "kind": "defect"
     }))
     .expect("fixture")
@@ -354,8 +357,11 @@ fn app() -> Element {
             let held = super::super::export_gate::HeldRows::new();
             let mut gate = held.gate;
             gate.set(GATE.with(|g| g.borrow().clone()));
-            let mut loaded = held.loaded;
-            loaded.set(mode == GateMode::Loaded);
+            let mut read = held.read;
+            read.set(match mode {
+                GateMode::Loaded => super::super::export_gate::GateRead::Read,
+                _ => super::super::export_gate::GateRead::Reading,
+            });
             held
         })),
     };

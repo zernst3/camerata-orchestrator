@@ -1022,7 +1022,7 @@ async fn a_toolbar_confirm_leaves_a_row_the_gate_lists_in_the_table_and_unreview
 }
 
 /// The same three-row toolbar batch over CRITICAL rows (the `defect` rows' original severity,
-/// beside the high rows the other tests use): nothing is decided, every row stays in the
+/// beside the medium rows the other tests use; a high row is refused the same way, #1133): nothing is decided, every row stays in the
 /// table, and the refusal says why.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]

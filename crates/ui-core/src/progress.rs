@@ -76,7 +76,7 @@ mod tests {
     fn finding(n: usize) -> FindingView {
         serde_json::from_value(serde_json::json!({
             "repo": "me/api", "path": "src/a.rs", "line": n, "rule_id": "R-1",
-            "severity": "high", "snippet": format!("code {n}"), "detail": "d",
+            "severity": "medium", "snippet": format!("code {n}"), "detail": "d",
             "status": "active", "kind": "defect"
         }))
         .expect("fixture")
