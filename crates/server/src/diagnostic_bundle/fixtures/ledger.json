@@ -364,7 +364,8 @@
       "repo": "acme-web",
       "rules_asked": 40,
       "not_applicable": 9,
-      "not_applicable_from_index": 6
+      "not_applicable_from_index": 6,
+      "rules_text_not_given": 31
     }
   ],
   "duplicate_checks": {

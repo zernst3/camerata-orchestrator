@@ -2,6 +2,7 @@
 //! point, [`model_call_inventory`], with the domain armed unless it is testing the gate.
 
 mod acceptance;
+mod coverage;
 mod deno_imports;
 mod ecma_sdks;
 mod edges;

@@ -189,6 +189,10 @@ pub struct CheckOutcome {
     /// no whole read of the rule's file, so the answer came from the index line alone. In
     /// checklist order. The issue judges the index on this rate (#787); empty with the index off.
     pub not_applicable_from_index: Vec<String>,
+    /// With the rule index on: rules whose text was not given to the agent, that is each rule
+    /// whose file the trace shows no whole read of, whatever its answer (or none). In checklist
+    /// order. Empty with the index off.
+    pub rules_text_not_given: Vec<String>,
     /// Citations to a rule that is not on the checklist (the problem stays uncited).
     pub foreign_citations: Vec<Citation>,
     /// Citations to a rule on the checklist about a problem that exists.
@@ -647,6 +651,9 @@ impl Checklist {
         for (index, rule) in self.rules.iter().enumerate() {
             // An answer that needs the rule's text, for a rule whose file was not read whole.
             let unread = self.rule_index && !read_whole(index);
+            if unread {
+                out.rules_text_not_given.push(rule.id.clone());
+            }
             let given: Vec<&RuleAnswer> = answers
                 .answers
                 .iter()
