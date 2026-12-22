@@ -181,6 +181,11 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
         .ok()
 }
 
+/// The repositories picked on the Inspection screen, one name on each line. The open project holds
+/// them, not the screen, so a visit to Settings to save the API key does not lose the list.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct PickedRepos(pub Signal<String>);
+
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
@@ -190,7 +195,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let mut path = use_signal(|| OnboardPath::Brownfield);
     // The Schedule health view (#505, #794): shown under the heading while its button is on.
     let mut show_schedule_health = use_signal(|| false);
-    let mut repo = use_signal(String::new);
+    let own = use_signal(String::new);
+    let mut repo = try_use_context::<PickedRepos>().map_or(own, |picked| picked.0);
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
     let mut scan = use_context::<Signal<Option<ScanReportView>>>();

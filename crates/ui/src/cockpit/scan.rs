@@ -153,6 +153,10 @@ mod held_rows_tests;
 #[cfg(test)]
 mod decision_store_agreement_tests;
 
+/// Leaving the Inspection screen and coming back keeps the repositories that were picked.
+#[cfg(test)]
+mod picked_repos_tests;
+
 /// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
 #[cfg(test)]
 mod replaced_note_tests;
