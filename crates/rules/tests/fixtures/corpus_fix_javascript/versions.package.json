@@ -1,6 +1,7 @@
 {
   "name": "acme-shop",
   "private": true,
+  "scripts": { "build": "tsc --noEmit && next build" },
   "dependencies": {
     "@angular/common": "22.0.0",
     "@angular/core": "22.0.0",
