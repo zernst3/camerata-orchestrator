@@ -96,6 +96,11 @@ fn the_chat_model_precedence_puts_the_project_role_between_the_request_and_the_a
         resolve_chat_model_for_project(None, Some("default"), None),
         crate::llm::DEFAULT_MODEL
     );
+    // A project that chose the router holds no model: the word is never sent to a backend.
+    assert_eq!(
+        resolve_chat_model_for_project(None, Some("router"), Some("app")),
+        "app"
+    );
 }
 
 /// The step-models route sets the project's Chat model role (`step: "chat"`) the way it sets the

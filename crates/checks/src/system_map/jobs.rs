@@ -5,7 +5,7 @@ use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind};
 
 use super::build::{Builder, Found, Gap};
 use super::services::Services;
-use crate::extract::resolver::without_jsonc;
+use crate::extract::resolver::strip_jsonc;
 
 pub(super) fn read(files: &[(String, String)], services: &Services, map: &mut Builder) {
     for (path, text) in files {
@@ -21,7 +21,7 @@ pub(super) fn read(files: &[(String, String)], services: &Services, map: &mut Bu
                 cloudflare(settings, path, text, services, map);
             }
             Some("wrangler.json" | "wrangler.jsonc") => {
-                let settings = serde_json::from_str(&without_jsonc(text)).ok();
+                let settings = strip_jsonc(text).and_then(|t| serde_json::from_str(&t).ok());
                 cloudflare(settings, path, text, services, map);
             }
             _ if is_workflow(path) => workflow(path, text, services, map),

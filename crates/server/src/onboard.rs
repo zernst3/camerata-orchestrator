@@ -867,7 +867,9 @@ pub struct CoverageNote {
     /// The repo (`owner/repo`) the note is about, for a tool that ran once per repo. `None` for a
     /// note about the whole scan, or one written before notes named their repo. A tool that
     /// failed on one repo and ran on another is two facts; this is what keeps them apart when
-    /// the ledger is reconciled.
+    /// the ledger is reconciled. The reconciliation reads a `None` note for every repo, so the
+    /// preview pass stamps each tool note with its repo before it joins the report
+    /// (`merge_scan_preview`, PR 1150 review).
     #[serde(default)]
     pub repo: Option<String>,
     /// True when the tool was INVOKED and then failed (it crashed, exited non-zero without a

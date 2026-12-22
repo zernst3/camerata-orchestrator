@@ -1273,3 +1273,28 @@ fn the_exclusion_list_shows_its_label_its_help_and_the_projects_patterns() {
     assert!(plain.contains("Excluded by agreement"), "{plain}");
     assert!(!plain.contains("acme-api/db/dump.sql"), "{plain}");
 }
+
+fn saved_router_screen() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let mut props = page_props("inspection-settings/agent-opus").unwrap();
+    props.project.review.chat_model = "router".to_string();
+    rsx! {
+        InspectionSettingsView {
+            project: props.project,
+            models: props.models,
+            on_event: |_| {},
+        }
+    }
+}
+
+#[test]
+fn a_saved_router_choice_is_the_selected_chat_option_and_no_model_stands_in_for_it() {
+    let mut vdom = VirtualDom::new(saved_router_screen);
+    vdom.rebuild_in_place();
+    let html = dioxus_ssr::render(&vdom);
+    let chat = select_of(&html, "is-model-chat");
+    assert!(chat.contains("value=\"router\" selected"), "{chat}");
+    assert!(!chat.contains("value=\"\" selected"), "{chat}");
+    // The word is offered once, as the router: never again as a "current" model.
+    assert_eq!(chat.matches("value=\"router\"").count(), 1, "{chat}");
+}

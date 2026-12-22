@@ -6262,6 +6262,33 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
   then the restate); a test reads `lib.rs` for exactly one call and no step of it called on its
   own.
+  **A rule reads as run only when its tool ran (#1099).** The preview pass counts a tool as
+  attempted before any tool runs (`run_scan_tools`), so a tool the client lock withheld, one
+  started and failed and one that could not run are all attempted, and "attempted" alone never says
+  a tool ran. `reconcile_tool_ledger_after` therefore looks up the tool's own note for the
+  repository first, and credits a rule as run (with its real count) only when the tool was invoked
+  and no note names it for that repository or for no repository. A finding another check filed
+  under the rule's id is kept and counted, but it is no evidence the tool ran: with a note, the
+  row takes the not run path above and its saved reason (`turned_off_by_setting` for a withheld
+  clippy, `tool_failed` for a semgrep that started and failed). A tool that ran cleanly with no
+  note is still credited as run, with and without findings (`tests/withheld_rule_coverage.rs`).
+  The decision is per repository: `merge_scan_preview` stamps every tool note with the repository
+  it merges before the note joins the report (`run_scan_tools` stamps the notes it returns too),
+  so semgrep failing on one repository never reads as semgrep failing on another, and the
+  repository where it ran keeps its credit with no failed part. A note that names no repository
+  (`CoverageNote::repo` of `None`) is about the whole scan and reads for every repository; the
+  preview pass never stores a tool note that way (`tests/withheld_rule_coverage_repos.rs`, which
+  runs the real preview pass over two repositories with a fake ruff that fails on one). The
+  decision is also per rule for eslint's one partial note: eslint withholds a selector whose plugin
+  package is missing and still runs every other selected rule, and its note
+  (`scan_tools::eslint_unresolvable_note`, read back by `eslint_unresolvable_selector`) applies
+  only to a rule whose own selectors (`scan_tools::rule_tool_selectors`) name it. A rule whose
+  plugin loaded reads as run, with its findings, which came from eslint; the rule whose plugin is
+  missing reads not run with `tool_could_not_run`. A note about the whole eslint run (eslint
+  failed, or parsed no file) still reads for every eslint rule. The per-rule reading is exact
+  because no corpus rule mixes eslint plugin packages across its selectors (a missing package
+  would leave such a rule partly run); a test pins that over the real corpus
+  (`tests/withheld_rule_coverage_eslint.rs`).
   **Why a pass did not run (#999).** The preview pass's reconciliation saves, on each tool rule's
   ledger row it marks not run, the pass and the engine's own reason
   (`RuleLedgerEntry::pass_not_run`, a `scan_ledger::PassNotRun` of `pass` and `why`, set by
@@ -6679,14 +6706,17 @@ every rule of it not completed on every resume, since a replayed piece is never 
 
 **Off.** Nothing differs: `checklist.md` is byte for byte what it was (a golden test pins the text for
 a made-up piece: `checklist_index_tests.rs`), the room has no `_camerata/rules/` folder and the
-checks are unchanged.
+checks are unchanged. The one exception is a line longer than one command line Read shows whole,
+which is wrapped in both modes (see "No line longer than one read" below); no shipped rule's
+directive is that long.
 
 **On.** `Checklist::with_rule_index(true)`:
 
 * `checklist.md` keeps the same three instructions and the same answer contract, adds one paragraph
-  on opening a rule's file and ends with a `# Rule index` of one line per routed rule:
-  `- ID | Title | When it applies: ... | Stacks: ... | Text: _camerata/rules/ID.md`. "When it applies"
-  is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
+  on opening a rule's file and ends with a `# Rule index` of one entry per routed rule:
+  `- ID | Title | Stacks: ... | Text: _camerata/rules/ID.md | When it applies: ...`. "When it
+  applies" comes last, so however long it is the stacks and the file stay on the entry's first line.
+  It is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
   out when the rule has no `qualifies` line (its summary is then the decision's rationale or the
   title, which say why the rule exists, not when it applies), when it only repeats the title, and
   when the corpus does not hold the rule. That line is all the agent sees before a `not_applicable`
@@ -6724,11 +6754,46 @@ rules follow-up asks once for every rule left this way, naming each file to open
 other not completed rule. Citations are not checked against the reads: severity bounds come from
 the engine's own copy of the rule, so a citation without a read cannot move a finding past them.
 
-**If the room refuses the rule files.** The paths come from the checklist, so this should not
-happen. If `Room::with_rule_files` ever refuses them, that one piece is reviewed the old way: the
-room and the check are both built from `list.with_rule_index(false)`, so the piece is neither left
-partial nor checked against files it was never given. The run records a note naming the part (or
-logs it when the run has no meter).
+**Rule text asked for and not given is reported.** `CheckOutcome::rule_files_not_given` lists,
+with the index on, every rule file the agent asked for and got no line of: a path under the rules
+folder the room does not hold (a rule routed to another part, a rule that is not in the run's
+rules, a misspelt id), or one of the part's own rule files every read of which returned nothing.
+Each is listed once, as the room names it. The piece's notes then carry one line naming the part
+and the files (`run/piece.rs`), and the run records the line as a note on the run, so the rule's
+text that never reached the agent is never passed over in silence. Nothing else changes: an
+answer that needs the text still needs a whole read, and a problem the agent labels or cites with
+a rule that is not on the checklist stays a finding under an `AI-` id, never under that rule (a
+finding only names a rule of the run's own rules). On the API transport the read itself is
+answered "no such rule file: ... The rule files of this part are the ones the rule index in
+`_camerata/checklist.md` names ..." (`Room::read_plain`), so the agent is not left guessing at ids;
+any other missing path keeps the plain "no such file" answer.
+
+**No line longer than one read.** The command line Read cuts a line longer than
+`room::MAX_READ_LINE_CHARS` (2,000 characters) on every read, so text past it is text the agent was
+never shown whole. `Checklist::render` (both modes) and `Checklist::rule_files` therefore wrap every
+such line (`checklist.rs::within_read_lines`): it breaks at a space, the space giving way to a line
+break and a two space indent, and a word longer than a line is split between two characters, so no
+line is longer than the limit and nothing of the text is dropped. A line within the limit is left as
+it is. 14 shipped rules have a "When it applies" over 2,000 characters (the longest 6,839), so their
+index entries are wrapped; no shipped directive is that long (the longest is about 1,400
+characters), but a project's own rule can be. Without the wrap, the command line Read would cut those
+index lines, losing the end of "When it applies" and the rule's file, and a `not_applicable` answer
+from the cut line would still be accepted. `plan_rule_index_tests.rs` checks every line of the index,
+of each rule file and of the whole checklist on the whole shipped corpus and on every fixture.
+
+**If the room refuses the rule files.** The paths come from the checklist, so the folder and the
+names always fit, and the wrap keeps every line within the limit, so this is a backstop. With rule
+files to add, `Room::with_rule_files` refuses when `_camerata/checklist.md` (the index) has a line
+over the limit, since a `not_applicable` answer may rest on it alone, and refuses a rule file with
+such a line, since that file could never be read whole. The limit is checked on both transports, so
+they agree on which pieces use the index. When it refuses, that one piece is reviewed the old way:
+the room and the check are both built from `list.with_rule_index(false)`, whose whole checklist is
+wrapped the same way, so the piece is neither left partial nor checked against files or lines it was
+never given whole. The run records a note naming the part and why (or logs it when the run has no
+meter). The runner tests read the way the command line transport does
+(`ScriptedAgent::cutting_long_lines`: a Read of a line over the limit is recorded split around it,
+as `cli_agent.rs::split_read` records it), so a line served too long shows up as a rule not read
+whole.
 
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone.
@@ -6750,9 +6815,29 @@ runner notes, a section for spend the ledger cannot count (#885).
 Nothing is recorded with the index off, and a ledger saved before the field existed reads as
 having none.
 
-**Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
-checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
-when the default flips.
+**The plan only figures.** With the setting on, `--plan-only` (`run/plan.rs::piece_figures`, given
+the run's `review.finder_rule_index`) sizes each room as the index plus every rule file, the most
+rule text a piece can be given, so its peak stays an upper bound on the rule text whichever rules the
+agent opens. With the setting off it sizes the whole checklist, as before. The measurement test
+checks, on every fixture, that the plan's peak with the setting on is at least the peak with every
+rule file opened.
+
+**What it costs, in estimated tokens (request bytes / 3, the context guard's arithmetic).**
+`run/plan_rule_index_tests.rs` sizes every piece of the repository's own fixtures four ways with
+`api_agent::request_sizes` (the arithmetic of the context guard and `--plan-only`; no model call,
+no tokenizer): no rule text, the whole checklist, the index with no rule file opened and the index
+with every rule file opened. The percentages are ratios of bytes, so they do not depend on the 3
+byte factor. On the 23 fixtures (one piece each, a checklist of 103 routed rules on average) the rule
+text is an estimated 37,093 tokens a piece with the whole checklist, 30,351 with the index and no
+rule opened (18 percent less) and 74,429 with every rule opened; each opened rule adds an estimated
+400 to 470 tokens, so the index saves tokens only while the agent opens fewer than 3.5 to 27.2 rules
+a piece. The index lines are heavy because "When it applies" carries the whole `qualifies` text
+(about 850 characters where a rule has one, longer than the average directive): cut to its first
+sentence the index would take an estimated 14,767 tokens, without it 8,667. Those two shapes are
+estimated, not built; the full text stays until a graded arm decides (#1125). The test pins what holds on every fixture (the index alone is smaller than the whole
+checklist, every rule opened is larger, a shorter "When it applies" never costs more, no room file
+has a line over the read limit, the plan with the setting on is at least every rule opened) and prints
+the table (`--no-capture`); `docs/EFFICIENCY_RESULTS.md` holds it.
 
 **How it is judged.** Graded fixtures, at least twice per arm: recall and precision against the answer
 keys, tokens per piece and the share of `not_applicable` answers given from the index alone. It
@@ -11679,7 +11764,8 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   current tree and has an edge to a changed path. A removed file is still a target: it is given to
   the resolver with an empty body, so a file that still imports it resolves. One step only: a file
   that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
-  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
+  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases,
+  inherited through `extends` included;
   named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
   `require()`), Python (relative imports and dotted absolute imports that exactly one file
   matches). An external package or an ambiguous specifier adds nothing.
@@ -11715,15 +11801,42 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     `@acme/money/rates` without `exports` is a path in the package. It resolves only when those
     are exactly one file of the repository, so an entry that is a built file (`dist/`) adds
     nothing and a `module` and `main` that are two files are not guessed between. A specifier the
-    graph already resolves (a relative path, the nearest `tsconfig.json`'s own alias) is not
-    resolved again, so a nearer alias wins over a package of the same name.
-  - *`tsconfig.json` `extends`* (`ts_extends.rs`). The nearest `tsconfig.json`'s `extends` (a
-    string or a list, later over earlier, the config's own options over all) is followed to a
-    file of the repository (`./base` also reads `./base.json`), with `baseUrl` relative to the
-    config that sets it and `paths` relative to `baseUrl`, or to the config that sets `paths`.
-    An `extends` that names a registry package, a missing file or a file that does not parse
-    makes the chain unknown and nothing resolves through it. The checks' own graph still does not
-    follow `extends`.
+    graph already resolves (a relative path, an alias of the nearest `tsconfig.json`, its own or
+    inherited through `extends`) is not resolved again, so a nearer alias wins over a package of
+    the same name.
+  - *`tsconfig.json` `extends`* (`ts_extends.rs`, #1003; in the checks' graph since #1066). The
+    nearest `tsconfig.json`'s `extends` (a string or a list, later over earlier, the config's own
+    options over all) is followed to a file of the repository (`./base` also reads
+    `./base.json`), with `baseUrl` relative to the config that sets it and `paths` relative to
+    `baseUrl`, or to the config that sets `paths`. `TsConfigs::load` works out each config's
+    aliases once (`ExtendedTsConfigs::aliases`), so `build_import_graph`, `EcmaResolver` and this
+    search all resolve an inherited alias, and a check finding through one appears. An `extends`
+    that names a registry package, a missing file, a file that does not parse or a cycle makes the
+    chain unknown: nothing is inherited through it, and the config resolves through its own
+    `baseUrl` and `paths` only, as the graph read every config before it followed `extends`
+    (never a guess at what the unread config sets). Because the graph resolves an inherited alias
+    itself, `workspace_name_edges` no longer resolves `extends` on its own; it still names the
+    configs of a chain it could not read. A config with `//` and `/* */` comments or trailing commas parses (#1066:
+    `tsc --init` writes comments, so a commented base config every package extends is the common
+    layout), through the one reader the graph and this walk share (see *tsconfig JSONC*).
+  - *tsconfig JSONC* (#1066, `resolver::parse_tsconfig` and `resolver/jsonc.rs`).
+    `TsConfigs::load`, shared by the checks' graph and this search, and the `extends` walk read a
+    `tsconfig.json` as `tsc` does: plain JSON is parsed as it is; only a file that is not valid
+    JSON is parsed again after `strip_jsonc` removes its comments and the commas that close an
+    object or a list. A `//` or `/*` inside a string (`"http://..."`, `"src/**/*"`) is text, never
+    a comment. A block comment that never closes, or any file that still does not parse, is not
+    read: the file is no entry in the graph (no alias, as before) and the note names it as "does
+    not parse". Because the graph reads these files now, a check finding that goes through an
+    alias in a commented `tsconfig.json` appears where it did not (for example
+    `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` through an `@/` alias). A commented package config that
+    only extends a base no longer hides the base's alias: before #1066 such a config was skipped,
+    so an ancestor `tsconfig.json` governed and its `paths` resolved; now it parses, is the
+    nearest config, and resolves through the `paths` and `baseUrl` it inherits along its
+    `extends` chain, so the same findings appear. The Layer-2 gate reads only the files its
+    checkers' interest globs match, so `ImportBoundaryChecker` also matches `**/tsconfig*.json`
+    (`tsconfig.base.json`, `tsconfig.app.json`); a base config under another name is not read on
+    that path and its chain resolves through the config's own options. A `package.json` with comments is not read (npm does not read one): it keeps the
+    "comments or trailing commas are not read" reason.
   - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
     `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
     (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
@@ -11731,10 +11844,11 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
     not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
     does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
-    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
-    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
-    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    does not parse. A `tsconfig.json` is read with its comments and trailing commas (#1066), so
+    only one that does not parse even without them is listed, as "does not parse". A `package.json`
+    that would parse without its `//` and `/* */` comments and trailing commas is "comments or
+    trailing commas are not read" (`json_unread_reason`, which only names the reason: a
+    `package.json` with comments is still not read); a `Cargo.toml` nested
     past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
     (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
@@ -11800,6 +11914,20 @@ a file outside the workspace; an alias through `extends`; a nearer alias over a 
 kind of manifest the search cannot read named in the note, and manifests that parse never named);
 `reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
 `extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::jsonc` and `extract::resolver::tsconfig_jsonc_tests` (#1066: a line comment,
+a block comment, a trailing comma in an object and in a list, comment markers inside strings with
+a plain-file twin, a block comment that never closes and a file that stays broken, each through
+the graph); `extract::resolver::tsconfig_extends_graph_tests` (#1066: an alias inherited from a
+root config, `paths` without `baseUrl` relative to the config that sets them, own `paths` over
+inherited ones, a later `extends` entry over an earlier one, a chain with a base that does not
+parse and a cycle resolving through the own options only; each checks `EcmaResolver` agrees with
+the graph); `import_boundary_checker` `ts_alias_in_a_commented_tsconfig_still_gives_the_boundary_finding`
+with its plain twin, and `import_boundary_checker::tsconfig_extends_tests`
+`a_commented_package_config_does_not_hide_the_alias_its_root_base_sets`,
+`an_alias_from_a_commented_base_config_reached_through_extends_gives_the_boundary_finding` with
+its plain twin, `a_package_alias_beside_a_registry_extends_still_gives_the_boundary_finding` and
+`the_layer_2_gate_reads_the_base_config_an_extends_names`; `reinspection/importers_workspace_tests.rs` `typescript_an_alias_from_a_commented_base_config_is_followed`
+and its plain twin, and `typescript_a_commented_tsconfig_is_no_longer_named_in_the_note`;
 `extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
 in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
@@ -13878,7 +14006,10 @@ backend setting decides only for the project-less chat (`chat_llm_for(None)`). T
 step-models route (`step: "chat"`, `ReviewModelStep::Chat`) by the **Chat model** row of the
 inspection settings (`Stage::Chat`) or by a pick in the chat box while the project is open
 (`persist_chat_choice` with the project id). `resolve_chat_model_for_project` resolves: the request's
-model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
+model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`. A project that chose the
+router stores the word `router` (`ROUTER_CHOICE`): it is no model to the server, it keeps
+`initial_picker_value` off the app-level model and the Chat model row offers it as its own option
+beside "(not set)".
 
 **The chat router (#1136).** The chat no longer sends whole docs. `camerata_ui_core::chat_router` is the
 headless core: `Registry` (sources registered once, each with pieces: an id, a one-line description,

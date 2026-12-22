@@ -264,6 +264,17 @@ pub fn tool_for_linter(linter: &str) -> Option<ScanTool> {
     }
 }
 
+/// Every selector token of `rule`'s linter sources ([`selector_for_linter`]), in source order.
+/// The one place both the run (which selectors a tool is handed) and the ledger reconciliation
+/// (which rule a per-selector note is about, #1099) read a rule's selectors, so they cannot drift.
+pub fn rule_tool_selectors(rule: &Rule) -> Vec<String> {
+    rule.sources
+        .iter()
+        .filter_map(|s| s.linter.as_deref())
+        .filter_map(selector_for_linter)
+        .collect()
+}
+
 /// The tool-specific rule SELECTOR token derived from a `linter` source, used to
 /// build the tool's `--select`/`-W`/`--rule` config so the preview enables exactly
 /// the selected rules. Returns the bit AFTER the tool token (the rule id), trimmed.

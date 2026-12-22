@@ -103,12 +103,12 @@ pub(crate) async fn fetch_models() -> Option<ModelsResp> {
         })
         .collect();
 
-    let default = models
-        .iter()
-        .find(|m| m.provider == "claude")
-        .or_else(|| models.first())
-        .map(|m| m.id.clone())
-        .unwrap_or_default();
+    // The model a turn falls back to when the router names none. Not "the first Claude model":
+    // the registry lists the priciest tier first, which made Fable the default (#1558).
+    let default = camerata_ui_core::models::registry_fallback_model(
+        &models,
+        camerata_api_types::project::DEFAULT_MODEL,
+    );
 
     // `backend` not returned by the registry endpoint; leave empty (shown only when non-empty).
     Some(ModelsResp {
@@ -181,12 +181,16 @@ pub(super) async fn persist_chat_choice(
     chosen: &str,
     project: Option<&str>,
 ) -> bool {
-    if !camerata_ui_core::models::is_registry_model(models, chosen) {
+    use camerata_ui_core::chat_router::ROUTER_CHOICE;
+    let router = chosen.trim().eq_ignore_ascii_case(ROUTER_CHOICE);
+    if !router && !camerata_ui_core::models::is_registry_model(models, chosen) {
         return false;
     }
     match project.filter(|id| !id.trim().is_empty()) {
-        Some(id) => save_project_chat_model(id, chosen).await,
-        None => save_app_chat_model(chosen).await,
+        // A project keeps the word "router": a blank role would let the app-level model back in.
+        Some(id) => save_project_chat_model(id, if router { ROUTER_CHOICE } else { chosen }).await,
+        // Outside a project the router is the default, so choosing it clears the saved model.
+        None => save_app_chat_model(if router { "" } else { chosen }).await,
     }
 }
 

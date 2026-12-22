@@ -318,7 +318,7 @@ pub(crate) fn render_chat_prompt(history: &[ChatTurn], prompt: &str) -> String {
 ///   2. `app_chat_model` — the app-level (cross-project) [`crate::settings::Settings::chat_model`].
 ///   3. [`crate::llm::DEFAULT_MODEL`] — the floor when neither is set.
 ///
-/// Blank / whitespace-only candidates and the placeholder word "default" are treated as unset (trimmed-empty is ignored), so a
+/// Blank / whitespace-only candidates, the word "router" and the placeholder word "default" are treated as unset (trimmed-empty is ignored), so a
 /// cleared selector or a cleared setting falls through to the next tier. Pure (no I/O) so the
 /// precedence is unit-testable.
 pub fn resolve_chat_model(req_model: Option<&str>, app_chat_model: Option<&str>) -> String {
@@ -337,6 +337,8 @@ pub fn resolve_chat_model_for_project(
     let pick = |m: Option<&str>| {
         m.map(str::trim)
             .filter(|s| crate::settings::is_real_model_id(s))
+            // A project that chose the router holds this word, not a model (#1558).
+            .filter(|s| !s.eq_ignore_ascii_case(camerata_ui_core::chat_router::ROUTER_CHOICE))
             .map(str::to_string)
     };
     pick(req_model)

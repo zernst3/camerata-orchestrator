@@ -786,6 +786,9 @@ pub struct Req {
     pub method: String,
     /// Path and query, as sent.
     pub target: String,
+    /// The first 2 MiB of the request's body (all of it when shorter), as text: enough to read the
+    /// small fields of a JSON body, such as the model a chat request names.
+    pub body: String,
 }
 
 impl Req {
@@ -907,6 +910,8 @@ fn pump_requests(
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
+    // A request whose body is still going by: kept apart until its first bytes are in.
+    let mut partial: Option<(Req, usize)> = None;
     let mut chunk = [0u8; 16 * 1024];
     loop {
         let n = match client.read(&mut chunk) {
@@ -919,10 +924,18 @@ fn pump_requests(
         loop {
             if body_left > 0 {
                 let take = body_left.min(buf.len());
+                if let Some((req, need)) = partial.as_mut() {
+                    let want = need.saturating_sub(req.body.len()).min(take);
+                    req.body.push_str(&String::from_utf8_lossy(&buf[..want]));
+                }
                 buf.drain(..take);
                 body_left -= take;
                 if body_left > 0 {
                     break;
+                }
+                // The whole body went by: the head is logged with what was kept of it.
+                if let Some((req, _)) = partial.take() {
+                    heads.push(req);
                 }
             }
             let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
@@ -942,7 +955,16 @@ fn pump_requests(
                 .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, v)| v.trim().parse().ok())
                 .unwrap_or(0);
-            heads.push(Req { method, target });
+            let req = Req {
+                method,
+                target,
+                body: String::new(),
+            };
+            if body_left > 0 {
+                partial = Some((req, body_left.min(2 * 1024 * 1024)));
+            } else {
+                heads.push(req);
+            }
         }
         // A background poll is not waited on: its response clears nothing it did not set.
         let waited_on = heads.iter().any(|r| !is_background_poll(r));
@@ -1848,6 +1870,32 @@ impl Stack {
     // ── What the page says ──
 
     /// Evaluate JS and return its value.
+    /// Size the window the page is drawn in, in CSS pixels (a short or a narrow window).
+    pub fn set_window(&self, width: u32, height: u32) {
+        self.tab
+            .call_method(Emulation::SetDeviceMetricsOverride {
+                width,
+                height,
+                device_scale_factor: 1.0,
+                mobile: false,
+                scale: None,
+                screen_width: None,
+                screen_height: None,
+                position_x: None,
+                position_y: None,
+                dont_set_visible_size: None,
+                screen_orientation: None,
+                viewport: None,
+                display_feature: None,
+                device_posture: None,
+            })
+            .unwrap_or_else(|e| panic!("sizing the window to {width}x{height} failed: {e}"));
+        self.wait_for(
+            &format!("the window to be {width}x{height}"),
+            &format!("window.innerWidth === {width} && window.innerHeight === {height}"),
+        );
+    }
+
     pub fn js(&self, expr: &str) -> Value {
         let obj = self
             .tab
