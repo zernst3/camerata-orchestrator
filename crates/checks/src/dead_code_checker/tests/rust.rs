@@ -349,14 +349,20 @@ fn a_file_declared_only_by_an_uncompiled_file_is_dead_too_and_says_so() {
     ]);
     let vs = run(&f);
     let got: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
-    assert_eq!(got, ["src/old.rs", "src/old/innerpart.rs"], "{vs:#?}");
-    let inner = &vs[1];
+    assert_eq!(got, ["src/old.rs"], "{vs:#?}");
+    let inner = &vs[0];
     assert!(
-        inner.message.contains("declared only by"),
+        inner.message.contains("Only they declare each other"),
         "{}",
         inner.message
     );
-    assert!(inner.message.contains("src/old.rs"), "{}", inner.message);
+    assert!(
+        inner
+            .message
+            .contains("`src/old.rs`, `src/old/innerpart.rs`"),
+        "{}",
+        inner.message
+    );
     assert!(inner.message.contains("cargo"), "{}", inner.message);
 }
 

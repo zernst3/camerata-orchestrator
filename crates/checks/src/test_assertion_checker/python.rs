@@ -12,13 +12,18 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use super::words::{is_support_module, message, names_an_assertion, HELPER_DEPTH};
+use super::words::{
+    is_support_module, message, names_an_assertion, says_it_imports, says_nothing_fails,
+    HELPER_DEPTH,
+};
 use super::Finding;
+use crate::arch_checker::ViolationGrade;
 use crate::extract::ecma_walk::{descendants, line, named_children, text};
 use crate::extract::python::parse;
 use crate::extract::resolver::directory_of;
 
 /// Decorator names (the last dotted segment, call arguments ignored) known not to assert.
+/// Hypothesis's `given` is left out: a property test is correct without an assertion call.
 const INERT_DECORATORS: &[&str] = &[
     "parametrize",
     "asyncio",
@@ -32,9 +37,7 @@ const INERT_DECORATORS: &[&str] = &[
     "object",
     "dict",
     "multiple",
-    "given",
     "settings",
-    "example",
     "freeze_time",
     "override_settings",
     "modify_settings",
@@ -51,6 +54,38 @@ const SKIP_DECORATORS: &[&str] = &[
     "xfail",
     "expectedFailure",
 ];
+
+/// Fixtures of pytest and its usual plugins that check nothing.
+const PLAIN_FIXTURES: &[&str] = &[
+    "request",
+    "tmp_path",
+    "tmp_path_factory",
+    "tmpdir",
+    "tmpdir_factory",
+    "monkeypatch",
+    "capsys",
+    "capfd",
+    "caplog",
+    "recwarn",
+    "cache",
+    "pytestconfig",
+    "mocker",
+    "db",
+    "transactional_db",
+    "settings",
+    "rf",
+    "client",
+    "admin_client",
+    "admin_user",
+    "event_loop",
+    "faker",
+];
+
+/// Browser drivers of Playwright and Selenium: a step fails when the element is missing.
+const BROWSER_DRIVERS: &[&str] = &["page", "driver", "browser", "selenium", "web_driver"];
+
+/// Calls that end the test as skipped.
+const SKIP_CALLS: &[&str] = &["skip", "skipTest"];
 
 /// A module the test runners collect: pytest's `test_*.py` and `*_test.py`, and unittest's and
 /// Django's `test*.py` (which covers `tests.py`). A helper module in a test folder is not one.
@@ -70,6 +105,8 @@ pub(super) struct Fixtures {
     pub(super) autouse_asserts: bool,
     /// Fixtures that might assert, directly or through a fixture they request.
     asserting: HashSet<String>,
+    /// Every fixture whose definition is seen.
+    defined: HashSet<String>,
 }
 
 /// The fixtures defined in the module and in every `conftest.py` in its folder or above it.
@@ -115,6 +152,7 @@ pub(super) fn visible_fixtures(path: &str, source: &str, files: &[(String, Strin
                 .iter()
                 .any(|f| f.autouse && asserting.contains(&f.name)),
         asserting,
+        defined: defined.into_iter().map(|f| f.name).collect(),
     }
 }
 
@@ -184,6 +222,10 @@ pub(super) fn check(source: &str, fixtures: &Fixtures) -> Vec<Finding> {
     let root = tree.root_node();
     let mut module = Module::read(root, source);
     module.asserting_fixtures = Some(&fixtures.asserting);
+    module.defined_fixtures = Some(&fixtures.defined);
+    if module_is_skipped(root, source) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for statement in named_children(root) {
         let (definition, decorators) = unwrap_decorated(statement);
@@ -222,6 +264,17 @@ pub(super) fn check(source: &str, fixtures: &Fixtures) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// `pytestmark = pytest.mark.skip` (or a call of it) at module level.
+fn module_is_skipped(root: Node<'_>, source: &str) -> bool {
+    named_children(root).into_iter().any(|s| {
+        let line = text(s, source);
+        line.strip_prefix("pytestmark")
+            .map(|rest| rest.trim_start_matches([' ', '=', '[']))
+            .and_then(|mark| mark.strip_prefix("pytest.mark.skip"))
+            .is_some_and(|rest| !rest.starts_with("if"))
+    })
 }
 
 /// A definition and the decorators wrapping it.
@@ -279,6 +332,8 @@ struct Module<'t, 's> {
     source: &'s str,
     /// Fixtures that might assert, when reading a test module (`None` inside a fixture file).
     asserting_fixtures: Option<&'s HashSet<String>>,
+    /// Fixtures whose definition is seen.
+    defined_fixtures: Option<&'s HashSet<String>>,
     /// Local name → module path (`.helpers`, `tests.utils`).
     imports: HashMap<String, String>,
     /// Modules imported with `from m import *`: any bare name may come from one.
@@ -340,6 +395,7 @@ impl<'t, 's> Module<'t, 's> {
         Self {
             source,
             asserting_fixtures: None,
+            defined_fixtures: None,
             imports,
             wildcards,
             functions,
@@ -363,7 +419,10 @@ impl<'t, 's> Module<'t, 's> {
             return None;
         }
         let body = function.child_by_field_name("body")?;
-        if self.asserts(body, methods, HELPER_DEPTH) {
+        if self.asserts(body, methods, HELPER_DEPTH)
+            || self.is_named_for_no_failure(name, body)
+            || self.skips_itself(body)
+        {
             return None;
         }
         let empty = named_children(body).iter().all(|s| is_filler(*s));
@@ -372,7 +431,58 @@ impl<'t, 's> Module<'t, 's> {
             line: line(function),
             name: name.to_string(),
             message: message(&subject, empty),
+            grade: if self.requests_an_unseen_fixture(function, decorators) {
+                ViolationGrade::Review
+            } else {
+                ViolationGrade::Defect
+            },
         })
+    }
+
+    /// Whether the test runs something and says in its name that it shows only that this does not
+    /// fail.
+    fn is_named_for_no_failure(&self, name: &str, body: Node<'_>) -> bool {
+        let nodes = descendants(body);
+        let runs = nodes.iter().any(|n| n.kind() == "call");
+        let imports = nodes.iter().any(|n| {
+            matches!(n.kind(), "import_statement" | "import_from_statement")
+                || (n.kind() == "call"
+                    && n.child_by_field_name("function")
+                        .is_some_and(|f| text(f, self.source).ends_with("import_module")))
+        });
+        ((runs || imports) && says_nothing_fails(name)) || (imports && says_it_imports(name))
+    }
+
+    /// `pytest.skip(..)` or `self.skipTest(..)` as a statement of the test itself.
+    fn skips_itself(&self, body: Node<'_>) -> bool {
+        named_children(body).into_iter().any(|statement| {
+            statement.kind() == "expression_statement"
+                && named_children(statement).first().is_some_and(|call| {
+                    call.child_by_field_name("function").is_some_and(|f| {
+                        let full = text(f, self.source);
+                        SKIP_CALLS.contains(&full.rsplit('.').next().unwrap_or(full))
+                    })
+                })
+        })
+    }
+
+    /// A parameter that no decorator fills and whose fixture is defined nowhere in sight: a
+    /// plugin's fixture may check after the test (`httpx_mock`).
+    fn requests_an_unseen_fixture(&self, function: Node<'_>, decorators: &[Node<'_>]) -> bool {
+        let filled = |name: &str| {
+            decorators.iter().any(|d| {
+                let decorator = text(*d, self.source);
+                decorator.contains("patch") || decorator.contains(name)
+            })
+        };
+        parameter_names(function, self.source)
+            .into_iter()
+            .any(|name| {
+                !matches!(name, "self" | "cls")
+                    && !PLAIN_FIXTURES.contains(&name)
+                    && !self.defined_fixtures.is_some_and(|d| d.contains(name))
+                    && !filled(name)
+            })
     }
 
     /// A parameter whose name says it checks (`snapshot`, `assert_num_queries`), or a fixture
@@ -421,6 +531,14 @@ impl<'t, 's> Module<'t, 's> {
             return true;
         }
         let root = full.split('.').next().unwrap_or(full);
+        let driver = if root == "self" {
+            full.split('.').nth(1).unwrap_or("")
+        } else {
+            root
+        };
+        if callee.kind() == "attribute" && last != driver && BROWSER_DRIVERS.contains(&driver) {
+            return true;
+        }
         if root == "self" || root == "cls" {
             // A method of the test class: followed when defined there, otherwise it lives in a
             // base class the checker cannot see, which may assert.

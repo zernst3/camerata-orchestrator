@@ -498,8 +498,10 @@ mod tests {
     }
 
     /// The seam change (`ViolationGrade`) must not change any checker that existed before it:
-    /// every one still emits `Defect`. Behavioural half: real checkers over a minimal violating
-    /// fixture each. Source half, below: no pre-existing checker constructs another grade.
+    /// every one still emits `Defect` for a plain fault. Behavioural half: real checkers over a
+    /// minimal violating fixture each. Source half, below: no checker constructs another grade as
+    /// a fixed one. A checker whose rule text calls a case correct or not determined picks the
+    /// grade per case, and its own tests pin each.
     #[test]
     fn existing_checkers_still_emit_the_defect_grade() {
         let files = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
@@ -512,11 +514,17 @@ mod tests {
         let cases: Vec<Case> = vec![
             (
                 Box::new(crate::python_testing::PythonTestFileNamingChecker),
-                files(&[("tests/testfoo.py", "def check(): pass\n")]),
+                files(&[
+                    ("pytest.ini", "[pytest]\n"),
+                    ("tests/testfoo.py", "def test_foo():\n    assert True\n"),
+                ]),
             ),
             (
                 Box::new(crate::ui_dates::UtcDatesChecker),
-                files(&[("src/a.tsx", "const s = d.toLocaleDateString();\n")]),
+                files(&[(
+                    "supabase/functions/mail/index.ts",
+                    "const s = createdAt.toLocaleDateString();\n",
+                )]),
             ),
             (
                 Box::new(crate::weak_randomness_checker::WeakTokenRandomnessChecker),

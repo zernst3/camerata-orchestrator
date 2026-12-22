@@ -90,9 +90,17 @@ const INTEREST_GLOBS: &[&str] = &[
     "**/.eslintrc*",
     "**/biome.json",
     "**/biome.jsonc",
+    "**/.biome.json",
+    "**/.biome.jsonc",
     "**/.oxlintrc.json",
+    "**/.oxlintrc.jsonc",
     "**/oxlint.json",
+    "**/oxlint.config.*",
     "**/rome.json",
+    "**/deno.json",
+    "**/deno.jsonc",
+    "**/trunk.yaml",
+    "**/.pre-commit-config.yaml",
     // The React-code gate reads component files and the text of JavaScript and TypeScript
     // modules (to see an import of React).
     "**/*.jsx",
@@ -126,6 +134,21 @@ const AUXILIARY_DIRS: &[&str] = &[
     "third_party",
     "node_modules",
     "dist",
+];
+
+/// Configuration files of a linter other than ESLint, or of a tool that brings its own linters.
+const OTHER_LINTER_FILES: &[&str] = &[
+    "biome.json",
+    "biome.jsonc",
+    ".biome.json",
+    ".biome.jsonc",
+    ".oxlintrc.json",
+    ".oxlintrc.jsonc",
+    "oxlint.json",
+    "rome.json",
+    "deno.json",
+    "deno.jsonc",
+    "trunk.yaml",
 ];
 
 fn is_auxiliary(path: &str) -> bool {
@@ -270,10 +293,10 @@ fn analyze(files: &[(String, String)]) -> Verdict {
             }
         } else if name.starts_with("eslint.config.")
             || name.starts_with(".eslintrc.")
-            || matches!(
-                name,
-                "biome.json" | "biome.jsonc" | ".oxlintrc.json" | "oxlint.json" | "rome.json"
-            )
+            || OTHER_LINTER_FILES.contains(&name)
+            || name.starts_with("oxlint.config.")
+            || (name == ".pre-commit-config.yaml"
+                && ["biome", "oxlint"].iter().any(|l| content.contains(l)))
         {
             // Computed (JavaScript), not decidable (YAML) or another linter's: unreadable here.
             unreadable = true;
@@ -325,9 +348,9 @@ fn gap_message(react_manifest: &str, examined: &[Examined]) -> String {
         "{cause} A hook called inside a condition or a loop, or an effect, callback or memo that \
          reads a value it leaves out of its dependency array, then passes review and the build \
          and fails only when the app runs, as a crash or as stale data. Install \
-         `eslint-plugin-react-hooks`, enable `react-hooks/rules-of-hooks` and \
-         `react-hooks/exhaustive-deps` at error severity in the project's ESLint configuration, \
-         and run lint in CI so that a violation fails the build."
+         `eslint-plugin-react-hooks` and turn on `react-hooks/rules-of-hooks` and \
+         `react-hooks/exhaustive-deps` in the project's ESLint configuration, for example with \
+         the plugin's recommended set, or use the matching rules of another linter."
     )
 }
 

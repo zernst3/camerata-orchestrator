@@ -1,5 +1,5 @@
 //! `NeedlessComplexityChecker`: the deterministic detector for `STYLE-NEEDLESS-COMPLEXITY-1`
-//! ("no negated ternaries, no needless optional props"). The design, the traps and the safe
+//! ("no double negatives in conditions, no fallback for a prop every caller supplies"). The design, the traps and the safe
 //! twins are in `docs/design/2026-10-21_w29-detector-implementation.md` ("Wave D and 22e: the
 //! specs", STYLE-NEEDLESS-COMPLEXITY-1).
 //!
@@ -8,18 +8,18 @@
 //!
 //! # Two shapes
 //!
-//! 1. [`ternary`]: `!x ? a : b`, which is `x ? b : a` written backwards. Every production
-//!    ECMAScript file is read; only the plainest one-line shape is reported.
-//! 2. [`optional_props`] and [`call_sites`]: a TSX component prop declared optional that every
-//!    place rendering the component passes with a value that cannot be `undefined`. Call sites
-//!    are found through the re-export graph ARCH-ONE-IMPORT-PATH-1 builds
+//! 1. [`ternary`]: a double negative, `!notReady ? a : b`. A single negated condition is
+//!    correct and never reported. Every production ECMAScript file is read.
+//! 2. [`optional_props`], [`fallback`] and [`call_sites`]: a TSX component prop declared optional
+//!    that every place rendering the component passes with a value that cannot be `undefined`,
+//!    while the component keeps a branch for its absence. Call sites are found through the
+//!    re-export graph ARCH-ONE-IMPORT-PATH-1 builds
 //!    ([`crate::one_import_path_checker::Model`]), and a component is skipped whenever any
 //!    reference to it cannot be accounted for.
 //!
 //! # The law: false-negative, never false-positive
 //!
-//! A conditional that might read better negated (a guard-first JSX block over several lines, a
-//! chain) is left alone, and so is any component one of whose callers the check cannot see: a
+//! A component with fewer than two callers in the app is left alone, and so is any component one of whose callers the check cannot see: a
 //! package with published entry points, a spread at a call site, a value use of the component,
 //! a namespace or dynamic import, a computed load, or a file it does not parse that names it.
 //!
@@ -30,6 +30,7 @@
 //! clamps down to.
 
 mod call_sites;
+mod fallback;
 mod optional_props;
 mod ternary;
 
@@ -44,7 +45,7 @@ use crate::extract::ecma_walk::parse_path;
 use crate::extract::paths::emitted_js_paths;
 use crate::extract::SourceLang;
 
-use call_sites::{attributes, passes_defined_value, Repo, Site};
+use call_sites::{attributes, passed_value, Passed, Repo, Site};
 
 pub const RULE_NEEDLESS_COMPLEXITY: &str = "STYLE-NEEDLESS-COMPLEXITY-1";
 
@@ -150,13 +151,21 @@ fn needless_optional_props<'a>(
     let mut out = Vec::new();
     for &home in production {
         let file = &repo.parsed[home];
-        if !file.path.ends_with(".tsx") {
+        if !file.path.ends_with(".tsx") || optional_props::is_component_library(file.path) {
             continue;
         }
         for candidate in optional_props::candidates(&file.tree, file.source) {
             let Some(sites) = repo.sites(home, &candidate) else {
                 continue;
             };
+            // Two callers in the app: a test that renders the component is not a second one.
+            let in_app = sites
+                .iter()
+                .filter(|s| production.contains(&s.source_index))
+                .count();
+            if in_app < 2 {
+                continue;
+            }
             if let Some(v) = judge(&repo, home, &candidate, &sites) {
                 out.push(v);
             }
@@ -165,39 +174,61 @@ fn needless_optional_props<'a>(
     out
 }
 
-/// The members every one of at least two call sites passes with a defined value.
+/// The members every call site passes although the component has a branch for their absence.
 fn judge(
     repo: &Repo<'_>,
     home: usize,
     candidate: &optional_props::Candidate<'_>,
     sites: &[Site<'_>],
 ) -> Option<ArchViolation> {
-    if sites.len() < 2 {
-        return None;
-    }
-    let mut passed: BTreeMap<&str, usize> = BTreeMap::new();
+    // The weakest value any call site passes for each member.
+    let mut passed: BTreeMap<&str, Passed> = BTreeMap::new();
     for site in sites {
         let file = &repo.parsed[site.source_index];
         let attrs = attributes(site.element, file.source)?;
         for member in &candidate.members {
-            let defined = attrs.iter().any(|(name, attr)| {
-                name == &member.name
-                    && passes_defined_value(*attr, file.tree.root_node(), file.source)
-            });
-            if defined {
-                *passed.entry(member.name.as_str()).or_default() += 1;
-            }
+            let here = attrs
+                .iter()
+                .rev()
+                .find(|(name, _)| name == &member.name)
+                .map_or(Passed::Unknown, |(_, attr)| {
+                    passed_value(*attr, file.tree.root_node(), file.source)
+                });
+            passed
+                .entry(member.name.as_str())
+                .and_modify(|weakest| *weakest = here.min(*weakest))
+                .or_insert(here);
         }
     }
-    let needless: Vec<&optional_props::OptionalMember> = candidate
+    // Each needless member with the line of the branch that never runs.
+    let needless: Vec<(&optional_props::OptionalMember, usize)> = candidate
         .members
         .iter()
-        .filter(|m| passed.get(m.name.as_str()) == Some(&sites.len()))
+        .filter_map(|m| {
+            let branch = match passed.get(m.name.as_str())? {
+                Passed::Unknown => return None,
+                Passed::Defined => m.branches.explicit,
+                Passed::Truthy => m.branches.explicit.or(m.branches.truthiness),
+            };
+            Some((m, branch?))
+        })
         .collect();
-    let first = needless.first()?;
+    let (first, _) = *needless.first()?;
 
     let home_path = repo.parsed[home].path;
-    let names: Vec<String> = needless.iter().map(|m| format!("`{}`", m.name)).collect();
+    let names: Vec<String> = needless
+        .iter()
+        .map(|(m, _)| format!("`{}`", m.name))
+        .collect();
+    let mut branch_lines: Vec<usize> = needless.iter().map(|(_, l)| *l).collect();
+    branch_lines.sort_unstable();
+    branch_lines.dedup();
+    let handled = if let [only] = branch_lines[..] {
+        format!("line {only}")
+    } else {
+        let lines: Vec<String> = branch_lines.iter().map(usize::to_string).collect();
+        format!("lines {}", crate::state_shape_checker::join_words(&lines))
+    };
     let mut places: Vec<String> = sites
         .iter()
         .map(|s| format!("{}:{}", s.file, s.line))
@@ -209,21 +240,22 @@ fn judge(
     if more > 0 {
         listed = format!("{}, and {more} more", shown.join(", "));
     }
-    let (subject, verb, them) = if needless.len() == 1 {
-        (names[0].clone(), "is", "it")
+    let (subject, verb, them, their) = if needless.len() == 1 {
+        (names[0].clone(), "is", "it", "its")
     } else {
         (
             crate::state_shape_checker::join_words(&names),
             "are",
             "them",
+            "their",
         )
     };
     let message = format!(
         "{subject} {verb} declared optional in the props of `{component}` ({home_path}, line \
          {line}), but every one of the {count} places that render `{component}` passes {them} \
-         with a value: {listed}. The component still carries the code and the types for a \
-         missing value that no caller produces. Declare {them} required and remove the fallback \
-         for the missing case.",
+         with a value: {listed}. The component handles {their} absence at {handled}, a branch \
+         that never runs. The app works the same either way. Declare {them} required and remove \
+         that branch.",
         component = candidate.name,
         line = first.line,
         count = sites.len(),

@@ -9,6 +9,7 @@ mod conventions;
 mod core;
 mod dynamic;
 mod manifests;
+mod rule_text;
 mod rust;
 mod units;
 

@@ -411,14 +411,14 @@ fn contains_word(text: &str, name: &str) -> bool {
 
 // ─── the value a call site passes ──────────────────────────────────────────────────────
 
-/// Kinds of attribute expression that can never evaluate to `undefined`.
+/// Kinds of attribute expression that can never evaluate to `undefined`. `null` is left out: a
+/// caller that passes it means the absence.
 const DEFINED_KINDS: &[&str] = &[
     "string",
     "template_string",
     "number",
     "true",
     "false",
-    "null",
     "object",
     "array",
     "arrow_function",
@@ -450,31 +450,61 @@ pub(super) fn attributes<'t>(element: Node<'t>, source: &str) -> Option<Vec<(Str
     Some(out)
 }
 
-/// Whether the attribute passes a value that cannot be `undefined`.
-pub(super) fn passes_defined_value(attribute: Node<'_>, root: Node<'_>, source: &str) -> bool {
+/// What a call site passes for a prop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Passed {
+    /// Nothing, or a value that may be `undefined` or `null`.
+    Unknown,
+    /// A value that is there, but can be `false`, `0` or `''`.
+    Defined,
+    /// A value that is there and never falsy.
+    Truthy,
+}
+
+/// What the attribute passes.
+pub(super) fn passed_value(attribute: Node<'_>, root: Node<'_>, source: &str) -> Passed {
     let parts = named_children(attribute);
     let Some(value) = parts.get(1) else {
-        return true; // `<X disabled />` passes `true`
+        return Passed::Truthy; // `<X disabled />` passes `true`
     };
     let expression = if value.kind() == "jsx_expression" {
         let [inner] = named_children(*value)[..] else {
-            return false;
+            return Passed::Unknown;
         };
         inner
     } else {
         *value
     };
     if DEFINED_KINDS.contains(&expression.kind()) {
-        return true;
+        return literal_value(expression, source);
     }
-    expression.kind() == "identifier"
-        && names_a_defined_constant(text(expression, source), root, source)
+    if expression.kind() == "identifier" {
+        return named_constant(text(expression, source), root, source);
+    }
+    Passed::Unknown
+}
+
+/// Whether an expression of one of the [`DEFINED_KINDS`] can be falsy.
+fn literal_value(expression: Node<'_>, source: &str) -> Passed {
+    let can_be_falsy = match expression.kind() {
+        "false" | "number" => true,
+        "string" | "template_string" => {
+            let inner = unquote(text(expression, source));
+            inner.is_empty() || inner.starts_with("${")
+        }
+        _ => false,
+    };
+    if can_be_falsy {
+        Passed::Defined
+    } else {
+        Passed::Truthy
+    }
 }
 
 /// The file declares `name` exactly once, as a function or as a `const` holding a value that
 /// cannot be `undefined` (or a `useCallback`), and binds it nowhere else (no parameter, no
 /// destructuring, no import of the same name).
-fn names_a_defined_constant(name: &str, root: Node<'_>, source: &str) -> bool {
+fn named_constant(name: &str, root: Node<'_>, source: &str) -> Passed {
     let bindings: Vec<Node<'_>> = descendants(root)
         .into_iter()
         .filter(|n| {
@@ -486,26 +516,32 @@ fn names_a_defined_constant(name: &str, root: Node<'_>, source: &str) -> bool {
         })
         .collect();
     let [binding] = bindings[..] else {
-        return false;
+        return Passed::Unknown;
     };
     let Some(parent) = binding.parent() else {
-        return false;
+        return Passed::Unknown;
     };
     match parent.kind() {
-        "function_declaration" => true,
+        "function_declaration" => Passed::Truthy,
         "variable_declarator" => {
             let is_const = parent
                 .parent()
                 .is_some_and(|d| text(d, source).starts_with("const"));
             let Some(value) = parent.child_by_field_name("value") else {
-                return false;
+                return Passed::Unknown;
             };
             let is_callback = value.kind() == "call_expression"
                 && value
                     .child_by_field_name("function")
                     .is_some_and(|f| text(f, source) == "useCallback");
-            is_const && (DEFINED_KINDS.contains(&value.kind()) || is_callback)
+            if is_const && is_callback {
+                Passed::Truthy
+            } else if is_const && DEFINED_KINDS.contains(&value.kind()) {
+                literal_value(value, source)
+            } else {
+                Passed::Unknown
+            }
         }
-        _ => false,
+        _ => Passed::Unknown,
     }
 }

@@ -1,6 +1,8 @@
 //! The vocabulary shared by the three ecosystems: which call names assert, and which module
 //! paths are test-support places whose helpers the checker cannot see into.
 
+use crate::clone_rules::split_words;
+
 /// Lowercase substrings of a called name that mark it as checking something (an assertion,
 /// an assertion helper, a matcher, a snapshot, an expected failure). Deliberately broad: a name
 /// matched by mistake only keeps a test from being reported.
@@ -31,11 +33,70 @@ pub(super) fn is_support_module(path: &str) -> bool {
     SUPPORT_WORDS.iter().any(|w| lower.contains(w))
 }
 
+/// Word stems for a failure, as they follow `without`, `no` and `does not` in a test's name.
+const FAILURE_STEMS: &[&str] = &[
+    "crash",
+    "throw",
+    "rais",
+    "panic",
+    "fail",
+    "error",
+    "exception",
+    "explod",
+    "hang",
+    "blow",
+    "warning",
+];
+
+/// Whether a test's name says that it shows only that nothing fails (`renders without crashing`,
+/// `does not throw`, `smoke`), which the rule accepts without an assertion.
+pub(super) fn says_nothing_fails(name: &str) -> bool {
+    let words = split_words(&name.replace(['\'', '\u{2019}'], ""));
+    let is_failure = |i: usize| {
+        words
+            .get(i)
+            .is_some_and(|w| FAILURE_STEMS.iter().any(|stem| w.starts_with(stem)))
+    };
+    words.iter().enumerate().any(|(i, word)| {
+        match word.trim_matches(|c: char| !c.is_alphanumeric()) {
+            "smoke" => true,
+            "without" => {
+                let skip = words
+                    .get(i + 1)
+                    .is_some_and(|w| matches!(w.as_str(), "an" | "any" | "a"));
+                is_failure(i + 1 + usize::from(skip))
+            }
+            "not" | "never" | "doesnt" | "dont" | "shouldnt" | "wont" | "cant" | "cannot"
+            | "didnt" => is_failure(i + 1),
+            // `shows no error` promises a result; `no crash` and `no exceptions` do not.
+            "no" => words.get(i + 1).is_some_and(|w| {
+                ["crash", "panic", "exception"]
+                    .iter()
+                    .any(|stem| w.starts_with(stem))
+            }),
+            // A compiler is the check: `it compiles`.
+            "compiles" => i + 1 == words.len(),
+            _ => false,
+        }
+    })
+}
+
+/// Whether a test's name says that it only imports something. The caller checks that it does.
+pub(super) fn says_it_imports(name: &str) -> bool {
+    split_words(name).iter().any(|w| w.starts_with("import"))
+}
+
 /// How deep a same-file helper is followed when looking for an assertion inside it.
 pub(super) const HELPER_DEPTH: usize = 3;
 
 /// The shared sentence of every finding, after the test is named.
 pub(super) fn message(subject: &str, empty: bool) -> String {
+    let way_out = if empty {
+        "Add an assertion on the behavior the test is named for, or remove the test."
+    } else {
+        "Add an assertion on the behavior the test is named for. If it is meant to show only that \
+         nothing fails, say so in its name (\"renders without crashing\")."
+    };
     let what = if empty {
         "has an empty body"
     } else {
@@ -45,7 +106,7 @@ pub(super) fn message(subject: &str, empty: bool) -> String {
     format!(
         "{subject} {what}. It passes whenever the code it runs does not fail, whatever that code \
          returns, so it reports green for broken behavior and counts toward coverage it does not \
-         provide. Add an assertion on the behavior the test is named for, or remove the test."
+         provide. {way_out}"
     )
 }
 

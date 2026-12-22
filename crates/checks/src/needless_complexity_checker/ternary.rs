@@ -1,30 +1,109 @@
-//! Negated ternaries: `!x ? a : b`, which reads as a double negative and is `x ? b : a` with
-//! its branches swapped.
+//! Double negatives in conditional expressions: `!notReady ? a : b`, whose condition negates a
+//! name that is itself a negation. It says the same as `notReady ? b : a`.
 //!
-//! Only the plainest shape is reported: a one-line conditional whose test is `!` applied to a
-//! name, a member access, a subscript or a call; whose branches are not conditionals and not
-//! both boolean literals; and which is not itself a branch of a conditional chain. A comparison
-//! (`a !== b ? ...`), a double negation, a chain, a multi-line guard-first conditional and a
-//! TypeScript non-null assertion (`x! ? ...`) are never reported.
+//! STYLE-NEEDLESS-COMPLEXITY-1 calls a single negated condition correct (`!user ? <Login /> :
+//! <Dashboard />`), on one line or several, so `!` in front of any other name is never reported.
+//! Only a one-line conditional is read, whose test is `!` applied to a name, a member access or a
+//! call; whose branches are not conditionals and not both boolean literals; and which is not
+//! itself a branch of a conditional chain. A name the file does not declare itself (a member, a
+//! destructured prop, an import) may belong to a library: it is held for review, and the ones
+//! known from the platform or imported from a package are left alone.
 
 use tree_sitter::{Node, Tree};
 
 use super::RULE_NEEDLESS_COMPLEXITY;
 use crate::arch_checker::{ArchViolation, ViolationGrade, SEVERITY_MEDIUM};
-use crate::extract::ecma_walk::{descendants, line, text};
+use crate::clone_rules::split_words;
+use crate::extract::ecma_walk::{descendants, import_bindings, is_binding_position, line, text};
 
 /// A conditional shown in a message is at most this long; a longer one is described instead.
 const MAX_SHOWN: usize = 100;
+
+/// Words that may stand before the negation in a name: `isNotReady`, `has_no_orders`.
+const LEADING_AUXILIARIES: &[&str] = &[
+    "is", "are", "was", "were", "has", "have", "had", "should", "can", "could", "does", "do",
+    "did", "will", "must", "be",
+];
+
+/// Words that make a name a negation when they come first.
+const NEGATIONS: &[&str] = &[
+    "not", "no", "never", "without", "cannot", "cant", "isnt", "arent", "hasnt", "doesnt", "dont",
+    "wont",
+];
+
+/// Negative names of the HTML platform, of common component libraries and of frameworks (`noWrap`
+/// in MUI, `notFound` in Next.js). The project didn't choose them.
+const PLATFORM_NAMES: &[&str] = &[
+    "noValidate",
+    "formNoValidate",
+    "noModule",
+    "noResize",
+    "noShade",
+    "noHref",
+    "noWrap",
+    "noSsr",
+    "noStore",
+    "noCache",
+    "noEmit",
+    "notFound",
+    "isNotFound",
+];
+
+/// Whether the name is itself a negation: `notReady`, `isNotReady`, `hasNoOrders`. A name with a
+/// negative prefix or meaning (`disabled`, `isInvalid`, `hidden`) is not one.
+fn is_negation(name: &str) -> bool {
+    let words = split_words(name);
+    let rest = match words.first() {
+        Some(first) if LEADING_AUXILIARIES.contains(&first.as_str()) => &words[1..],
+        _ => &words[..],
+    };
+    // `noOfItems` is a number of items.
+    rest.len() > 1 && NEGATIONS.contains(&rest[0].as_str()) && rest[1] != "of"
+}
+
+/// Who chose the name the condition negates.
+enum Owner {
+    /// The file declares it: a variable, a function or a parameter of its own.
+    File,
+    /// A package it is imported from.
+    Package,
+    /// A member, a destructured value, an import from another file or a global.
+    Unknown,
+}
+
+fn owner(callee_or_name: Node<'_>, name: &str, source: &str, tree: &Tree) -> Owner {
+    if callee_or_name.kind() != "identifier" {
+        return Owner::Unknown;
+    }
+    if let Some(import) = import_bindings(tree, source).get(name) {
+        let local = ["./", "../", "@/", "~/", "#"]
+            .iter()
+            .any(|p| import.specifier.starts_with(p));
+        return if local {
+            Owner::Unknown
+        } else {
+            Owner::Package
+        };
+    }
+    let declared = descendants(tree.root_node())
+        .into_iter()
+        .any(|n| n.kind() == "identifier" && text(n, source) == name && is_binding_position(n));
+    if declared {
+        Owner::File
+    } else {
+        Owner::Unknown
+    }
+}
 
 pub(super) fn check(path: &str, source: &str, tree: &Tree) -> Vec<ArchViolation> {
     descendants(tree.root_node())
         .into_iter()
         .filter(|n| n.kind() == "ternary_expression")
-        .filter_map(|n| negated(path, source, n))
+        .filter_map(|n| double_negative(path, source, tree, n))
         .collect()
 }
 
-fn negated(path: &str, source: &str, node: Node<'_>) -> Option<ArchViolation> {
+fn double_negative(path: &str, source: &str, tree: &Tree, node: Node<'_>) -> Option<ArchViolation> {
     let condition = node.child_by_field_name("condition")?;
     let consequence = node.child_by_field_name("consequence")?;
     let alternative = node.child_by_field_name("alternative")?;
@@ -36,10 +115,16 @@ fn negated(path: &str, source: &str, node: Node<'_>) -> Option<ArchViolation> {
         return None;
     }
     let operand = condition.child_by_field_name("argument")?;
-    if !matches!(
-        operand.kind(),
-        "identifier" | "member_expression" | "subscript_expression" | "call_expression"
-    ) {
+    let named = match operand.kind() {
+        "call_expression" => operand.child_by_field_name("function")?,
+        _ => operand,
+    };
+    let name = match named.kind() {
+        "identifier" => text(named, source),
+        "member_expression" => text(named.child_by_field_name("property")?, source),
+        _ => return None,
+    };
+    if !is_negation(name) || PLATFORM_NAMES.contains(&name) {
         return None;
     }
     if [consequence, alternative]
@@ -59,22 +144,26 @@ fn negated(path: &str, source: &str, node: Node<'_>) -> Option<ArchViolation> {
         text(alternative, source),
         text(consequence, source)
     );
+    let grade = match owner(named, name, source, tree) {
+        Owner::File => ViolationGrade::Defect,
+        Owner::Package => return None,
+        Owner::Unknown => ViolationGrade::Review,
+    };
     let example = if whole.len() <= MAX_SHOWN && swapped.len() <= MAX_SHOWN {
-        format!("`{whole}` is `{swapped}` written backwards")
+        format!("`{whole}` is `{swapped}` with a double negative in its condition")
     } else {
         format!(
-            "This conditional on `!{}` is one on `{}` written backwards",
-            text(operand, source),
+            "This conditional on `!{}` has a double negative in its condition",
             text(operand, source)
         )
     };
     let message = format!(
-        "{example}: the condition is negated only to put the branches in the other order. A \
-         reader has to undo the `!` to see which branch runs when the condition holds. Drop the \
+        "{example}: `{name}` is already a negation. A reader has to undo both to see which branch \
+         runs. The code behaves the same either way. Give the value a positive name, or drop the \
          `!` and swap the two branches."
     );
     Some(ArchViolation {
-        grade: ViolationGrade::Defect,
+        grade,
         rule_id: RULE_NEEDLESS_COMPLEXITY.to_string(),
         file: path.to_string(),
         line: line(node),

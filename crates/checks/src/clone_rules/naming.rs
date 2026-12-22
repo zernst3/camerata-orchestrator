@@ -24,6 +24,9 @@ use super::{fnv64, MIN_DISTINCT_KINDS, NAMING_MIN_TOKENS};
 /// The share of a function's tokens a member must cover, as a percentage.
 const WHOLE_BODY_PERCENT: u64 = 90;
 
+/// A function of at most this many lines is too short to be one helper under two names.
+const SHORT_FUNCTION_LINES: u32 = 5;
+
 /// Build the function-level candidate for a family, or `None` when any filter rejects it.
 pub(super) fn build(ctx: &mut Ctx<'_>, family: &CloneFamily) -> Option<Candidate> {
     if family.token_len < NAMING_MIN_TOKENS || family.distinct_files < 2 || family.house_pattern {
@@ -55,6 +58,13 @@ pub(super) fn build(ctx: &mut Ctx<'_>, family: &CloneFamily) -> Option<Candidate
             site: Site::of(member),
         });
     }
+    // Functions of a few lines that look alike are correct.
+    if names
+        .iter()
+        .all(|n| n.site.end_line.saturating_sub(n.site.start_line) < SHORT_FUNCTION_LINES)
+    {
+        return None;
+    }
     if !has_two_different_concepts(names.iter().filter_map(|n| n.name.as_deref())) {
         return None;
     }
@@ -80,6 +90,7 @@ pub(super) fn build(ctx: &mut Ctx<'_>, family: &CloneFamily) -> Option<Candidate
             sites,
             agree: disagreements.is_empty(),
             disagreements,
+            correct_reason: None,
             rule: RuleFacts::Naming {
                 names,
                 module: None,
@@ -190,6 +201,7 @@ fn module_candidate(
             sites,
             agree,
             disagreements,
+            correct_reason: None,
             rule: RuleFacts::Naming {
                 names,
                 module: Some(ModuleOverlap {
