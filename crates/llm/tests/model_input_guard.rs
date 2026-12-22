@@ -157,6 +157,21 @@ const SITES: &[Site] = &[
 /// module next to these is scanned.
 const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
     (
+        "crates/api-types/src/env_file.rs",
+        "its unit test lists names a `.env` file may not set, the Claude program among them",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/system_map/outside.rs",
+        "the system map's table of outside services: package names and hosts, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/system_map/tests/silent.rs",
+        "test module: sample client code that names a model host, held in strings and only parsed",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/api-types/src/claude_cli.rs",
         "builds a `claude` command in its one unit test, to check the API key is removed from the \
          child's environment; the command is never spawned",
