@@ -799,14 +799,18 @@ specifically "a human decides."
    AI rule in the build (a typo, or a rule not landed yet) fails the run, naming the case.
 
 7c. **An architecture rule (an `ARCH-` id, or one of the `UI-` ids of #1669) is proven on the proof
-   apps (#1663).** Plant at least one case of it in a proof app the way an AI tool would write it, with
-   no comment or name that gives it away. Fix it in the app's twin and add the rule, the case and its
-   twin place to the app's key (`crates/cli/tests/fixtures/arch-proof/keys/`); add a trap where code
-   that looks like the case is right. Take the rule off `unproven.txt` when it was on it.
+   apps (#1663).** Plant six cases of it in the proof apps the way an AI tool would write them, one in
+   each shape (`plain`, `behind a helper`, `split over files`, `across parts`, `other names`,
+   `long file`), with no comment or name that gives one away; payments, sign in and the app against
+   its server need twelve. Fix each in the app's twin and add the rule, each case with its `shape`
+   and its twin place to the app's key (`crates/cli/tests/fixtures/arch-proof/keys/`); add a trap
+   where code that looks like the case is right. Take the rule off `unproven.txt` when it was on it,
+   and update `shapes-to-plant.txt` to the shapes it still lacks.
    `cargo test -p camerata --test arch_proof_apps` fails while an architecture rule of the library is
    neither proven by a key nor on that list, and the list may only shrink. The rule lands only when
    `camerata arch-proof compare` finds its planted cases in three real runs out of three with its twin
-   silent (docs/TECHNICAL.md, section 6z2a, says how to start the runs).
+   silent and the bar table of #1663 holds (docs/TECHNICAL.md, section 6z2a, says how to start the
+   runs).
 
 8. **Lock:** run `camerata corpus lock` and commit `crates/rules/CORPUS_LOCK.toml` with the
    rule. Without it the lock gate fails (a new rule is not in the lock; an edited one has a

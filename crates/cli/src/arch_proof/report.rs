@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use serde_json::{json, Value};
 
-use super::judge::{RangeFrom, RuleVerdict, RunResult, Verdict, Wrong, WrongAt};
+use super::judge::{Bar, RangeFrom, RuleVerdict, RunResult, Verdict, Wrong, WrongAt};
 
 fn wrong_place(w: &Wrong) -> String {
     let at = match &w.at {
@@ -63,11 +63,14 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             super::runs(v.runs_judged),
             verdict_words(&v.verdict)
         );
-        for (case, n) in &v.cases {
+        for c in &v.cases {
             let _ = writeln!(
                 out,
-                "  {case} found in {n} of {}",
-                super::runs(v.runs_judged)
+                "  {} found in {} of {} ({})",
+                c.case,
+                c.found,
+                super::runs(v.runs_judged),
+                c.class.words()
             );
         }
         for (run, m) in &v.missed {
@@ -84,7 +87,11 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             .filter(|f| f.rows > 1)
             .count();
         if repeated > 0 {
-            let _ = writeln!(out, "  told more than once: {repeated} cases");
+            let _ = writeln!(
+                out,
+                "  told more than once: {}",
+                super::counted(repeated, "case", "cases")
+            );
         }
         let not_assessed: usize = runs
             .iter()
@@ -93,7 +100,11 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             .map(|r| r.not_assessed)
             .sum();
         if not_assessed > 0 {
-            let _ = writeln!(out, "  not assessed: {not_assessed} rows");
+            let _ = writeln!(
+                out,
+                "  not assessed: {}",
+                super::counted(not_assessed, "row", "rows")
+            );
         }
         if v.severity_checked > 0 {
             let _ = writeln!(
@@ -140,13 +151,18 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
 }
 
 /// The result as JSON, one entry per rule, for the private notes.
-pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> Value {
+pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
     let mut rules = serde_json::Map::new();
     for v in verdicts {
         let cases: serde_json::Map<String, Value> = v
             .cases
             .iter()
-            .map(|(case, n)| (case.clone(), json!(n)))
+            .map(|c| {
+                (
+                    c.case.clone(),
+                    json!({ "found": c.found, "class": c.class.words() }),
+                )
+            })
             .collect();
         let missed: Vec<Value> = v
             .missed
@@ -176,7 +192,9 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> Value {
         );
     }
     json!({
-        "bar": bar.max(1),
+        "bar": bar.runs.max(1),
+        "sealed_share": bar.sealed_share,
+        "minor_share": bar.minor_share,
         "runs": runs.iter().map(|r| r.run.clone()).collect::<Vec<_>>(),
         "rules": rules,
         "passing": verdicts.iter().filter(|v| v.verdict == Verdict::Passes).count(),

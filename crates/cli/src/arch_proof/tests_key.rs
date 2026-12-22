@@ -18,6 +18,7 @@ severity = ["medium", "high"]
 id = "saved-apart"
 rule = "ARCH-EXAMPLE-1"
 expect = "finding"
+shape = "split over files"
 note = "Two writes, no transaction."
 places = [
   { file = "src/a.ts", marker = "await saveFirst(", span = 3 },
@@ -333,6 +334,7 @@ severity = ["low", "medium"]
 id = "y-case"
 rule = "ARCH-EXAMPLE-2"
 expect = "finding"
+shape = "plain"
 note = "n"
 places = [{ file = "m.py", marker = "saveFirst" }]
 twin = [{ file = "m.py", marker = "saveBoth" }]
@@ -387,4 +389,156 @@ fn the_same_rule_in_two_keys_with_one_story_and_range_is_no_clash() {
         case.id = format!("z-{}", case.id);
     }
     assert!(clashes(&[key, other]).is_empty());
+}
+
+#[test]
+fn a_planted_case_says_its_shape_and_may_give_its_severity_and_area() {
+    let key = parse_key(GOOD, "k.toml").unwrap();
+    assert!(!key.sealed, "a key is open unless it says sealed");
+    let planted = &key.cases[0];
+    assert_eq!(planted.shape, Some(Shape::SplitOverFiles));
+    assert_eq!((planted.severity, planted.area), (None, None));
+    let text = GOOD.replace(
+        "shape = \"split over files\"",
+        "shape = \"behind a helper\"\nseverity = \"medium\"\narea = \"payments\"",
+    );
+    let planted = parse_key(&text, "k.toml").unwrap().cases.remove(0);
+    assert_eq!(planted.shape, Some(Shape::BehindAHelper));
+    assert_eq!(planted.severity, Some(Severity::Medium));
+    assert_eq!(planted.area, Some(Area::Payments));
+    let sealed = parse_key(&format!("set = \"sealed\"\n{GOOD}"), "k.toml").unwrap();
+    assert!(sealed.sealed);
+}
+
+#[test]
+fn every_shape_and_area_has_its_word() {
+    for shape in Shape::ALL {
+        assert_eq!(Shape::parse(shape.word()), Some(shape));
+    }
+    assert_eq!(Shape::ALL.len(), 6);
+    for area in Area::ALL {
+        assert_eq!(Area::parse(area.word()), Some(area));
+    }
+    assert_eq!(Area::ALL.len(), 3);
+}
+
+#[test]
+fn a_planted_case_without_a_shape_or_with_an_unknown_one_fails() {
+    let none = GOOD.replace("shape = \"split over files\"\n", "");
+    let problem = key_problem(&none);
+    assert!(
+        problem.contains("saved-apart") && problem.contains("shape"),
+        "{problem}"
+    );
+    let unknown = GOOD.replace("split over files", "sideways");
+    let problem = key_problem(&unknown);
+    assert!(problem.contains("sideways"), "{problem}");
+}
+
+#[test]
+fn a_case_severity_outside_its_rule_or_an_unknown_area_or_set_fails() {
+    let low = GOOD.replace(
+        "shape = \"split over files\"",
+        "shape = \"plain\"\nseverity = \"low\"",
+    );
+    let problem = key_problem(&low);
+    assert!(
+        problem.contains("saved-apart") && problem.contains("low"),
+        "{problem}"
+    );
+    let area = GOOD.replace(
+        "shape = \"split over files\"",
+        "shape = \"plain\"\narea = \"billing\"",
+    );
+    assert!(key_problem(&area).contains("billing"));
+    let set = format!("set = \"secret\"\n{GOOD}");
+    assert!(key_problem(&set).contains("secret"));
+}
+
+#[test]
+fn a_trap_has_no_shape_severity_or_area() {
+    let text = GOOD.replace(
+        "expect = \"no finding\"",
+        "expect = \"no finding\"\nshape = \"plain\"",
+    );
+    let problem = key_problem(&text);
+    assert!(problem.contains("log-after-write"), "{problem}");
+}
+
+#[test]
+fn a_place_in_another_script_resolves_to_its_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = "src/zahlung/übersicht.ts";
+    app(
+        dir.path(),
+        "acme-x",
+        &[(file, "const a = 1\nawait prüfeKarte(注文)\n")],
+    );
+    app(
+        dir.path(),
+        "acme-x-right",
+        &[(file, "await prüfeKarteEinmal(注文)\n")],
+    );
+    let text = format!(
+        r#"
+app = "acme-x"
+twin = "acme-x-right"
+[[rule]]
+id = "ARCH-EXAMPLE-1"
+story = 1664
+severity = ["medium", "high"]
+[[case]]
+id = "geprüft"
+rule = "ARCH-EXAMPLE-1"
+expect = "finding"
+shape = "plain"
+note = "n"
+places = [{{ file = "{file}", marker = "await prüfeKarte(注文)" }}]
+twin = [{{ file = "{file}", marker = "prüfeKarteEinmal" }}]
+"#
+    );
+    let key = resolve(&parse_key(&text, "k.toml").unwrap(), dir.path()).expect("resolves");
+    assert_eq!(key.cases[0].places[0].file, file);
+    assert_eq!(
+        (key.cases[0].places[0].first, key.cases[0].places[0].last),
+        (2, 2)
+    );
+}
+
+#[test]
+fn a_very_long_line_and_a_very_long_marker_resolve() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = format!("await save({})", "x".repeat(20_000));
+    let line = format!("{marker}{}", "y".repeat(80_000));
+    app(
+        dir.path(),
+        "acme-x",
+        &[("src/a.ts", &format!("one\n{line}\n"))],
+    );
+    app(
+        dir.path(),
+        "acme-x-right",
+        &[("src/a.ts", "await saveBoth()\n")],
+    );
+    let text = GOOD
+        .replace("await saveFirst(", &marker)
+        .replace(
+            "  { file = \"src/b.ts\", marker = \"await saveSecond(\" },\n",
+            "",
+        )
+        .replace(", span = 3", "");
+    let mut key = parse_key(&text, "k.toml").unwrap();
+    key.cases.truncate(1);
+    let key = resolve(&key, dir.path()).expect("resolves");
+    assert_eq!(key.cases[0].places[0].first, 2);
+}
+
+#[test]
+fn a_damaged_app_file_fails_naming_the_case() {
+    let dir = tempfile::tempdir().unwrap();
+    good_apps(dir.path());
+    // Bytes that are not text where a place is read.
+    std::fs::write(dir.path().join("acme-x/src/a.ts"), [0xff, 0xfe, 0x00, 0xc3]).unwrap();
+    let err = resolve(&parse_key(GOOD, "k.toml").unwrap(), dir.path()).unwrap_err();
+    assert!(err.to_string().contains("saved-apart"), "{err}");
 }

@@ -11,7 +11,9 @@ mod rehearsal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use camerata::arch_proof::key::{clashes, load_keys, rules_of, Expect, Lines, ResolvedKey};
+use camerata::arch_proof::key::{
+    clashes, load_keys, rules_of, Area, Expect, Lines, ResolvedKey, Shape,
+};
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
 
 /// The architecture rules of the stories that do not start with `ARCH-` (#1669). When one of
@@ -25,7 +27,14 @@ const ARCH_UI_RULES: [&str; 4] = [
 
 /// How many rules the frozen list held when it was written. It may only go down: raising it
 /// means a rule entered the library with no proof.
-const UNPROVEN_AT_MOST: usize = 48;
+const UNPROVEN_AT_MOST: usize = 47;
+
+/// The gaps `shapes-to-plant.txt` held when it was written: shapes a rule lacks plus cases an
+/// area lacks. It may only go down.
+const SHAPE_GAPS_AT_MOST: usize = 160;
+
+/// Planted cases each of payments, sign in and the app against its server needs (#1663).
+const AREA_CASES: usize = 12;
 
 /// Words that would tell a reader where a case is, as whole words in any letter case.
 const GIVEAWAYS: [&str; 26] = [
@@ -442,4 +451,81 @@ fn the_saved_answers_hold_no_text_of_a_key() {
             }
         }
     }
+}
+
+/// The gaps of the stricter proof, as `shapes-to-plant.txt` writes them, and their sum.
+fn shape_gaps(keys: &[ResolvedKey]) -> (Vec<String>, usize) {
+    let mut lines = Vec::new();
+    let mut total = 0;
+    for rule in rules_of(keys).into_keys() {
+        let have: BTreeSet<Shape> = keys
+            .iter()
+            .flat_map(|k| &k.cases)
+            .filter(|c| c.rule == rule && c.expect == Expect::Finding)
+            .filter_map(|c| c.shape)
+            .collect();
+        let missing: Vec<&str> = Shape::ALL
+            .into_iter()
+            .filter(|s| !have.contains(s))
+            .map(Shape::word)
+            .collect();
+        if !missing.is_empty() {
+            total += missing.len();
+            lines.push(format!("{rule}: {}", missing.join(", ")));
+        }
+    }
+    for area in Area::ALL {
+        let planted = keys
+            .iter()
+            .flat_map(|k| &k.cases)
+            .filter(|c| c.expect == Expect::Finding && c.area == Some(area))
+            .count();
+        if planted < AREA_CASES {
+            total += AREA_CASES - planted;
+            lines.push(format!(
+                "area {}: {} more",
+                area.word(),
+                AREA_CASES - planted
+            ));
+        }
+    }
+    (lines, total)
+}
+
+#[test]
+fn every_rule_is_planted_in_all_six_shapes_or_its_gap_is_on_the_frozen_list() {
+    let (gaps, total) = shape_gaps(&keys());
+    let listed: Vec<String> = std::fs::read_to_string(fixtures_root().join("shapes-to-plant.txt"))
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        gaps, listed,
+        "shapes-to-plant.txt must name exactly the gaps the keys leave: a closed gap comes off it"
+    );
+    assert!(
+        total <= SHAPE_GAPS_AT_MOST,
+        "the gaps grew to {total}: a new rule or case comes with its six shapes"
+    );
+}
+
+#[test]
+fn the_shape_list_fails_when_a_rule_lacks_a_shape_it_does_not_name() {
+    // The check above, over the keys with one more rule planted in one shape only.
+    let mut keys = keys();
+    let mut extra = keys[0].cases[0].clone();
+    extra.id = "one-shape-only".into();
+    extra.rule = "ARCH-NEW-ONE-SHAPE-1".into();
+    extra.shape = Some(Shape::Plain);
+    extra.area = None;
+    let mut rule = keys[0].rules[0].clone();
+    rule.id = "ARCH-NEW-ONE-SHAPE-1".into();
+    keys[0].rules.push(rule);
+    keys[0].cases.push(extra);
+    let (gaps, total) = shape_gaps(&keys);
+    assert!(gaps.contains(&"ARCH-NEW-ONE-SHAPE-1: behind a helper, split over files, across parts, other names, long file".to_string()));
+    assert_eq!(total, shape_gaps(&self::keys()).1 + 5);
 }

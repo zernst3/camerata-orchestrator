@@ -206,6 +206,39 @@ fn the_command_line_has_the_bar_and_the_slack_as_settings() {
         Probe::try_parse_from(["x", "compare"]).is_err(),
         "a run is required"
     );
+    let probe = Probe::try_parse_from(["x", "compare", "a.zip"]).unwrap();
+    let ArchProofCommand::Compare {
+        sealed_share,
+        minor_share,
+        ..
+    } = probe.command
+    else {
+        panic!("compare")
+    };
+    assert_eq!((sealed_share, minor_share), (90, 80), "the table's shares");
+    let probe = Probe::try_parse_from([
+        "x",
+        "compare",
+        "a.zip",
+        "--sealed-share",
+        "95",
+        "--minor-share",
+        "100",
+    ])
+    .unwrap();
+    let ArchProofCommand::Compare {
+        sealed_share,
+        minor_share,
+        ..
+    } = probe.command
+    else {
+        panic!("compare")
+    };
+    assert_eq!((sealed_share, minor_share), (95, 100));
+    assert!(
+        Probe::try_parse_from(["x", "compare", "a.zip", "--minor-share", "101"]).is_err(),
+        "a share is at most 100"
+    );
     assert!(
         Probe::try_parse_from(["x", "build"]).is_err(),
         "--into is required"
@@ -248,4 +281,38 @@ fn the_compare_command_reads_each_runs_state_folder() {
         line,
         "camerata arch-proof compare /runs/1/state /runs/2/state /runs/3/state --json /notes/proof.json"
     );
+}
+
+#[test]
+fn the_notes_are_written_whole_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.json");
+    write_notes(&path, &json!({ "bar": 3 })).expect("writes");
+    let read: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(read, json!({ "bar": 3 }));
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1, "no side file is left behind");
+}
+
+#[test]
+fn a_refused_notes_write_fails_naming_the_path_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder cannot be made under a file, whoever runs the test.
+    let blocker = dir.path().join("a-file");
+    std::fs::write(&blocker, "x").unwrap();
+    let path = blocker.join("notes.json");
+    let err = write_notes(&path, &json!({})).unwrap_err();
+    assert!(err.to_string().contains("notes.json"), "{err}");
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+
+    // A notes path that is a folder: the old content stays and no side file is left.
+    let folder = dir.path().join("notes-folder");
+    std::fs::create_dir(&folder).unwrap();
+    let err = write_notes(&folder, &json!({})).unwrap_err();
+    assert!(err.to_string().contains("notes-folder"), "{err}");
+    assert!(folder.is_dir());
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 2, "{left:?}");
 }

@@ -120,13 +120,21 @@ fn the_json_holds_every_rule_with_its_verdict_and_counts() {
     let mut second = perfect_rows();
     second.remove(1);
     let (runs, verdicts) = judged(vec![perfect_rows(), second, perfect_rows()], 3);
-    let value = json(&runs, &verdicts, 3);
+    let value = json(&runs, &verdicts, &Bar::from(3));
     assert_eq!(value["bar"], json!(3));
+    assert_eq!(
+        (value["sealed_share"].clone(), value["minor_share"].clone()),
+        (json!(90), json!(80))
+    );
     assert_eq!(value["runs"], json!(["run-1", "run-2", "run-3"]));
     let rule = &value["rules"][RULE];
     assert_eq!(rule["verdict"], json!("below the bar"));
     assert_eq!(rule["story"], json!(1664));
-    assert_eq!(rule["cases"]["page-and-route"], json!(2));
+    assert_eq!(rule["cases"]["page-and-route"]["found"], json!(2));
+    assert_eq!(
+        rule["cases"]["page-and-route"]["class"],
+        json!("high or critical")
+    );
     assert_eq!(rule["missed"].as_array().unwrap().len(), 1);
     assert_eq!(value["rules"][OTHER]["verdict"], json!("passes"));
 }
@@ -176,7 +184,10 @@ fn the_smoke_test_names_one_miss_and_one_wrong_report() {
         out.contains("(story 1664), judged in 1 run: below the bar"),
         "{out}"
     );
-    assert!(out.contains("  saved-apart found in 0 of 1 run\n"), "{out}");
+    assert!(
+        out.contains("  saved-apart found in 0 of 1 run (high or critical)\n"),
+        "{out}"
+    );
     assert!(!all_pass(&verdicts));
 }
 
@@ -185,4 +196,17 @@ fn one_run_is_one_run() {
     assert_eq!(super::runs(1), "1 run");
     assert_eq!(super::runs(0), "0 runs");
     assert_eq!(super::runs(3), "3 runs");
+}
+
+#[test]
+fn a_wrong_row_with_a_very_long_path_in_another_script_is_written_whole() {
+    let long = format!("app/{}/結算.ts", "ü".repeat(3_000));
+    let mut rows = perfect_rows();
+    rows.push(row("acme/acme-x-right", &long, 9, RULE, "high"));
+    let (runs, verdicts) = judged(vec![rows], 1);
+    let out = text(&runs, &verdicts, 1);
+    assert!(
+        out.contains(&format!("acme-x-right {long}:9")),
+        "the place is written whole"
+    );
 }

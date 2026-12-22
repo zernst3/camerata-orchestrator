@@ -337,3 +337,45 @@ fn a_state_folder_with_one_saved_run_is_read_as_that_run() {
     let problem = run_problem(run_from_path(state.path()));
     assert!(problem.contains("2 saved runs"), "{problem}");
 }
+
+// ── Edges and damage (#1661 points 1 and 5) ───────────────────────────────────────────────────
+
+#[test]
+fn a_saved_run_with_no_finding_reads_as_no_rows_with_its_repositories() {
+    let input = rows_from_report(&saved_report(vec![]), "empty").expect("reads");
+    assert!(input.rows.is_empty());
+    assert_eq!(input.repos, ["acme/acme-x", "acme/acme-x-right"]);
+}
+
+#[test]
+fn a_cut_off_report_or_package_fails_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = saved_report(vec![finding("ARCH-EXAMPLE-1", "high")]);
+    let cut = dir.path().join("report.json");
+    std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
+    assert!(run_problem(run_from_path(&cut)).contains("report.json"));
+
+    let good = package(
+        dir.path(),
+        &[
+            ("all-findings.json", json!([exported_row()]).to_string()),
+            (
+                "inspection.json",
+                json!({ "provenance": { "repos": ["acme/acme-x"] } }).to_string(),
+            ),
+        ],
+    );
+    let bytes = std::fs::read(&good).unwrap();
+    let cut_zip = dir.path().join("cut.zip");
+    std::fs::write(&cut_zip, &bytes[..bytes.len() / 2]).unwrap();
+    assert!(run_problem(run_from_path(&cut_zip)).contains("cut.zip"));
+}
+
+#[test]
+fn a_row_in_another_script_with_a_very_long_path_reads_as_written() {
+    let long = format!("src/{}/結算.ts", "ü".repeat(5_000));
+    let mut f = finding("ARCH-EXAMPLE-1", "high");
+    f.path = long.clone();
+    let input = rows_from_report(&saved_report(vec![f]), "r").expect("reads");
+    assert_eq!(input.rows[0].path, long);
+}

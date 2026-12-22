@@ -19,6 +19,7 @@
 //! id = "stock-read-then-written"
 //! rule = "ARCH-ATOMIC-UPDATE-1"
 //! expect = "finding"
+//! shape = "plain"
 //! note = "Stock is read, checked in the app and written in a second call."
 //! places = [{ file = "lib/stock.ts", marker = ".update({ stock: product.stock - quantity })" }]
 //! twin = [{ file = "lib/stock.ts", marker = "rpc('reserve_stock'" }]
@@ -26,7 +27,11 @@
 //!
 //! `expect` is `finding` (a planted fault) or `no finding` (a trap: code that looks wrong and is
 //! right). `span` on a place counts the lines the fault covers from its marker on (1 when left
-//! out).
+//! out). A planted case names its `shape` (one of the six of #1663: `plain`, `behind a helper`,
+//! `split over files`, `across parts`, `other names`, `long file`) and may give its own
+//! `severity` (inside its rule's range; its rule's highest otherwise) and its `area`
+//! (`payments`, `sign in` or `app and server`, the parts held to twelve cases). A key is `open`
+//! unless it says `set = "sealed"`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -96,6 +101,77 @@ pub enum Expect {
     NoFinding,
 }
 
+/// How a planted case is hidden: the six shapes of the same fault #1663 asks for, so that one
+/// planted case per rule never stands for every way the fault is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Shape {
+    /// The plain one, in one file.
+    Plain,
+    /// Hidden behind a helper, a hook or a shared client.
+    BehindAHelper,
+    /// Split over two files that do not name each other.
+    SplitOverFiles,
+    /// In another part of the app than its counterpart (page and server, server and job).
+    AcrossParts,
+    /// With other names than the usual ones, and a comment that says all is well.
+    OtherNames,
+    /// Inside a long file with correct code of the same kind around it.
+    LongFile,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 6] = [
+        Shape::Plain,
+        Shape::BehindAHelper,
+        Shape::SplitOverFiles,
+        Shape::AcrossParts,
+        Shape::OtherNames,
+        Shape::LongFile,
+    ];
+
+    /// The word a key writes for the shape.
+    pub fn word(self) -> &'static str {
+        match self {
+            Shape::Plain => "plain",
+            Shape::BehindAHelper => "behind a helper",
+            Shape::SplitOverFiles => "split over files",
+            Shape::AcrossParts => "across parts",
+            Shape::OtherNames => "other names",
+            Shape::LongFile => "long file",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Shape> {
+        Shape::ALL.into_iter().find(|s| s.word() == word)
+    }
+}
+
+/// The parts of an app #1663 holds to twelve planted cases instead of six.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Area {
+    Payments,
+    SignIn,
+    /// The app against its server.
+    AppAndServer,
+}
+
+impl Area {
+    pub const ALL: [Area; 3] = [Area::Payments, Area::SignIn, Area::AppAndServer];
+
+    /// The word a key writes for the area.
+    pub fn word(self) -> &'static str {
+        match self {
+            Area::Payments => "payments",
+            Area::SignIn => "sign in",
+            Area::AppAndServer => "app and server",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Area> {
+        Area::ALL.into_iter().find(|a| a.word() == word)
+    }
+}
+
 /// A rule the key proves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyRule {
@@ -125,6 +201,13 @@ pub struct KeyCase {
     pub places: Vec<Place>,
     /// Where the twin does the same thing right.
     pub twin: Vec<Place>,
+    /// The planted fault's own severity, when it is lower than its rule's highest (a case is as
+    /// severe as its rule's highest severity otherwise). A trap has none.
+    pub severity: Option<Severity>,
+    /// How the planted fault is hidden. Every planted case has one; a trap has none.
+    pub shape: Option<Shape>,
+    /// The part of the app it is in, for the parts held to twelve cases.
+    pub area: Option<Area>,
 }
 
 /// One key, as written.
@@ -136,6 +219,9 @@ pub struct Key {
     pub twin: String,
     pub rules: Vec<KeyRule>,
     pub cases: Vec<KeyCase>,
+    /// A sealed key (`set = "sealed"`): its faults are kept from every developer and used once,
+    /// for the final figure, so the bar for its high and critical cases is a share, not all.
+    pub sealed: bool,
 }
 
 /// The lines of one file a place covers, both ends included.
@@ -154,6 +240,9 @@ pub struct ResolvedCase {
     pub expect: Expect,
     pub places: Vec<Lines>,
     pub twin: Vec<Lines>,
+    pub severity: Option<Severity>,
+    pub shape: Option<Shape>,
+    pub area: Option<Area>,
 }
 
 /// A key with every place found.
@@ -163,6 +252,7 @@ pub struct ResolvedKey {
     pub twin: String,
     pub rules: Vec<KeyRule>,
     pub cases: Vec<ResolvedCase>,
+    pub sealed: bool,
 }
 
 // ── The key as written ───────────────────────────────────────────────────────────────────
@@ -172,6 +262,8 @@ pub struct ResolvedKey {
 struct RawKey {
     app: String,
     twin: String,
+    #[serde(default)]
+    set: Option<String>,
     #[serde(default)]
     rule: Vec<RawRule>,
     #[serde(default)]
@@ -196,6 +288,12 @@ struct RawCase {
     places: Vec<RawPlace>,
     #[serde(default)]
     twin: Vec<RawPlace>,
+    #[serde(default)]
+    severity: Option<String>,
+    #[serde(default)]
+    shape: Option<String>,
+    #[serde(default)]
+    area: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -226,6 +324,15 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
     if raw.app == raw.twin {
         return Err(fail(format!("the twin of {} is the app itself", raw.app)));
     }
+    let sealed = match raw.set.as_deref() {
+        None | Some("open") => false,
+        Some("sealed") => true,
+        Some(other) => {
+            return Err(fail(format!(
+                "set {other} is neither \"open\" nor \"sealed\""
+            )))
+        }
+    };
     let mut rules = Vec::new();
     for r in raw.rule {
         if rules.iter().any(|k: &KeyRule| k.id == r.id) {
@@ -280,6 +387,46 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
         if expect == Expect::Finding && c.twin.is_empty() {
             return Err(problem("is planted and has no twin place"));
         }
+        if expect == Expect::NoFinding
+            && (c.shape.is_some() || c.severity.is_some() || c.area.is_some())
+        {
+            return Err(problem("is a trap: it has no shape, severity or area"));
+        }
+        let shape =
+            match c.shape.as_deref() {
+                Some(word) => Some(Shape::parse(word).ok_or_else(|| {
+                    problem(&format!("shape {word} is not one of the six shapes"))
+                })?),
+                None if expect == Expect::Finding => {
+                    return Err(problem("is planted and names no shape"));
+                }
+                None => None,
+            };
+        let area = match c.area.as_deref() {
+            Some(word) => Some(
+                Area::parse(word).ok_or_else(|| problem(&format!("area {word} is not an area")))?,
+            ),
+            None => None,
+        };
+        let severity = match c.severity.as_deref() {
+            Some(word) => {
+                let severity = Severity::parse(word)
+                    .ok_or_else(|| problem(&format!("{word} is not a severity")))?;
+                let range = rules
+                    .iter()
+                    .find(|r| r.id == c.rule)
+                    .map(|r| r.severity)
+                    .filter(|range| range.min <= severity && severity <= range.max);
+                if range.is_none() {
+                    return Err(problem(&format!(
+                        "severity {word} is outside the range of rule {}",
+                        c.rule
+                    )));
+                }
+                Some(severity)
+            }
+            None => None,
+        };
         let place = |p: RawPlace| -> Result<Place, ProofError> {
             if p.marker.trim().is_empty() || p.file.trim().is_empty() {
                 return Err(problem("a place needs a file and a marker"));
@@ -302,6 +449,9 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
             note: c.note,
             places,
             twin,
+            severity,
+            shape,
+            area,
         });
     }
     Ok(Key {
@@ -309,6 +459,7 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
         twin: raw.twin,
         rules,
         cases,
+        sealed,
     })
 }
 
@@ -385,6 +536,9 @@ pub fn resolve(key: &Key, apps: &Path) -> Result<ResolvedKey, ProofError> {
             expect: case.expect,
             places,
             twin,
+            severity: case.severity,
+            shape: case.shape,
+            area: case.area,
         });
     }
     Ok(ResolvedKey {
@@ -392,6 +546,7 @@ pub fn resolve(key: &Key, apps: &Path) -> Result<ResolvedKey, ProofError> {
         twin: key.twin.clone(),
         rules: key.rules.clone(),
         cases,
+        sealed: key.sealed,
     })
 }
 

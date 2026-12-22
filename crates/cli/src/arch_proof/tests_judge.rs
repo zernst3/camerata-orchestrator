@@ -49,6 +49,9 @@ pub(super) fn key() -> ResolvedKey {
                 expect: Expect::Finding,
                 places: vec![lines("app/checkout.ts", 20, 24)],
                 twin: vec![lines("app/checkout.ts", 20, 20)],
+                severity: None,
+                shape: Some(Shape::Plain),
+                area: None,
             },
             ResolvedCase {
                 id: "page-and-route".into(),
@@ -56,6 +59,9 @@ pub(super) fn key() -> ResolvedKey {
                 expect: Expect::Finding,
                 places: vec![lines("app/page.tsx", 10, 10), lines("app/route.ts", 40, 41)],
                 twin: vec![lines("app/route.ts", 40, 40)],
+                severity: None,
+                shape: Some(Shape::AcrossParts),
+                area: Some(Area::AppAndServer),
             },
             ResolvedCase {
                 id: "log-only".into(),
@@ -63,6 +69,9 @@ pub(super) fn key() -> ResolvedKey {
                 expect: Expect::NoFinding,
                 places: vec![lines("app/audit.ts", 7, 7)],
                 twin: vec![],
+                severity: None,
+                shape: None,
+                area: None,
             },
             ResolvedCase {
                 id: "no-time-limit".into(),
@@ -70,8 +79,12 @@ pub(super) fn key() -> ResolvedKey {
                 expect: Expect::Finding,
                 places: vec![lines("lib/pay.ts", 12, 12)],
                 twin: vec![lines("lib/pay.ts", 12, 12)],
+                severity: None,
+                shape: Some(Shape::Plain),
+                area: Some(Area::Payments),
             },
         ],
+        sealed: false,
     }
 }
 
@@ -291,7 +304,11 @@ fn a_row_counts_under_every_rule_it_carries() {
     r.rules.push(OTHER.into());
     let result = judge_run("r", &both([r].to_vec()), &[key()], 3);
     assert_eq!(rule_run(&result, OTHER).found.len(), 1);
-    assert_eq!(result.outside_the_key.get("acme-x"), Some(&1));
+    assert_eq!(
+        result.outside_the_key.get("acme-x"),
+        Some(&1),
+        "a row that reports no problem is not counted"
+    );
 }
 
 #[test]
@@ -301,8 +318,15 @@ fn rows_of_rules_no_key_proves_are_counted_by_app_and_other_repos_ignored() {
     rows.push(row("acme-x-right", "app/x.ts", 1, "SEC-ONE-1", "high"));
     rows.push(row("acme-x-right", "app/y.ts", 1, "SEC-TWO-1", "high"));
     rows.push(row("someone/elsewhere", "app/x.ts", 1, RULE, "high"));
+    let mut observed = row("acme-x", "app/z.ts", 1, "SEC-THREE-1", "info");
+    observed.kind = "convention_observed".into();
+    rows.push(observed);
     let result = judge_run("r", &both(rows.to_vec()), &[key()], 3);
-    assert_eq!(result.outside_the_key.get("acme-x"), Some(&1));
+    assert_eq!(
+        result.outside_the_key.get("acme-x"),
+        Some(&1),
+        "a row that reports no problem is not counted"
+    );
     assert_eq!(result.outside_the_key.get("acme-x-right"), Some(&2));
     assert!(
         rule_run(&result, RULE).wrong.is_empty(),
@@ -366,9 +390,18 @@ fn three_perfect_runs_pass_the_bar_of_three() {
     let v = verdict_of(&runs, 3);
     assert_eq!(v.verdict, Verdict::Passes);
     assert_eq!(v.runs_judged, 3);
+    let tally: Vec<_> = v
+        .cases
+        .iter()
+        .map(|c| (c.case.as_str(), c.found, c.class))
+        .collect();
     assert_eq!(
-        v.cases,
-        vec![("order-split".into(), 3), ("page-and-route".into(), 3)]
+        tally,
+        [
+            ("order-split", 3, CaseClass::Major),
+            ("page-and-route", 3, CaseClass::Major)
+        ],
+        "a case is as severe as its rule's highest severity unless it says otherwise"
     );
     assert_eq!((v.severity_outside, v.severity_checked), (0, 6));
     assert_eq!(v.story, 1664);
@@ -490,4 +523,242 @@ fn every_rule_of_every_key_gets_a_verdict_in_rule_order() {
 fn a_bar_of_zero_is_read_as_one() {
     let v = verdict_of(&[], 0);
     assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 0, bar: 1 });
+}
+
+// ── The bar of #1663: every open high and critical case in every run, the sealed ones in 90 of
+// 100, medium and low cases in 80 of 100, and nothing wrongly reported ──────────────────────────
+
+fn verdict_for(runs: &[RunResult], keys: &[ResolvedKey], rule: &str, bar: Bar) -> RuleVerdict {
+    verdicts(runs, keys, &BTreeMap::new(), bar)
+        .into_iter()
+        .find(|v| v.rule == rule)
+        .expect("a verdict for the rule")
+}
+
+/// `n` runs of `key`, where the runs named in `without` leave out the row at that index of the
+/// perfect rows.
+fn runs_of(key: &ResolvedKey, n: usize, without: &[(usize, usize)]) -> Vec<RunResult> {
+    (1..=n)
+        .map(|i| {
+            let rows: Vec<Row> = perfect_rows()
+                .into_iter()
+                .enumerate()
+                .filter(|(at, _)| !without.contains(&(i, *at)))
+                .map(|(_, r)| r)
+                .collect();
+            judge_run(
+                &format!("run-{i}"),
+                &both(rows),
+                std::slice::from_ref(key),
+                3,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_bar_of_a_number_of_runs_has_the_shares_of_the_table() {
+    assert_eq!(
+        Bar::from(3),
+        Bar {
+            runs: 3,
+            sealed_share: 90,
+            minor_share: 80
+        }
+    );
+}
+
+#[test]
+fn medium_and_low_cases_pass_when_found_in_eighty_of_a_hundred_tries() {
+    let key = key();
+    // OTHER's range is low to medium, so its case is a medium case.
+    let one_miss = runs_of(&key, 5, &[(2, 2)]);
+    let v = verdict_for(&one_miss, std::slice::from_ref(&key), OTHER, Bar::from(5));
+    assert_eq!(v.cases[0].class, CaseClass::Minor);
+    assert_eq!(v.verdict, Verdict::Passes, "4 of 5 is 80 of 100");
+    assert_eq!(v.missed.len(), 1, "the miss is still listed");
+
+    let two_misses = runs_of(&key, 5, &[(2, 2), (4, 2)]);
+    let v = verdict_for(&two_misses, std::slice::from_ref(&key), OTHER, Bar::from(5));
+    let Verdict::Below(reasons) = &v.verdict else {
+        panic!("{:?}", v.verdict)
+    };
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains("medium and low cases found in 3 of 5 tries") && r.contains("80")),
+        "{reasons:?}"
+    );
+}
+
+#[test]
+fn an_open_high_case_missed_once_is_below_the_bar_but_a_case_marked_medium_is_not() {
+    let key = key();
+    let runs = runs_of(&key, 5, &[(3, 1)]);
+    assert!(matches!(
+        verdict_for(&runs, std::slice::from_ref(&key), RULE, Bar::from(5)).verdict,
+        Verdict::Below(_)
+    ));
+    let mut medium = key.clone();
+    medium.cases[1].severity = Some(Severity::Medium);
+    let runs = runs_of(&medium, 5, &[(3, 1)]);
+    let v = verdict_for(&runs, std::slice::from_ref(&medium), RULE, Bar::from(5));
+    assert_eq!(v.cases[1].class, CaseClass::Minor);
+    assert_eq!(v.verdict, Verdict::Passes);
+}
+
+#[test]
+fn sealed_high_cases_pass_when_found_in_ninety_of_a_hundred_tries() {
+    let mut sealed = key();
+    sealed.sealed = true;
+    let keys = std::slice::from_ref(&sealed);
+    // Two high cases over five runs: ten tries.
+    let one_miss = runs_of(&sealed, 5, &[(3, 1)]);
+    let v = verdict_for(&one_miss, keys, RULE, Bar::from(5));
+    assert_eq!(v.cases[0].class, CaseClass::SealedMajor);
+    assert_eq!(v.verdict, Verdict::Passes, "9 of 10 is 90 of 100");
+    let two_misses = runs_of(&sealed, 5, &[(3, 1), (4, 0)]);
+    let v = verdict_for(&two_misses, keys, RULE, Bar::from(5));
+    let Verdict::Below(reasons) = &v.verdict else {
+        panic!("{:?}", v.verdict)
+    };
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains("sealed high and critical cases found in 8 of 10")),
+        "{reasons:?}"
+    );
+}
+
+#[test]
+fn the_shares_are_settings() {
+    let key = key();
+    let runs = runs_of(&key, 5, &[(2, 2)]);
+    let strict = Bar {
+        runs: 5,
+        sealed_share: 90,
+        minor_share: 100,
+    };
+    assert!(matches!(
+        verdict_for(&runs, std::slice::from_ref(&key), OTHER, strict).verdict,
+        Verdict::Below(_)
+    ));
+}
+
+#[test]
+fn a_wrong_report_is_below_the_bar_whatever_the_shares() {
+    let key = key();
+    let mut runs = runs_of(&key, 4, &[]);
+    let mut rows = perfect_rows();
+    rows.push(row("acme/acme-x-right", "lib/pay.ts", 12, OTHER, "low"));
+    runs.push(judge_run(
+        "run-5",
+        &both(rows),
+        std::slice::from_ref(&key),
+        3,
+    ));
+    let v = verdict_for(&runs, std::slice::from_ref(&key), OTHER, Bar::from(5));
+    assert!(matches!(v.verdict, Verdict::Below(_)), "{:?}", v.verdict);
+}
+
+// ── Real size (#1661 point 4): 13 repositories and 8,500 rows, with the work counted ─────────
+
+/// 8,500 rows over 13 repositories: the app, its twin and eleven others. One row in ten carries
+/// a rule of the key, the rest rules no key proves.
+fn rows_at_real_size() -> RunInput {
+    let mut repos = vec!["acme/acme-x".to_string(), "acme/acme-x-right".to_string()];
+    repos.extend((1..=11).map(|n| format!("acme/other-{n}")));
+    let rows = (0..8_500)
+        .map(|n| {
+            let repo = &repos[n % repos.len()];
+            let rule = if n % 10 == 0 { RULE } else { "SEC-ELSEWHERE-1" };
+            row(
+                repo,
+                &format!("src/file-{n}.ts"),
+                n % 400 + 1,
+                rule,
+                "medium",
+            )
+        })
+        .collect();
+    RunInput { rows, repos }
+}
+
+#[test]
+fn a_run_of_thirteen_repositories_and_8500_rows_is_judged_in_bounded_work() {
+    let input = rows_at_real_size();
+    // A key with 30 rules: a judge that looks at every row for every rule does 30 times the work.
+    let mut key = key();
+    for n in 3..=30 {
+        key.rules.push(KeyRule {
+            id: format!("ARCH-EXAMPLE-{n}"),
+            story: 1664,
+            severity: key.rules[0].severity,
+        });
+    }
+    let result = judge_run("run-1", &input, std::slice::from_ref(&key), 3);
+    let cases = key.cases.len();
+    let of_rule = input.rows.iter().filter(|r| r.rules[0] == RULE).count();
+    // Each row is read once, and each row of a rule of the key is held against each case of it.
+    let limit = input.rows.len() * 2 + of_rule * (cases + 2);
+    assert!(
+        result.work <= limit,
+        "{} looks for 8,500 rows, the limit is {limit}",
+        result.work
+    );
+    assert!(result.work >= input.rows.len(), "every row is read");
+    let rule = result.rules.iter().find(|r| r.rule == RULE).unwrap();
+    assert!(rule.judged);
+    assert_eq!(rule.found.len(), 0);
+    let in_the_key = |app: &str| {
+        input
+            .rows
+            .iter()
+            .filter(|r| r.rules[0] == RULE && r.app() == app)
+            .count()
+    };
+    assert_eq!(
+        rule.wrong.len(),
+        in_the_key("acme-x") + in_the_key("acme-x-right")
+    );
+    let outside = input
+        .rows
+        .iter()
+        .filter(|r| r.rules[0] != RULE && r.app() == "acme-x")
+        .count();
+    assert_eq!(result.outside_the_key["acme-x"], outside);
+}
+
+#[test]
+fn a_run_with_no_rows_misses_every_planted_case_and_reports_nothing_wrong() {
+    let result = judge_run("run-1", &both(vec![]), &[key()], 3);
+    let rule = rule_run(&result, RULE);
+    assert!(rule.judged, "the run inspected the app and its twin");
+    assert!(rule.found.is_empty() && rule.wrong.is_empty());
+    let missed: Vec<_> = rule.missed.iter().map(|m| m.case.as_str()).collect();
+    assert_eq!(missed, ["order-split", "page-and-route"]);
+    assert!(result.outside_the_key.is_empty());
+}
+
+#[test]
+fn a_run_with_one_row_finds_that_case_only() {
+    let result = judge_run("run-1", &both(perfect_rows()[..1].to_vec()), &[key()], 3);
+    let rule = rule_run(&result, RULE);
+    assert_eq!(rule.found.len(), 1);
+    assert_eq!(rule.missed.len(), 1);
+    assert_eq!(rule_run(&result, OTHER).missed.len(), 1);
+}
+
+#[test]
+fn one_try_is_one_try() {
+    let key = key();
+    let runs = runs_of(&key, 1, &[(1, 2)]);
+    let v = verdict_for(&runs, std::slice::from_ref(&key), OTHER, Bar::from(1));
+    let Verdict::Below(reasons) = &v.verdict else {
+        panic!("{:?}", v.verdict)
+    };
+    assert!(
+        reasons.iter().any(|r| r.contains("found in 0 of 1 try,")),
+        "{reasons:?}"
+    );
 }

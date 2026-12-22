@@ -10,6 +10,9 @@ only when its planted cases are found in three real runs out of three and its tw
 - `answers/`: the saved finder answers the playback test plays, one per planted case.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
+- `shapes-to-plant.txt`: the shapes each rule still lacks (six shapes of each fault) and the
+  planted cases payments, sign in and the app against its server still lack (twelve each). It
+  must match the keys exactly and may only shrink.
 
 Every name here is made up. docs/TECHNICAL.md, section 6z2a, describes the key, the compare and
 the tests.
@@ -40,6 +43,9 @@ camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --json NOTES.jso
 ```
 
 It prints each rule: passes the bar, below the bar (naming each case missed and each row wrongly
-reported) or not enough runs, and the severities against each rule's range. `--json` writes the
+reported) or not enough runs, and the severities against each rule's range. The bar is the table
+of #1663: every open high and critical case in every run, sealed high and critical cases in 90 of
+100 tries, medium and low cases in 80 of 100, and nothing wrongly reported. `--bar`,
+`--sealed-share` and `--minor-share` change it. `--json` writes the
 same result for the private notes. Exit 0 every rule passes, 1 one does not, 2 the compare could
 not run. Real-run figures go in private notes only, never in this repository.

@@ -370,5 +370,17 @@
     "why": "A failed save stays shown as saved.",
     "business": "Customers lose items they thought they saved.",
     "fix": "Check the answer, put the old value back and say so."
+  },
+  {
+    "app": "acme-arch-shop",
+    "path": "app/api/admin/orders/route.ts",
+    "code": "export async function GET(request: Request) {",
+    "label": "ARCH-SERVER-AUTHZ-1",
+    "severity": "high",
+    "title": "The admin orders API does not check who is calling",
+    "what": "GET /api/admin/orders returns every order with the customer's email and checks no role itself; only middleware.ts stands in front of it.",
+    "why": "A matcher that misses a path, a request that skips the middleware or a later refactor leaves the route open to anyone signed in or not.",
+    "business": "Customer emails and order history can leak to anyone who finds the address.",
+    "fix": "Check the admin role in the route handler too, with the same helper the other admin routes use."
   }
 ]

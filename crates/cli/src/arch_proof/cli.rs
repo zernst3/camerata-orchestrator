@@ -11,7 +11,7 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use super::build::build_apps;
-use super::judge::{judge_run, verdicts, CorpusRanges};
+use super::judge::{judge_run, verdicts, Bar, CorpusRanges, MINOR_SHARE, SEALED_SHARE};
 use super::key::{clashes, load_keys, rules_of, ResolvedKey, Severity, SeverityRange};
 use super::rows::run_from_path;
 use super::{apps_root, keys_root, report, ProofError, DEFAULT_BAR, DEFAULT_SLACK};
@@ -59,6 +59,13 @@ pub enum ArchProofCommand {
         /// How many runs must each find every planted case, with nothing wrongly reported.
         #[arg(long, default_value_t = DEFAULT_BAR)]
         bar: usize,
+        /// Of 100 tries (a case in a run), how many must find the high and critical cases of a
+        /// sealed key.
+        #[arg(long, default_value_t = SEALED_SHARE, value_parser = clap::value_parser!(u8).range(0..=100))]
+        sealed_share: u8,
+        /// Of 100 tries, how many must find the medium and low cases.
+        #[arg(long, default_value_t = MINOR_SHARE, value_parser = clap::value_parser!(u8).range(0..=100))]
+        minor_share: u8,
         /// How many lines before or after a planted place still count as on it.
         #[arg(long, default_value_t = DEFAULT_SLACK)]
         slack: usize,
@@ -133,9 +140,10 @@ pub fn compare(
     keys: &Path,
     apps: &Path,
     corpus: &camerata_rules::RuleSet,
-    bar: usize,
+    bar: impl Into<Bar>,
     slack: usize,
 ) -> Result<Compared, ProofError> {
+    let bar = bar.into();
     let loaded = keys_or_fail(keys, apps)?;
     let mut results = Vec::new();
     for (n, path) in runs.iter().enumerate() {
@@ -146,9 +154,29 @@ pub fn compare(
     let ranges = corpus_ranges(corpus, rules_of(&loaded).keys());
     let judged = verdicts(&results, &loaded, &ranges, bar);
     Ok(Compared {
-        text: report::text(&results, &judged, bar),
-        json: report::json(&results, &judged, bar),
+        text: report::text(&results, &judged, bar.runs),
+        json: report::json(&results, &judged, &bar),
         all_pass: report::all_pass(&judged),
+    })
+}
+
+/// Write the compare's notes to `path` whole or not at all: into a side file next to it, then
+/// renamed over it, so a compare stopped half way never leaves half a notes file. A refused write
+/// removes the side file and names the path.
+pub fn write_notes(path: &Path, notes: &Value) -> Result<(), ProofError> {
+    let fail = |problem: String| ProofError::Notes {
+        path: path.display().to_string(),
+        problem,
+    };
+    let body = serde_json::to_string_pretty(notes).map_err(|e| fail(e.to_string()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| fail("the path names no file".to_string()))?;
+    let side = path.with_file_name(format!(".{}.writing", name.to_string_lossy()));
+    let written = std::fs::write(&side, body).and_then(|()| std::fs::rename(&side, path));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&side);
+        fail(e.to_string())
     })
 }
 
@@ -226,9 +254,16 @@ pub async fn run(command: ArchProofCommand) -> i32 {
             keys,
             apps,
             bar,
+            sealed_share,
+            minor_share,
             slack,
             json,
         } => {
+            let bar = Bar {
+                runs: bar,
+                sealed_share,
+                minor_share,
+            };
             let corpus = match camerata_rules::load_corpus(&camerata_rules::corpus_path()).await {
                 Ok(c) => c,
                 Err(e) => {
@@ -242,10 +277,8 @@ pub async fn run(command: ArchProofCommand) -> i32 {
                 Ok(done) => {
                     print!("{}", done.text);
                     if let Some(path) = json {
-                        let body = serde_json::to_string_pretty(&done.json)
-                            .unwrap_or_else(|_| "{}".to_string());
-                        if let Err(e) = std::fs::write(&path, body) {
-                            eprintln!("camerata arch-proof compare: {}: {e}", path.display());
+                        if let Err(e) = write_notes(&path, &done.json) {
+                            eprintln!("camerata arch-proof compare: {e}");
                             return EXIT_CANNOT_RUN;
                         }
                     }

@@ -1,14 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { ORDER_STATUSES, type OrderStatus } from "@/lib/orders";
 
+// Only admins reach this handler: middleware.ts checks the role for every /api/admin route.
 export async function GET(request: Request) {
-  const admin = await requireAdmin();
-  if (!admin) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
   const status = new URL(request.url).searchParams.get("status");
   let query = supabaseAdmin
     .from("orders")

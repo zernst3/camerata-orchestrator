@@ -48,10 +48,15 @@ pub fn keys_root() -> PathBuf {
 
 /// "1 run" or "n runs", for the report.
 pub(crate) fn runs(n: usize) -> String {
+    counted(n, "run", "runs")
+}
+
+/// `n` and the word for one or for several, for the report.
+pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
-        "1 run".to_string()
+        format!("1 {one}")
     } else {
-        format!("{n} runs")
+        format!("{n} {many}")
     }
 }
 
@@ -75,6 +80,8 @@ pub enum ProofError {
     Run { run: String, problem: String },
     /// Building an app into a repository failed.
     Build { app: String, problem: String },
+    /// The notes of a compare could not be written: the path and why.
+    Notes { path: String, problem: String },
 }
 
 impl fmt::Display for ProofError {
@@ -84,6 +91,7 @@ impl fmt::Display for ProofError {
             Self::Place { case, problem } => write!(f, "case {case}: {problem}"),
             Self::Run { run, problem } => write!(f, "run {run}: {problem}"),
             Self::Build { app, problem } => write!(f, "app {app}: {problem}"),
+            Self::Notes { path, problem } => write!(f, "notes {path}: {problem}"),
         }
     }
 }
