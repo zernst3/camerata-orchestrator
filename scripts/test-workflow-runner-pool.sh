@@ -6,15 +6,13 @@
 #
 #   - every job has a job-level concurrency group with `queue: max` (jobs wait in the group, none is
 #     cancelled by a newer one) and never `cancel-in-progress`;
-#   - with the repository variable RUNNER_LANES set to `on`, every group is a lane: `lane-<class>-ci-<1..4>`, `lane-<class>-ui-<1..3>` or
+#   - with the repository variable RUNNER_LANES set to `on`, every group is a lane: `lane-<class>-ci-<1..4>`, `lane-<class>-ui` or
 #     `lane-small`, where the class is `auto` for a workflow_dispatch (agents, hand runs) and for a
 #     push to feat/gate-* (the merge gate's own CI run) and `people` for every other push and every
 #     pull request. A lane runs one job at a time;
-#   - at most 16 lanes in all (15 today: 8 CI, 6 UI, 1 small), so the check workflows hold at most 16
-#     jobs at once and 4 of the 20 are always left for control jobs;
-#   - one run of CI holds at most 4 lanes, the UI checks 3 (they run on four machines: a class has
-#     three UI lanes and the visual check waits behind a shard), every other workflow 1; one push or
-#     pull request at most 8 (4 CI, 3 UI, 1 small);
+#   - at most 11 lanes in all, so the check workflows hold at most 11 jobs at once. With the agent
+#     builds (MAX_BUILDS, 4) and the cache warm (1) that is 16 of 20: 4 always left for control jobs;
+#   - one run of CI holds at most 4 lanes, every other workflow 1; one push or pull request at most 6;
 #   - pushes and pull requests never use an `auto` lane, dispatches and gate pushes never a `people`
 #     lane (lane-small is shared; no workflow with a lane-small job runs on feat/gate-*), so a burst of
 #     pushes cannot stall the gate's CI run behind it;
@@ -180,7 +178,7 @@ def pushes_branch?(doc, ref)
   Array(push['branches']).any? { |pat| File.fnmatch(pat.to_s, br) }
 end
 POOL = 20; BUILDS = Integer(ENV.fetch('RUNNER_POOL_BUILDS')); WARM = 1; RESERVE = 4
-lane_re = /\A(lane-(people|auto)-(ci-[1-4]|ui-[1-3])|lane-small)\z/
+lane_re = /\A(lane-(people|auto)-(ci-[1-4]|ui)|lane-small)\z/
 all_lanes = {}
 per_run = Hash.new { |h, k| h[k] = {} } # [file, event, ref] => {lane => true}
 $off_all = {}                            # group with lanes off => {[file, job, index, run] => true}
@@ -246,11 +244,11 @@ $off_all.each do |g, owners|
 end
 
 n = all_lanes.length
-fail!("the check workflows use #{n} lanes; at most 16 (#{all_lanes.keys.sort.join(' ')})") if n > 16
-left = POOL - n
-fail!("#{POOL} - #{n} lanes leaves #{left} jobs for control jobs, fewer than #{RESERVE}") if left < RESERVE
+fail!("the check workflows use #{n} lanes; at most 11 (#{all_lanes.keys.sort.join(' ')})") if n > 11
+left = POOL - n - BUILDS - WARM
+fail!("#{POOL} - #{n} lanes - #{BUILDS} builds - #{WARM} cache warm leaves #{left} jobs for control jobs, fewer than #{RESERVE}") if left < RESERVE
 per_run.each do |(f, ev, ref), lanes|
-  cap = f == 'ci.yml' ? 4 : (f == 'ui-checks.yml' ? 3 : 1)
+  cap = f == 'ci.yml' ? 4 : 1
   fail!("one #{ev} run of #{f} on #{ref} can hold #{lanes.length} lanes, more than #{cap}") if lanes.length > cap
 end
 # A push and its pull request start CI, UI checks, Script tests and Red first; the lanes they can hold
@@ -258,7 +256,7 @@ end
 push_lanes = files.flat_map do |f|
   [['push', 'refs/heads/claude/some-branch'], ['pull_request', 'refs/pull/1/merge']].flat_map { |k| per_run.fetch([f, *k], {}).keys }
 end.uniq.length
-fail!("one push with its pull request can hold #{push_lanes} lanes, more than 8") if push_lanes > 8
+fail!("one push with its pull request can hold #{push_lanes} lanes, more than 6") if push_lanes > 6
 
 # the test suite: 2 partitions, the matrix and NEXTEST_PARTITIONS agree
 ci = wf['ci.yml']
@@ -270,7 +268,7 @@ if ci
 end
 
 if $fails.empty?
-  puts "ok: #{n} lanes; #{POOL} - #{n} leaves #{left} for control jobs"
+  puts "ok: #{n} lanes; #{POOL} - #{n} - #{BUILDS} builds - #{WARM} cache warm leaves #{left} for control jobs"
   puts "ok: one CI run holds at most 4 lanes, one push at most #{push_lanes}; pushes and dispatches never share a CI or UI lane; a gate branch push takes the auto lanes"
   puts "ok: RUNNER_LANES unset or not on gives every job a group of its own (no lanes); the suite runs in 2 partitions"
 else
