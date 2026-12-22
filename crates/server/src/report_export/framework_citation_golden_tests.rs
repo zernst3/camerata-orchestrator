@@ -519,6 +519,8 @@ fn without_framework_references(surfaces: &Value) -> (Value, usize) {
         match value {
             Value::Object(map) => {
                 map.remove("framework_references_note");
+                // #490: the package by framework item (inspection.json and the PDF's data).
+                map.remove("framework_items");
                 if let Some(refs) = map.remove("framework_references") {
                     *labels += refs.to_string().matches(MAPPING_LABEL).count();
                 }
@@ -550,10 +552,44 @@ fn without_framework_references(surfaces: &Value) -> (Value, usize) {
         }
     }
     if let Some(Value::Array(sheets)) = out.get_mut("workbook") {
+        use crate::xlsx_export::vocabulary as v;
+        // #490: the Framework items sheet, its line on Start here and the framework rows of the
+        // Glossary (taken out first: one of them is the term "Framework references").
+        sheets.retain(|sheet| sheet["name"] != v::FRAMEWORK_ITEMS);
+        let terms: Vec<&str> = v::FRAMEWORK_GLOSSARY_ENTRIES
+            .iter()
+            .map(|e| e.term)
+            .collect();
         for sheet in sheets.iter_mut() {
+            let name = sheet["name"].as_str().unwrap_or("").to_string();
             let Some(Value::Array(rows)) = sheet.get_mut("rows") else {
                 continue;
             };
+            if name == v::GLOSSARY {
+                rows.retain(|row| {
+                    row.as_array()
+                        .and_then(|cells| cells.first())
+                        .is_none_or(|cell| !terms.iter().any(|t| cell[1] == *t))
+                });
+            }
+            if name == v::START_HERE {
+                rows.retain(|row| {
+                    row.as_array()
+                        .is_none_or(|cells| !cells.iter().any(|c| c[1] == v::FRAMEWORK_ITEMS))
+                });
+                for row in rows.iter_mut() {
+                    let Value::Array(cells) = row else { continue };
+                    if cells.first().is_none_or(|c| c[1] != v::GLOSSARY) {
+                        continue;
+                    }
+                    for cell in cells.iter_mut() {
+                        let count = cell[1].as_str().and_then(|t| t.parse::<i64>().ok());
+                        if let (Some(n), true) = (count, cell[0] == "C") {
+                            cell[1] = Value::from((n - terms.len() as i64).to_string());
+                        }
+                    }
+                }
+            }
             // The disclaimer row above the header.
             rows.retain(|row| {
                 row.as_array().is_none_or(|cells| {

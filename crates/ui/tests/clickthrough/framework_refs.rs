@@ -107,7 +107,7 @@ pub fn mapped_rules(to: &Path) {
 }
 
 /// A JSON file of the export zip.
-fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
+pub fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
     use std::io::Read;
     let mut outer = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
     let mut data = String::new();

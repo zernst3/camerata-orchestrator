@@ -111,6 +111,8 @@ mod anchor;
 #[path = "clickthrough/anthropic_key.rs"]
 mod anthropic_key;
 
+#[path = "clickthrough/framework_items.rs"]
+mod framework_items;
 /// #488: framework references on each finding, read from the package the Export button saves.
 #[path = "clickthrough/framework_refs.rs"]
 mod framework_refs;
