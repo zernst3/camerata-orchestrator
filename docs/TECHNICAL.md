@@ -14770,19 +14770,6 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   hover, the Held tab shows only held rows, and `row-held` marks the row.
 
 
-### The onboarding draft's size limit (#1137)
-
-`POST /api/onboard/draft` is the one route that reads its own body (`onboard_draft_save` in
-`crates/server/src/routes/onboarding.rs`), up to `ONBOARD_DRAFT_BODY_LIMIT_BYTES` (64 MiB). No layer
-was added and no other route's limit moved (`another_route_keeps_the_ordinary_limit` proves it). A
-declared `Content-Length` over the limit is refused before the body is read; a body with none is cut
-at the limit. Both answer 413 with `{"ok": false, "message": ...}`, the sentence from
-`draft_too_large_sentence` (the size when known, the limit, what to do). A body that is not JSON is a
-400 with words. Nothing is kept on either refusal. The app's `save_onboarding_draft` returns the
-reply's `message` on any non-success status (`refusal_message` names the status when there is none),
-and the draft's auto-save shows it once as an error toast, so a draft that will not be restored is
-not lost without a word. A network failure stays quiet; the next save tries again.
-
 ### How the Tree lane reads its sites (#1137, round 2)
 
 The table needs every sub-group's first page before it can draw that group's header, so the lane
