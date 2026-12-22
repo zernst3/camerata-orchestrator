@@ -67,7 +67,7 @@ win="$(printf '%s' "$entries" | spend_windows "$now" "$PROVIDER" "$day_cents" "$
 alerts=""
 reached() { # <label> <reset epoch or null> <alert title>
   local at
-  if [ "$2" = null ]; then at="never (one run alone would pass this cap, so it needs a higher cap)"; else at="$(jq -nr --argjson t "$2" '$t | todate')"; fi
+  if [ "$2" = null ]; then at="unknown (the ledger shows no time when this clears)"; else at="$(jq -nr --argjson t "$2" '$t | todate')"; fi
   echo "spend cap reached: $1, resets at ${at}" >&2
   if [ -z "$alerts" ]; then alerts="$3"; else alerts="${alerts};$3"; fi
 }

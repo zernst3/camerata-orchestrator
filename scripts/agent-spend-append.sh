@@ -19,7 +19,9 @@
 # keeps its empty or partial file and is charged. The review's result-<i>.json is never read here: the strip may delete it.
 # A session whose tokens cannot be read (killed, timed out, no result JSON), an output withheld by the key scan, and a
 # missing output folder after a paid start are STILL charged: the largest single run's cost for the provider in the
-# last 7 days (basis charged-max), or the day cap when there is none (charged-cap). A session that reports a model with
+# last 7 days (basis charged-max), or the day cap when there is none (charged-cap, the smallest fallback there is). The charge is
+# made ONCE per run, on its first unreadable session; the run's other unreadable sessions get a zero entry (charged-covered),
+# and no charged entry ever counts as the largest run (scripts/agent-spend-windows.jq). A session that reports a model with
 # no price row is charged the same way and raises the alert `Spend ledger: model without a price`.
 # One file per session, `entries/<run>-<attempt>-<workflow>-<n>.json`, named so that no two runs collide (a rebase after a
 # rejected push never conflicts) and a repeat of this step adds nothing. A failed write exits 1 and raises
@@ -126,6 +128,7 @@ fi
 # A brand new ledger repository has no entries folder (git keeps no empty folder): create it.
 mkdir -p "${ledger}/entries" || die "could not create the entries folder"
 written=0
+covered=0 # 1 once this run's one charge for unreadable sessions is written
 while IFS=' ' read -r w n file m; do
   [ -n "$w" ] || continue
   cost='{"ok":false}'
@@ -136,7 +139,8 @@ while IFS=' ' read -r w n file m; do
     cents="$(printf '%s' "$cost" | jq -r '.cost_cents')"; basis=computed
   else
     [ -n "$charge_cents" ] || die "a session could not be priced and the day cap for ${PROVIDER} is not a positive number to charge instead"
-    cents="$charge_cents"; basis="$charge_basis"
+    # The run is charged the largest run ONCE, however many of its sessions are unreadable: the others get a zero entry.
+    if [ "$covered" = 0 ]; then cents="$charge_cents"; basis="$charge_basis"; covered=1; else cents=0; basis=charged-covered; fi
   fi
   tokens="$(printf '%s' "$cost" | jq -c '.tokens // {input: 0, output: 0, cache_read: 0, cache_write: 0}')"
   name="${RUN_ID}-${RUN_ATTEMPT}-${w}-${n}.json"

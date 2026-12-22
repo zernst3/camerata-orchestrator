@@ -85,7 +85,7 @@ run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=cl
 spend_fixture; export SPEND_PUSH_PAUSE=0
 d="$base/agent-out-w"; mkdir -p "$d"; echo found > "$d/withheld.txt"; echo '{"modelUsage":{"sum":{"inputTokens":5}}}' > "$d/result.json"
 run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9009 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
-[ "$(entries | jq -r '.[0].basis')" = charged-cap ] || fail "a withheld run was not charged: $(entries | jq -c .)"
+[ "$(entries | jq -r '[.[] | select(.basis == "charged-cap")] | length')" = 1 ] || fail "a withheld run was not charged: $(entries | jq -c .)"
 pass "a run whose output is missing or withheld is charged, one that never started a session is not"
 
 # a session that reports a model with no row is charged per ruling 4 and raises the alert
@@ -131,15 +131,20 @@ printf '%s' "$out" | grep -q 'retrying' || fail "the second push was not rejecte
 [ "$(entries | jq -r '[.[].run_id] | sort | join(",")')" = "1,2" ] || fail "two concurrent appends keep both entries: $(entries | jq -c .)"
 # and for real: six appends at once through the script
 spend_fixture; export SPEND_PUSH_PAUSE=0
+add_entry anthropic api 111 3600 8000
+before="$(entries | jq -c '[.[] | select(.run_id == 8000)]')"; before_commits="$(git -C "$base/read" rev-list --count HEAD)"
 i=0; while [ "$i" -lt 6 ]; do
   i=$((i + 1)); mk_build_dir "p$i"
   ( env KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=$((9100 + i)) RUN_ATTEMPT=1 DIR="$base/agent-out-p$i" PAID=true SPEND_PUSH_ATTEMPTS=30 "$APPEND" > "$base/par-$i.out" 2>&1 ) &
 done
 wait
-[ "$(entries | jq 'length')" = 12 ] || fail "six concurrent appends of two sessions each kept $(entries | jq 'length') entries: $(cat "$base"/par-*.out)"
-[ "$(entries | jq '[.[].run_id] | unique | length')" = 6 ] || fail "a run's entries were lost"
+[ "$(entries | jq 'length')" = 13 ] || fail "six concurrent appends of two sessions each kept $(entries | jq 'length') entries: $(cat "$base"/par-*.out)"
+[ "$(entries | jq '[.[].run_id] | unique | length')" = 7 ] || fail "a run's entries were lost"
 # a rebase never drops or rewrites another run's entry: the history only grows
-[ "$(git -C "$base/read" log --format=%s | grep -c 'drop')" = 0 ] || fail "unexpected history"
+[ "$(entries | jq -c '[.[] | select(.run_id == 8000)]')" = "$before" ] || fail "a rebase changed another run's entry"
+[ "$(git -C "$base/read" rev-list --count HEAD)" = $((before_commits + 6)) ] || fail "the history is not the six appends on top of what was there"
+[ "$(git -C "$base/read" log --oneline -- entries | grep -c .)" = $((before_commits + 6)) ] || fail "a commit touched something besides new entries"
+git -C "$base/read" log --diff-filter=DM --name-only --format= | grep -q . && fail "a commit deleted or modified an existing entry"
 pass "two concurrent appends keep both entries"
 
 # a failed append fails red and raises the write failed alert; the push is bounded
@@ -248,15 +253,50 @@ d="$base/agent-out-cut"; mkdir -p "$d/spend"; printf 'build 1\ncritic 1\nbuild 2
 "$here/agent-spend-numbers.sh" "$base/cut-build.json" "$d/spend/build-1.json"; : > "$d/spend/critic-1.json"
 echo '{"modelUsage":{"claude-sonnet-5-5":{"inputTokens":1000000}}}' > "$d/spend/build-2.json"
 run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9500 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
-[ "$(entries | jq -r '[.[] | select(.run_id == 9500)] | map("\(.workflow)-\(.cost_cents)-\(.basis)") | sort | join(",")')" = "build-200-computed,build-3000-charged-max,critic-3000-charged-max" ] \
-  || fail "a pass killed mid-write and a silent critic are charged: $(entries | jq -c '[.[] | select(.run_id == 9500)]')"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9500)] | map("\(.workflow)-\(.cost_cents)-\(.basis)") | sort | join(",")')" = "build-200-computed,build-3000-charged-max,critic-0-charged-covered" ] \
+  || fail "a pass killed mid-write and a silent critic are charged ONCE for the run, not once per session: $(entries | jq -c '[.[] | select(.run_id == 9500)]')"
 run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9501 RUN_ATTEMPT=1 DIR="$base/nonexistent-build-out" PAID=true || fail "$(cat "$base/out")"
 [ "$(entries | jq -r '[.[] | select(.run_id == 9501)] | map(.workflow) | sort | join(",")')" = "build,build,build,critic,critic,critic" ] \
   || fail "a build whose artifact never arrived is charged the most sessions the loop can start: $(entries | jq -c '[.[] | select(.run_id == 9501)]')"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9501) | .cost_cents] | add')" = 3000 ] \
+  || fail "a build whose artifact never arrived is charged the largest run once, not once per session: $(entries | jq -c '[.[] | select(.run_id == 9501)]')"
 d="$base/agent-out-withheld2"; mkdir -p "$d"; echo found > "$d/withheld.txt"
 run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9502 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
 [ "$(entries | jq '[.[] | select(.run_id == 9502)] | length')" = 6 ] || fail "a withheld build is charged the most sessions the loop can start"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9502) | .cost_cents] | add')" = 3000 ] \
+  || fail "a withheld build is charged the largest run once: $(entries | jq -c '[.[] | select(.run_id == 9502)]')"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9502 and .basis == "charged-max")] | length')" = 1 ] || fail "a withheld build has more than one real charge"
 pass "a build session that died at any point is charged"
+
+# an unreadable run with an EMPTY ledger: the day cap (50 dollars here, the one fallback the code has) once, not once per session
+spend_fixture; export SPEND_PUSH_PAUSE=0
+d="$base/agent-out-withheld3"; mkdir -p "$d"; echo found > "$d/withheld.txt"
+run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9510 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
+[ "$(entries | jq -r '[.[] | .cost_cents] | add')" = 5000 ] || fail "a withheld build with an empty ledger is charged the day cap once: $(entries | jq -c .)"
+[ "$(entries | jq -r '[.[] | select(.basis == "charged-cap")] | length')" = 1 ] || fail "more than one charged-cap entry: $(entries | jq -c .)"
+# the charge never becomes the largest run: this provider is not refused after it, as 5000 alone is not above the 5000 day cap
+( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 || fail "one withheld run refused every later run: $(cat "$base/out")"
+pass "an unreadable run is charged once, and its charge is not the largest run"
+
+# the gate refuses while the charge is inside the day, names the real time it clears, and passes again once it has
+# A: a priced run, 1000 cents, 80000 seconds old. B: a run charged in place of an unreadable one, 1000 cents, 3600 seconds old. Day cap 15 dollars.
+spend_fixture; export SPEND_PUSH_PAUSE=0
+add_entry anthropic api 1000 80000 9520; add_entry anthropic api 1000 3600 9521 build charged-max
+if ( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 AGENT_SPEND_CAP_ANTHROPIC_DAY=15 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1; then fail "a charge inside the day was not refused"; fi
+want="$(iso $((SPEND_NOW - 3600 + 86400)))"
+grep -qF "spend cap reached: anthropic day, resets at ${want}" "$base/out" || fail "the refusal does not name the real time the charge leaves the day (${want}): $(cat "$base/out")"
+grep -qi 'never' "$base/out" && fail "the refusal says never although the window clears: $(cat "$base/out")"
+( env SPEND_NOW_EPOCH=$((SPEND_NOW + 82800 + 1)) PROVIDER=anthropic MODELS=claude-sonnet-5-5 AGENT_SPEND_CAP_ANTHROPIC_DAY=15 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 \
+  || fail "the gate still refuses after the day window cleared: $(cat "$base/out")"
+pass "the gate names the real time a charge clears and passes after it"
+
+# PAID=true with an artifact that has files but no session list (the loop never wrote one): one session, the largest run once
+spend_fixture; export SPEND_PUSH_PAUSE=0; add_entry anthropic api 3000 3600 9530
+d="$base/agent-out-nolist"; mkdir -p "$d"; echo 1 > "$d/exit-code.txt"
+run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9531 RUN_ATTEMPT=1 DIR="$d" PAID=true || fail "$(cat "$base/out")"
+[ "$(entries | jq -r '[.[] | select(.run_id == 9531)] | map("\(.workflow)-\(.cost_cents)-\(.basis)") | join(",")')" = "build-3000-charged-max" ] \
+  || fail "PAID=true with no session list is charged one session: $(entries | jq -c '[.[] | select(.run_id == 9531)]')"
+pass "a paid start with no session list is charged one session"
 
 # a brand new ledger repository holds only a README: no entries folder. The check passes, the append creates the folder, the
 # check counts the entry. An entry that is not valid JSON still refuses.
@@ -268,10 +308,15 @@ git -C "$base/seed2" ls-tree --name-only HEAD | grep -qx entries && fail "the fi
 mk_build_dir fresh
 run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9600 RUN_ATTEMPT=1 DIR="$base/agent-out-fresh" PAID=true || fail "the first append to a ledger with only a README failed: $(cat "$base/out")"
 [ "$(entries | jq 'length')" = 2 ] || fail "the first append created no entries: $(cat "$base/out")"
-# 410 + 300 cents so far, the largest run 710: day cap 7.00 dollars is passed (710 + 710 > 700), 20 dollars is not
+# 410 + 300 cents so far, the largest run 710: 14.19 dollars is passed (710 + 710 > 1419), 14.20 is not
 ( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 AGENT_SPEND_CAP_ANTHROPIC_DAY=14.19 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 && fail "the check did not count the first entry"
 ( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 AGENT_SPEND_CAP_ANTHROPIC_DAY=14.20 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 || fail "the check counted too much: $(cat "$base/out")"
-# an entries path that is not a folder, and an entry that is not JSON, still refuse
+# an entries path that is a file, and an entry that is not JSON, still refuse
+spend_fixture; git clone -q "$ledger" "$base/bad0" 2> /dev/null
+( cd "$base/bad0" && git config user.name t && git config user.email t@e.invalid && git rm -rq entries && echo x > entries && git add -A && git commit -q -m file && git push -q origin HEAD:main )
+( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 && fail "an entries path that is a file did not refuse the check"
+mk_build_dir isfile
+if run_append KIND=build PROVIDER=anthropic MODEL=claude-sonnet-5-5 CRITIC_MODEL=claude-opus-5-5 RUN_ID=9610 RUN_ATTEMPT=1 DIR="$base/agent-out-isfile" PAID=true; then fail "an entries path that is a file did not fail the append"; fi
 spend_fixture; git clone -q "$ledger" "$base/bad" 2> /dev/null; echo '{"ts":' > "$base/bad/entries/broken.json"
 ( cd "$base/bad" && git config user.name t && git config user.email t@e.invalid && git add -A && git commit -q -m bad && git push -q origin HEAD:main )
 ( env PROVIDER=anthropic MODELS=claude-sonnet-5-5 "$here/agent-spend-check.sh" ) > "$base/out" 2>&1 && fail "a malformed entry did not refuse"

@@ -104,7 +104,7 @@ before any real brief.
 
 ## What happens
 
-1. **gate** (no key, no environment). `scripts/agent-build-gate.sh` fails the run unless the issue is
+1. **gate** (no model key, no environment; it holds the spend ledger key and the cap secrets, see Spend cap). `scripts/agent-build-gate.sh` fails the run unless the issue is
    open and is an issue (not a pull request), its author is `zernst3`, it has the labels
    `agent-build` and `refined` and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
    the inputs and checks that `base` is a real branch that carries `scripts/in-test-image.sh` (a smoke
@@ -509,8 +509,12 @@ output, cache read and cache write tokens and the turns, summed over every sessi
 "Spend cap"). It is posted on every path: a withheld output, a dead agent and a
 missing section all still get it.
 
-**Trust model.** The gate job has read permissions only; the agent job has the key and no GitHub
-token in its environment; the publish job has write permissions and no key and runs no agent code.
+**Trust model.** The gate job has read permissions only on the repository, no model key, but it holds the spend
+ledger deploy key (write access to the private ledger repository) and the cap secrets, and in this workflow it also
+parses PR text anyone can write, so it runs only repository scripts and never PR code; the agent job has the model
+key and no GitHub token in its environment; the publish job has write permissions and no model key and runs no agent
+code. The `spend` job (ledger deploy key, no model key, no repository write) writes the ledger entries, and
+`spend-alert` (`issues: write`, no key) opens the cap issues.
 Unlike a build, the reviewer reads text that anyone can write (PR and issue comments), so the prompt
 treats all of it as data, and the reviewer has no shell: its tools are Read, Glob and Grep only, and
 Bash, Edit, Write, WebFetch and WebSearch are removed. A Bash allow-list is not enough here: a git
@@ -1079,7 +1083,9 @@ run's cost for that provider in the last 7 days (a run is all its sessions; zero
 cap. That is deterministic and errs to the safe side. The refusal line is
 `spend cap reached: <provider> <day|week>, resets at <UTC time>`. The reset is when the window drops back under the cap
 if nothing new is spent: the oldest entries leave the window one by one until total plus largest run is at or under
-the cap. When one run alone would pass the cap, it says `never` and the cap needs raising. DeepSeek (`openrouter`) spend
+the cap. Charged entries (see below) never count as the largest run, so a run whose output was unreadable cannot make every
+later run refuse. The reset is computed over both windows as they will be then, so it names a real time whenever a
+window clears at all (when entries leave, and when the run that sets the largest run leaves the 7 days). DeepSeek (`openrouter`) spend
 never counts against the Claude (`anthropic`) caps, and the reverse. Subscription entries are not counted in dollars.
 
 **Subscription mode.** A run is a subscription run when the subscription auth secret is present for it (presence only,
@@ -1105,7 +1111,7 @@ with no row (a subagent on another model) is charged as below and opens the aler
 repository. One file per session, `entries/<run id>-<attempt>-<workflow>-<n>.json`:
 `{v, ts (epoch), at (UTC), workflow (build, critic, pre-review or paid-review), provider, model, auth (api or subscription),
 run_id, attempt, tokens {input, output, cache_read, cache_write}, cost_cents, basis}`. `basis` is `computed`, or
-`charged-max` or `charged-cap` when the session is charged instead of priced. Names no other run uses mean a rebase never
+`charged-max`, `charged-cap` or `charged-covered` (a zero entry of a run whose one charge sits on another session) when the session is charged instead of priced. Names no other run uses mean a rebase never
 conflicts and never rewrites another run's entry; a repeat of the append step adds nothing. Entries are never deleted by the
 pipeline (the clone is shallow and reads the whole `entries/` folder; prune old months by hand if it grows). A brand new
 ledger repository holds only a README and has no `entries/` folder: a clone without the folder is an empty ledger (the gate
@@ -1113,10 +1119,12 @@ passes), and the first append creates the folder. An entry that is not valid JSO
 
 - **Charged, not skipped (ruling 4).** A session whose tokens cannot be read (killed, timed out, no result JSON), an output
   withheld by the key scan, a model with no price row, and a job that died before it uploaded anything are charged: the
-  largest single run's cost for that provider in the last 7 days, or the day cap when there is none. Spend that happened is
-  never left out. When the artifact cannot say how many sessions ran (it never arrived, or the key scan withheld it), the run
+  largest single run's cost for that provider in the last 7 days, or the day cap when there is none (the smallest fallback the
+  code has). The charge is made once per run, on its first unreadable session; the run's other unreadable sessions get a zero
+  entry (`charged-covered`), and a charged entry never becomes the largest run. Spend that happened is never left out. When the artifact cannot say how many sessions ran (it never arrived, or the key scan withheld it), the run
   is charged the most sessions it could have started: a build three builder passes and three critic runs (`LOOP_MAX_PASSES`), a
-  review one session per PR (at most four), or one for a group. Overcounting is accepted in three places and never the other
+  review one session per PR (at most four), or one for a group. A paid start whose artifact exists but holds no session list
+  (for example when the commit trailer could not be built) is charged one session, the largest run once. Overcounting is accepted in three places and never the other
   way: a missing artifact when no session had started, a workflow re-run at attempt 2 (it writes new entries for sessions the
   attempt 1 already recorded, since the file names carry the attempt), and the worst-case session count above.
 - **The key.** `SPEND_LEDGER_DEPLOY_KEY` is written to a mode 600 file under `RUNNER_TEMP`, used through `GIT_SSH_COMMAND`

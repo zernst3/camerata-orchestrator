@@ -8,9 +8,11 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 # never `pull_request_target`, so nothing a stranger writes on a public repository starts it.
 # How to dispatch, what the gate checks, the trust model and the cost cap: docs/AGENT_BUILDS.md.
 #
-# Four jobs, credentials split so no job holds both a model key and a write token:
+# Six jobs (gate, agent, report, publish, spend, spend-alert), credentials split so no job holds both a model key and a
+# repository write token:
 #
-#   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
+#   gate      no environment, no model key. contents: read, issues: read. It does hold the spend ledger deploy key and
+#             the cap secrets (the cap check runs last, scripts/agent-spend-check.sh). Checks the issue's author, its
 #             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
 #             saves the issue BODY (never a comment) as the brief.
 #   agent     environment agent-pilot (the key), contents: read and actions: read (only the compile
@@ -18,9 +20,12 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
 #             on a local branch and hands over a git bundle, a summary and the JSON result.
 #   report    runs only after a failure: labels the issue, comments and logs the failure (below).
+#   spend     the ledger deploy key, no model key, no repository write, runs no agent code: writes one ledger entry per
+#             paid session (scripts/agent-spend-append.sh).
+#   spend-alert  issues: write, no key: opens one `spend-cap` issue per cap or ledger alert.
 #   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
 #             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
-#             request and comments the tokens and cost on the issue. A fix round (base = this issue's agent
+#             request and comments the tokens on the issue (no cost is posted). A fix round (base = this issue's agent
 #             branch with one open bot PR) instead fast-forwards that branch and comments on that PR: one PR per story.
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
@@ -276,6 +281,9 @@ jobs:
           # may not have the script yet. The prompt tells the agent to run this copy.
           cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      - name: Mark that a paid session may start
+        id: paid
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
       # sandbox: the agent is the runner user with sudo and docker, so it can reach the job's
@@ -287,7 +295,7 @@ jobs:
       # into this step's env only for that provider, and the Anthropic key only for the other one.
       # `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
       # models, so for an openrouter run the money cap is the OpenRouter key's own credit limit and
-      # the cost shown may be wrong; the OpenRouter dashboard is the source.
+      # the OpenRouter dashboard is the source of what a run cost.
       #
       # Tools: Bash, Read, Edit, Write, Glob and Grep only (`--tools` removes every other built-in,
       # WebFetch and WebSearch included; `--disallowedTools` names those two again). Bash still has
@@ -309,9 +317,6 @@ jobs:
       # through `env -i`), so the prompt can tell it when to stop starting test runs (#1407). The
       # commit trailer is built here too (AGENT_COMMIT_TRAILER) and the builder only copies it
       # (#1399). If either cannot be built the agent does not start.
-      - name: Mark that a paid session may start
-        id: paid
-        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - name: Run the agent
         working-directory: work
         env:

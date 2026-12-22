@@ -38,14 +38,14 @@ spend_fixture() {
   unset GITHUB_OUTPUT
 }
 
-# add_entry <provider> <auth> <cost cents> <age in seconds> <run id> [workflow]
+# add_entry <provider> <auth> <cost cents> <age in seconds> <run id> [workflow] [basis, default computed]
 # Writes one ledger entry straight into the bare repository.
 add_entry() {
   local work="$base/add-$$-$RANDOM"
   git clone -q "$ledger" "$work" 2> /dev/null
-  jq -n --arg p "$1" --arg a "$2" --argjson c "$3" --argjson age "$4" --arg r "$5" --arg w "${6:-build}" --argjson now "$SPEND_NOW" \
+  jq -n --arg p "$1" --arg a "$2" --argjson c "$3" --argjson age "$4" --arg r "$5" --arg w "${6:-build}" --arg b "${7:-computed}" --argjson now "$SPEND_NOW" \
     '{v:1, ts:($now - $age), workflow:$w, provider:$p, model:"m", auth:$a, run_id:($r|tonumber), attempt:1,
-      tokens:{input:1,output:1,cache_read:0,cache_write:0}, cost_cents:$c, basis:"computed"}' \
+      tokens:{input:1,output:1,cache_read:0,cache_write:0}, cost_cents:$c, basis:$b}' \
     > "$work/entries/$5-1-${6:-build}-$RANDOM.json"
   ( cd "$work" && git config user.name t && git config user.email t@example.invalid && git add -A && git commit -q -m add && git push -q origin HEAD:main )
   rm -rf "$work"

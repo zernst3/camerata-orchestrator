@@ -80,8 +80,25 @@ done
 grep -q '^::error::' "$base/strip.out" && fail "masking prose raised an error: $(cat "$base/strip.out")"
 pass "prose is masked in place and never deleted, a product price included"
 
+# shell code in review text is not money: "$1", "$2" and $10 as a parameter stay as written, a real amount and a cost field go,
+# in prose files and in the strings inside JSON (the quoted reply of a result file)
+f="$base/shell"; mkdir -p "$f"
+printf 'Must-fix: [ "$2" = null ] and echo "$1" and ${10} and $10 are wrong.\nThe run said total_cost_usd: 0.4321 and a price of $19.99.\n' > "$f/review.md"
+cp "$f/review.md" "$f/pr-summary.md"
+jq -n --rawfile t "$f/review.md" '{type:"result", result:$t, total_cost_usd:0.4321}' > "$f/result-1.json"
+"$STRIP" "$f" > "$base/strip.out" 2>&1 || fail "stripping shell text failed: $(cat "$base/strip.out")"
+for n in review.md pr-summary.md; do
+  grep -qF 'Must-fix: [ "$2" = null ] and echo "$1" and ${10} and $10 are wrong.' "$f/$n" || fail "$n: shell code was changed: $(cat "$f/$n")"
+  grep -Eq '0\.4321|19\.99' "$f/$n" && fail "$n still carries an amount: $(cat "$f/$n")"
+  grep -qF 'a price of $[amount removed].' "$f/$n" || fail "$n: the real amount was not masked: $(cat "$f/$n")"
+done
+jq -e '.result | contains("echo \"$1\" and ${10} and $10 are wrong") and (contains("0.4321") | not) and (contains("19.99") | not) and contains("[amount removed]")' "$f/result-1.json" > /dev/null \
+  || fail "the string inside the JSON file was not cleaned the same way: $(cat "$f/result-1.json")"
+jq -e 'has("total_cost_usd") | not' "$f/result-1.json" > /dev/null || fail "the cost key is still in the JSON file"
+pass "shell code in review text is kept, money is removed, in prose and inside JSON strings"
+
 # a stderr or other file with a cost value is still deleted (it cannot be masked safely) and the step fails red
-f="$base/other"; mkdir -p "$f"; echo "api said cost_usd: 0.5" > "$f/stderr-1.txt"; echo "price \$4" > "$f/notes.txt"; echo ok > "$f/exit-code.txt"
+f="$base/other"; mkdir -p "$f"; echo "api said cost_usd: 0.5" > "$f/stderr-1.txt"; echo "price \$4.50" > "$f/notes.txt"; echo ok > "$f/exit-code.txt"
 if "$STRIP" "$f" > "$base/strip.out" 2>&1; then fail "files with a cost value passed"; fi
 [ ! -e "$f/stderr-1.txt" ] && [ ! -e "$f/notes.txt" ] || fail "a non-prose file with a cost value was uploaded"
 [ -f "$f/exit-code.txt" ] || fail "a clean file was removed"
