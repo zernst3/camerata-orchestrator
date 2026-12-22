@@ -1,0 +1,35 @@
+entry = "A13"
+
+[[says]]
+rule = "UI-STATE-SHAPE-1"
+in = "finder"
+silent = ["The exception is a value that differs between the server and the browser, such as a local time: an effect may fill it in after the page has loaded"]
+reported = ["compute it during render", "instead of copying it into state with an effect"]
+
+[[says]]
+rule = "UI-STATE-SHAPE-1"
+in = "qualifies"
+silent = ["a value that differs between the server and the browser, such as a local time that an effect fills in after the page has loaded"]
+reported = ["a state variable whose only writer is a useEffect"]
+
+[[says]]
+rule = "UI-STATE-SHAPE-1"
+in = "fix"
+silent = ["Leave an effect that fills in a value the server cannot know"]
+
+[[app]]
+folder = "filled_in_after_loading"
+silent_for = ["UI-STATE-SHAPE-1", "UI-UTC-DATES-1"]
+
+[[app]]
+folder = "copied_or_formatted_inline"
+
+[[app.report]]
+rule = "UI-STATE-SHAPE-1"
+file = "components/CartSize.tsx"
+at = "setIds(items.map((item) => item.id).join(\", \"));"
+
+[[app.report]]
+rule = "UI-UTC-DATES-1"
+file = "components/SentAt.tsx"
+at = "{new Date(iso).toLocaleString()}"

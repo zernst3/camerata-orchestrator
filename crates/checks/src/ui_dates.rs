@@ -10,6 +10,10 @@
 //! table adds `toLocaleTimeString(` to the same family). A call to any of these in feature
 //! code should instead go through the project's single centralized date-rendering helper.
 //!
+//! A date that a React effect puts into state is NOT reported either (#1707, A13): the rule accepts
+//! "render dates client-side via post-mount effect", and there the viewer's own zone is meant. It
+//! is told by the syntax tree: the call stands in the argument of a state setter, inside an effect.
+//!
 //! Three shapes are NOT reported, because none renders a date in an unstated zone:
 //! - `toLocaleString(` with a number-only option such as `style` or `maximumFractionDigits`: it
 //!   formats a number;
@@ -30,6 +34,7 @@
 //! report/template/serializer.
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
+use crate::state_shape_checker::values_set_in_effects;
 
 pub const RULE_UI_UTC_DATES: &str = "UI-UTC-DATES-1";
 
@@ -106,6 +111,23 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         lines.push(code);
     }
 
+    // The tree is read only for a file that holds one of the calls.
+    let filled_in_later = if lines
+        .iter()
+        .any(|l| FORBIDDEN_CALLS.iter().any(|c| l.contains(c)))
+    {
+        values_set_in_effects(path, content)
+    } else {
+        Vec::new()
+    };
+    let is_filled_in_later = |row: usize, column: usize| {
+        let at = (row, column);
+        filled_in_later.iter().any(|r| {
+            let (start, end) = (r.start_point, r.end_point);
+            (start.row, start.column) <= at && at < (end.row, end.column)
+        })
+    };
+
     for (idx, code) in lines.iter().enumerate() {
         let line_no = idx + 1;
 
@@ -113,6 +135,7 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
             let reported = code.match_indices(call).any(|(at, _)| {
                 let after_open = &code[at + call.len()..];
                 !renders_no_unstated_zone(call, after_open, &lines[idx + 1..])
+                    && !is_filled_in_later(idx, at)
             });
             if reported {
                 violations.push(ArchViolation {
@@ -205,7 +228,7 @@ fn names_option(args: &str, name: &str) -> bool {
     })
 }
 
-/// Strip a trailing `//` line comment and any `/* ... */` block-comment span from `line`,
+/// Blank out a trailing `//` line comment and any `/* ... */` block-comment span from `line`,
 /// tracking whether the line ENDS still inside an unterminated block comment (carried by the
 /// caller as `in_block_comment` for the next line). Never panics on malformed input (an
 /// unterminated `/*` with no matching `*/` anywhere in the file just suppresses the rest of
@@ -219,8 +242,11 @@ fn strip_comments(line: &str, mut in_block_comment: bool) -> (String, bool) {
     let mut i = 0;
     while i < chars.len() {
         if in_block_comment {
+            // Blanks of the same width, so a column still fits the original line.
+            out.extend(std::iter::repeat_n(' ', chars[i].len_utf8()));
             if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
                 in_block_comment = false;
+                out.push(' ');
                 i += 2;
             } else {
                 i += 1;
@@ -232,6 +258,7 @@ fn strip_comments(line: &str, mut in_block_comment: bool) -> (String, bool) {
         }
         if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
             in_block_comment = true;
+            out.push_str("  ");
             i += 2;
             continue;
         }
@@ -270,6 +297,81 @@ mod tests {
         assert_eq!(vs[0].rule_id, RULE_UI_UTC_DATES);
         assert_eq!(vs[0].line, 1);
         assert!(vs[0].message.contains("[needs review"), "{}", vs[0].message);
+    }
+
+    fn lines_reported(path: &str, source: &str) -> Vec<usize> {
+        let f = files(vec![(path, source)]);
+        let found = UtcDatesChecker.check(&view(&f));
+        found.iter().map(|v| v.line).collect()
+    }
+
+    /// #1707, A13: the rule accepts a date that the browser fills in after the page has loaded, so
+    /// its check stays silent there.
+    #[test]
+    fn a_date_that_an_effect_puts_into_state_is_an_accepted_way() {
+        let direct = "import { useEffect, useState } from 'react';\n\
+            export function At({ iso }) {\n\
+              const [label, setLabel] = useState('');\n\
+              useEffect(() => {\n\
+                setLabel(new Date(iso).toLocaleString());\n\
+              }, [iso]);\n\
+              return <time>{label}</time>;\n\
+            }\n";
+        assert_eq!(lines_reported("a.jsx", direct), Vec::<usize>::new());
+        let namespaced = "import * as React from 'react';\n\
+            export function At({ iso }) {\n\
+              const [label, setLabel] = React.useState('');\n\
+              React.useEffect(() => { setLabel(new Intl.DateTimeFormat('de').format(new Date(iso))); }, [iso]);\n\
+              return <time>{label}</time>;\n\
+            }\n";
+        assert_eq!(lines_reported("a.jsx", namespaced), Vec::<usize>::new());
+    }
+
+    /// Everything beside that one way is still reported: a date rendered in place, an effect that
+    /// writes somewhere else, a setter called outside an effect and an effect that is not React's.
+    #[test]
+    fn a_date_outside_the_accepted_way_is_still_reported() {
+        let source = "import { useEffect, useState } from 'react';\n\
+            export function At({ iso }) {\n\
+              const [label, setLabel] = useState('');\n\
+              useEffect(() => { setLabel(new Date(iso).toLocaleString()); }, [iso]);\n\
+              useEffect(() => { document.title = new Date(iso).toLocaleString(); }, [iso]);\n\
+              const again = () => setLabel(new Date(iso).toLocaleTimeString());\n\
+              return <time onClick={again}>{label} {new Date(iso).toLocaleString()}</time>;\n\
+            }\n";
+        assert_eq!(lines_reported("a.jsx", source), vec![5, 6, 7]);
+        let own_hook = "import { useEffect } from './hooks';\n\
+            import { useState } from 'react';\n\
+            export function At({ iso }) {\n\
+              const [label, setLabel] = useState('');\n\
+              useEffect(() => { setLabel(new Date(iso).toLocaleString()); }, [iso]);\n\
+              return <time>{label}</time>;\n\
+            }\n";
+        assert_eq!(lines_reported("a.jsx", own_hook), vec![5]);
+    }
+
+    /// A comment with wide characters before the call moves no column.
+    #[test]
+    fn a_comment_before_the_call_does_not_hide_or_uncover_it() {
+        let source = "import { useEffect, useState } from 'react';\n\
+            export function At({ iso }) {\n\
+              const [label, setLabel] = useState('');\n\
+              useEffect(() => { /* f\u{fc}r \u{1f553} */ setLabel(new Date(iso).toLocaleString()); }, [iso]);\n\
+              return <time>{/* \u{fc} */ label}{new Date(iso).toLocaleString()}</time>;\n\
+            }\n";
+        assert_eq!(lines_reported("a.jsx", source), vec![5]);
+    }
+
+    /// Two calls on one line, one of them in the accepted way: the other one is reported.
+    #[test]
+    fn the_accepted_way_hides_no_other_call_on_its_line() {
+        let source = "import { useEffect, useState } from 'react';\n\
+            export function At({ iso }) {\n\
+              const [label, setLabel] = useState('');\n\
+              useEffect(() => { setLabel(new Date(iso).toLocaleString()); }, [iso]); const now = new Date(iso).toLocaleString();\n\
+              return <time>{label}{now}</time>;\n\
+            }\n";
+        assert_eq!(lines_reported("a.jsx", source), vec![4]);
     }
 
     #[test]
