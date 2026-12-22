@@ -1,5 +1,5 @@
 id = "ARCH-CURRENCY-CONSISTENCY-1"
-version = 5
+version = 6
 title = "A payment amount's currency code and minor-unit denomination stay consistent from authorization through storage and comparison"
 domain = "api-layer"
 layer = "universal"
@@ -7,7 +7,7 @@ enforcement = "prose"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Prose check, not a pattern scan: the defect is a MISMATCH between the currency/denomination a value was created in and the currency/denomination it is later compared against, stored as, or displayed as, which requires reading the surrounding business logic (what currency was this order placed in, what does the provider API expect, what does the persisted column represent) rather than a textual pattern. The two concrete, recurring shapes worth naming for the agent: (1) a monetary integer passed to a payment-provider API meant for a zero-decimal currency (JPY, KRW and similar) as if it needed the usual x100 minor-unit conversion, producing a charge 100x too large or too small; (2) a value computed or compared in one currency (e.g. a cart total summed in the customer's display currency) being passed to, or compared against, a provider call or stored column denominated in a different currency (the merchant's settlement currency) with no conversion step. Conformance holds when every amount's currency and minor-unit convention is traceable to a single, consistent source through its full path from computation to the provider call and to storage; it fails when a currency or denomination change happens silently partway through that path."
+qualifies = "Prose check, not a pattern scan: the defect is a MISMATCH between the currency/denomination a value was created in and the currency/denomination it is later compared against, stored as, or displayed as, which requires reading the surrounding business logic (what currency was this order placed in, what does the provider API expect, what does the persisted column represent) rather than a textual pattern. The two concrete, recurring shapes worth naming for the agent: (1) a monetary integer passed to a payment-provider API meant for a zero-decimal currency (JPY, KRW and similar) as if it needed the usual x100 minor-unit conversion, producing a charge 100x too large or too small; (2) a value computed or compared in one currency (e.g. a cart total summed in the customer's display currency) being passed to, or compared against, a provider call or stored column denominated in a different currency (the merchant's settlement currency) with no conversion step. Conformance holds when every amount's currency and minor-unit convention is traceable to a single, consistent source through its full path from computation to the provider call and to storage. That source can be an app with one currency that names it once, in a constant or in the provider call. An amount needs a code of its own once a second currency appears anywhere; it fails when a currency or denomination change happens silently partway through that path."
 verification = "grounded"
 
 [[sources]]
@@ -43,14 +43,14 @@ expected.
 [[option]]
 id = "single-consistent-denomination-end-to-end"
 label = "Track currency and minor-unit convention as an explicit, carried property of the amount; handle zero-decimal currencies as a named exception"
-directive = "Every amount that reaches a payment-provider call, a cross-currency comparison or a persisted monetary column carries its currency code alongside the numeric value (never a bare number with currency assumed from context) and the minor-unit convention applied before a provider call explicitly branches on whether the currency is zero-decimal (no multiplication) versus standard (x100, or the currency-specific minor-unit factor). A value computed in one currency is explicitly converted, with a recorded exchange rate and timestamp, before being compared against or combined with a value in a different currency; it is never compared or summed across currencies as if the numbers were on the same scale."
+directive = "Every amount that reaches a payment-provider call, a cross-currency comparison or a persisted monetary column carries its currency code alongside the numeric value (never a bare number with currency assumed from context) and the minor-unit convention applied before a provider call explicitly branches on whether the currency is zero-decimal (no multiplication) versus standard (x100, or the currency-specific minor-unit factor). An app with one currency may name it once instead, as a constant or in the call to the payment provider, and then no amount needs a code of its own and the conversion needs no branch. A second currency anywhere in the app, in a column, a constant or a provider call, brings the code back for every amount. Whatever the app does, an amount in a zero-decimal currency such as yen is never multiplied by 100, also where it is the only currency. A value computed in one currency is explicitly converted, with a recorded exchange rate and timestamp, before being compared against or combined with a value in a different currency; it is never compared or summed across currencies as if the numbers were on the same scale."
 remediation = """
 Add an explicit currency-and-denomination check at the payment-provider call site: before applying the usual
 minor-unit multiplication, branch on whether the order's currency is a zero-decimal currency (per the provider's
 documented list) and skip the multiplication for those. Where a value crosses from one currency context into
 another (a display-currency cart total being compared against or combined with a settlement-currency amount), add
 an explicit conversion step that records the rate and timestamp used, rather than combining the two numbers
-directly. Verify by placing a test order in a zero-decimal currency and confirming the charged amount matches the
+directly. Where the app has one currency, naming it in one constant is enough and no column is needed. Verify by placing a test order in a zero-decimal currency and confirming the charged amount matches the
 order total exactly (not 100x off in either direction), and by confirming a cross-currency comparison path
 converts explicitly rather than comparing raw numbers.
 """

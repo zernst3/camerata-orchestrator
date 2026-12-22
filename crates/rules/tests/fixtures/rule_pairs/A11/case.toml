@@ -1,0 +1,38 @@
+entry = "A11"
+
+[[says]]
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+in = "finder"
+silent = [
+    "An app with one currency may name it once instead, as a constant or in the call to the payment provider, and then no amount needs a code of its own",
+]
+reported = [
+    "A second currency anywhere in the app, in a column, a constant or a provider call, brings the code back for every amount",
+    "an amount in a zero-decimal currency such as yen is never multiplied by 100, also where it is the only currency",
+]
+
+[[says]]
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+in = "qualifies"
+silent = ["an app with one currency that names it once"]
+reported = ["once a second currency appears anywhere"]
+
+[[app]]
+folder = "one_currency"
+silent_for = ["ARCH-CURRENCY-CONSISTENCY-1", "ARCH-EXACT-DECIMALS-1", "SQL-MONEY-FLOAT-1"]
+
+[[app]]
+folder = "second_currency"
+
+[[app.report]]
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+file = "supabase/migrations/20260901090000_orders.sql"
+at = "total_cents integer not null check (total_cents >= 0)"
+
+[[app]]
+folder = "only_yen"
+
+[[app.report]]
+rule = "ARCH-CURRENCY-CONSISTENCY-1"
+file = "lib/checkout.ts"
+at = "amount: total * 100"
