@@ -241,3 +241,81 @@ fn a_check_of_the_query_may_refuse_a_request() {
         " and more"
     );
 }
+
+#[test]
+fn errors_that_are_collected_first_and_refused_afterwards_are_seen() {
+    let dto = "class D { @IsString() name: string; @IsOptional() @IsString() note?: string; }\n";
+    let with = |start: &str, condition: &str, change: &str, last: &str| {
+        fields(PIPE, &format!("{dto}@Controller('a') class A {{ @Post() x(@Body() d: D) {{ {start} if ({condition}) {change} if ({last}) throw new BadRequestException('no'); return {{ id: 1 }}; }} }}")).0
+    };
+    for (start, change, last) in [
+        (
+            "const errors: string[] = [];",
+            "errors.push('note');",
+            "errors.length",
+        ),
+        (
+            "const errors: any = {};",
+            "{ errors.note = 'x'; }",
+            "Object.keys(errors).length",
+        ),
+        ("let ok = true;", "ok = false;", "!ok"),
+        ("let error;", "error = 'note missing';", "error"),
+        ("let count = 0;", "count += 1;", "count > 0"),
+        ("let count = 0;", "count++;", "count > 0"),
+    ] {
+        assert_eq!(
+            with(start, "!d.note", change, last),
+            "name and more",
+            "{change}"
+        );
+        // What it asks for is in the list.
+        assert_eq!(
+            with(start, "d.name === 'x'", change, last),
+            "name",
+            "{change}"
+        );
+        // Nothing is refused because of the name that changes.
+        assert_eq!(with(start, "!d.note", change, "other"), "name", "{change}");
+    }
+}
+
+#[test]
+fn a_list_of_a_module_that_is_changed_later_is_not_shown() {
+    let with = |setup: &str| {
+        let code = format!("@Controller('g') class G {{ @Get() g() {{}} }}\n@Module({{ controllers: [G] }}) class M {{}}\n@Controller('a') class A {{ @Get() x() {{}} }}\n{setup}");
+        let source = files("AppModule", "", &code)
+            .replace("{ NestFactory }", "{ NestFactory, RouterModule }");
+        only(&[("main.ts", &source)])
+    };
+    let list = "const imports = [RouterModule.register([{ path: 'p', module: M }])];";
+    let app = "@Module({ controllers: [A], imports }) class AppModule {}";
+    for change in [
+        "imports.push(M);",
+        "if (process.env.X) imports.push(M);",
+        "imports[1] = M;",
+        "fill(imports);",
+    ] {
+        assert_eq!(
+            with(&format!("{list}\n{change}\n{app}")),
+            ["GET /a", "GET /p/g"],
+            "{change}"
+        );
+    }
+    // Nest and a call that only reads leave the list as it is.
+    for same in ["", "log(imports.length); imports.map(f);"] {
+        assert_eq!(
+            with(&format!("{list}\n{same}\n{app}")),
+            ["GET /a", "open /g"],
+            "{same}"
+        );
+    }
+    // The same for the list of the controllers.
+    let of = |change: &str| {
+        with(&format!(
+            "const controllers = [A];\n{change}\n@Module({{ controllers }}) class AppModule {{}}"
+        ))
+    };
+    assert_eq!(of("controllers.push(G);"), ["GET /a", "GET /g"]);
+    assert_eq!(of(""), ["GET /a", "open /g"]);
+}

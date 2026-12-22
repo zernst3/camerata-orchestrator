@@ -264,6 +264,28 @@ fn refusals_inside_each_other_stop_at_a_fixed_number_of_steps() {
     assert!(!with(300));
 }
 
+/// From each change of a name the way up to the function is looked at for conditions.
+#[test]
+fn changes_inside_each_other_stop_at_a_fixed_number_of_steps() {
+    let with = |depth: usize| {
+        let mut source = "from fastapi import FastAPI, HTTPException\napp = FastAPI()\n@app.post('/a')\ndef f(q: str):\n".to_string();
+        for i in 0..depth {
+            let space = " ".repeat(4 + i);
+            for name in 0..10 {
+                let _ = writeln!(source, "{space}a{i}_{name} = 1");
+            }
+            let _ = writeln!(source, "{space}with lock:");
+        }
+        let _ = writeln!(source, "{}pass", " ".repeat(4 + depth));
+        source.push_str("    if a0_0:\n        raise HTTPException(400)\n");
+        side(&[("main.py", &source)]).services[0].routes[0]
+            .needs
+            .complete
+    };
+    assert!(with(10));
+    assert!(!with(190));
+}
+
 #[test]
 fn dependencies_and_modules_past_the_limit_keep_the_safe_reading() {
     let names = |count: usize| {

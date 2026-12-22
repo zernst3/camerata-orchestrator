@@ -241,3 +241,36 @@ fn the_addresses_stay_as_they_are() {
     )]);
     assert_eq!(found, ["POST /a"]);
 }
+
+#[test]
+fn errors_that_are_collected_first_and_refused_afterwards_are_seen() {
+    let with = |start: &str, condition: &str, change: &str, last: &str| {
+        needs(&format!("@app.post('/a')\ndef f(item: Item):\n    {start}\n    if {condition}:\n        {change}\n    if {last}:\n        raise HTTPException(400, 'no')\n    return {{}}\n"))
+    };
+    for (start, change, last) in [
+        ("errors = []", "errors.append('note')", "errors"),
+        ("errors = []", "errors += ['note']", "len(errors) > 0"),
+        ("errors = {}", "errors['note'] = 'x'", "errors"),
+        ("errors = Errors()", "errors.note = 'x'", "errors.note"),
+        ("ok = True", "ok = False", "not ok"),
+        ("error = None", "error = 'note missing'", "error"),
+    ] {
+        assert_eq!(
+            with(start, "item.note is None", change, last),
+            "price title and more",
+            "{change}"
+        );
+        // What it asks for is in the list.
+        assert_eq!(
+            with(start, "item.price < 0", change, last),
+            "price title",
+            "{change}"
+        );
+        // Nothing is refused because of the name that changes.
+        assert_eq!(
+            with(start, "item.note is None", change, "other"),
+            "price title",
+            "{change}"
+        );
+    }
+}

@@ -57,16 +57,16 @@ pub(super) fn may_ask_for_more(
     if given.is_empty() {
         return false;
     }
-    let conditions = conditions(tree, function, is_refusal);
-    if conditions.is_empty() {
-        return false;
-    }
     let mut read = Reading {
         tree,
         names: HashMap::new(),
         left: Cell::new(MAX_LOOKED_AT),
         lost: false,
     };
+    let conditions = read.conditions(function, is_refusal);
+    if conditions.is_empty() {
+        return read.left.get() == 0;
+    }
     for (index, one) in given.iter().enumerate() {
         read.bind(one.pattern, &BTreeSet::from([(index, None)]));
     }
@@ -98,35 +98,43 @@ fn is_function(kind: &str) -> bool {
     )
 }
 
-/// The expressions that decide whether the function refuses. A way out before the refusal decides
-/// as well: `if (d.note) return ok; throw ...`.
-fn conditions(
-    tree: &Syntax<'_>,
-    function: NodeId,
-    is_refusal: impl Fn(NodeId) -> bool,
-) -> Vec<NodeId> {
-    let mut ends: Vec<NodeId> = tree.subtree(function).filter(|n| is_refusal(*n)).collect();
-    if ends.is_empty() {
-        return Vec::new();
+impl<'s> Reading<'_, 's> {
+    /// The expressions that decide whether the function refuses. A way out before the refusal
+    /// decides as well: `if (d.note) return ok; throw ...`.
+    fn conditions(&self, function: NodeId, is_refusal: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
+        let tree = self.tree;
+        let mut ends: Vec<NodeId> = tree.subtree(function).filter(|n| is_refusal(*n)).collect();
+        if ends.is_empty() {
+            return Vec::new();
+        }
+        ends.extend(tree.subtree(function).filter(|n| {
+            matches!(
+                tree.kind(*n),
+                "return_statement" | "break_statement" | "continue_statement"
+            )
+        }));
+        let mut seen = HashSet::new();
+        ends.into_iter()
+            .flat_map(|end| self.deciding(function, end, &mut seen))
+            .collect()
     }
-    ends.extend(tree.subtree(function).filter(|n| {
-        matches!(
-            tree.kind(*n),
-            "return_statement" | "break_statement" | "continue_statement"
-        )
-    }));
-    let mut found = Vec::new();
-    let mut seen = HashSet::new();
-    for end in ends {
+
+    /// The expressions that decide whether the code at `end` runs. What is in `seen` was looked at
+    /// for another place already.
+    fn deciding(&self, function: NodeId, end: NodeId, seen: &mut HashSet<NodeId>) -> Vec<NodeId> {
+        let tree = self.tree;
+        let mut found = Vec::new();
         let mut at = end;
-        while at != function && seen.insert(at) {
+        while at != function && self.look() && seen.insert(at) {
             match tree.kind(at) {
                 "if_statement" | "elif_clause" | "while_statement" | "do_statement"
                 | "ternary_expression" => {
                     found.extend(tree.child(at, "condition"));
                     // An `else` is reached when no `elif` before it holds.
                     let others = tree.children(at).filter(|n| tree.is(*n, "elif_clause"));
-                    found.extend(others.filter_map(|n| tree.child(n, "condition")));
+                    for other in others.take_while(|_| self.look()) {
+                        found.extend(tree.child(other, "condition"));
+                    }
                 }
                 "switch_statement" => found.extend(tree.child(at, "value")),
                 "match_statement" => found.extend(tree.child(at, "subject")),
@@ -142,19 +150,50 @@ fn conditions(
             }
             at = tree.parent(at);
         }
+        found
     }
-    found
-}
 
-impl<'s> Reading<'_, 's> {
+    /// What decides over a change of a name decides over the name: `if (!d.note) errors.push(...)`.
+    /// The name and the condition.
+    fn changes(&self, function: NodeId) -> Vec<(NodeId, NodeId)> {
+        let tree = self.tree;
+        let mut found = Vec::new();
+        // Many changes of one name below one condition say the same.
+        let mut known: HashSet<(&str, NodeId)> = HashSet::new();
+        for node in tree.subtree(function) {
+            let target = match tree.kind(node) {
+                "assignment"
+                | "assignment_expression"
+                | "augmented_assignment"
+                | "augmented_assignment_expression" => tree.child(node, "left"),
+                // `count++`.
+                "update_expression" => tree.child(node, "argument"),
+                "call" | "call_expression" => tree
+                    .child(node, "function")
+                    .and_then(|f| tree.child(f, "object")),
+                _ => None,
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            let conditions = self.deciding(function, node, &mut HashSet::new());
+            let new = conditions
+                .into_iter()
+                .filter(|c| known.insert((tree.text(target), *c)));
+            found.extend(new.map(|condition| (target, condition)));
+        }
+        found
+    }
+
     /// Hand the parts on to the names that are given them, until nothing changes.
     fn follow(&mut self, function: NodeId) {
         let tree = self.tree;
-        let moves: Vec<(NodeId, NodeId)> = tree
+        let mut moves: Vec<(NodeId, NodeId)> = tree
             .subtree(function)
             .filter(|n| *n != function)
             .flat_map(|node| self.moves(node))
             .collect();
+        moves.extend(self.changes(function));
         for _ in 0..MAX_FOLLOW {
             let mut changed = false;
             for (to, from) in &moves {

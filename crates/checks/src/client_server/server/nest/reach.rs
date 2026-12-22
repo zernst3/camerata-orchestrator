@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 use super::controllers::{base_of, decorators_of};
 use super::modules::{of_package, Adds};
 use super::{arguments, callee_of, of_nest};
+use crate::client_server::app::flow::Act;
+use crate::client_server::app::kept::{only_reads, uses_of_made};
 use crate::client_server::app::request::member_call;
 use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::limits::MAX_FOLLOW;
@@ -56,6 +58,24 @@ fn is_known(specifier: &str) -> bool {
     !matches!(of_package(specifier), Adds::NotShown)
 }
 
+/// Whether a list may hold more or less than its code shows by the time a module reads it. A module
+/// that is given the list leaves it as it is, and so does a call that only reads it.
+fn may_change(program: &Program<'_>, list: At) -> bool {
+    uses_of_made(program, list).uses.iter().any(|one| {
+        let last = one.path.last().copied().unwrap_or_default();
+        match one.act {
+            Act::Copied | Act::Replaced(_) => false,
+            // `log(list.length)`: a number goes there.
+            Act::Leaves(_) if one.path == ["length"] => false,
+            Act::Called(_) => !only_reads(last) && !matches!(last, "map" | "filter" | "flat"),
+            Act::Leaves(Some(call)) => !callee_of(program, call).is_some_and(
+                |callee| matches!(program.value(callee), Value::Outside(o) if is_known(o.specifier)),
+            ),
+            Act::Leaves(None) | Act::Written(_) => true,
+        }
+    })
+}
+
 struct Walk<'p, 's> {
     program: &'p Program<'s>,
     open: Vec<(At, Want)>,
@@ -97,6 +117,8 @@ impl Walk<'_, '_> {
                     }
                 }
             },
+            // `imports.push(OrdersModule)` after the list is made.
+            "array" if at != found && may_change(program, found) => return None,
             "array" | "spread_element" => {
                 self.open
                     .extend(tree.children(found.node).map(|n| (here(n), want)));

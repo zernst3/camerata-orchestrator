@@ -137,7 +137,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 | Routes | `@Controller("cats")` with `@Get("breed")` and the other methods, `@All`, arrays of paths and the object form `{ path, version }` |
 | Prefixes | `setGlobalPrefix("v1", { exclude })` and `enableVersioning({ type: VersioningType.URI })`, which adds `v1` after the global prefix |
 | Fields | The class behind `@Body()` when a `ValidationPipe` checks it: a property is required when a rule on it or on the same property of a base class refuses a missing value and it has no `@IsOptional()` or default. `note?:` is for the compiler alone. With `@ValidateIf(...)` the list may hold more. The return type (never whole) or the returned object |
-| Which controllers | Those the module given to `NestFactory.create(...)` reaches over `imports`. One that is not reached is open at its address and answers nothing for certain. When a module on the way is not shown, every controller counts |
+| Which controllers | Those the module given to `NestFactory.create(...)` reaches over `imports`. One that is not reached is open at its address and answers nothing for certain. When a module on the way is not shown, or a list of one is changed after it is made (`imports.push(...)`), every controller counts |
 | Methods of a base class | Registered below the controller, unless a nearer class writes a method of the same name, with or without a decorator |
 | Not determined | A prefix or a version from a variable, `RouterModule.register(...)` with a computed path, a base controller class from a package |
 
@@ -385,7 +385,7 @@ One rule for both sides: when anything can change the address, the method or the
 | `dependencies=` on an app, a router, `include_router` or a route | A field that is not listed may be needed |
 | `Request` in the handler of FastAPI, used for more than headers, address, method, cookies, sender and state | A field that is not listed may be needed |
 | A return type of FastAPI that is not read (`Union[A, B]`, `TypedDict`) beside a returned `dict` | The answer's fields may be others: the type filters them |
-| Nest and FastAPI: a condition in the handler that names a field of the body or the query that is not in the list, and decides over a `throw`, a `raise` or an answer with 4xx or 5xx | A field that is not listed may be needed |
+| Nest and FastAPI: a condition in the handler that names a field of the body or the query that is not in the list, and decides over a `throw`, a `raise` or an answer with 4xx or 5xx, also by way of a name: `if (!d.note) errors.push(...)` and later `if (errors.length) throw` | A field that is not listed may be needed |
 | Nest: `@Query` with a pipe or a checked class, `@UploadedFile` with a pipe | The same |
 | `response_class`, `default_response_class`, `response_model_by_alias` | The answer's fields may be others |
 | Another decorator on the handler | Both lists of fields may hold more |
