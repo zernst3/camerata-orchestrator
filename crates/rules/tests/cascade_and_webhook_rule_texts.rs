@@ -94,6 +94,102 @@ async fn the_webhook_rule_saves_the_event_id_together_with_its_effect() {
     );
 }
 
+/// A payment event is lost when a delivery is answered with success before its effect is applied:
+/// the provider then never sends it again. The harmful handler and its correct twin, as the text
+/// a model judges by names them.
+#[tokio::test]
+async fn a_delivery_is_acknowledged_only_when_the_effect_of_its_event_is_complete() {
+    let rule = rule(WEBHOOK).await;
+    let qualifies = rule.qualifies().unwrap_or_default().to_string();
+    let default = &rule.options[0];
+    let fix = default.remediation.clone().unwrap_or_default();
+    let fix = fix.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (part, said) in [
+        // Reported: 2xx while the first attempt is still in progress.
+        (
+            &qualifies,
+            "or when a delivery is answered with a 2xx while the effect of its event is still in progress",
+        ),
+        // The correct twin: not acknowledged, so the provider sends the event again.
+        (
+            &qualifies,
+            "Only an event whose effect is complete counts as a duplicate, which gets a 2xx without re-applying the effect. A delivery that finds its entry still in progress gets no 2xx, so that the provider sends the event again.",
+        ),
+        (
+            &default.directive,
+            "(this event id has already been recorded and its effect is complete)",
+        ),
+        (
+            &default.directive,
+            "An entry that is still in progress is not acknowledged as done: the handler answers with a status outside 2xx, so that the provider sends the event again.",
+        ),
+        (
+            &fix,
+            "answer a delivery that finds its entry in progress with a status outside 2xx, so that the provider sends it again",
+        ),
+    ] {
+        assert!(part.contains(said), "missing: {said}\n{part}");
+    }
+    let text = text(&rule);
+    for wrong in [
+        "is not a stale entry in progress",
+        "In both cases a duplicate short-circuits",
+        "treat any later delivery carrying the same id as a no-op",
+    ] {
+        assert!(!text.contains(wrong), "still says: {wrong}\n{text}");
+    }
+}
+
+/// What the pages of Stripe and PayPal said on 2026-12-22. Neither promises "at least once".
+#[tokio::test]
+async fn the_webhook_sources_say_what_their_pages_say() {
+    let rule = rule(WEBHOOK).await;
+    let title = |host: &str| {
+        let source = rule.sources.iter().find(|s| s.url.contains(host));
+        source.expect("the page is cited").title.clone()
+    };
+    let stripe = title("docs.stripe.com");
+    assert!(
+        stripe.contains("You can guard against duplicated event receipts by logging the event IDs you've processed, and then not processing already-logged events."),
+        "{stripe}"
+    );
+    let paypal = title("developer.paypal.com");
+    assert!(
+        paypal.contains("PayPal will retry each delivery up to 25 times over 3 days"),
+        "{paypal}"
+    );
+    let all = format!("{} {stripe} {paypal}", text(&rule));
+    for wrong in ["at-least-once", "making your event processing idempotent"] {
+        assert!(!all.contains(wrong), "still says: {wrong}\n{all}");
+    }
+}
+
+/// One transaction means a database function in an app that has only the Supabase client, and
+/// everyone may call a new one. The advice is for that case alone.
+#[tokio::test]
+async fn the_webhook_fix_closes_the_database_function_it_can_lead_to() {
+    let rule = rule(WEBHOOK).await;
+    let fix = rule.options[0].remediation.clone().unwrap_or_default();
+    let fix = fix.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "When the app has only a client that can't hold a transaction over two calls, such as the Supabase client, that transaction is a database function that only the server calls.",
+        "Take the right to call it from `public`, `anon` and `authenticated` and set its `search_path`.",
+        "grant it to the server's own role, such as `service_role`",
+        "An app that opens the transaction in its own code needs no such function.",
+    ] {
+        assert!(fix.contains(said), "missing: {said}\n{fix}");
+    }
+    let condition = fix.find("When the app has only a client");
+    assert!(condition < fix.find("Take the right to call it"), "{fix}");
+    assert!(
+        rule.sources
+            .iter()
+            .any(|s| s.url == "https://supabase.com/docs/guides/api/securing-your-api"),
+        "{:?}",
+        rule.sources
+    );
+}
+
 #[tokio::test]
 async fn the_ids_severity_and_defaults_of_both_rules_stay() {
     let cascade = rule(CASCADE).await;
