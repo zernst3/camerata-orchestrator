@@ -1,0 +1,185 @@
+# Corpus review, Q1 2027, issue #1221. Domain: permissions. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 4 rules. CURRENT 0, SHIFTED 2, UNCERTAIN 2.
+#
+# SHIFTED (2):
+# - ARCH-SERVER-AUTHZ-1 [Fact, high, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept before the first inspection. Many correct apps read a role in the browser for display.
+# - ARCH-TOKEN-REFRESH-ROTATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept. This answers the owner's open question on this rule with the standard's own words.
+#
+# UNCERTAIN (2):
+# - ARCH-FETCH-THEN-AUTHORIZE-1 [Choice, high, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept a plain check in the handler and a query limited to the caller's rows and make the type
+#   an advice. This is one of the owner's open questions.
+# - PROC-HIDE-DEAD-END-1 [Choice, low] was UNCERTAIN, source not reached
+#   Make the disabled control with a reason an equal default. Say that the endpoint must still
+#   answer 403.
+#
+# Where the first verdict or its advice is wrong:
+# - ARCH-TOKEN-REFRESH-ROTATION-1: The verdict is right. Its proposal to make rotation one free
+#   choice among several goes too far for public clients, where RFC 9700 says must.
+
+[[entry]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. King's article is about parsing input into types that carry proof. It supports the idea of an authorized type in general and does not mention authorization. OWASP and Microsoft ask for a check on the very record and Microsoft's sample uses a plain result. So no source asks for the type that the rule demands."
+seriousness = "high"
+recommend = "Choice. Accept a plain check in the handler and a query limited to the caller's rows and make the type an advice. This is one of the owner's open questions."
+
+[[entry.sources]]
+title = "Authorization: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Parse, don't validate"
+address = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.sources]]
+title = "Resource-based authorization in ASP.NET Core: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resource-based?view=aspnetcore-11.0"
+version = "2026-07-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-SERVER-AUTHZ-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. The cited chapter moved: authorization is V8 in ASVS 5.0.0 and no longer V4. Requirement 8.3.1 asks for rules enforced at a trusted service layer that do not rely on client-side JavaScript. That confirms the core. Nothing there forbids a UI that reads a role to hide a button. Microsoft's Blazor page documents a component that does so by role and says to authorize separately at the destination. The rule calls it a defect."
+since = "ASVS 5.0.0, 2025-05-30"
+should_say = "Change the title of the ASVS source from \"OWASP Application Security Verification Standard (ASVS): V4 Access Control\" to \"OWASP ASVS 5.0.0: V8 Authorization, 8.3.1\". Add to `qualifies`: \"The fault is an action with no check on the server. A UI that reads a role or permission only to show or hide controls, while the server enforces the same rule, is not a fault.\""
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection. Many correct apps read a role in the browser for display."
+
+[[entry.sources]]
+title = "OWASP ASVS project page"
+address = "https://asvs.owasp.org/"
+cited = "https://owasp.org/www-project-application-security-verification-standard/"
+version = "5.0.0, 2025-05-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP ASVS 5.0.0: V8 Authorization"
+address = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md"
+version = "5.0.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "ASP.NET Core Blazor authentication and authorization: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/aspnet/core/blazor/security/?view=aspnetcore-11.0"
+version = "2026-09-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 1, is SHIFTED here. The cited draft became RFC 9700. It asks for replay detection only for public clients and names two equal methods: rotation or refresh tokens bound to the client by mutual TLS or DPoP. Confidential clients, such as a server that keeps the token, need neither. The rule calls every refresh token without rotation a defect. CWE-613 is deprecated and must not be used for findings."
+since = "RFC 9700, 2025-01 and CWE 5.0"
+should_say = "In the directive replace \"A longer-lived refresh token is exchanged for a new access token (and a new refresh token) at each refresh\" with \"For a public client (a browser or mobile app) the refresh token either rotates at each refresh or is bound to the client with DPoP or mutual TLS. A server that keeps its refresh token secret needs neither. With rotation, a refresh token is exchanged for a new access token (and a new refresh token) at each refresh\". Replace the draft with RFC 9700 and CWE-613 with CWE-1463 and CWE-1464."
+seriousness = "high"
+recommend = "Fact. Accept. This answers the owner's open question on this rule with the standard's own words."
+
+[[entry.sources]]
+title = "RFC 6749: The OAuth 2.0 Authorization Framework"
+address = "https://datatracker.ietf.org/doc/html/rfc6749#section-10.4"
+version = "2012-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "IETF: OAuth 2.0 Security Best Current Practice, draft 29"
+address = "https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics"
+version = "draft 29, published as RFC 9700"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "CWE-613: DEPRECATED: Insufficient Session Expiration"
+address = "https://cwe.mitre.org/data/definitions/613.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "RFC 9700: Best Current Practice for OAuth 2.0 Security"
+address = "https://www.rfc-editor.org/rfc/rfc9700.html"
+version = "2025-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "CWE-1463: Insufficient Session Timeout Value"
+address = "https://cwe.mitre.org/data/definitions/1463.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-1464: Improper Session Invalidation"
+address = "https://cwe.mitre.org/data/definitions/1464.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Refresh tokens in the Microsoft identity platform: Microsoft identity platform: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens"
+version = "2026-12-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PROC-HIDE-DEAD-END-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. The article leans the other way from the default. It advises to disable a control when the user should know that it exists, with the reason shown and never to hide buttons by default. The rule accepts that as its third option, so nobody is reported for it."
+seriousness = "low"
+recommend = "Choice. Make the disabled control with a reason an equal default. Say that the endpoint must still answer 403."
+
+[[entry.sources]]
+title = "Hidden vs. Disabled In UX: Smashing Magazine"
+address = "https://www.smashingmagazine.com/2024/05/hidden-vs-disabled-ux/"
+version = "2024-05-21"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry.sources]]
+title = "View-based authorization in ASP.NET Core MVC: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/security/authorization/views?view=aspnetcore-11.0"
+version = "2026-07-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
