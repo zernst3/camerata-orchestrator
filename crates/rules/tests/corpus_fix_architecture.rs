@@ -232,3 +232,28 @@ async fn full_loader_is_not_called_safe() {
     }])
     .await;
 }
+
+#[tokio::test]
+async fn small_exceptions_the_sources_state_are_in_the_text() {
+    check(&[
+        Case {
+            rule: "UI-SHARED-PRIMITIVE-1",
+            correct_code: &["A few repeated lines"],
+            still_a_fault: &["Do not hand-write the same mechanism again"],
+            gone: &[],
+        },
+        Case {
+            rule: "SEC-NO-VENDOR-TOKEN-1",
+            correct_code: &["Firebase web configuration"],
+            still_a_fault: &["Google API keys", "are never written into source files"],
+            gone: &[],
+        },
+        Case {
+            rule: "ARCH-EXPLICIT-TX-1",
+            correct_code: &["is not used"],
+            still_a_fault: &["Repositories never open or close transactions"],
+            gone: &["is forbidden"],
+        },
+    ])
+    .await;
+}
