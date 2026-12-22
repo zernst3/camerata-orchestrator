@@ -3770,7 +3770,9 @@ For every `[[sources]]` URL in every rule it records one of five outcomes:
 - **ok**: the page answered.
 - **redirected**: it answered after a redirect; the report shows where it lives now, so the rule's
   source can be updated.
-- **dead**: the server says the page is gone (404 or 410).
+- **dead**: the server says the page is gone (404 or 410), or the page is on a site that its publisher
+  closed. Such a site still answers, with a notice in place of the page. The known ones are listed in
+  `crates/source-check/src/closed_site.rs`, today only Sonar's rules website.
 - **unreachable**: no usable answer this run (timeout, refused connection, a 5xx, a 401/403/429, a bot
   wall, or a redirect chain that never ends, which is what login and consent pages do). This is never a
   verdict on the page; run again before acting on it.
