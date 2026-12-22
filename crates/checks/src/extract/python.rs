@@ -585,6 +585,9 @@ fn literal_ctx(pos: Pos, source: &str) -> LiteralCtx {
     ctx.type_position = in_type_position(pos, source);
     ctx.attribute = has_ancestor(pos, "decorator");
     ctx.arithmetic = in_arithmetic_position(pos, source);
+    ctx.compared = pos
+        .parent()
+        .is_some_and(|p| p.node.kind() == "comparison_operator");
     module_const_of(pos, source).apply(&mut ctx);
     ctx
 }
