@@ -98,6 +98,22 @@ impl RunEfforts {
     }
 }
 
+/// The fix stage's model for the estimate, read through the same resolver the run uses
+/// (`camerata_api_types::project::resolve_fix_model`): an explicit fix model wins, else Haiku
+/// while `fix_on_haiku` is on, else the calibration model, else the scan model. The server
+/// resolves the cockpit's fix model through this rule and the same setting the run reads and
+/// reports it on the models response; the screen names and prices only that reported model and
+/// never reads the setting itself, so the two agree while it is reported and a missing field
+/// fails closed as unknown.
+pub fn fix_model_for_estimate<'a>(
+    explicit: Option<&'a str>,
+    fix_on_haiku: bool,
+    scan: Option<&'a str>,
+    calibration: Option<&'a str>,
+) -> Option<&'a str> {
+    camerata_api_types::project::resolve_fix_model(explicit, fix_on_haiku, scan, calibration)
+}
+
 /// Where `effort` stands among the levels. An effort the levels do not know counts as the highest,
 /// so it is priced high, never low.
 fn rank(effort: &str) -> usize {
