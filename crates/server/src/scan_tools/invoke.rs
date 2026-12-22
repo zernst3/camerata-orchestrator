@@ -340,6 +340,7 @@ pub(super) fn tool_process_env(
 ) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args).current_dir(dir).kill_on_drop(true);
+    camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
     for (key, value) in envs {
         cmd.env(key, value);
     }

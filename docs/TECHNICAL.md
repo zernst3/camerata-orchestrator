@@ -2588,6 +2588,8 @@ Nothing from them reaches a model prompt in the audit: its calibration line abou
 shape uses `detect_stack` over the files the audit holds, so it names the frameworks of the
 inspected files only (the report's stack does show `AI app`). The project grounding the in-project agents receive (`grounding::render_repo_digest`)
 reads the repo from disk and does name `AI app` from an unread file.
+It quotes the README and the agent files at the root only when they are the repository's own files,
+never through a link.
 
 Not detected, and to be named in the AI coverage statement (#725): a model reached through a proxy
 host this table does not list, a library imported in source with no dependency-file entry, a
@@ -10053,6 +10055,12 @@ the moment a client is built, and nothing copies a credential into process env (
 `set_var` hydration is gone), so a credential saved or replaced in the UI takes effect on the
 next call with no restart.
 
+Git, the scan tools, osv-scanner and every `claude` call are started without the three variables
+(`claude_cli::scrub_credentials_env`): they need no credential.
+A `.env` file sets only the names `.env.example` documents (`camerata_api_types::env_file`): it is
+found from the working folder, which can be a client's, so it cannot name a program to run, a
+library to load, a proxy, a data folder or a listen address.
+
 Because a saved value beats the env var, there is a way to remove one:
 `CredentialStore::delete` / `DELETE /api/credentials/:name` / the Remove button on a saved
 credential row. `API_KEY_FIX_HINT`, the one shared "missing key" hint, states the precedence.
@@ -11516,6 +11524,16 @@ repository path is made absolute once against the current folder, and is an erro
 is gone. Absolute paths are unaffected, and nothing changes while the folder exists.
 `client_source/current_folder_tests.rs` and `janitor_gone_folder_tests.rs` prove it in child
 processes whose current folder has been removed.
+
+**A repository's own filter commands never run.** `filter.<name>.clean`, `smudge` and `process` in
+a repository's own `.git/config` are commands git runs on a file's content when it compares or
+writes the working tree. `client_source/own_filters.rs` leaves them out: `open_trusted` removes the
+sections from the configuration in memory (the file is not changed), and `workspace::git_command`
+passes `--config-env` overrides to the system git. A filter the operator set up for the whole
+machine (`git lfs install`) keeps working. A file such a filter would have changed reads as it is
+on disk, so it can show as changed. The governance update (`apply_local`) also runs none of the
+repository's hooks when it switches branch and commits, and does not sign with a program the
+repository's configuration names.
 
 **Through gitoxide (no git program):**
 

@@ -73,6 +73,7 @@ pub mod credentials;
 pub mod data_dir;
 pub mod decisions;
 pub mod edits;
+pub mod env_file;
 pub mod feedback;
 pub mod fingerprint;
 pub mod governance;

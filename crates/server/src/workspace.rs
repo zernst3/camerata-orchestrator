@@ -156,8 +156,9 @@ pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 
 /// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
 /// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
-/// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]) and `GIT_OPTIONAL_LOCKS=0` so a
-/// read never takes the index lock.
+/// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]), without the filter commands the
+/// repository's own configuration defines ([`crate::client_source::own_filters`]) and with
+/// `GIT_OPTIONAL_LOCKS=0` so a read never takes the index lock.
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(GIT_NO_REPO_COMMANDS);
@@ -167,6 +168,12 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     for name in git_vars_to_remove(mode, std::env::vars().map(|(k, _)| k)) {
         cmd.env_remove(name);
     }
+    if let Some(dir) = cwd {
+        for (arg, variable, value) in crate::client_source::own_filters::for_system_git(dir) {
+            cmd.arg(arg).env(variable, value);
+        }
+    }
+    camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
     cmd.kill_on_drop(true);
     #[cfg(test)]
@@ -1035,6 +1042,49 @@ pub async fn apply_local_and_push(
     .await
 }
 
+/// [`git`] for a step that writes in a folder that may be a client's: the hooks do not run, and a
+/// commit is not signed when the repository's own configuration chooses the signing program. A
+/// signing program the operator set up for the whole machine is still used.
+async fn git_without_own_programs(
+    dir: &Path,
+    args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    let own_signing = git(
+        Some(dir),
+        &["config", "--local", "--includes", "--get-regexp", r"^gpg\."],
+    )
+    .await?
+    .status
+    .success();
+    let mut all = vec!["-c", "core.hooksPath=/dev/null"];
+    if own_signing {
+        all.extend(["-c", "commit.gpgSign=false"]);
+    }
+    all.extend_from_slice(args);
+    git(Some(dir), &all).await
+}
+
+/// Create the Camerata-managed `branch` at HEAD and switch to it, or switch to it when it exists.
+async fn create_managed_branch(dir: &Path, branch: &str) -> anyhow::Result<()> {
+    let created = git_without_own_programs(dir, &["checkout", "-b", branch]).await?;
+    if created.status.success() {
+        return Ok(());
+    }
+    let switched = git_without_own_programs(dir, &["checkout", branch]).await?;
+    if switched.status.success() {
+        return Ok(());
+    }
+    anyhow::bail!("git checkout {branch}: {}", stderr_of(&switched))
+}
+
+/// Whether `full`, or a folder on the way to it from `root`, is a link: a write there would land
+/// somewhere else, possibly outside the repository.
+fn crosses_a_link(root: &Path, full: &Path) -> bool {
+    full.ancestors()
+        .take_while(|at| *at != root)
+        .any(|at| std::fs::symlink_metadata(at).is_ok_and(|m| m.file_type().is_symlink()))
+}
+
 /// Apply governance files into the repo's LOCAL clone, with optional escalation. This is the
 /// staged primitive behind the Rules-page "Emit rules locally" cascade (each level requires
 /// the previous):
@@ -1091,11 +1141,19 @@ pub async fn apply_local(
     // Only switch to the managed branch when the caller wants the emit committed there. Without
     // it, the files land on whatever branch is currently checked out, uncommitted.
     if do_branch {
-        create_branch_at(dir, branch).await?;
+        // The folder may be a client's, so nothing it brings is started: not a hook, not the
+        // signing program its configuration names.
+        create_managed_branch(dir, branch).await?;
     }
     // Write the governance files into the working copy, creating parent dirs as needed.
     for (rel, content) in files {
         let full = dir.join(rel);
+        if crosses_a_link(dir, &full) {
+            anyhow::bail!(
+                "{repo}: {rel} is a link in this repository, or is in a linked folder, so it was \
+                 not written. Replace the link with a real file or folder and try again."
+            );
+        }
         if let Some(parent) = full.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -1114,13 +1172,13 @@ pub async fn apply_local(
         let rels: Vec<&str> = files.iter().map(|(rel, _)| rel.as_str()).collect();
         let mut add_args: Vec<&str> = vec!["add", "--"];
         add_args.extend_from_slice(&rels);
-        let add = git(Some(dir), &add_args).await?;
+        let add = git_without_own_programs(dir, &add_args).await?;
         if !add.status.success() {
             anyhow::bail!("git add: {}", stderr_of(&add));
         }
         let mut commit_args: Vec<&str> = vec!["commit", "-m", commit_msg, "--"];
         commit_args.extend_from_slice(&rels);
-        let commit = git(Some(dir), &commit_args).await?;
+        let commit = git_without_own_programs(dir, &commit_args).await?;
         if !commit.status.success() {
             let err = stderr_of(&commit);
             let out = String::from_utf8_lossy(&commit.stdout);

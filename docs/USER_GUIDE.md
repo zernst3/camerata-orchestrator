@@ -67,7 +67,10 @@ paths the operator uses:
      the one every model call uses, in the app and in the `camerata` command line, and a key the operator saves or replaces
      takes effect on the next call with no restart. The `ANTHROPIC_API_KEY`
      environment variable is only a fallback (for CI and existing `.env` setups) and is used only
-     when no key has been saved in the app. The `ApiAgentDriver` owns the MCP tool-use loop
+     when no key has been saved in the app. A `.env` file in the folder a command is started in, or
+     in a folder above it, sets only the names `.env.example` lists: that folder can be a client's.
+     Any other name in it is left out and stderr says how many were. Set those in the environment
+     itself. The `ApiAgentDriver` owns the MCP tool-use loop
      in-process and works with any provider the model registry discovers (Claude, and every
      OpenRouter-listed model flagged for tool use).
 
@@ -2785,7 +2788,8 @@ Rules view.
 The **"Emit rules locally"** button in the Rules view regenerates `AGENTS.md`, `CONVENTIONS.md`,
 `.camerata/checks.toml`, and `.github/workflows/camerata-gates.yml` from the current ruleset.
 Emit is **local-only by default**: it writes the governance files straight into each repo's local
-clone with no commit. Three **cascading** toggles escalate from there, each one requiring the
+clone with no commit. A governance file that is a link in the repository, or sits in a linked
+folder, is not written: the emit stops and names it. Three **cascading** toggles escalate from there, each one requiring the
 previous to be checked:
 
 1. **Save emits on a new branch**: commit the emitted files onto the managed governance branch.

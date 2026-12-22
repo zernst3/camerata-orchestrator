@@ -27,6 +27,7 @@ mod chat_ask_finding;
 mod chat_router_lock;
 mod credentials_engagement;
 mod exports_context;
+mod governance_write;
 mod lint_merge_severity;
 mod old_project_defaults;
 mod other_check_row_text;

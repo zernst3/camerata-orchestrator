@@ -819,8 +819,15 @@ async fn main() -> anyhow::Result<()> {
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.
     camerata_server::feature_flags::pin_operator_redaction_setting();
-    // Auto-load the gitignored .env (so the live commands pick up the token).
-    let _ = dotenvy::dotenv();
+    // Auto-load the gitignored .env (so the live commands pick up the token). It may be a client's
+    // file, so it sets the documented names only.
+    let from_file = dotenvy::dotenv_iter().into_iter().flatten();
+    let (allowed, left_out) =
+        camerata_api_types::env_file::documented_part(from_file.map_while(Result::ok));
+    let _ = dotenvy::from_read(allowed.as_bytes());
+    if let Some(message) = camerata_api_types::env_file::left_out_message(left_out) {
+        eprintln!("{message}");
+    }
     if let Some(warning) = camerata_server::feature_flags::redaction_disabled_warning() {
         eprintln!("{warning}");
     }
