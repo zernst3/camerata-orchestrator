@@ -1010,6 +1010,15 @@ impl ReplacedKeys {
     }
 }
 
+/// Shown while a decision could not be stored because the server does not answer.
+pub(in crate::cockpit) const UNSENT_DECISIONS: &str =
+    "Your last decisions are not stored: the Camerata server does not answer. They are on this \
+screen only, so stay on it and keep the app open. Camerata sends them again every few seconds.";
+
+/// How long an unsent decision waits before it is sent again (short under test).
+pub(super) const DECISION_RETRY: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 200 } else { 3_000 });
+
 /// What the review screen holds of the decision store: the write-through bridge and whether the
 /// store could be read. Provided to the results subtree so the export panel can flush it.
 #[derive(Clone)]
@@ -1021,6 +1030,17 @@ pub(super) struct DecisionSync {
 }
 
 impl DecisionSync {
+    /// Whether the store holds every decision on the screen (a refused one is said on its own).
+    pub(super) fn nothing_to_send(
+        &self,
+        dispositions: Signal<std::collections::HashMap<String, Disposition>>,
+    ) -> bool {
+        self.bridge
+            .borrow()
+            .next_ops(&dispositions.peek())
+            .is_empty()
+    }
+
     /// Store what the screen has changed, and say what was refused. Errors are returned as the
     /// text the reviewer reads.
     pub(super) async fn flush(

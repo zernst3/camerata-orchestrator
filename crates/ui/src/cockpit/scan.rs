@@ -149,7 +149,7 @@ mod export_panel_inspection_tests;
 mod held_rows_tests;
 
 /// The Queue and the decision store agree: a decision made in Review reaches the Queue, so a group
-/// action there never writes over it.
+/// action there never writes over it, and one the store did not take is said and sent again.
 #[cfg(test)]
 mod decision_store_agreement_tests;
 

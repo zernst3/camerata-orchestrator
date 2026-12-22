@@ -567,6 +567,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
     let mut sync_errors = use_signal(Vec::<String>::new);
+    // Decisions the store could not be asked to keep: they are on this screen and nowhere else.
+    let mut unsent = use_signal(|| false);
+    let mut retry_waits = use_signal(|| false);
     // The sites whose stored decision replaced a stale one, for the Queue table's undo bar (#1007).
     let replaced_keys =
         use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
@@ -802,6 +805,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     replaced_keys.note(&out.posted);
                     if let Some(e) = &out.unreachable {
                         eprintln!("[camerata-ui] could not reach the decision store: {e}");
+                        if !*unsent.peek() {
+                            unsent.set(true);
+                            crate::toast::push_toast(
+                                toasts,
+                                crate::toast::ToastKind::Error,
+                                UNSENT_DECISIONS,
+                            );
+                        }
+                    } else if *unsent.peek() && sync.nothing_to_send(dispositions) {
+                        unsent.set(false);
                     }
                     // A refused change is shown, naming the site and the reason, until it is
                     // stored. Each new refusal is also toasted once.
@@ -824,6 +837,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         // The release gate reads the store: read it again, so the export line
                         // and the table's red marks follow a decision made in the table.
                         review_refresh += 1;
+                    }
+                    // One retry waits at a time, however many decisions are made meanwhile.
+                    if out.unreachable.is_some() && !*retry_waits.peek() {
+                        retry_waits.set(true);
+                        tokio::time::sleep(DECISION_RETRY).await;
+                        retry_waits.set(false);
+                        bridge_tick += 1;
                     }
                 });
             }
@@ -948,6 +968,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     "Retry"
                 }
             }
+        }
+        if unsent() {
+            div { class: "decisions-banner", role: "alert", span { "{UNSENT_DECISIONS}" } }
         }
         // Changes the store refused. They stay in the saved review and are not exported.
         for text in sync_errors() {

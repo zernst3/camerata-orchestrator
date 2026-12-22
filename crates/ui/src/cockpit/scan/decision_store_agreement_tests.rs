@@ -147,3 +147,44 @@ async fn a_decision_made_in_review_is_decided_in_the_queue_too() {
         .await;
     assert!(html.contains("FP 1"), "{html}");
 }
+
+/// The server is gone while the reviewer decides: the screen says the decision is not stored, and
+/// sends it again until the store takes it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_the_store_does_not_answer_is_said_and_sent_again() {
+    let confirmed = Disposition {
+        state: TriageState::Confirmed,
+        ..Disposition::default()
+    };
+    let server = stub(serde_json::json!({ key_of(3): confirmed })).await;
+    let _store = store_holds(&server, &[]).await;
+    let out = Mock::given(method("POST"))
+        .and(path(DECISIONS))
+        .respond_with(ResponseTemplate::new(502))
+        .mount_as_scoped(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut screen = Mounted::mount_app(results);
+    let not_stored = &UNSENT_DECISIONS[..40];
+    screen
+        .until("the unsent banner", |html| html.contains(not_stored))
+        .await;
+
+    drop(out);
+    let taken = serde_json::json!({
+        "decision": false_positive(3), "replaced": 0, "inherited_count": 0
+    });
+    answer(&server, "POST", DECISIONS, taken).await;
+    screen
+        .until("the banner leaves once the store took it", |html| {
+            !html.contains(not_stored)
+        })
+        .await;
+    let posts = server.received_requests().await.unwrap_or_default();
+    let posts = posts
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == DECISIONS);
+    assert!(posts.count() >= 2, "sent again after the first was lost");
+}

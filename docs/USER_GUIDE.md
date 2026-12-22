@@ -5812,6 +5812,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No inspection to review. Run a scan or open a saved inspection." | There is nothing to review yet. | Run a scan. |
 | "This project has no completed inspection to review. Run an audit first." | The server refused the review read: the project has no completed inspection. | Run an audit first. |
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
+| "Your last decisions are not stored: the Camerata server does not answer..." | A decision was made after the server stopped answering. It is on this screen and nowhere else. | Stay on the screen and keep the app open: Camerata sends it again every few seconds and the line leaves once it is stored. |
 | "Reading the decisions made in Review" | The Queue reads your decisions again each time you come back from Review, so both show the same. | Wait a moment. |
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
 | "Reading your decisions" in place of the Queue | The screen has just opened and your earlier decisions are still being read. The Queue shows once they are. | Wait a moment. If they cannot be read, one of the next two messages says so. |
