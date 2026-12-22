@@ -766,6 +766,9 @@ fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_nam
     let stack = Stack::open_app(Seed::ShopPlanted);
     open_the_sealed_results(&stack);
     let walk = Walk { stack: &stack };
+    // The filter is the findings table's own, so it is there once the table has drawn, which can
+    // be after the screen and its boot reads.
+    stack.wait_text("label", "2 high");
     let first_holding = stack.js_string("T.find('label', 'high').textContent.trim()");
     assert_eq!(
         first_holding, "2 high",
