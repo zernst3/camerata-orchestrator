@@ -1,5 +1,5 @@
 id = "PYTHON-FLASK-SERVICE-LAYER-1"
-version = 4
+version = 5
 title = "Route handlers are thin; business logic lives in a service layer separate from the Flask HTTP layer"
 domain = "python:flask"
 layer = "framework"
@@ -24,7 +24,7 @@ verification = "grounded"
 [decision]
 question = "Where does business logic live in a Flask application: in route handlers or in a service layer?"
 default = "service-layer"
-why = "A Flask route function is an HTTP adapter: its job is to extract input from the request, call into the application, and format the result as an HTTP response. When business rules, database queries, and external API calls accumulate inside route functions, the logic becomes testable only through the HTTP layer (via `app.test_client()`), unreachable from CLI commands or background workers without faking a request, and duplicated across routes that share workflow steps. A service layer, plain Python functions or classes that import no Flask request globals and accept plain arguments, puts logic in one place that is independently unit-testable with `pytest` and reusable from any entry point. The route function becomes: validate input, call service, format response."
+why = "A Flask route function is an HTTP adapter: its job is to extract input from the request, call into the application, and format the result as an HTTP response. When business rules, database queries, and external API calls accumulate inside route functions, the logic becomes testable only through the HTTP layer (via `app.test_client()`), unreachable from CLI commands or background workers without faking a request, and duplicated across routes that share workflow steps. Flask itself takes no position on where business logic goes; the split comes from the service layer pattern, which Cosmic Python shows on a Flask application. A service layer, plain Python functions or classes that import no Flask request globals and accept plain arguments, puts logic in one place that is independently unit-testable with `pytest` and reusable from any entry point. The route function becomes: validate input, call service, format response."
 
 [[option]]
 id = "service-layer"
@@ -49,5 +49,5 @@ directive = "Business rules live as SQLAlchemy model class methods; route handle
 why = "Acceptable for single-model operations but creates God-object models when cross-model orchestration is pushed into one model's methods."
 
 [[sources]]
-url = "https://flask.palletsprojects.com/en/stable/patterns/appfactories/"
-title = "Flask docs: Application Factories (separating concerns, testability)"
+url = "https://www.cosmicpython.com/book/chapter_04_service_layer.html"
+title = "Cosmic Python (Percival & Gregory): Chapter 4 (Our First Use Case: Flask API and Service Layer)"

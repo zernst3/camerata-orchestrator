@@ -1,5 +1,5 @@
 id = "ORCH-AUTOCALLS-LEDGER-1"
-version = 4
+version = 5
 title = "Auto-calls ledger + periodic judgment review"
 domain = "agentic"
 layer = "universal"
@@ -10,8 +10,8 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/"
-title = "OWASP Top 10 for LLM Applications, LLM06:2025 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions)"
+url = "https://genai.owasp.org/llm2026/llm032026-excessive-agency/"
+title = "OWASP Top 10 for LLM Applications, LLM03:2026 Excessive Agency (log and monitor what an agent does, and require human approval for high-impact actions)"
 
 [[sources]]
 url = "AGENTS.md"
