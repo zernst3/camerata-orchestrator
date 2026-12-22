@@ -132,6 +132,8 @@ pub struct ReviewComposer<'a> {
     held: HashMap<String, HoldReason>,
     /// The site keys of the rows the gate needs a decision on, decided or not.
     needs_own: std::collections::HashSet<String>,
+    /// Which rows the reviewer decided on the row itself.
+    rulings: crate::release_gate::needs_decision::RowRulings<'a>,
     verdicts: HashMap<&'a str, &'a EngineCheckVerdict>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
     fp: crate::possible_false_positive::FpIndex,
@@ -272,6 +274,7 @@ impl<'a> ReviewComposer<'a> {
         Self {
             inputs,
             report,
+            rulings: crate::release_gate::needs_decision::RowRulings::of(inputs.reviewed),
             tree,
             rows,
             node_at,

@@ -194,9 +194,10 @@ pub fn kept_out_for_node(
         }
         kept
     };
+    let rulings = needs_decision::RowRulings::of(reviewed);
     let own: std::collections::HashSet<String> = findings
         .iter()
-        .filter(|f| needs_decision::decided_alone(f, reviewed))
+        .filter(|f| rulings.alone(f))
         .map(|f| f.site_key.clone())
         .filter(|k| !others.contains(k))
         .collect();
@@ -204,7 +205,7 @@ pub fn kept_out_for_node(
     // severity edit alone is left out too, but there is no record for the action to replace.
     let kept_own: std::collections::HashSet<String> = findings
         .iter()
-        .filter(|f| own.contains(&f.site_key) && needs_decision::decided_by_own_record(f, reviewed))
+        .filter(|f| own.contains(&f.site_key) && rulings.by_own_record(f))
         .map(|f| f.site_key.clone())
         .collect();
     others.extend(own);

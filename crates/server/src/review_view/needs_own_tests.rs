@@ -120,3 +120,34 @@ fn rows_say_what_needs_their_own_decision_and_what_was_decided_alone() {
     assert_eq!(gate.needs_own_decision, want);
     assert!(!gate.needs_own_decision.contains(&plain));
 }
+
+/// How many times one read of the review works out the reviewer's rulings, with `n` critical rows
+/// each decided on the row itself.
+fn rulings_read_for(n: usize) -> usize {
+    use crate::release_gate::needs_decision::RULINGS_READ;
+    let rows = (1..=n)
+        .map(|line| row(RULE, "src/many.rs", line, "critical"))
+        .collect();
+    let sealed = sealed(rows, |_| {});
+    let records: Vec<Decision> = sealed
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(i, f)| record(&f.site_key, &format!("dec-{i}"), Scope::Site, None, &[]))
+        .collect();
+    assert_eq!(records.len(), n);
+    let reviewed = apply_overlay(&sealed, &records, &[], &[]);
+    let before = RULINGS_READ.with(std::cell::Cell::get);
+    let page = compose(&reviewed, &Stores::default(), |c| {
+        c.sites_page(&format!("rule:{RULE}"), None, 500).unwrap()
+    });
+    assert!(page.rows.iter().all(|r| r.decided_alone));
+    RULINGS_READ.with(std::cell::Cell::get) - before
+}
+
+/// Reading the review reads all the records, so doing it once per row made a review of 8,000
+/// findings unusable after the first batch of 1,200 decisions.
+#[test]
+fn a_read_of_the_review_works_out_the_rulings_as_often_for_forty_rows_as_for_four() {
+    assert_eq!(rulings_read_for(40), rulings_read_for(4));
+}
