@@ -1,0 +1,12 @@
+rule = "RUST-ENTITIES-9"
+gone = [
+    "will not compile",
+]
+
+[[silent]]
+code = "#[sea_orm(belongs_to = \"Entity\", from = \"Column::BossId\", to = \"Column::Id\")] Boss, #[sea_orm(has_many = \"Entity\", via_rel = \"Relation::Boss\")] Team"
+because = "on 2.0, a role-named has_many when the reverse is needed"
+
+[[reported]]
+code = "impl Related<Entity> for Entity { fn to() -> RelationDef { Relation::Boss.def() } }"
+because = "Do not add impl Related<Entity> for Entity"

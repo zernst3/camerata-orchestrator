@@ -1,6 +1,6 @@
 id = "RUST-ENTITIES-9"
-version = 4
-title = "Self-referential FKs: single belongs_to + impl Related<Entity> for Entity"
+version = 5
+title = "Self-referential FKs: belongs_to, plus a role-named has_many when the reverse is needed; no impl Related<Entity> for Entity"
 domain = "rust:seaorm"
 layer = "library"
 enforcement = "structured"
@@ -12,28 +12,28 @@ verification = "grounded"
 [decision]
 question = "How are self-referential foreign keys modeled in SeaORM entities?"
 default = "self-referential-fks-single-belongs-to-impl-related-entity-for-entity"
-why = "DeriveRelation cannot disambiguate a has_many pointing at the same Entity as the inverse belongs_to; both directions can't coexist for a self-relation. Trying to declare both belongs_to and has_many variants is blocked by the macro's coherence rule and will not compile, so it is not a viable alternative even if it reads as the more uniform shape. Omitting impl Related entirely is mechanically possible but produces worse ergonomics, because every caller that wants to traverse the relation has to spell out the join inline at the call site rather than going through the framework's relation hooks."
+why = "SeaORM 2.0 supports both directions: a belongs_to with `self_ref` and a has_many that names it through `relation_reverse` or `via_rel`. `impl Related<Entity> for Entity` lets find_related join the table to itself without an alias, so the generator leaves it out."
 
 [[option]]
 id = "self-referential-fks-single-belongs-to-impl-related-entity-for-entity"
-label = "Self-referential FKs: single belongs_to + impl Related<Entity> for Entity"
-directive = "Declare only the belongs_to (with explicit from/to) and add impl Related<Entity> for Entity. Reverse traversal is done via find().filter(...). Use role-based variant naming (e.g. Inviter, not User)."
+label = "Self-referential FKs: belongs_to, a role-named has_many when needed, no impl Related for itself"
+directive = "Declare the belongs_to (with explicit from/to) and, on 2.0, a role-named has_many when the reverse is needed. Do not add impl Related<Entity> for Entity. Traverse with `load_self`, `load_self_many`, the entity loader or a `Linked` struct. Use role-based variant naming (e.g. Inviter, not User)."
 remediation = """
-Reduce the self-referential relation to a single belongs_to with explicit from/to, add an impl of the Related trait for the entity itself and do reverse traversal via find().filter(...) rather than a second has_many variant on the same pair or omitting the Related impl entirely. Use role-based variant naming (Inviter, not User). Verify by confirming the entity declares exactly one belongs_to for the self-reference and callers use find_related rather than spelling out the join inline.
+Remove the impl of the Related trait for the entity itself. Keep the belongs_to with explicit from/to and load the other rows with `load_self`, `load_self_many`, the entity loader or a `Linked` struct. Use role-based variant naming (Inviter, not User). Verify by confirming the entity has no impl Related for itself and no caller uses find_related for the self reference.
 """
-why = "DeriveRelation cannot disambiguate a has_many pointing at the same Entity as the inverse belongs_to; both directions can't coexist for a self-relation."
+why = "SeaORM 2.0 supports both directions, and find_related on a self relation joins the table to itself without an alias, which the database rejects."
 
 [[option]]
 id = "the-self-referential-entity-declares-both-a-belo"
 label = "Bidirectional macro-driven self-referential traversal"
 directive = "the self-referential entity declares both a belongs_to and a has_many variant on the same pair, attempting bidirectional macro-driven traversal"
-why = "Blocked by the macro's coherence rule and will not compile: DeriveRelation cannot disambiguate a has_many pointing at the same Entity as the inverse belongs_to, so this is not a viable alternative even if it reads as the more uniform shape."
+why = "Compiles on SeaORM 2.0 when the two sides name each other through `relation_reverse` or the has_many names the belongs_to through `via_rel`. On 1.x declare only the belongs_to."
 
 [[option]]
 id = "the-self-referential-entity-declares-the-belongs"
 label = "Omit impl Related for self-referential belongs_to"
 directive = "the self-referential entity declares the belongs_to but omits impl Related, and every caller spells out the join inline at the call site"
-why = "Mechanically possible but produces worse ergonomics: every caller that wants to traverse the relation has to spell out the join inline at the call site, adding repetitive boilerplate for what the impl Related block expresses once."
+why = "Mechanically possible but produces worse ergonomics: every caller that wants to traverse the relation has to spell out the join inline at the call site, adding repetitive boilerplate for what the loader methods or a `Linked` struct express once."
 
 [[sources]]
 url = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
