@@ -284,3 +284,41 @@ fn an_unknown_service_arms_the_ai_rules_when_it_is_clearly_a_model() {
     let sms = "await fetch(\"https://sms.acme.dev/v1/messages\", { body: JSON.stringify({ to, text }) });\n";
     assert!(signals(&[("src/sms.ts", sms)]).is_empty());
 }
+
+/// Services that keep messages and answers of their own are no model: the words "model" and
+/// "input" elsewhere in the file say nothing (first review of PR 1752).
+#[test]
+fn a_message_or_form_service_does_not_switch_the_ai_rules_on() {
+    for (path, code) in [
+        ("src/sms.ts", "// the data model of a text\nexport const send = (input) => fetch(\"https://api.sms.example/v1/messages\", { method: \"POST\", body: input });\n"),
+        ("src/Form.tsx", "type FormModel = { name: string };\nexport const Page = () => <input onChange={() => fetch(\"https://forms.example/v1/responses\")} />;\n"),
+        ("src/car.ts", "const car = { model: \"T\" };\nfetch(\"https://api.sms.example/v1/messages\", { body: JSON.stringify({ to, messages: [text] }) });\n"),
+        ("src/note.ts", "// { model: \"m\", messages: [] }\nfetch(\"https://api.sms.example/v1/messages\", { body });\n"),
+    ] {
+        assert!(signals(&[(path, code)]).is_empty(), "{code}");
+    }
+    for (path, code) in [
+        ("src/a.ts", "fetch(\"https://llm.acme.dev/v1/messages\", { body: JSON.stringify({ model: \"m\", messages }) });\n"),
+        ("src/b.ts", "const body = {\n  \"model\": MODEL,\n  \"input\": question,\n};\nfetch(\"https://llm.acme.dev/v1/responses\", { body: JSON.stringify(body) });\n"),
+        ("app/c.py", "payload = dict(model=\"m\", max_tokens=9)\nrequests.post(\"https://llm.acme.dev/v1/messages\", json=payload)\n"),
+    ] {
+        assert_eq!(signals(&[(path, code)]).len(), 1, "{code}");
+    }
+}
+
+/// TanStack AI and its adapters, Lovable's among them
+/// (https://tanstack.com/ai/latest/docs/adapters/lovable).
+#[test]
+fn tanstack_ai_and_its_adapters_arm_ai_app() {
+    for name in ["@tanstack/ai", "@tanstack/ai-lovable"] {
+        let package = format!("{{\"dependencies\":{{\"{name}\":\"1.0.0\"}}}}");
+        assert_eq!(
+            signals(&[("package.json", &package)]),
+            vec![signal("package.json", name, AiSignalKind::Dependency)]
+        );
+    }
+    for name in ["@tanstack/react-query", "@tanstack/aim"] {
+        let package = format!("{{\"dependencies\":{{\"{name}\":\"1.0.0\"}}}}");
+        assert!(signals(&[("package.json", &package)]).is_empty(), "{name}");
+    }
+}

@@ -164,3 +164,97 @@ fn an_app_builders_service_with_no_call_shown_is_named_as_not_checked() {
     let both = format!("export const ask = (b) => fetch(\"{LOVABLE}/chat/completions\", {{ headers: {{ Authorization: process.env.LOVABLE_API_KEY }}, body: b }});\n");
     assert_eq!(not_checked(&[("src/ask.ts", both.as_str())]), []);
 }
+
+// ── First review of PR 1752 ─────────────────────────────────────────────────────────────────
+
+/// The lines of one file that are named as an unknown service.
+fn unknown_at(path: &str, source: &str) -> Vec<String> {
+    not_checked(&[(path, source)])
+        .into_iter()
+        .map(|(_, reason)| {
+            reason
+                .strip_prefix(UNKNOWN)
+                .unwrap_or_else(|| panic!("{reason}"))
+                .to_string()
+        })
+        .collect()
+}
+
+/// TanStack AI's adapter reads Lovable's key itself, so neither the address nor the key is in the
+/// app's code (https://tanstack.com/ai/latest/docs/adapters/lovable).
+#[test]
+fn a_call_through_tanstack_ai_is_named_as_not_checked() {
+    let source = "import { chat, toServerSentEventsResponse } from \"@tanstack/ai\";\nimport { lovableText } from \"@tanstack/ai-lovable\";\nexport async function POST(request) {\n  const { messages } = await request.json();\n  const stream = chat({ adapter: lovableText(\"openai/gpt-5.5\"), messages });\n  return toServerSentEventsResponse(stream);\n}\n";
+    let found = not_checked(&[("src/routes/api.chat.ts", source)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].1.contains("TanStack AI") && found[0].1.ends_with("(line 5)"),
+        "{found:?}"
+    );
+    let renamed = "import { summarize as short } from \"@tanstack/ai\";\nexport const s = (text) => short({ adapter, text });\n";
+    assert_eq!(not_checked(&[("src/s.ts", renamed)]).len(), 1);
+    // The page's own hook, another library's `chat` and a helper of the package call no model.
+    for source in [
+        "import { useChat } from \"@tanstack/ai-react\";\nexport const c = () => useChat({});\n",
+        "import { chat } from \"./chat\";\nexport const c = () => chat({ messages: [] });\n",
+        "import { toServerSentEventsResponse } from \"@tanstack/ai\";\nexport const c = (s) => toServerSentEventsResponse(s);\n",
+    ] {
+        assert_eq!(not_checked(&[("src/c.ts", source)]), [], "{source}");
+    }
+}
+
+/// A known host elsewhere in the file says nothing about this address.
+#[test]
+fn a_known_host_elsewhere_in_the_file_hides_no_unknown_service() {
+    let call = "export const ask = (b) => fetch(`${process.env.LLM_URL}/chat/completions`, { method: \"POST\", body: b });\n";
+    let comment = format!("// set LLM_URL to https://openrouter.ai/api/v1 or your own\n{call}");
+    assert_eq!(unknown_at("src/a.ts", &comment), [" (line 2)"]);
+    let beside = format!("export const other = (b) => fetch(\"https://api.openai.com/v1/chat/completions\", {{ method: \"POST\", body: b }});\n{call}");
+    assert_eq!(unknown_at("src/b.ts", &beside), [" (line 2)"]);
+    // A default that names a known host is followed, and so is an address built from it first.
+    for source in [
+        "const BASE = process.env.LLM_URL ?? \"https://openrouter.ai/api/v1\";\nexport const ask = (b) => fetch(`${BASE}/chat/completions`, { method: \"POST\", body: b });\n",
+        "const BASE = \"https://openrouter.ai/api/v1\";\nconst url = `${BASE}/chat/completions`;\nexport const ask = (b) => fetch(url, { method: \"POST\", body: b });\n",
+    ] {
+        assert_eq!(not_checked(&[("src/c.ts", source)]), [], "{source}");
+    }
+}
+
+/// The address in two parts: a client with a base, `new URL` and a constant in a `+`.
+#[test]
+fn an_address_in_two_parts_is_joined() {
+    let ts = [
+        "import axios from \"axios\";\nconst c = axios.create({ baseURL: \"https://llm.acme.dev/v1\" });\nexport const ask = (d) =>\n  c.post(\"/chat/completions\", d);\n",
+        "import axios from \"axios\";\nconst c = axios.create({ baseURL: process.env.LLM_URL });\nexport const ask = (d) =>\n  c.post(\"/chat/completions\", d);\n",
+        "import axios from \"axios\";\nconst c = axios.create({ baseURL: \"https://llm.acme.dev/v1\" });\nexport const ask = (d) =>\n  c.post(\"/messages\", d);\n",
+        "import axios from \"axios\";\nexport const ask = (d) =>\n  // one request\n  axios.post(\"/chat/completions\", d, { baseURL: process.env.LLM_URL });\n",
+        "export const ask = (b) =>\n  fetch(\n    // the address\n    new URL(\"/v1/chat/completions\", process.env.LLM_URL), { method: \"POST\", body: b });\n",
+        "const P = \"/chat/completions\";\n\nexport const ask = (b) =>\n  fetch(process.env.LLM_URL + P, { method: \"POST\", body: b });\n",
+    ];
+    for source in ts {
+        assert_eq!(unknown_at("src/a.ts", source), [" (line 4)"], "{source}");
+    }
+    let py = "import httpx\nc = httpx.Client(base_url=\"https://llm.acme.dev/v1\")\ndef ask(b):\n    return c.post(\"/chat/completions\", json=b)\n";
+    assert_eq!(unknown_at("app/a.py", py), [" (line 4)"]);
+}
+
+/// The app's own server, a known base and a path with no base are no unknown service.
+#[test]
+fn a_path_on_the_apps_own_server_or_a_known_base_is_not_unknown() {
+    for source in [
+        "import axios from \"axios\";\nconst c = axios.create({ baseURL: \"/api\" });\nexport const ask = (d) => c.post(\"/chat/completions\", d);\n",
+        "import axios from \"axios\";\nconst c = axios.create({ timeout: 9 });\nexport const ask = (d) => c.post(\"/chat/completions\", d);\n",
+        "import axios from \"axios\";\nconst c = axios.create({ baseURL: \"https://ai.gateway.lovable.dev/v1\" });\nexport const ask = (d) => c.post(\"/chat/completions\", d);\n",
+        "export const ask = (b) => fetch(`${window.location.origin}/api/chat/completions`, { method: \"POST\", body: b });\n",
+        "import express from \"express\";\nconst app = express();\napp.post(\"/v1/chat/completions\", handler);\n",
+    ] {
+        assert_eq!(not_checked(&[("src/a.ts", source)]), [], "{source}");
+    }
+}
+
+/// An address in one constant is one place, not two.
+#[test]
+fn an_address_held_by_a_constant_is_named_once() {
+    let source = "const URL_ = \"https://llm.acme.dev/v1/chat/completions\";\nexport const ask = (b) => fetch(`${URL_}?stream=true`, { method: \"POST\", body: b });\n";
+    assert_eq!(unknown_at("src/a.ts", source).len(), 1);
+}
