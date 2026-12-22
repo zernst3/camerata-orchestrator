@@ -48,7 +48,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a15-1 | A15/id_saved_in_each_handler | ARCH-MIDDLEWARE-FIRST-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | a15-2 | A15/one_provider_without_the_id | ARCH-MIDDLEWARE-FIRST-1 | ARCH-WEBHOOK-EVENT-DEDUP-1 at `app/api/webhooks/paylane/route.ts:10` |
 | a16-1 | A16/nest_by_hand | ARCH-SERVICE-DI-1<br>JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1 |  |
-| a16-2 | A16/own_connection |  | ARCH-SERVICE-DI-1 at `src/orders/order-service.ts:5` |
+| a16-2 | A16/nest_own_connection |  | ARCH-SERVICE-DI-1 at `src/orders/order.service.ts:4` |
+| a16-3 | A16/own_connection |  | ARCH-SERVICE-DI-1 at `src/orders/order-service.ts:5` |
 | a17-1 | A17/folders_by_feature | ARCH-REPO-PER-AGGREGATE-1<br>ARCH-STRICT-LAYERING-1 |  |
 | a17-2 | A17/one_interface_per_query |  | ARCH-REPO-PER-AGGREGATE-1 at `src/domain/find-member-by-email-repository.ts:3` |
 | a18-1 | A18/named_fields | ARCH-API-DTOS-1<br>ARCH-REPO-RETURNS-DOMAIN-1<br>ARCH-RESPONSE-FIELD-PROJECTION-1<br>ARCH-SERVER-CLIENT-PROJECTION-1 |  |

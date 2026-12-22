@@ -3,8 +3,9 @@ entry = "A16"
 [[says]]
 rule = "ARCH-SERVICE-DI-1"
 in = "finder"
-silent = ["In an app on Nest, Angular, Spring or ASP.NET Core the rule for that framework decides how a service gets its parts, and this rule reports nothing there"]
-reported = ["A service never instantiates its own repository, opens its own connection or reads its own datastore configuration"]
+silent = ["In an app on Nest, Angular, Spring or ASP.NET Core the rule for that framework decides how a service gets its parts"]
+reported = ["A service never instantiates its own repository, opens its own connection or reads its own datastore configuration", "this rule reports only a service there that opens its own connection or reads its own datastore configuration"]
+gone = ["and this rule reports nothing there"]
 
 [[app]]
 folder = "nest_by_hand"
@@ -17,3 +18,11 @@ folder = "own_connection"
 rule = "ARCH-SERVICE-DI-1"
 file = "src/orders/order-service.ts"
 at = "private orders = new PgOrderRepository(new Pool({ connectionString: process.env.DATABASE_URL }));"
+
+[[app]]
+folder = "nest_own_connection"
+
+[[app.report]]
+rule = "ARCH-SERVICE-DI-1"
+file = "src/orders/order.service.ts"
+at = "private readonly db = new Pool({ connectionString: process.env.DATABASE_URL });"
