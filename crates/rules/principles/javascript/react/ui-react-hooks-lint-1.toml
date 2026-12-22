@@ -1,5 +1,5 @@
 id = "UI-REACT-HOOKS-LINT-1"
-version = 3
+version = 4
 title = "A React project's own lint configuration enables the React Hooks rules, so a misused hook or an incomplete dependency array fails the lint step"
 domain = "javascript:react"
 layer = "framework"
@@ -48,9 +48,9 @@ why = "React decides which hook state belongs to which call by the order in whic
 [[option]]
 id = "hooks-lint-rules-are-enabled"
 label = "The project's own lint configuration enables the React Hooks rules rules-of-hooks and exhaustive-deps"
-directive = "The project's ESLint configuration enables `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` from `eslint-plugin-react-hooks` (its recommended preset turns on both) at error severity, and CI runs the lint step so a violation fails the build. When one of them reports, change the code to satisfy it; do not turn the rule off, lower it to a warning or suppress it with a disable comment."
+directive = "The project's ESLint configuration enables `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` from `eslint-plugin-react-hooks` (its recommended preset turns on both, `exhaustive-deps` only as a warning) at error severity, and CI runs the lint step so a violation fails the build. When one of them reports, change the code to satisfy it; do not turn the rule off, lower it to a warning or suppress it with a disable comment."
 remediation = """
-Install `eslint-plugin-react-hooks` as a development dependency and enable `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` at error severity in the project's ESLint configuration, either by extending the plugin's recommended preset or by listing the two rules. Run the lint step in CI so that a violation fails the build. Verify by calling a hook inside an `if` block in a scratch component and confirming that lint fails, then remove the scratch code.
+Install `eslint-plugin-react-hooks` as a development dependency and enable `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` at error severity in the project's ESLint configuration, either by listing the two rules or by extending the plugin's recommended preset and raising `react-hooks/exhaustive-deps`, which the preset only warns about, to an error. Run the lint step in CI so that a violation fails the build. Verify by calling a hook inside an `if` block in a scratch component and confirming that lint fails, then remove the scratch code.
 """
 effort = "low"
 why = "Enabling two rules in a configuration file the project already has, and running the lint step it already has, is a small change. After it, every later hook mistake is caught on the author's machine or in CI instead of in production."

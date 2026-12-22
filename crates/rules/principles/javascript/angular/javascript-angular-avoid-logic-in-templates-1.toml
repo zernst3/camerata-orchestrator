@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1"
-version = 5
-title = "Templates are simple and logic-free; complex conditions and computations live in the component"
+version = 6
+title = "Templates hold only short expressions; complex conditions and computations live in the component"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "prose"
@@ -14,6 +14,10 @@ url = "https://angular.dev/style-guide"
 title = "Angular Style Guide: Avoid overly complex logic in templates"
 
 [[sources]]
+url = "https://angular.dev/api/common/NgIf"
+title = "Angular API: NgIf (deprecated since version 20, use @if)"
+
+[[sources]]
 url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin-template/src/rules/no-call-expression.ts"
 title = "angular-eslint template plugin: no-call-expression"
 linter = "@angular-eslint/template/no-call-expression"
@@ -21,19 +25,19 @@ linter = "@angular-eslint/template/no-call-expression"
 [decision]
 question = "Where do complex conditions and computations for an Angular view live?"
 default = "templates-are-simple-and-logic-free"
-why = "A template's job is to render the view; it should be a declarative map of the component's state to the DOM. When logic lives in the template (nested *ngIf statements, ternary operators, method calls, complex expressions), the template becomes difficult to read, expensive to test (templates cannot be unit-tested the way component classes can), and fragile (a template change can have unexpected side effects). Complex logic in the template also runs on every change-detection cycle, potentially wasting performance. The correct pattern is to compute values in the component class and expose them as simple properties or methods; the template uses property bindings, *ngIf on simple conditions, and *ngFor on arrays, nothing more. If a derived value is needed multiple times, store it in a component property. If the computation is expensive, cache it or use a pipe (which is specifically designed for repeatable transformations). The rule is: avoid logic in templates. Any condition more complex than a single boolean property, any computation beyond accessing a property or calling a zero-argument getter, and any method call with side effects belong in the component class, not the template."
+why = "A template's job is to render the view; it should be a declarative map of the component's state to the DOM. When complex logic lives in the template (nested conditions, chained operators, method calls with side effects), the template becomes difficult to read, expensive to test (templates cannot be unit-tested the way component classes can), and fragile (a template change can have unexpected side effects). Complex logic in the template also runs on every change-detection cycle, potentially wasting performance. The Angular style guide keeps relatively straightforward logic in template expressions and moves it to the component when it becomes complex; it sets no fixed limit. The template uses property bindings, @if and @for (*ngIf and *ngFor in versions without them) and short expressions. If a derived value is needed multiple times, store it in a computed signal or a component property. If the computation is expensive, cache it or use a pipe (which is specifically designed for repeatable transformations). The rule is: keep complex logic out of templates. A condition that chains several operators or a computation that takes effort to read belongs in the component class, not the template. So does any method call with side effects."
 
 [[option]]
 id = "templates-are-simple-and-logic-free"
-label = "Templates are simple and logic-free; complex conditions and computations live in the component"
-directive = "Templates contain only simple property bindings, *ngIf on single boolean conditions and *ngFor on arrays. Complex conditions (AND/OR chains, ternary operators, comparisons), computations, method calls with side effects and derived values are moved to the component class and exposed as properties or getter methods. A template that contains logic beyond simple bindings and single conditions is refactored to move the logic to the component."
+label = "Templates hold only short expressions; complex conditions and computations live in the component"
+directive = "Templates contain property bindings, @if and @for (*ngIf and *ngFor in versions without them) and short expressions, such as one comparison or one ternary. Conditions that chain several operators, computations that take effort to read, method calls with side effects and derived values used more than once are moved to the component class and exposed as a computed signal, a property or a getter."
 remediation = """
-Move the inline conditional, computation or method call currently in the template into a component property or method and have the template bind to that simple property instead of evaluating logic itself. Verify by confirming the template contains only property bindings, single-condition *ngIf and *ngFor, with no ternaries, AND/OR chains or method calls with side effects.
+Move the chained condition, computation or method call with side effects currently in the template into a computed signal, a property or a method of the component and have the template read that value. Verify by confirming the template contains only bindings, @if and @for (*ngIf and *ngFor in versions without them) and expressions a reader takes in at a glance.
 """
 why = "Simple templates are readable, testable and performant. Logic belongs in the component class, where it can be unit-tested, reused and cached."
 
 [[option]]
 id = "templates-contain-complex-logic-ternary-operators"
-label = "Logic inline in templates"
-directive = "templates contain conditionals, method calls, computations and complex logic expressions inline, without moving them to component properties or methods"
-why = "Complex logic inline in templates runs on every change-detection cycle, potentially wasting performance, and cannot be unit-tested the way component class code can. Ternary operators, AND/OR chains, and method calls with side effects scattered through the template become difficult to read and fragile to change: a template change can have unexpected side effects because the logic is mixed with the rendering declarations rather than isolated in a testable component property."
+label = "Complex logic inline in templates"
+directive = "templates contain chained conditions, method calls with side effects, computations and complex logic expressions inline, without moving them to component properties or methods"
+why = "Complex logic inline in templates runs on every change-detection cycle, potentially wasting performance, and cannot be unit-tested the way component class code can. Nested ternary operators, AND/OR chains, and method calls with side effects scattered through the template become difficult to read and fragile to change: a template change can have unexpected side effects because the logic is mixed with the rendering declarations rather than isolated in a testable component property."

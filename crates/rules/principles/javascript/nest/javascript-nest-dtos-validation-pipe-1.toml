@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
-version = 4
+version = 5
 title = "Use DTOs with class-validator and ValidationPipe to validate incoming requests"
 domain = "javascript:nest"
 layer = "framework"
@@ -14,7 +14,7 @@ url = "https://docs.nestjs.com/pipes#class-validator"
 title = "NestJS Docs: Pipes: ValidationPipe with class-validator"
 
 [[sources]]
-url = "https://docs.nestjs.com/techniques/validation"
+url = "https://docs.nestjs.com/application/validation"
 title = "NestJS Docs: Validation techniques: DTOs with class-validator"
 
 [decision]
