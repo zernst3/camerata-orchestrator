@@ -419,3 +419,22 @@ async fn mfa_privileged_asks_for_the_verified_token_on_a_server() {
         &["`currentLevel`, not its `nextLevel`, which is `aal2` as soon as a factor is enrolled"],
     );
 }
+
+/// No publisher describes `../` in an object key as path traversal, so the label is gone. What is
+/// reported stays the same.
+#[tokio::test]
+async fn key_sanitization_carries_no_path_traversal_label_and_reports_the_same() {
+    let rule = rule("SUPABASE-STORAGE-KEY-SANITIZATION-1").await;
+    assert!(
+        !rule.sources.iter().any(|s| s.url.contains("cwe.mitre.org")),
+        "{:?}",
+        rule.sources
+    );
+    assert_says(
+        &required(&rule),
+        &[
+            "It is never `file.name`, a multipart `originalname` or a raw query/body/form parameter",
+            "Client-supplied path components are still rejected for `..`",
+        ],
+    );
+}

@@ -7,7 +7,7 @@ enforcement = "structured"
 kind = "defect"
 inspectable = true
 # Severity floor. Rationale: a client filename used as the storage key carries two failure modes
-# at once: an uploader who picks the path can aim at another user's folder (CWE-22) unless a policy
+# at once: an uploader who picks the path can aim at another user's folder unless a policy
 # limits the folder, and two users uploading the same ordinary name collide, the later upload being
 # refused or, with `upsert`, replacing the first file. High.
 min_severity = "high"
@@ -22,10 +22,6 @@ title = "OWASP File Upload Cheat Sheet: generate a new name for the file on uplo
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/uploads/standard-uploads"
 title = "Supabase docs: Standard uploads: an upload to a path that already holds a file fails unless upsert is set"
-
-[[sources]]
-url = "https://cwe.mitre.org/data/definitions/22.html"
-title = "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
 
 [decision]
 question = "Is the storage object key for every upload either entirely server-generated or a sanitized owner-scoped prefix plus a server-generated suffix, rather than the client's own filename?"
