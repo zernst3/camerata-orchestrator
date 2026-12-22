@@ -336,6 +336,10 @@ async fn a_body_cut_at_the_size_limit_is_flagged_truncated_and_never_hashed() {
         sidecar.entries[&url].anchor_missing_since.is_none(),
         "truncation is not evidence the anchor vanished"
     );
+    assert_eq!(
+        report.unresolved(),
+        vec!["1 cited section not checked (its page is over the size limit)".to_string()]
+    );
 }
 
 #[tokio::test]
@@ -653,6 +657,11 @@ async fn a_change_stays_flagged_while_the_page_is_unreachable_or_the_anchor_is_g
     assert_eq!(
         r.counts.sections_anchor_missing, 0,
         "counted once, as carried"
+    );
+    assert_eq!(
+        r.unresolved(),
+        vec!["1 cited section not found on its page".to_string()],
+        "the pending change does not hide that the section is gone"
     );
     assert_eq!(r.changed.len(), 1);
     assert!(r.changed[0].carried_over);
@@ -1157,13 +1166,17 @@ async fn an_unreadable_accepted_date_counts_as_lowered_not_as_aged_out() {
 // the strict verdict: every cited source answered, or a list of what did not
 // ---------------------------------------------------------------------------------------------
 
-/// A local server with a healthy page, a moved page, a page that is gone and a page whose
+/// A local server with a healthy page, a page with one section, a moved page, a page that is gone and a page whose
 /// address now lands on the site's home page.
 async fn link_server() -> MockServer {
     let server = MockServer::start().await;
     for (route, response) in [
         ("/", ResponseTemplate::new(200)),
         ("/fine", ResponseTemplate::new(200)),
+        (
+            "/sections",
+            ResponseTemplate::new(200).set_body_string("<h2 id=kept>Kept</h2><p>x</p>"),
+        ),
         (
             "/moved",
             ResponseTemplate::new(301).insert_header("Location", "/fine"),
@@ -1223,6 +1236,36 @@ async fn a_dead_link_is_unresolved() {
     let server = link_server().await;
     let report = check_urls(&[&format!("{}/gone", server.uri())]).await;
     assert_eq!(report.unresolved(), vec!["1 dead link".to_string()]);
+}
+
+#[tokio::test]
+async fn a_cited_section_that_is_gone_from_a_page_that_answers_is_unresolved() {
+    let server = link_server().await;
+    let base = server.uri();
+    let report = check_urls(&[
+        &format!("{base}/sections#kept"),
+        &format!("{base}/sections#removed"),
+        // A removed page that redirects somewhere other than the home page ends here too.
+        &format!("{base}/moved#removed"),
+    ])
+    .await;
+    assert_eq!(report.counts.dead, 0, "every page answered");
+    let missing: Vec<&str> = report
+        .anchor_missing
+        .iter()
+        .map(|m| m.url.as_str())
+        .collect();
+    assert_eq!(
+        missing,
+        vec![
+            format!("{base}/moved#removed"),
+            format!("{base}/sections#removed")
+        ]
+    );
+    assert_eq!(
+        report.unresolved(),
+        vec!["2 cited sections not found on their page".to_string()]
+    );
 }
 
 #[tokio::test]
