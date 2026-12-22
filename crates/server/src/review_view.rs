@@ -425,6 +425,7 @@ impl<'a> ReviewComposer<'a> {
                 engine_check_off: self.inputs.settings.sample_size_per_run == 0
                     && second_look.cards.is_empty(),
                 flat_rows: counts.total,
+                ai: crate::ai_inventory::has_section(self.inputs.reviewed),
             },
             export_gate: self.gate.clone(),
             stale,
@@ -433,6 +434,13 @@ impl<'a> ReviewComposer<'a> {
             // The route marks an earlier inspection; the composer cannot tell (#790).
             read_only: false,
         }
+    }
+
+    /// The AI lane (#759): the run's AI section and the AI rules' findings, from the one assembly
+    /// the package is built with ([`crate::ai_inventory::lane_view`]). `None` exactly when the
+    /// shell's `lanes.ai` is false.
+    pub fn ai_lane(&self) -> Option<camerata_api_types::ai_inventory::AiLaneView> {
+        crate::ai_inventory::lane_view(self.inputs.reviewed, self.inputs.corpus, self.inputs.run_id)
     }
 
     /// The Task and Fix counts of the report, as the client package states them (#703, #626).

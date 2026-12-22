@@ -341,8 +341,9 @@ fastest way to predict what changing it does.
     The prompt and input extractors (#459, #461) add where each call's prompt is written, its
     kind, size class and whether input reaches it, and which data reaches the call and from
     where, or "not determined" with the reason; prompt text and data values are never copied
-    (TECHNICAL.md, "Prompts and inputs"). The inspection does not build the map yet, so the two
-    map checks above report nothing in an inspection until it does.
+    (TECHNICAL.md, "Prompts and inputs"). The inspection builds the map for the client
+    package and the AI view, but it does not run the two map checks above yet: until it does they
+    report nothing in an inspection.
   - The `ai-app` spend rules (epic #385) read the capability band of a call's model
     (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
     (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says

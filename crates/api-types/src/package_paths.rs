@@ -147,6 +147,15 @@ macro_rules! pkg_dataset_rules_applied {
     };
 }
 
+/// Every model call site the inspection found (#463). Not one of [`DATASETS`]: a package carries
+/// it exactly when the inspection armed the `ai-app` domain ([`AI_DATASETS`]).
+#[macro_export]
+macro_rules! pkg_dataset_ai_inventory {
+    () => {
+        "ai-inventory"
+    };
+}
+
 /// The flat table of every row that was not ruled out, as JSON.
 #[macro_export]
 macro_rules! pkg_all_findings_json {
@@ -234,6 +243,9 @@ pub const DS_COVERAGE: &str = pkg_dataset_coverage!();
 /// See [`DS_ALL_FINDINGS`].
 pub const DS_RULES_APPLIED: &str = pkg_dataset_rules_applied!();
 
+/// See [`pkg_dataset_ai_inventory!`].
+pub const DS_AI_INVENTORY: &str = pkg_dataset_ai_inventory!();
+
 /// The eight machine-readable datasets every product package ships, as `csv/{name}.csv` and
 /// `json/{name}.json`. The ONE definition: the release gate's dataset-set check and the export
 /// tests both read it, so a dataset added here is demanded of every package.
@@ -247,6 +259,13 @@ pub const DATASETS: [&str; 8] = [
     DS_COVERAGE,
     DS_RULES_APPLIED,
 ];
+
+/// The datasets a package ships only when the inspection armed the `ai-app` domain (#463), as
+/// `csv/{name}.csv` and `json/{name}.json`: present with zero rows when the domain was armed and no
+/// call to a model was found, absent when it was never armed. The release gate's dataset-set check
+/// reads `json/inspection.json` to know which (its `ai_inventory` key), so a package carries them
+/// exactly when that key is there.
+pub const AI_DATASETS: [&str; 1] = [DS_AI_INVENTORY];
 
 /// The file name of the triage log, also the end of its download route.
 pub const TRIAGE_LOG_FILE: &str = pkg_triage_log_file!();
@@ -306,6 +325,12 @@ mod tests {
         assert_eq!(workbook_name("s"), "s-findings.xlsx");
         assert_eq!(DATASETS.len(), 8);
         assert_eq!(csv_path(DS_COVERAGE), "csv/coverage.csv");
+        assert_eq!(json_path(DS_AI_INVENTORY), "json/ai-inventory.json");
+        assert_eq!(csv_path(DS_AI_INVENTORY), "csv/ai-inventory.csv");
+        assert!(
+            !DATASETS.contains(&DS_AI_INVENTORY),
+            "the AI dataset is not demanded of every package"
+        );
         for file in NAMED_FILES {
             let top_level = !file.contains('/');
             assert_eq!(

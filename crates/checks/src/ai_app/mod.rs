@@ -31,9 +31,9 @@
 //!
 //! The map is built through the registry behind the `ai-app` domain gate, by
 //! [`crate::model_calls::model_call_inventory`] (#835), with every file an extractor could not
-//! read in its `unread` list. The inspection does not build it yet: no check is registered on
-//! the map, and the run record and the package read it once the coverage statement (#725) and
-//! the package sections land.
+//! read in its `unread` list. The inspection builds it for each repo that arms the domain and
+//! keeps it in the run record, which the client package and the AI view read. It does not run the
+//! checks registered on the map yet.
 
 pub mod checks;
 // Crate-private (#835): the map is built through `model_calls::model_call_inventory`.
