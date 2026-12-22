@@ -263,18 +263,13 @@ async fn resolve_fix_falls_back_to_the_chosen_option_param_when_the_finding_has_
         errors.is_empty(),
         "corpus must load cleanly, got errors: {errors:?}"
     );
-    let f = finding(
-        "SUPABASE-RLS-ENABLED-1",
-        "supabase/migrations/1.sql",
-        1,
-        "critical",
-    );
+    let f = finding("SQL-DB-INDEX-1", "supabase/migrations/1.sql", 1, "critical");
     assert!(f.evaluated_option_id.is_none());
     let fix = resolve_fix(
-        "SUPABASE-RLS-ENABLED-1",
+        "SQL-DB-INDEX-1",
         Some(&corpus),
         &f,
-        Some("regex-grep-each-migration-independently"),
+        Some("fk-indexes-are-added-reactively-in-later-migrati"),
     );
     assert_eq!(
         fix, None,
@@ -1667,7 +1662,7 @@ async fn w4_golden_vendor_token_headline_has_no_doubled_article() {
             .expect("SEC-NO-VENDOR-TOKEN-1 must have an authored floor template");
     assert_eq!(
         headline,
-        "Your `config.py` file contains a live AWS access key."
+        "Your `config.py` file contains an AWS access key."
     );
     for doubled in ["a a ", "an a ", "a an ", "a live a ", "a live an "] {
         assert!(
@@ -2232,25 +2227,38 @@ fn is_known_authority_url(url: &str) -> bool {
     // that exact page, so a documentation citation cannot widen to a whole site.
     const KNOWN_AUTHORITY_HOSTS: &[&str] = &[
         "cwe.mitre.org",
-        "owasp.org",
         "cheatsheetseries.owasp.org",
         "supabase.com",
         "react.dev",
         "developer.mozilla.org",
-        "postgrest.org",
-        "github.com/mde/ejs/blob/main/README.md",
-        "api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html",
-        "api.rubyonrails.org/classes/String.html",
-        "guides.rubyonrails.org/active_support_core_extensions.html",
-        "handlebarsjs.com/guide/expressions.html",
-        "github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js",
-        "pugjs.org/language/code.html",
-        "pugjs.org/language/interpolation.html",
-        "jinja.palletsprojects.com/en/stable/templates/",
-        "jinja.palletsprojects.com/en/stable/api/",
-        "mozilla.github.io/nunjucks/templating.html",
-        "docs.ruby-lang.org/en/master/ERB.html",
-        "flask.palletsprojects.com/en/stable/templating/",
+        "www.postgresql.org/docs/current/",
+        "docs.python.org/3/library/secrets.html",
+        "nextjs.org/docs/app/guides/json-ld",
+        "nodejs.org/api/crypto.html",
+        "raw.githubusercontent.com/Automattic/mongoose/master/docs/migrating_to_6.md",
+        "raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x15-V6-Authentication.md",
+        "raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x16-V7-Session-Management.md",
+        "raw.githubusercontent.com/PostgREST/postgrest/main/docs/references/api/tables_views.rst",
+        "raw.githubusercontent.com/PostgREST/postgrest/main/docs/references/api/url_grammar.rst",
+        "raw.githubusercontent.com/cure53/DOMPurify/main/README.md",
+        "raw.githubusercontent.com/encode/starlette/master/starlette/middleware/cors.py",
+        "raw.githubusercontent.com/expressjs/cors/master/README.md",
+        "raw.githubusercontent.com/handlebars-lang/docs/master/src/guide/expressions.md",
+        "raw.githubusercontent.com/handlebars-lang/handlebars.js/master/spec/basic.js",
+        "raw.githubusercontent.com/markdown-it/markdown-it/master/README.md",
+        "raw.githubusercontent.com/markedjs/marked/master/README.md",
+        "raw.githubusercontent.com/mde/ejs/main/README.md",
+        "raw.githubusercontent.com/messense/nh3/main/README.md",
+        "raw.githubusercontent.com/mozilla/nunjucks/master/docs/templating.md",
+        "raw.githubusercontent.com/pallets/flask/main/docs/templating.rst",
+        "raw.githubusercontent.com/pallets/jinja/main/docs/api.rst",
+        "raw.githubusercontent.com/pallets/jinja/main/docs/templates.rst",
+        "raw.githubusercontent.com/pugjs/pug-en/master/src/language/code.md",
+        "raw.githubusercontent.com/pugjs/pug-en/master/src/language/interpolation.md",
+        "raw.githubusercontent.com/rails/rails/main/actionview/lib/action_view/helpers/output_safety_helper.rb",
+        "raw.githubusercontent.com/rails/rails/main/guides/source/active_support_core_extensions.md",
+        "raw.githubusercontent.com/ruby/erb/master/lib/erb.rb",
+        "raw.githubusercontent.com/supabase/postgrest-js/master/src/PostgrestFilterBuilder.ts",
     ];
     is_external_source_url(url)
         && KNOWN_AUTHORITY_HOSTS.iter().any(|entry| {

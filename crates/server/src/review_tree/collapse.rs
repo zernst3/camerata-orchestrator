@@ -176,15 +176,17 @@ fn identical(a: &Finding, b: &Finding) -> bool {
     true
 }
 
-/// Whether two rows are about one place because they come from two different rules of one
-/// [`crate::one_speaker`] group and `b` starts inside the lines `a` covers. `a` is the earlier of
-/// the two.
+/// Whether two rows are about one place because they come from one [`crate::one_speaker`] group
+/// and `b` starts inside the lines `a` covers. `a` is the earlier of the two. They come from two
+/// rules of the group, or from one rule that a pattern check and the model both report: the model
+/// names the whole function and the check the call in it. Two rows of one rule from one reviewer
+/// are two statements and stay two rows.
 fn group_rules_overlap(a: &Finding, b: &Finding) -> bool {
     let (Some(rule_a), Some(rule_b)) = (speaker(&a.rule_id), speaker(&b.rule_id)) else {
         return false;
     };
     rule_a.group == rule_b.group
-        && rule_a.position != rule_b.position
+        && (rule_a.position != rule_b.position || tier_rank(a) != tier_rank(b))
         && b.line <= row_range(a).1
         && kinds_merge_compatible(a, b)
 }
@@ -304,6 +306,7 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
     let mut uf = UnionFind::new(n);
     // Which rules of a group each component holds, kept at its root.
     let mut held: Vec<u8> = findings.iter().map(group_bit).collect();
+    let mut alone: Vec<bool> = vec![true; n];
     for members in buckets.values_mut() {
         if members.len() < 2 {
             continue;
@@ -323,13 +326,16 @@ pub fn collapse_identical(mut findings: Vec<Finding>, tools: &ToolMap) -> Collap
                     continue;
                 }
                 // A row about a whole function may cover two places of one other rule. It joins
-                // the first of them and never makes one row of both.
-                let overlap = held[root_a] & held[root_b] == 0
+                // the first of them and never makes one row of both. Two rows of one rule become
+                // one only while neither stands for a second place.
+                let overlap = (held[root_a] & held[root_b] == 0
+                    || (alone[root_a] && alone[root_b]))
                     && group_rules_overlap(&findings[a], &findings[b]);
                 if (near && identical(&findings[a], &findings[b])) || overlap {
                     let both = held[root_a] | held[root_b];
                     uf.union(a, b);
                     held[root_a.min(root_b)] = both;
+                    alone[root_a.min(root_b)] = false;
                 }
             }
         }

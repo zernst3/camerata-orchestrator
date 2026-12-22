@@ -349,7 +349,6 @@
         "SUPABASE-RLS-ENABLED-1",
         "SUPABASE-RLS-PERMISSIVE-TRUE-1",
         "SUPABASE-RLS-NO-POLICY-1",
-        "SUPABASE-RLS-POLICY-DISABLED-1",
         "SUPABASE-RLS-USER-METADATA-1",
         "SUPABASE-RLS-VIEW-INVOKER-1",
         "SUPABASE-RLS-INITPLAN-1",
@@ -367,7 +366,8 @@
         "SEC-NO-PRIVATE-KEY-1",
         "SEC-NO-DISABLED-TLS-1",
         "SEC-NO-UNSAFE-DESERIALIZATION-1",
-        "SUPABASE-FUNC-SEARCH-PATH-1"
+        "SUPABASE-FUNC-SEARCH-PATH-1",
+        "SUPABASE-STORAGE-SIGNED-URL-1"
       ],
       "camerata_version": "0.4.0",
       "osv_scanner_version": "1.9.0",
@@ -422,6 +422,7 @@
           "binary_file": 0,
           "compiled_build": 0,
           "symlink": 0,
+          "submodule": 0,
           "name_not_text": 0,
           "excluded_never_read": 0,
           "secret_search_ran": false,
@@ -489,6 +490,9 @@
       "client_suppressions_found": 0,
       "rule_scopes": {},
       "runner_notes": []
+    },
+    "ai_call_map": {
+      "status": "not_built"
     }
   },
   "dispositions": {

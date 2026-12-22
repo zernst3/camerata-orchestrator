@@ -18,6 +18,10 @@ enum Family {
     SupabaseConfig,
     /// Pipeline definition files of any CI system.
     CiPipelines,
+    /// Files with `uses:` lines: workflows and composite actions of GitHub, Gitea and Forgejo.
+    ActionReferences,
+    /// Workflow files alone: only they can set the rights of the job's token.
+    Workflows,
     /// Code that reads a list of records through a query builder, an ORM or raw SQL.
     ListQueries,
     /// ECMAScript files that use a React effect hook.
@@ -83,6 +87,19 @@ impl Family {
                 ("supabase/config.json", ""),
                 ("infra/main.tf", "resource \"supabase_settings\" \"s\" {}"),
                 ("infra/supabase.hcl", ""),
+            ],
+            Family::ActionReferences => vec![
+                (".github/workflows/ci.yml", ""),
+                (".github/workflows/actions.lock", ""),
+                (".github/actions/setup/action.yml", ""),
+                ("tools/release/action.yaml", ""),
+                (".gitea/workflows/ci.yaml", ""),
+                (".forgejo/workflows/ci.yaml", ""),
+            ],
+            Family::Workflows => vec![
+                (".github/workflows/ci.yml", ""),
+                (".gitea/workflows/ci.yaml", ""),
+                (".forgejo/workflows/ci.yaml", ""),
             ],
             Family::CiPipelines => vec![
                 (".github/workflows/ci.yml", ""),
@@ -376,8 +393,8 @@ const REVIEWED: &[(&str, Family)] = &[
     ("SUPABASE-STORAGE-OBJECT-POLICY-1", Family::SqlStatements),
     ("SUPABASE-AUTH-SESSION-LIFETIME-1", Family::SupabaseConfig),
     ("SUPABASE-EXPOSURE-SCHEMAS-1", Family::SupabaseConfig),
-    ("CICD-PIN-THIRD-PARTY-ACTIONS-1", Family::CiPipelines),
-    ("CICD-LEAST-PRIVILEGE-TOKEN-1", Family::CiPipelines),
+    ("CICD-PIN-THIRD-PARTY-ACTIONS-1", Family::ActionReferences),
+    ("CICD-LEAST-PRIVILEGE-TOKEN-1", Family::Workflows),
     ("CICD-NO-SECRETS-ON-FORK-PR-1", Family::CiPipelines),
     ("ARCH-BOUNDED-LIST-READS-1", Family::ListQueries),
     ("ARCH-SLOW-WORK-OUT-OF-REQUEST-1", Family::ServerCode),

@@ -81,7 +81,7 @@ impl Spec {
                 );
             }
             let last = fix.trim_end_matches('.').rsplit(". ").next().unwrap();
-            assert!(last.starts_with("Verify by"), "{}: {last}", option.id);
+            assert!(last.starts_with("Verify "), "{}: {last}", option.id);
         }
         for part in self.sources {
             assert!(

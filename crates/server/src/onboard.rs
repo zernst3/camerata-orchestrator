@@ -6614,7 +6614,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn propose_corpus_rules_proposes_all_35_supabase_rules_for_a_supabase_repo() {
+    async fn propose_corpus_rules_proposes_all_32_supabase_rules_for_a_supabase_repo() {
         // The end-to-end regression guard for the reported bug: given a repo whose stack
         // is unambiguously Supabase, the REAL onboarding path (detect_stack ->
         // domains_for_stack -> propose_corpus_rules against the real corpus) must
@@ -6699,7 +6699,7 @@ mod tests {
                 );
             }
         }
-        // All 35 supabase rules — not just the ones spot-checked above — must be present
+        // All 32 supabase rules — not just the ones spot-checked above — must be present
         // and domain-matched to this repo, so a future corpus addition under
         // supabase/<area>/ that isn't wired into domains_for_stack would still be
         // caught here failing to match.
@@ -6709,8 +6709,8 @@ mod tests {
             .collect();
         assert_eq!(
             supabase_rules.len(),
-            35,
-            "expected all 35 supabase corpus rules in the payload: {:?}",
+            32,
+            "expected all 32 supabase corpus rules in the payload: {:?}",
             supabase_rules.iter().map(|r| &r.id).collect::<Vec<_>>()
         );
         assert!(

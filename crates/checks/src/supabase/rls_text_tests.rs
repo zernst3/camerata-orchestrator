@@ -696,3 +696,77 @@ fn in_a_plain_project_a_reason_elsewhere_is_held_too() {
         alter table public.notes enable row level security; end if; end $$;";
     assert_eq!(plain(maybe), "review");
 }
+
+// ── The place, the severity and the one row of a table ──────────────────────────────────────
+
+/// The row of `SUPABASE-RLS-ENABLED-1` for `object`: held or review, severity, file and line.
+fn row(files: &[(&str, &str)], object: &str) -> (bool, &'static str, String, usize) {
+    let rows: Vec<ArchViolation> = check(files)
+        .into_iter()
+        .filter(|v| v.rule_id == RULE_RLS_ENABLED && v.object.as_deref() == Some(object))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    let v = &rows[0];
+    let asks = v.grade == ViolationGrade::Review;
+    (asks, v.severity, v.file.clone(), v.line)
+}
+
+#[test]
+fn a_policy_on_a_table_that_no_file_creates_is_held_at_the_policy_and_not_critical() {
+    let sql = "-- access\n\ncreate policy p on vault_x.items for select using (true);\n";
+    let at = (true, "medium", MIGRATION.to_string(), 3);
+    assert_eq!(row(&[(MIGRATION, sql)], "vault_x.items"), at);
+    let in_public = sql.replace("vault_x", "public");
+    assert_eq!(row(&[(MIGRATION, &in_public)], "public.items"), at);
+    let served = "[api]\nschemas = [\"public\", \"vault_x\"]\n";
+    let files = [("supabase/config.toml", served), (MIGRATION, sql)];
+    assert_eq!(row(&files, "vault_x.items"), at);
+    // Switched off here: that can be seen, whoever made the table.
+    let off = "alter table public.items disable row level security;\n";
+    let files = [(MIGRATION, in_public.as_str()), (LATER, off)];
+    assert_eq!(
+        row(&files, "public.items"),
+        (false, "critical", LATER.to_string(), 1)
+    );
+}
+
+#[test]
+fn a_disable_in_a_schema_that_the_api_does_not_serve_is_held_and_stays_critical() {
+    let settings = "[api]\nschemas = [\"public\"]\n";
+    let sql = "create table internal.log (id int);\n\
+               alter table internal.log enable row level security;\n\
+               alter table internal.log disable row level security;\n";
+    let files = [("supabase/config.toml", settings), (MIGRATION, sql)];
+    assert_eq!(
+        row(&files, "internal.log"),
+        (true, "critical", MIGRATION.to_string(), 3)
+    );
+}
+
+#[test]
+fn the_most_severe_row_of_a_table_is_the_one_that_stays() {
+    let settings = "[api]\nschemas = [\"public\"]\n";
+    let table = "create table internal.log (id int);\n";
+    let down = "supabase/migrations/20240201000000_x.down.sql";
+    let off = "alter table internal.log disable row level security;\n";
+    // The migrations give a note, the undo file a disable.
+    let files = [
+        ("supabase/config.toml", settings),
+        (MIGRATION, table),
+        (down, off),
+    ];
+    assert_eq!(
+        row(&files, "internal.log"),
+        (true, "critical", down.to_string(), 1)
+    );
+    // A row of the other rule for the table hides no disable in a file beside the project.
+    let on = format!("{NOTES}alter table public.notes enable row level security;\n");
+    let script = "tools/open.sql";
+    let off = "alter table public.notes disable row level security;\n";
+    let files = [(MIGRATION, on.as_str()), (script, off)];
+    assert_eq!(said(&files, RULE_RLS_NO_POLICY, "public.notes"), "review");
+    assert_eq!(
+        row(&files, "public.notes"),
+        (true, "critical", script.to_string(), 1)
+    );
+}

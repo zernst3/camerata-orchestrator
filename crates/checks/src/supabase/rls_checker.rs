@@ -21,8 +21,8 @@ use super::timeline::{
     ProtectionEvent, ProtectionKind, TableState, Timeline,
 };
 use crate::arch_checker::{
-    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_INFO,
-    SEVERITY_MEDIUM,
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH,
+    SEVERITY_INFO, SEVERITY_MEDIUM,
 };
 
 /// A table whose Row Level Security is off at the end of the migrations: never switched on, with
@@ -81,18 +81,34 @@ impl ArchChecker for SupabaseRlsChecker {
         // names, can leave a table open that the replay above finds protected. The text calls that
         // correct, and a reviewer sees it all the same.
         let key = |v: &ArchViolation| (v.rule_id.clone(), v.object.clone(), project_of(&v.file));
-        let known: BTreeSet<_> = violations.iter().map(key).collect();
-        let side = judge(repo, &all, true).into_iter();
-        violations.extend(
-            side.filter(|v| v.grade != ViolationGrade::NotAssessed && !known.contains(&key(v)))
-                .map(|mut v| {
-                    let why = side_reason(repo.files, &v.file, v.line);
-                    v.grade = ViolationGrade::Review;
-                    v.message = format!("{} {}", held(&why), v.message);
-                    v
-                }),
-        );
+        for mut v in judge(repo, &all, true) {
+            // One row for a table under a rule: the more severe one.
+            let known = violations.iter().position(|k| key(k) == key(&v));
+            let milder = |i: usize| weight(violations[i].severity) < weight(v.severity);
+            if v.grade == ViolationGrade::NotAssessed || known.is_some_and(|i| !milder(i)) {
+                continue;
+            }
+            let why = side_reason(repo.files, &v.file, v.line);
+            v.grade = ViolationGrade::Review;
+            v.message = format!("{} {}", held(&why), v.message);
+            match known {
+                Some(i) => violations[i] = v,
+                None => violations.push(v),
+            }
+        }
         violations
+    }
+}
+
+/// How severe a row is, for the choice between two rows of one table. A name that is not known
+/// counts as the most severe, so that no row goes because of it.
+fn weight(severity: &str) -> u8 {
+    match severity {
+        SEVERITY_INFO => 0,
+        "low" => 1,
+        SEVERITY_MEDIUM => 2,
+        SEVERITY_HIGH => 3,
+        _ => 4,
     }
 }
 
@@ -159,11 +175,21 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
     let data_api = has_data_api(repo.files);
     for state in whole.tables.values() {
         let object = Some(object_of(state));
-        if violations.iter().any(|v| v.object == object) {
+        let again = protected_in_a_project.contains(&(state.schema.clone(), state.table.clone()));
+        let Some(found) = check_disabled_not_restored(state, &whole, data_api, again) else {
+            continue;
+        };
+        // One row for a table under the rule: the more severe one, and of two equal ones the row
+        // of the project.
+        let is_known = |v: &ArchViolation| v.rule_id == found.rule_id && v.object == object;
+        if violations
+            .iter()
+            .any(|v| is_known(v) && weight(v.severity) >= weight(found.severity))
+        {
             continue;
         }
-        let again = protected_in_a_project.contains(&(state.schema.clone(), state.table.clone()));
-        violations.extend(check_disabled_not_restored(state, &whole, data_api, again));
+        violations.retain(|v| !is_known(v));
+        violations.push(found);
     }
     violations
 }
@@ -416,22 +442,45 @@ fn check_table(
     } else {
         served(state, settings, switched_off)
     };
+    let narrative = wrong_table_narrative(
+        &timeline.events_by_file,
+        &place.file,
+        place.line,
+        &state.schema,
+        &state.table,
+    );
     if matches!(served, Served::No) {
-        return if settings.api_off {
-            hold(SEVERITY_CRITICAL, API_OFF)
+        let mut row = if settings.api_off {
+            held_table(state, RULE_RLS_ENABLED, SEVERITY_CRITICAL, place, API_OFF)
+        } else if switched_off {
+            held_table(
+                state,
+                RULE_RLS_ENABLED,
+                SEVERITY_CRITICAL,
+                place,
+                NOT_SERVED,
+            )
         } else {
-            hold(SEVERITY_INFO, NOT_SERVED)
+            held_table(state, RULE_RLS_ENABLED, SEVERITY_INFO, place, NOT_SERVED)
         };
+        row.message.push_str(&narrative);
+        return Some(row);
     }
+    // Whether Row Level Security is on can't be seen for a table that no file creates or switches.
+    let severity = if state.repo_created || switched_off {
+        SEVERITY_CRITICAL
+    } else {
+        SEVERITY_MEDIUM
+    };
     if let Some(why) = out_of_reach(state, timeline) {
-        return hold(SEVERITY_CRITICAL, why);
+        return hold(severity, why);
     }
     let outside = state.rights.outside();
     let name = (state.schema.clone(), state.table.clone());
     // A migration that switches it off runs after the ORM's schema.
     let in_orm = state.schema == "public" && elsewhere.orm.contains(&state.table);
     if in_orm && !switched_off && state.rls_unsure.is_none() {
-        return hold(SEVERITY_CRITICAL, "the Drizzle schema switches it on");
+        return hold(severity, "the Drizzle schema switches it on");
     }
 
     // What the files leave open. The first one is enough to ask instead of asserting.
@@ -473,13 +522,6 @@ fn check_table(
 
     let (file, line) = (&place.file, place.line);
     let shown = display_name(&state.schema, &state.table);
-    let narrative = wrong_table_narrative(
-        &timeline.events_by_file,
-        file,
-        line,
-        &state.schema,
-        &state.table,
-    );
     let mut message = if !state.policies.is_empty() {
         let policies: Vec<String> = state
             .policies
@@ -530,7 +572,7 @@ fn check_table(
         file: file.clone(),
         line,
         object: Some(object_of(state)),
-        severity: SEVERITY_CRITICAL,
+        severity,
         message,
     })
 }
@@ -792,13 +834,20 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_the_api_does_not_serve_is_held_as_information() {
-        // `SUPABASE-RLS-ENABLED-1` calls all three correct: nobody outside reaches the table.
-        for more in [
-            "",
-            "create policy p1 on internal.audit_log for select using (true);",
-            "alter table internal.audit_log enable row level security;\n\
-             alter table internal.audit_log disable row level security;",
+    fn a_schema_the_api_does_not_serve_is_held() {
+        // `SUPABASE-RLS-ENABLED-1` calls all three correct: nobody outside reaches the table. An
+        // explicit disable keeps its weight for the reviewer.
+        for (more, severity) in [
+            ("", SEVERITY_INFO),
+            (
+                "create policy p1 on internal.audit_log for select using (true);",
+                SEVERITY_INFO,
+            ),
+            (
+                "alter table internal.audit_log enable row level security;\n\
+                 alter table internal.audit_log disable row level security;",
+                SEVERITY_CRITICAL,
+            ),
         ] {
             let sql = format!("create table internal.audit_log (id uuid primary key);\n{more}");
             let f = files(vec![
@@ -808,7 +857,7 @@ mod tests {
             let vs = SupabaseRlsChecker.check(&view(&f));
             assert_eq!(vs.len(), 1, "{more}: {vs:#?}");
             assert_eq!(vs[0].grade, ViolationGrade::Review, "{more}");
-            assert_eq!(vs[0].severity, SEVERITY_INFO, "{more}");
+            assert_eq!(vs[0].severity, severity, "{more}");
         }
     }
 
@@ -1074,6 +1123,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wrong_table_reenable_is_narrated_in_a_schema_the_api_does_not_expose_too() {
+        let f = files(vec![
+            ("supabase/config.toml", "[api]\nschemas = [\"public\"]\n"),
+            (
+                "supabase/migrations/20240101000000_init.sql",
+                "create table internal.secrets (id uuid primary key);\n\
+                 alter table internal.secrets enable row level security;\n\
+                 create table internal.other (id uuid primary key);\n\
+                 alter table internal.secrets disable row level security;\n\
+                 alter table internal.other enable row level security;",
+            ),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        let finding = vs
+            .iter()
+            .find(|v| v.object.as_deref() == Some("internal.secrets"))
+            .expect("secrets must still be flagged");
+        // Switched off explicitly and left off: critical in any schema (see
+        // `an_explicit_disable_stays_critical_in_a_schema_the_api_does_not_expose`).
+        assert_eq!(finding.severity, SEVERITY_CRITICAL);
+        assert!(
+            finding.message.to_lowercase().contains("wrong-table")
+                && finding.message.contains("other"),
+            "{}",
+            finding.message
+        );
+    }
+
     // ── C3-2: an explicit disable that is never restored — deterministic, security-tier, independent of
     // exposure scoping and of any co-located rule's own severity ─────────────────────────────
     //
@@ -1282,7 +1360,8 @@ mod tests {
         assert_eq!(vs.len(), 1, "{vs:#?}");
         assert_eq!(vs[0].rule_id, RULE_RLS_ENABLED);
         assert_eq!(vs[0].grade, ViolationGrade::Review);
-        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+        assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
+        assert_eq!((vs[0].file.as_str(), vs[0].line), (f[0].0.as_str(), 1));
     }
 
     // ── #1638: the settings live in config.toml, config.jsonc or config.json ─────────────────
@@ -1312,8 +1391,10 @@ mod tests {
 
     #[test]
     fn the_same_settings_give_the_same_findings_in_every_format() {
-        // The SQL of every settings test above, with the schemas it lists.
-        for (schemas, sql, served) in [
+        // The SQL of every settings test above, with the schemas it lists. Whether the API serves
+        // the schema decides the first three; an explicit disable stays critical in any schema,
+        // and is held where the API does not serve it.
+        for (schemas, sql, critical) in [
             (
                 vec!["public"],
                 "create table internal.audit_log (id uuid primary key);",
@@ -1333,7 +1414,7 @@ mod tests {
                 vec!["public"],
                 "alter table internal.a disable row level security;\n\
                  alter table internal.b enable row level security;",
-                false,
+                true,
             ),
         ] {
             let mut answers = Vec::new();
@@ -1346,7 +1427,7 @@ mod tests {
                 assert_eq!(
                     vs.iter()
                         .any(|v| v.rule_id == RULE_RLS_ENABLED && v.severity == SEVERITY_CRITICAL),
-                    served,
+                    critical,
                     "{path}: {vs:#?}"
                 );
                 answers.push(

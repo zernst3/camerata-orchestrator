@@ -301,23 +301,24 @@ async fn req_w8_a_rule_that_authored_no_floor_is_untouched() {
 }
 
 /// req_w8: the floor is a FLOOR, not a ceiling — a real corpus rule's authored minimum must
-/// never LOWER a finding that already ranks above it. `SUPABASE-RLS-NO-POLICY-1` is the
-/// sharpest case available, because its prose authors BOTH bounds at medium ("emit a
-/// medium-severity finding" / "it ships at medium severity"), so floor and ceiling are both
-/// present and the two must compose rather than fight.
+/// never LOWER a finding that already ranks above it. `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1` has a
+/// high floor and no ceiling, so a critical finding of it has to survive.
 #[tokio::test]
 async fn req_w8_a_floor_never_lowers_a_more_severe_finding() {
     let Some(corpus) = real_corpus().await else {
         return;
     };
-    const RULE: &str = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1";
-    // "Severity is High by default; Critical when the same function is GRANTed …" — the floor
-    // is high and the named escalation above it must survive.
+    const RULE: &str = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1";
+    let rule = corpus.get_by_id(RULE).expect("the rule is in the corpus");
+    assert_eq!(
+        (rule.min_severity.as_deref(), rule.max_severity.as_deref()),
+        (Some("high"), None),
+        "{RULE} must have a high floor and no ceiling, or this test is vacuous"
+    );
     assert_eq!(
         exported_severity(RULE, "critical", Some(&corpus)),
         "critical",
-        "{RULE}'s prose names an explicit Critical escalation above its High floor; a floor \
-         must never cap it back down"
+        "a floor must never cap a critical finding back down"
     );
     assert_eq!(
         exported_severity(RULE, "low", Some(&corpus)),

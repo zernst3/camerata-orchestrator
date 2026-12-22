@@ -22,7 +22,9 @@
 //! datasets the citation columns. Each one is filed under the rule of the row it sits on.
 //! `framework_citations/before.json` holds, for each input and rule, the SHA-256 of that rule's
 //! citations and the SHA-256 of the `[[sources]]` they were built from. It was written on the
-//! commit before #479.
+//! commit before #479, and again on 2026-12-22 for version 1 of the rule library, whose rules have
+//! new sources (227 of 473 rules could still be compared); with the library of the day before, the
+//! engine still matched the old snapshot, and no mapping is in the new one's citations.
 //!
 //! A rule whose `[[sources]]` changed since the snapshot is skipped and named in the output,
 //! because a new source is meant to change its citation; mappings never touch sources (that is

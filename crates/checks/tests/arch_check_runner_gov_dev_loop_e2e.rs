@@ -24,19 +24,14 @@ use camerata_core::{Role, RuleId};
 
 const RULE_RLS_ENABLED: &str = "SUPABASE-RLS-ENABLED-1";
 const RULE_RLS_NO_POLICY: &str = "SUPABASE-RLS-NO-POLICY-1";
-const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-ENABLED-1";
 
 fn role_armed_with_rls_family() -> Role {
     Role {
         name: "Backend".to_string(),
-        rule_subset: [
-            RULE_RLS_ENABLED,
-            RULE_RLS_NO_POLICY,
-            RULE_RLS_POLICY_DISABLED,
-        ]
-        .into_iter()
-        .map(|id| RuleId(id.to_string()))
-        .collect(),
+        rule_subset: [RULE_RLS_ENABLED, RULE_RLS_NO_POLICY]
+            .into_iter()
+            .map(|id| RuleId(id.to_string()))
+            .collect(),
         allowed_paths: vec!["supabase/".to_string()],
     }
 }
@@ -129,13 +124,6 @@ async fn worktree_with_rls_correctly_enabled_passes_clean() {
             .violated
             .contains(&RuleId(RULE_RLS_NO_POLICY.to_string())),
         "RLS-enabled + policy must not trip RLS-NO-POLICY-1: {:?}",
-        outcome.violated
-    );
-    assert!(
-        !outcome
-            .violated
-            .contains(&RuleId(RULE_RLS_POLICY_DISABLED.to_string())),
-        "RLS-enabled + policy must not trip RLS-POLICY-DISABLED-1: {:?}",
         outcome.violated
     );
 }

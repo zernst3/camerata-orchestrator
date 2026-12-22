@@ -4669,7 +4669,8 @@ mod tests {
             !generic.contains('`') && !generic.contains('\n'),
             "{generic:?}"
         );
-        assert!(generic.contains("NEXT_PUBLIC_"), "{generic:?}");
+        assert!(generic.contains("without a public prefix"), "{generic:?}");
+        assert!(generic.contains("sb_secret_"), "{generic:?}");
 
         // The workbook cell: "What to do here" is the fix written for this code when there is
         // one, joined and backtick free like the JSON.

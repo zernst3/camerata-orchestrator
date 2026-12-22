@@ -115,14 +115,14 @@ async def join(body: JoinIn):
     member = await members.create(body)
     await on_join(member)
     return {"id": member.id}
-//// app/dashboard_page.py | parallel | planted | a page | user = await http.get(f"{ACCOUNTS}/users/{user_id}")
+//// app/dashboard_page.py | parallel | planted | A page or a request handler that somebody waits for | user = await http.get(f"{ACCOUNTS}/users/{user_id}")
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
     user = await http.get(f"{ACCOUNTS}/users/{user_id}")
     news = await http.get(f"{NEWS}/latest")
     weather = await http.get(f"{WEATHER}/today")
     return render("dashboard.html", user=user, news=news, weather=weather)
-//// app/dashboard_page_together.py | parallel | clean | a page | user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
+//// app/dashboard_page_together.py | parallel | clean | A page or a request handler that somebody waits for | user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
     user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
@@ -158,7 +158,7 @@ async def save_note(body: NoteIn):
     await storage.put("notes/today.txt", body.text)
     await notes.create(file="notes/today.txt")
     return {"ok": True}
-//// app/totals.py | parallel | planted | two or more calls | bookings = await calendar.count_today()
+//// app/totals.py | parallel | planted | two or more such calls | bookings = await calendar.count_today()
 @router.get("/totals")
 async def totals():
     bookings = await calendar.count_today()
@@ -170,7 +170,7 @@ async def totals():
     bookings_call = asyncio.create_task(calendar.count_today())
     messages_call = asyncio.create_task(inbox.count_unread())
     return {"bookings": await bookings_call, "messages": await messages_call}
-//// app/prices_limited.py | parallel | clean | with a limit on how many run at once | limit = asyncio.Semaphore(5)
+//// app/prices_limited.py | parallel | clean | calls an outside service for each item in line | limit = asyncio.Semaphore(5)
 @router.get("/prices")
 async def list_prices():
     limit = asyncio.Semaphore(5)
@@ -276,7 +276,7 @@ async def summary(report_id: int):
 async def start(user_id: int = Depends(current_user_id)):
     profile, news = [await accounts.profile(user_id), await newsroom.latest()]
     return {"profile": profile, "news": news}
-//// app/overview_after.py | parallel | clean | waits for all of them | async with asyncio.TaskGroup() as group:
+//// app/overview_after.py | parallel | clean | a TaskGroup in Python | async with asyncio.TaskGroup() as group:
 @router.get("/overview")
 async def overview(request: Request):
     await require_user(request)

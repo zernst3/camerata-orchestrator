@@ -495,8 +495,8 @@ async fn compile_pdf_never_embeds_a_zero_width_character_when_wrapping_a_long_pa
 /// Defect 4: an authored remediation's literal angle-bracketed EXAMPLE (the real corpus's
 /// `SEC-NO-UNSAFE-HTML-SINK-1` remediation shows `<img src=x onerror=alert(1)>` as prose,
 /// not a placeholder) must render verbatim — never swallowed by the generic-placeholder
-/// filler into a nonsense sentence like "a payload like the affected resource renders as
-/// inert text".
+/// filler into a nonsense sentence like "Verify on a test copy with the affected resource as
+/// the value".
 #[tokio::test]
 async fn the_fix_text_never_swallows_a_literal_html_example_into_a_generic_placeholder() {
     if which_typst().is_none() {
@@ -518,11 +518,14 @@ async fn the_fix_text_never_swallows_a_literal_html_example_into_a_generic_place
         site.fix_for_this_finding.clone().unwrap_or_default()
     );
     assert!(
-        !fix.contains("a payload like the affected resource"),
+        !fix.contains("the affected resource"),
         "the literal <img ...> example must not be replaced by the generic filler: {fix:?}"
     );
     assert!(
-        fix.contains("payload like") && fix.contains("renders as inert text"),
+        fix.contains(
+            "Verify on a test copy with `<img src=x onerror=alert(1)>` as the value: no message may \
+             appear."
+        ),
         "the authored remediation sentence must still be in the fix text: {fix:?}"
     );
 }

@@ -3418,8 +3418,14 @@ impl ScanLedger {
 
     /// The rule as one entry merged over its repos (see [`Self::rules_merged`]), or `None` when
     /// no repo recorded it.
+    ///
+    /// An id from before a merge of rules finds the entry of the rule that covers it now, unless
+    /// this record is from before the merge as well.
     pub fn rule(&self, rule_id: &str) -> Option<&RuleLedgerEntry> {
-        self.merged_rules().get(rule_id)
+        let rules = self.merged_rules();
+        rules
+            .get(rule_id)
+            .or_else(|| rules.get(camerata_rules::merged_ids::current_id(rule_id)))
     }
 
     /// The state of the (rule, repo) cell. A repo with no entry for the rule is
@@ -4369,6 +4375,22 @@ mod tests {
             state("acme/partial"),
             CellState::NotReviewed { .. }
         ));
+    }
+
+    /// A finding or decision saved under the id of a rule merged since asks for the entry of the
+    /// rule that covers it. A record from before the merge still answers under its own id.
+    #[test]
+    fn an_id_from_before_a_merge_finds_the_rule_that_covers_it() {
+        let old = "PYTHON-FLASK-PARAMETERIZED-SQL-1";
+        let now = "SEC-NO-RAW-SQL-CONCAT-1";
+        let mut today = ScanLedger::new();
+        today.record_rule("acme/one", now, RuleTier::Semantic, true, None, 1, 0);
+        assert_eq!(today.rule(old).expect("the covering rule").rule_id, now);
+        assert!(today.rule("NOT-A-RULE-1").is_none());
+
+        let mut before = ScanLedger::new();
+        before.record_rule("acme/one", old, RuleTier::Semantic, true, None, 1, 0);
+        assert_eq!(before.rule(old).expect("its own entry").rule_id, old);
     }
 
     #[test]

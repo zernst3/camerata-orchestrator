@@ -281,10 +281,9 @@ pub(super) fn captured_objects_line(f: &Finding) -> String {
 
 /// The generic remediation of merged rule `rule_id` for this project (#595): the option the
 /// project chose for it in `chosen` (keyed by uppercased rule id, as `project_chosen_options`
-/// builds it), or the rule's default option when it chose none. That is the option the export's
-/// "Also flagged as" text reads, so the prompt never steers against the project's convention.
-/// `None` when the option is not known (the choice names an option the rule does not have) or
-/// has no remediation text.
+/// builds it), or the rule's default option when it chose none or one the rule no longer has. That
+/// is the option the export's "Also flagged as" text reads, so the prompt never steers against the
+/// project's convention. `None` when neither option exists or it has no remediation text.
 fn merged_rule_remediation<'c>(
     corpus: &'c camerata_rules::RuleSet,
     rule_id: &str,
