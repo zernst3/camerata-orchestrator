@@ -7,6 +7,8 @@
 //! * The agent finder's stored pieces are counted on their own line, and "already spent" holds
 //!   what they cost, so the spend limit sees the whole run.
 
+mod checklist_text;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,6 +24,7 @@ use camerata_server::ai_audit::agent_finder::{
     TurnUsage,
 };
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
+use checklist_text::whole_checklist;
 use serde_json::{json, Value};
 
 /// The stand-in model. While `down` is set every request fails like an unreachable provider,
@@ -115,13 +118,9 @@ impl CleanReader {
             })
             .collect();
         let first = counts.first().map(|(p, _)| p.clone()).unwrap_or_default();
-        let checklist = room
-            .read("_camerata/checklist.md", 1, 100_000)
-            .map(|r| r.text)
-            .unwrap_or_default();
+        let checklist = whole_checklist(room);
         let answers: Vec<Value> = checklist
             .lines()
-            .filter_map(|l| l.split_once('\t').map(|(_, rest)| rest))
             .filter_map(|l| l.strip_prefix("## "))
             .filter_map(|l| l.split_once(": ").map(|(id, _)| id.to_string()))
             .map(

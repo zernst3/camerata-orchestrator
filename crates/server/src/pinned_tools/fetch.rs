@@ -470,7 +470,7 @@ async fn build_install(
             .await
             .map_err(|e| ProvisionError::InstallFailed {
                 tool: artifact.name,
-                detail: format!("unpacking task failed: {e}"),
+                detail: format!("unpacking task failed: {}", crate::crash_text::of_join(&e)),
             })?
             .map_err(|e| ProvisionError::InstallFailed {
                 tool: artifact.name,
@@ -498,7 +498,7 @@ async fn build_install(
             .await
             .map_err(|e| ProvisionError::InstallFailed {
                 tool: artifact.name,
-                detail: format!("hashing task failed: {e}"),
+                detail: format!("hashing task failed: {}", crate::crash_text::of_join(&e)),
             })??
     };
     tokio::fs::write(staging.join(INSTALLED_HASHES), hashes).await?;

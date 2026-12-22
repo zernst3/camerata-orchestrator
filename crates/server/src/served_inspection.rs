@@ -35,7 +35,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
-use crate::inspections::InspectionEntry;
+use crate::inspections::{InspectionEntry, NamedEntry};
 use crate::AppState;
 
 /// What a route does with the inspection it serves.
@@ -253,6 +253,24 @@ pub(crate) fn served(
     }
 }
 
+/// [`served`] by name alone: which inspection is served, without a copy of its report.
+#[allow(clippy::result_large_err)]
+pub(crate) fn served_name(
+    state: &AppState,
+    project_id: &str,
+    id: Option<&str>,
+) -> Result<Option<NamedEntry>, Response> {
+    let wanted = wanted(id);
+    match (state.inspections.named(project_id, wanted), wanted) {
+        (None, Some(id)) => Err(refusal(
+            StatusCode::NOT_FOUND,
+            "no_such_inspection",
+            &unknown_inspection(id),
+        )),
+        (named, _) => Ok(named),
+    }
+}
+
 /// Whether a write may go ahead on the inspection `id` names: yes with no id or the latest's own
 /// id; an earlier inspection is refused with [`READ_ONLY`] and an unknown id with its one
 /// sentence. Called before anything is read or written.
@@ -262,7 +280,7 @@ pub(crate) fn writable(
     project_id: &str,
     id: Option<&str>,
 ) -> Result<(), Response> {
-    match served(state, project_id, id)? {
+    match served_name(state, project_id, id)? {
         Some(s) if s.earlier => Err(refusal(StatusCode::CONFLICT, "read_only", READ_ONLY)),
         _ => Ok(()),
     }

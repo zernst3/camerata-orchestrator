@@ -170,13 +170,33 @@ pub struct AgentRepoFigure {
     /// The registry has no prices for the Finder model, so the figure uses the default finder
     /// model's prices.
     pub default_prices: bool,
-    /// This repository's share of the group review and its fix stage (#891), priced by the run
-    /// estimate's arithmetic over the sites it expects for the files read
-    /// ([`super::agent_later_stages`]). `None` when the stage could not be priced (its model has
-    /// no list price, or the repository's rule choice is not known yet): the screen then says the
-    /// stage is not in the figure, never that it is free.
+    /// This repository's share of the group review, the rule fit judge, the duplicate check and
+    /// its fix stage (#891), priced by the run estimate's arithmetic over the sites it expects
+    /// for the files read ([`super::agent_later_stages`]). `None` when the stage could not be
+    /// priced (its model has no list price, or the repository's rule choice is not known yet):
+    /// the screen then says the stage is not in the figure, never that it is free.
     pub group_review_usd: Option<f64>,
+    pub rule_fit_usd: Option<f64>,
+    pub duplicate_check_usd: Option<f64>,
     pub fix_usd: Option<f64>,
+    /// This repository's share of the clone judge. `None` when no clone rule is selected, so it
+    /// does not run; `Some(None)` when its model has no list price.
+    pub clone_judge_usd: Option<Option<f64>>,
+}
+
+impl AgentRepoFigure {
+    /// Every part of this repository's share, as [`run_figure`] adds them.
+    fn parts(&self) -> Vec<Option<f64>> {
+        let mut parts = vec![
+            Some(self.expected_usd),
+            self.group_review_usd,
+            self.rule_fit_usd,
+            self.duplicate_check_usd,
+            self.fix_usd,
+        ];
+        parts.extend(self.clone_judge_usd);
+        parts
+    }
 }
 
 /// The Agent finder's estimate as the screen shows it.
@@ -189,10 +209,15 @@ pub struct AgentEstimateText {
     /// "Priced for Claude Opus 5.5 at its API prices." ([`agent_model_line`]), with the sentence
     /// that the figure is less certain when few recorded inspections used that model.
     pub model_line: String,
+    /// The fix stage's model as the server reported it for the run ([`fix_model_line`]): "Fix
+    /// stage on Claude Haiku 5.5." A fix model with no list price says "not priced", and a model
+    /// the server did not report says the model is unknown and prices no fix stage.
+    pub fix_model_line: String,
     /// "3 pieces, 1 joints call".
     pub calls: String,
     /// What the figure holds, stage by stage: "Finder stage about $4.20, group review about $0.31,
-    /// fix stage about $0.85." A stage that could not be priced says "not priced".
+    /// rule fit judge about $0.05, duplicate check about $0.02, fix stage about $0.85." A stage
+    /// that could not be priced says "not priced".
     pub stages: String,
     /// The line that names what the figure leaves out: the stages it cannot price.
     pub extra: String,
@@ -205,17 +230,17 @@ pub struct AgentEstimateText {
 /// The label over the Agent finder's figure.
 pub const AGENT_ESTIMATE_LABEL: &str = "Estimated cost";
 
-/// The line that keeps the figure honest: the stages it does not price, whose calls are known only
-/// once the finder has named its findings.
-pub const AGENT_ESTIMATE_EXTRA: &str =
-    "The rule fit judge and the duplicate check are extra and are not in the figure.";
-
 /// The sentence for a stage after the finder that could not be priced (#891).
 pub fn agent_stage_not_priced(stage: &str) -> String {
     format!(
         "The {stage} is not in the figure: its model has no list price or the rules are not chosen yet."
     )
 }
+
+/// The sentence for the fix stage when the server did not report its model: no fix-stage price,
+/// and the line says why. Fail closed, never a guessed model or a dollar figure.
+pub const AGENT_FIX_MODEL_UNKNOWN: &str =
+    "The fix stage is not in the figure: its model is unknown.";
 
 /// What the Agent finder's figure is priced on (GitHub #336).
 pub const AGENT_ESTIMATE_BASIS: &str =
@@ -252,6 +277,60 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+pub use camerata_api_types::inspection_estimate::EstimateKind;
+
+/// The rules the clone judge runs for (the check's own list, `camerata_checks::clone_rules`).
+pub const CLONE_RULE_IDS: [&str; 3] = [
+    "ARCH-SINGLE-SOURCE-LOGIC-1",
+    "ARCH-NAMING-ONE-CONCEPT-1",
+    "UI-SHARED-PRIMITIVE-1",
+];
+
+/// What a run is expected to cost before it starts: one sum, which the screen, the pre-flight and
+/// the command line all read, so they show one number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunFigure {
+    /// The parts that can be priced, added up, in US dollars.
+    pub usd: f64,
+    /// Whether that is the figure, its lower bound, or nothing.
+    pub kind: EstimateKind,
+}
+
+/// Add up the parts of a run. `None` is a part that cannot be known: a model with no list price or
+/// a repository that could not be read. It is never counted as nothing.
+pub fn run_figure(parts: impl IntoIterator<Item = Option<f64>>) -> RunFigure {
+    let mut usd = 0.0;
+    let mut unknown = false;
+    let mut known = false;
+    for part in parts {
+        match part {
+            Some(part) => {
+                usd += part;
+                known = true;
+            }
+            None => unknown = true,
+        }
+    }
+    let kind = match (known, unknown) {
+        (true, false) => EstimateKind::Known,
+        (true, true) if usd >= 0.005 => EstimateKind::AtLeast,
+        _ => EstimateKind::NotKnown,
+    };
+    RunFigure { usd, kind }
+}
+
+impl RunFigure {
+    /// "about $4.20", "less than $0.01", "at least $4.20" or "not known".
+    pub fn words(&self) -> String {
+        match self.kind {
+            EstimateKind::Known if self.usd < 0.01 => "less than $0.01".to_string(),
+            EstimateKind::Known => format!("about ${:.2}", self.usd),
+            EstimateKind::AtLeast => format!("at least ${:.2}", self.usd),
+            EstimateKind::NotKnown => "not known".to_string(),
+        }
+    }
+}
+
 /// The Agent finder's estimate from the repositories whose figures came back. `unreadable` names
 /// the repositories that could not be read, each with its reason; they are not in the figure and
 /// the lines say so. With no figure at all the answer is [`AgentEstimateView::Unavailable`].
@@ -259,6 +338,7 @@ pub fn agent_estimate_view(
     figures: &[AgentRepoFigure],
     unreadable: &[(String, String)],
     finder_model: &str,
+    fix_model: &str,
 ) -> AgentEstimateView {
     if figures.is_empty() {
         let reason = match unreadable.first() {
@@ -270,30 +350,56 @@ pub fn agent_estimate_view(
     let finder: f64 = figures.iter().map(|f| f.expected_usd).sum();
     // A stage is priced when every repository's share of it is.
     let group_review: Option<f64> = figures.iter().map(|f| f.group_review_usd).sum();
+    let rule_fit: Option<f64> = figures.iter().map(|f| f.rule_fit_usd).sum();
+    let duplicate_check: Option<f64> = figures.iter().map(|f| f.duplicate_check_usd).sum();
     let fix: Option<f64> = figures.iter().map(|f| f.fix_usd).sum();
-    let repo_usd = |f: &AgentRepoFigure| {
-        f.expected_usd + f.group_review_usd.unwrap_or(0.0) + f.fix_usd.unwrap_or(0.0)
-    };
-    let expected: f64 = figures.iter().map(repo_usd).sum();
+    let clone_judge: Option<Option<f64>> = figures
+        .iter()
+        .any(|f| f.clone_judge_usd.is_some())
+        .then(|| {
+            figures
+                .iter()
+                .filter_map(|f| f.clone_judge_usd)
+                .sum::<Option<f64>>()
+        });
+    // A repository that could not be read is a part that cannot be known.
+    let figure = run_figure(
+        figures
+            .iter()
+            .flat_map(AgentRepoFigure::parts)
+            .chain(unreadable.iter().map(|_| None)),
+    );
     let pieces: usize = figures.iter().map(|f| f.pieces).sum();
     let joints: usize = figures.iter().map(|f| f.joints_calls).sum();
     let stage =
         |usd: Option<f64>| usd.map_or("not priced".to_string(), |v| format!("about {}", money(v)));
     let mut extra: Vec<String> = Vec::new();
-    if group_review.is_none() {
-        extra.push(agent_stage_not_priced("group review"));
+    for (usd, stage) in [
+        (group_review, "group review"),
+        (rule_fit, "rule fit judge"),
+        (duplicate_check, "duplicate check"),
+    ] {
+        if usd.is_none() {
+            extra.push(agent_stage_not_priced(stage));
+        }
+    }
+    if clone_judge == Some(None) {
+        extra.push(agent_stage_not_priced("clone judge"));
     }
     if fix.is_none() {
-        extra.push(agent_stage_not_priced("fix stage"));
+        if fix_model.trim().is_empty() {
+            extra.push(AGENT_FIX_MODEL_UNKNOWN.to_string());
+        } else {
+            extra.push(agent_stage_not_priced("fix stage"));
+        }
     }
-    extra.push(AGENT_ESTIMATE_EXTRA.to_string());
     let mut repo_lines = Vec::new();
     if figures.len() + unreadable.len() > 1 {
         for f in figures {
             repo_lines.push(format!(
-                "{}: about {}, {}",
+                "{}: {}, {}",
                 f.repo,
-                money(repo_usd(f)),
+                run_figure(f.parts()).words(),
                 plural(f.pieces, "piece", "pieces")
             ));
         }
@@ -303,31 +409,47 @@ pub fn agent_estimate_view(
     }
     AgentEstimateView::Figure(AgentEstimateText {
         label: AGENT_ESTIMATE_LABEL,
-        value: if expected < 0.01 {
-            "less than $0.01".to_string()
-        } else {
-            format!("about {}", money(expected))
-        },
+        value: figure.words(),
         model_line: agent_model_line(
             finder_model,
             figures.iter().any(|f| f.less_certain),
             figures.iter().any(|f| f.default_prices),
         ),
+        fix_model_line: fix_model_line(fix_model, fix.is_some()),
         calls: format!(
             "{}, {}",
             plural(pieces, "piece", "pieces"),
             plural(joints, "joints call", "joints calls")
         ),
         stages: format!(
-            "Finder stage about {}, group review {}, fix stage {}.",
+            "Finder stage about {}, group review {}, rule fit judge {}, duplicate check {}, fix \
+             stage {}{}.",
             money(finder),
             stage(group_review),
-            stage(fix)
+            stage(rule_fit),
+            stage(duplicate_check),
+            stage(fix),
+            clone_judge.map_or_else(String::new, |usd| format!(", clone judge {}", stage(usd)))
         ),
         extra: extra.join(" "),
         basis: AGENT_ESTIMATE_BASIS,
         repo_lines,
     })
+}
+
+/// The line naming the fix stage's model, as the server reported it for the run. A fix model
+/// with no list price is named as not priced, never shown as $0.00. When the server did not
+/// report the model (blank), the line says the model is unknown and prices no fix stage.
+pub fn fix_model_line(fix_model: &str, priced: bool) -> String {
+    let name = fix_model.trim();
+    if name.is_empty() {
+        return "Fix stage model unknown, so the fix stage is not priced.".to_string();
+    }
+    if priced {
+        format!("Fix stage on {name}.")
+    } else {
+        format!("Fix stage on {name} is not priced.")
+    }
 }
 
 /// The inline line that names the model the figure is priced for (GitHub #693, #715): the token
@@ -378,6 +500,7 @@ mod tests {
 
     fn figure(repo: &str, pieces: usize, joints: usize, usd: f64) -> AgentRepoFigure {
         AgentRepoFigure {
+            clone_judge_usd: None,
             repo: repo.to_string(),
             pieces,
             joints_calls: joints,
@@ -387,6 +510,8 @@ mod tests {
             less_certain: false,
             default_prices: false,
             group_review_usd: Some(0.3),
+            rule_fit_usd: Some(0.05),
+            duplicate_check_usd: Some(0.02),
             fix_usd: Some(0.5),
         }
     }
@@ -424,39 +549,84 @@ mod tests {
         assert!(!incremental_flag(ProjectFinder::Engine, true));
     }
 
-    /// #891: the Agent finder's figure is the finder stage, the group review and the fix stage,
-    /// and it names what it does not price.
+    /// #891 with #1357: the Agent finder's figure is the finder stage, the group review, the
+    /// rule fit judge, the duplicate check and the fix stage, so nothing is left to name as extra.
     #[test]
-    fn the_agent_estimate_prices_the_group_review_and_the_fix_stage_and_names_what_is_extra() {
-        let AgentEstimateView::Figure(text) =
-            agent_estimate_view(&[figure("acme/api", 3, 1, 4.2)], &[], "Claude Opus 5.5")
-        else {
+    fn the_agent_estimate_prices_every_stage_after_the_finder_and_leaves_nothing_out() {
+        let AgentEstimateView::Figure(text) = agent_estimate_view(
+            &[figure("acme/api", 3, 1, 4.2)],
+            &[],
+            "Claude Opus 5.5",
+            "Claude Haiku 5.5",
+        ) else {
             panic!("a figure was given");
         };
         assert_eq!(text.label, "Estimated cost");
-        assert_eq!(text.value, "about $5.00");
+        assert_eq!(text.value, "about $5.07");
         assert_eq!(
             text.stages,
-            "Finder stage about $4.20, group review about $0.30, fix stage about $0.50."
+            "Finder stage about $4.20, group review about $0.30, rule fit judge about $0.05, \
+             duplicate check about $0.02, fix stage about $0.50."
         );
         // The figure is priced for the chosen model, and the screen names it. No range is shown.
         assert_eq!(
             text.model_line,
             "Priced for Claude Opus 5.5 at its API prices."
         );
+        assert_eq!(text.fix_model_line, "Fix stage on Claude Haiku 5.5.");
         assert!(!text.model_line.contains("most likely"));
         assert_eq!(text.calls, "3 pieces, 1 joints call");
-        assert_eq!(
-            text.extra,
-            "The rule fit judge and the duplicate check are extra and are not in the figure."
-        );
+        assert_eq!(text.extra, "", "every stage is in the figure");
         assert!(text.repo_lines.is_empty(), "one repository needs no list");
-        // The finder's own words, never the engine's. The extra line names the rule fit judge,
-        // an agent finder stage, so it is checked word for word above instead.
-        let all = format!("{} {} {}", text.value, text.calls, text.stages);
+        // The finder's own words, never the engine's. The rule fit judge is an agent finder
+        // stage, so its name is taken out before the engine's words are looked for.
+        let all =
+            format!("{} {} {}", text.value, text.calls, text.stages).replace("rule fit judge", "");
         for engine_word in ["token", "pass", "rule"] {
             assert!(!all.contains(engine_word), "{engine_word}: {all}");
         }
+    }
+
+    /// Spend guard: a fix model with no list price is named as not priced, never $0.00; a
+    /// missing model says it is unknown and prices no fix stage.
+    #[test]
+    fn an_unpriced_fix_model_line_says_not_priced() {
+        assert_eq!(
+            fix_model_line("Claude Opus 5.5", false),
+            "Fix stage on Claude Opus 5.5 is not priced."
+        );
+        assert_eq!(
+            fix_model_line("", true),
+            "Fix stage model unknown, so the fix stage is not priced."
+        );
+    }
+
+    /// Fail closed: a missing fix model on the Agent figure says the model is unknown and the
+    /// fix stage is not in the figure, never guessed.
+    #[test]
+    fn a_missing_fix_model_says_unknown_and_is_left_out_of_the_agent_figure() {
+        let mut unpriced = figure("acme/api", 3, 1, 4.2);
+        unpriced.fix_usd = None;
+        let AgentEstimateView::Figure(text) =
+            agent_estimate_view(&[unpriced], &[], "Claude Opus 5.5", "")
+        else {
+            panic!("a figure was given");
+        };
+        assert_eq!(
+            text.fix_model_line,
+            "Fix stage model unknown, so the fix stage is not priced."
+        );
+        assert!(
+            text.stages.contains("fix stage not priced"),
+            "{}",
+            text.stages
+        );
+        assert!(
+            text.extra.contains(AGENT_FIX_MODEL_UNKNOWN),
+            "{}",
+            text.extra
+        );
+        assert_eq!(text.value, "at least $4.57");
     }
 
     /// #891: a stage after the finder that could not be priced is named as not priced and left
@@ -469,11 +639,12 @@ mod tests {
             &[unpriced, figure("acme/web", 1, 0, 1.0)],
             &[],
             "Claude Opus 5.5",
+            "Claude Haiku 5.5",
         ) else {
             panic!("a figure was given");
         };
-        // 4.2 + 0.5 and 1.0 + 0.3 + 0.5: the unpriced share is not counted.
-        assert_eq!(text.value, "about $6.50");
+        // 4.2 + 0.07 + 0.5 and 1.0 + 0.3 + 0.07 + 0.5: the unpriced share is not counted.
+        assert_eq!(text.value, "at least $6.64");
         assert!(
             text.stages.contains("group review not priced"),
             "{}",
@@ -490,8 +661,36 @@ mod tests {
             "{}",
             text.extra
         );
-        assert_eq!(text.repo_lines[0], "acme/api: about $4.70, 3 pieces");
-        assert_eq!(text.repo_lines[1], "acme/web: about $1.80, 1 piece");
+        assert_eq!(text.repo_lines[0], "acme/api: at least $4.77, 3 pieces");
+        assert_eq!(text.repo_lines[1], "acme/web: about $1.87, 1 piece");
+    }
+
+    /// A rule fit judge or a duplicate check whose model has no list price is named and left out.
+    #[test]
+    fn an_unpriced_rule_fit_judge_or_duplicate_check_is_named_never_free() {
+        let mut unpriced = figure("acme/api", 3, 1, 4.2);
+        unpriced.rule_fit_usd = None;
+        unpriced.duplicate_check_usd = None;
+        let AgentEstimateView::Figure(text) =
+            agent_estimate_view(&[unpriced], &[], "Claude Opus 5.5", "Claude Haiku 5.5")
+        else {
+            panic!("a figure was given");
+        };
+        assert_eq!(text.value, "at least $5.00");
+        assert!(
+            text.stages
+                .contains("rule fit judge not priced, duplicate check not priced"),
+            "{}",
+            text.stages
+        );
+        assert_eq!(
+            text.extra,
+            format!(
+                "{} {}",
+                agent_stage_not_priced("rule fit judge"),
+                agent_stage_not_priced("duplicate check")
+            )
+        );
     }
 
     /// GitHub #715: a Finder model with too few recorded runs of its own is priced on the runs of
@@ -504,6 +703,7 @@ mod tests {
             &[figure("acme/web", 1, 0, 1.0), less],
             &[],
             "Claude Opus 5.5",
+            "Claude Haiku 5.5",
         ) else {
             panic!("a figure was given");
         };
@@ -529,9 +729,12 @@ mod tests {
             assert!(!line.contains("batch discount"), "{line}");
             assert!(!line.contains("half price"), "{line}");
         }
-        let AgentEstimateView::Figure(text) =
-            agent_estimate_view(&[figure("acme/api", 3, 1, 4.2)], &[], "Claude Opus 5.5")
-        else {
+        let AgentEstimateView::Figure(text) = agent_estimate_view(
+            &[figure("acme/api", 3, 1, 4.2)],
+            &[],
+            "Claude Opus 5.5",
+            "Claude Haiku 5.5",
+        ) else {
             panic!("a figure was given");
         };
         assert!(text.basis.contains("API prices"), "{}", text.basis);
@@ -550,10 +753,11 @@ mod tests {
             &[figure("acme/api", 1, 0, 2.0), figure("acme/web", 2, 1, 3.0)],
             &[("acme/old".to_string(), "no local folder set".to_string())],
             "Claude Opus 5.5",
+            "Claude Haiku 5.5",
         ) else {
             panic!("figures were given");
         };
-        assert_eq!(text.value, "about $6.60");
+        assert_eq!(text.value, "at least $6.74");
         assert_eq!(text.calls, "3 pieces, 1 joints call");
         assert_eq!(text.repo_lines.len(), 3, "{:?}", text.repo_lines);
         assert!(text.repo_lines[2].contains("acme/old"));
@@ -562,7 +766,8 @@ mod tests {
 
     #[test]
     fn with_no_figure_the_sentence_is_all_there_is_and_no_dollar_figure_is_made_up() {
-        let AgentEstimateView::Unavailable(text) = agent_estimate_view(&[], &[], "Claude Opus 5.5")
+        let AgentEstimateView::Unavailable(text) =
+            agent_estimate_view(&[], &[], "Claude Opus 5.5", "Claude Haiku 5.5")
         else {
             panic!("no figure");
         };
@@ -572,6 +777,7 @@ mod tests {
             &[],
             &[("acme/api".to_string(), "no local folder set".to_string())],
             "Claude Opus 5.5",
+            "Claude Haiku 5.5",
         ) else {
             panic!("no figure");
         };
@@ -599,7 +805,11 @@ mod tests {
             RUN_MODE_INLINE_LINE.to_string(),
             AGENT_ESTIMATE_UNAVAILABLE.to_string(),
             AGENT_ESTIMATE_LABEL.to_string(),
-            AGENT_ESTIMATE_EXTRA.to_string(),
+            agent_stage_not_priced("rule fit judge"),
+            fix_model_line("Claude Haiku 5.5", true),
+            fix_model_line("Claude Haiku 5.5", false),
+            fix_model_line("", true),
+            AGENT_FIX_MODEL_UNKNOWN.to_string(),
             agent_stage_not_priced("group review"),
             AGENT_ESTIMATE_BASIS.to_string(),
             engine_basis_line("batch").to_string(),

@@ -212,7 +212,12 @@ pub async fn delete_run_sessions(
         }
     })
     .await
-    .unwrap_or_else(|e| Err(format!("the removal task failed ({e})")));
+    .unwrap_or_else(|e| {
+        Err(format!(
+            "the removal task failed ({})",
+            crate::crash_text::of_join(&e)
+        ))
+    });
     drop(lock);
     match result {
         Ok(removed) => Ok(RunSourceDeleted {

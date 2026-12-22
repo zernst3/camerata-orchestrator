@@ -11,6 +11,10 @@ pub(crate) struct JobStatusResponse {
     pub(crate) job: crate::jobs::JobState,
     pub(crate) idle_ms: Option<u128>,
     pub(crate) cancel_requested: bool,
+    /// A wait the provider asked for, while one runs (#948): the live view shows it in place of
+    /// the stall warning. Absent when the job is not waiting on the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) provider_wait: Option<crate::jobs::ProviderWait>,
 }
 
 pub(crate) async fn onboard_audit_job(
@@ -25,10 +29,14 @@ pub(crate) async fn onboard_audit_job(
         Some(job) => {
             let idle_ms = state.jobs.idle_ms(&id, now_ms);
             let cancel_requested = state.jobs.is_cancel_requested(&id);
+            let provider_wait = state
+                .jobs
+                .provider_wait(&id, tokio::time::Instant::now(), now_ms);
             Json(Some(JobStatusResponse {
                 job,
                 idle_ms,
                 cancel_requested,
+                provider_wait,
             }))
             .into_response()
         }
@@ -966,10 +974,25 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
 pub(crate) async fn onboard_draft_save(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
     let pid = active_project_id(&state);
-    state.draft.save(&pid, body);
-    Json(serde_json::json!({ "ok": true }))
+    // A draft that did not reach the disk is gone once the app closes, so it is never answered as
+    // saved: the screen shows the reason in place of "Auto-saved at".
+    match state.draft.save_checked(&pid, body) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "ok": false,
+                "code": "draft_not_written",
+                "message": format!(
+                    "The review draft could not be written to disk ({e}). It is kept while \
+                     Camerata is open and is lost when Camerata closes."
+                ),
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// Drop the active project's onboarding draft (completed, or starting fresh).
@@ -2142,7 +2165,7 @@ pub(crate) async fn onboard_greenfield(
         }
         Err(e) => {
             return Json(
-                serde_json::json!({ "ok": false, "message": format!("scaffold task: {e}") }),
+                serde_json::json!({ "ok": false, "message": format!("scaffold task: {}", crate::crash_text::of_join(&e)) }),
             );
         }
     };

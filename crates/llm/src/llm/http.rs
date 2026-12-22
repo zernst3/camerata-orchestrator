@@ -131,6 +131,7 @@ async fn stream_attempt(
     idle: std::time::Duration,
     max_tokens: u64,
     on_delta: &mut (dyn FnMut(&str) + Send),
+    progress: Option<&crate::turn_progress::TurnProgress>,
 ) -> crate::retry::StreamAttempt<serde_json::Value> {
     use crate::retry::{RawResponse, StreamAttempt};
     use crate::sse::{read_stream, SseAccumulator, StreamEnd};
@@ -182,7 +183,8 @@ async fn stream_attempt(
             request_id,
         });
     }
-    let mut acc = SseAccumulator::default();
+    // Every content event is progress on the turn (#984); a `ping` is not.
+    let mut acc = SseAccumulator::noting(progress.cloned());
     let end = read_stream(&mut ResponseChunks(resp), idle, &mut acc, on_delta).await;
     if acc.is_finished() {
         // The model reported its stop reason; only the trailing `message_stop` was lost.
@@ -362,7 +364,16 @@ impl Llm {
         // feature activates whenever a `cache_control` block is present, beta or not).
         let attempt = || async {
             let mut guard = listener.lock().await;
-            stream_attempt(url, key, &body, idle, max_tokens, &mut **guard).await
+            stream_attempt(
+                url,
+                key,
+                &body,
+                idle,
+                max_tokens,
+                &mut **guard,
+                self.turn_progress(),
+            )
+            .await
         };
         match crate::retry::execute_stream(attempt, self.sleeper(), model).await? {
             crate::retry::StreamResult::Done(message, _trail) => {

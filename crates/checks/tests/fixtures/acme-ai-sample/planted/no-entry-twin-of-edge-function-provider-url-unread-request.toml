@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `edge-function-provider-url-unread-request`, beside it in the same file: a fetch to the app's own endpoint, not a model API. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-edge-function-provider-url-unread-request"
+issue = 835
+file = "supabase/functions/relay/index.ts"
+marker = "planted: no-entry-twin-of-edge-function-provider-url-unread-request"
+expect = "no entry"
+twin_of = "edge-function-provider-url-unread-request"

@@ -32,6 +32,10 @@ pub struct Problem {
     pub business: String,
     /// What the agent could not settle, when it marked the problem `unsure`. Empty when none.
     pub unsure_why: String,
+    /// The agent's own statement that the place only uses another way its rule accepts and that
+    /// it saw no harm there (#1706). False when it said nothing: silence never throws a problem
+    /// out.
+    pub only_another_way: bool,
     /// The other places where the same thing is wrong (the main place is `path`/`line`).
     pub places: Vec<ProblemPlace>,
 }
@@ -222,7 +226,7 @@ fn summarize_failures(failures: &[String]) -> String {
     }
 }
 
-fn parse_problem(v: &serde_json::Value) -> Result<Problem, String> {
+pub(super) fn parse_problem(v: &serde_json::Value) -> Result<Problem, String> {
     if !v.is_object() {
         return Err("is not an object".to_string());
     }
@@ -269,6 +273,14 @@ fn parse_problem(v: &serde_json::Value) -> Result<Problem, String> {
             .and_then(serde_json::Value::as_str)
             .map(|s| s.trim().to_string())
             .unwrap_or_default(),
+        // Only a plain yes counts. Anything else leaves the problem standing.
+        only_another_way: match v.get("only_another_way") {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::String(s)) => {
+                matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "yes")
+            }
+            _ => false,
+        },
         places: Vec::new(),
     })
 }

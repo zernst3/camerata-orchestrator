@@ -638,6 +638,7 @@ fn twin_non_source_repo_has_no_candidates() {
     assert!(DeadCodeChecker.config_unsatisfied_for(&RepoView {
         spec: "t/r",
         files: &f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     }));
 }
 
@@ -651,6 +652,7 @@ fn a_repo_with_source_files_is_not_config_unsatisfied() {
             !DeadCodeChecker.config_unsatisfied_for(&RepoView {
                 spec: "t/r",
                 files: &f,
+                highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
             }),
             "{path}"
         );

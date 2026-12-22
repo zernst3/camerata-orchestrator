@@ -815,31 +815,15 @@ pub fn unloaded_rule_files(report: &crate::onboard::ScanReport) -> Vec<String> {
     out
 }
 
-/// Extract a human-readable message from a caught panic payload (`std::panic::catch_unwind`
-/// / `futures::FutureExt::catch_unwind`'s `Err` side). A panic conventionally carries either
-/// a `&'static str` (a string-literal `panic!("...")`) or an owned `String` (a formatted
-/// `panic!("{x}")`); anything else (a custom payload type) falls back to a generic label so
-/// this ALWAYS produces a usable message rather than failing to report one at all — the
-/// whole point of catching the panic here is to surface it, never to trade one silent
-/// failure for another.
+/// The text of a caught panic (`std::panic::catch_unwind` / `futures::FutureExt::catch_unwind`'s
+/// `Err` side) that may be shown: a text written in the program. A text put together at run time
+/// can quote a client's code, so it is left out ([`crate::crash_text`]).
 ///
-/// Takes the `Box<dyn Any + Send>` BY REFERENCE, deliberately — not `&(dyn Any + Send)`.
-/// `Box<dyn Any + Send>` itself satisfies `Any`'s blanket impl, so a caller passing
-/// `&payload` where `payload: Box<dyn Any + Send>` to a `&(dyn Any + Send)` parameter
-/// would coerce via UNSIZING the box itself (treating "the Box IS the Any") rather than
-/// DEREFING into its contents, and `downcast_ref` would then always miss — silently
-/// reporting every real panic as "no panic message available". Taking `&Box<...>` here
-/// means `payload.downcast_ref()` resolves through Rust's method-call auto-deref (which
-/// unlike argument coercion, derefs through the `Box` to the `dyn Any` it targets first),
-/// so the natural call `panic_message(&panic)` is simply correct at every call site.
+/// Takes the `Box<dyn Any + Send>` BY REFERENCE, deliberately, and not `&(dyn Any + Send)`: a
+/// `&Box<dyn Any + Send>` passed as `&(dyn Any + Send)` would treat the box itself as the payload,
+/// and the text would never be found. `payload.as_ref()` reaches into the box.
 pub(crate) fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "no panic message available".to_string()
-    }
+    crate::crash_text::of_payload(payload.as_ref()).to_string()
 }
 
 /// Run one job's background audit `body` to completion, guaranteeing `jid` lands in a

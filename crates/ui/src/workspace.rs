@@ -922,7 +922,7 @@ fn RepoCard(
             _ => (String::new(), String::new(), String::new(), None, false),
         };
     let deleted = !record_id.is_empty();
-    let newer = offers_rescan_changes(&state);
+    let rescan = offers_rescan_changes(&state);
     let unreachable = matches!(state, CardState::InspectedUnreachable { .. });
     let badge_class = match &state {
         CardState::Deleted { .. } => "ws-repo-source deleted",
@@ -990,9 +990,9 @@ fn RepoCard(
                     p { class: "ws-repo-msg", "{msg}" }
                 }
             } else if cloned {
-                if newer || unreachable {
+                if rescan || unreachable {
                     div { class: "ws-repo-actions ws-source-actions",
-                        if newer {
+                        if rescan {
                             RescanChangesButton { project_id: project_id.clone(), repo: repo.clone() }
                         }
                         FullReinspectionButton { primary: unreachable }
@@ -2472,9 +2472,10 @@ mod tests {
             "Removes the checkout and every other copy Camerata holds. Findings and exports stay."
         ));
         assert!(
-            !html.contains("Rescan changes"),
-            "nothing changed, nothing to rescan"
+            html.contains("Rescan changes"),
+            "the code is the same, but the rules may have changed (#1635): {html}"
         );
+        assert!(html.contains("Full re-inspection"), "{html}");
         assert!(!html.contains("Re-fetch source"));
         assert!(
             html.contains("Start branch"),

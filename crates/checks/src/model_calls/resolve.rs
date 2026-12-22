@@ -243,6 +243,15 @@ pub(crate) fn hosted_client(class: &str) -> Fact<String> {
     ))
 }
 
+/// A provider factory variable assigned in more than one branch or beside another value, so
+/// the code chooses the provider at runtime.
+pub(crate) fn provider_factory_not_determined() -> Fact<String> {
+    provider_not_determined(
+        "the variable may hold providers made by more than one factory or by another value, and \
+         the code chooses which at runtime, so the provider is not determined",
+    )
+}
+
 pub(crate) fn own_base_url() -> Fact<String> {
     provider_not_determined(
         "the client sets its own base URL, so the provider is whichever service that URL points \
@@ -352,6 +361,26 @@ pub(crate) fn unlisted_function(name: &str, module: &str) -> Fact<Operation> {
          extractor reads, so the kind of call is not determined; it is listed because it names a \
          model and comes from an SDK's module"
     )))
+}
+
+/// A class the table of SDK constructors does not list, imported from a listed SDK module and
+/// constructed with a model (#1065): the next wrapper class an SDK adds, or one the table left
+/// out.
+pub(crate) fn unlisted_constructor(name: &str, module: &str) -> Fact<Operation> {
+    Fact::not_determined(because(format!(
+        "the class `{name}` from `{module}` is not in the table of SDK constructors this \
+         extractor reads, so the kind of call is not determined; it is listed because it names \
+         a model and comes from an SDK's module"
+    )))
+}
+
+/// The provider of a class the table of SDK constructors does not list (#1065).
+pub(crate) fn unlisted_constructor_provider(name: &str, module: &str) -> Fact<String> {
+    provider_not_determined(format!(
+        "the class `{name}` from `{module}` is not in the table of SDK constructors this \
+         extractor reads, so the provider is not determined; the call is listed because it \
+         names a model"
+    ))
 }
 
 /// The operation shared by every shape, or not determined when they disagree.

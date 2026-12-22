@@ -809,6 +809,8 @@ pub(super) fn batch_estimate_usd(
             scan: priced,
             calibration: priced,
             group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
             fix: None,
             clone_judge: None,
         },

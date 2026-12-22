@@ -19,6 +19,7 @@ use camerata_api_types::project::{
     STAGE2_DEFAULT_MODEL,
 };
 
+use crate::chat_router::{ROUTER_CHOICE, ROUTER_CHOICE_LABEL};
 use crate::models::{chat_model_groups, ModelOption, ModelsResp};
 
 /// The finder choices the row offers: the word the route takes and what a person reads.
@@ -142,6 +143,12 @@ impl Stage {
             .map(|id| format!("(not set: {})", model_display_name(id)))
     }
 
+    /// The option that saves "let the router choose", for the row that has one: its word and what
+    /// a person reads. Only the chat has a router.
+    pub fn router_option(self) -> Option<(&'static str, &'static str)> {
+        (self == Stage::Chat).then_some((ROUTER_CHOICE, ROUTER_CHOICE_LABEL))
+    }
+
     /// The one-line hint beside the row.
     pub fn hint(self) -> String {
         match self {
@@ -218,6 +225,16 @@ pub fn finder_word(finder: ProjectFinder) -> &'static str {
     }
 }
 
+/// The stored chat value as the row reads it: the router choice in its one spelling, so the
+/// row's Router option matches it, and any model id as it is.
+fn chat_value(stored: &str) -> String {
+    if stored.trim().eq_ignore_ascii_case(ROUTER_CHOICE) {
+        ROUTER_CHOICE.to_string()
+    } else {
+        stored.to_string()
+    }
+}
+
 /// Every value the component shows, read from the project.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InspectionValues {
@@ -256,7 +273,7 @@ impl InspectionValues {
             rule_fit: review.rule_fit_model.clone(),
             duplicate_check: review.dup_check_model.clone(),
             clone_judge: review.clone_judge_model.clone(),
-            chat: review.chat_model.clone(),
+            chat: chat_value(&review.chat_model),
             backend,
             client_engagement,
         }
@@ -306,6 +323,8 @@ pub struct RowSpec {
     pub current: String,
     /// The first option of a row that can be unset ("(not set: Claude Opus 5.5)").
     pub unset_option: Option<String>,
+    /// The router's option, on the row that has one.
+    pub router_option: Option<(&'static str, &'static str)>,
     /// Set on a row the finder in effect does not use, shown only after the reveal button.
     pub unused_note: Option<String>,
 }
@@ -326,6 +345,7 @@ pub fn rows(values: &InspectionValues, show_unused: bool) -> Vec<RowSpec> {
                 hint: stage.hint(),
                 current: values.current(stage).to_string(),
                 unset_option: stage.unset_option(),
+                router_option: stage.router_option(),
                 unused_note: (!used)
                     .then(|| format!("not used by the {} finder", finder_word(values.finder))),
             })
@@ -451,13 +471,15 @@ pub fn engagement_model_conflicts(values: &InspectionValues) -> Vec<String> {
         .filter(|s| s.is_model() && s.used_by(values.finder))
         .filter_map(|stage| {
             let model = values.current(stage).trim();
-            (!model.is_empty() && !is_anthropic_model_id(model)).then(|| {
-                format!(
+            (!model.is_empty() && model != ROUTER_CHOICE && !is_anthropic_model_id(model)).then(
+                || {
+                    format!(
                     "This project is a client engagement: only Anthropic models may run. {} is \
                      set to {model}.",
                     stage.label()
                 )
-            })
+                },
+            )
         })
         .collect()
 }

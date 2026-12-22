@@ -433,3 +433,30 @@ fn the_rule_index_row_is_an_agent_switch_that_is_off_by_default() {
         "Not saved. Rule index: the rule index must be On or Off. The previous value was kept."
     );
 }
+
+#[test]
+fn the_chat_row_offers_the_router_and_shows_it_when_the_project_saved_it() {
+    let review = ReviewSettings {
+        chat_model: "router".to_string(),
+        ..ReviewSettings::default()
+    };
+    let values =
+        InspectionValues::of_project(&review, &StepModels::default(), ProjectBackend::Api, true);
+    let shown = rows(&values, false);
+    let chat = shown.iter().find(|r| r.stage == Stage::Chat).unwrap();
+    // Not "(not set)": unset would mean the app's chat model, which the chat does not use here.
+    assert_eq!(chat.current, "router");
+    assert_eq!(
+        chat.router_option,
+        Some(("router", "Router (picks a model per question)"))
+    );
+    assert_eq!(
+        chat.unset_option.as_deref(),
+        Some("(not set: the app's chat model)")
+    );
+    assert!(shown
+        .iter()
+        .all(|r| r.stage == Stage::Chat || r.router_option.is_none()));
+    // The router is not a model, so a client engagement has nothing to refuse.
+    assert!(engagement_model_conflicts(&values).is_empty());
+}

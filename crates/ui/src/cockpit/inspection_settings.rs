@@ -194,10 +194,15 @@ fn InspectionRow(
     let groups = if choices.is_some() {
         Vec::new()
     } else {
-        let mut groups = model_groups(&models, &current, models_loading);
+        // The router is its own option, never a "current" model.
+        let model = match spec.router_option {
+            Some((word, _)) if current == word => "",
+            _ => current.as_str(),
+        };
+        let mut groups = model_groups(&models, model, models_loading);
         // A row that can be unset already offers "(not set: ...)" as its option, so the id-less
         // placeholder the registry fallback adds for a blank model is not shown beside it.
-        if spec.unset_option.is_some() && current.is_empty() {
+        if spec.unset_option.is_some() && model.is_empty() {
             for (_, options) in &mut groups {
                 options.retain(|o| !o.id.is_empty());
             }
@@ -222,6 +227,9 @@ fn InspectionRow(
                 } else {
                     if let Some(unset) = spec.unset_option.as_ref() {
                         option { value: "", selected: current.is_empty(), "{unset}" }
+                    }
+                    if let Some((word, text)) = spec.router_option {
+                        option { value: "{word}", selected: current == word, "{text}" }
                     }
                     for (group_label , options) in groups.into_iter() {
                         optgroup { label: "{group_label}",

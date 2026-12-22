@@ -2,6 +2,7 @@
 
 use super::packages::is_app_router_file;
 use super::*;
+use crate::extract::highlight_budget::HighlightBudget;
 
 fn router(root: &str) -> Package {
     Package {
@@ -11,7 +12,9 @@ fn router(root: &str) -> Package {
 }
 
 fn rt(path: &str, content: &str) -> Option<Runtime> {
-    path_runtime(path, content).value().copied()
+    path_runtime(path, content, &HighlightBudget::unhurried())
+        .value()
+        .copied()
 }
 
 #[test]
@@ -71,7 +74,12 @@ fn browser_paths_are_browser_code() {
 
 #[test]
 fn src_components_is_not_decided_by_its_path_in_an_app_router_repo() {
-    let fact = path_runtime_in("web/src/components/Ask.tsx", "export {};\n", &router("web"));
+    let fact = path_runtime_in(
+        "web/src/components/Ask.tsx",
+        "export {};\n",
+        &router("web"),
+        &HighlightBudget::unhurried(),
+    );
     assert_eq!(
         fact.reason().map(Reason::as_str),
         Some(APP_ROUTER_COMPONENT)
@@ -80,13 +88,20 @@ fn src_components_is_not_decided_by_its_path_in_an_app_router_repo() {
         path_runtime_in(
             "web/src/components/Ask.tsx",
             "\"use client\";\n",
-            &router("web")
+            &router("web"),
+            &HighlightBudget::unhurried()
         )
         .value(),
         Some(&Runtime::Browser)
     );
     assert_eq!(
-        path_runtime_in("web/pages/index.tsx", "export {};\n", &router("web")).value(),
+        path_runtime_in(
+            "web/pages/index.tsx",
+            "export {};\n",
+            &router("web"),
+            &HighlightBudget::unhurried()
+        )
+        .value(),
         Some(&Runtime::Browser)
     );
     assert!(is_app_router_file("web/app/page.tsx"));
@@ -103,7 +118,7 @@ fn other_paths_are_not_determined_with_the_reason() {
         "components/Box.tsx",
         "index.js",
     ] {
-        let fact = path_runtime(path, "export {};\n");
+        let fact = path_runtime(path, "export {};\n", &HighlightBudget::unhurried());
         assert_eq!(fact.reason().map(Reason::as_str), Some(NOT_SHOWN), "{path}");
     }
 }
@@ -129,7 +144,7 @@ fn a_file_imported_only_by_browser_code_is_browser_code() {
         ("src/lib/key.ts", "export const k = 1;\n"),
         ("src/lib/ask.test.ts", "import { ask } from \"./ask\";\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("src/lib/ask.ts").value(),
         Some(&Runtime::Browser)
@@ -154,7 +169,7 @@ fn a_file_imported_only_by_server_code_is_server_code() {
         ),
         ("lib/ai.ts", "export const client = 1;\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("lib/ai.ts").value(),
         Some(&Runtime::Server)
@@ -178,7 +193,7 @@ fn an_app_router_in_one_package_does_not_open_a_sibling_packages_components() {
         ),
         ("spa/src/components/Ask.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("spa/src/components/Ask.tsx").value(),
         Some(&Runtime::Browser)
@@ -203,7 +218,7 @@ fn a_file_imported_by_both_sides_or_by_nothing_is_not_determined() {
         ("src/lib/shared.ts", "export const a = 1;\n"),
         ("src/lib/alone.ts", "export const b = 1;\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert!(!runtimes.runtime_of("src/lib/shared.ts").is_determined());
     assert!(!runtimes.runtime_of("src/lib/alone.ts").is_determined());
     assert_eq!(
@@ -228,7 +243,7 @@ fn an_app_router_package_leaves_a_plain_sibling_package_as_it_reads() {
         ("docs/package.json", "{\"name\": \"acme-docs\"}"),
         ("docs/src/components/Ask.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("docs/src/components/Ask.tsx").value(),
         Some(&Runtime::Browser)
@@ -249,7 +264,7 @@ fn an_app_router_at_the_root_still_applies_to_files_with_no_package_of_their_own
         ("app/page.tsx", "export {};\n"),
         ("src/components/Help.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert!(!runtimes
         .runtime_of("src/components/Help.tsx")
         .is_determined());
@@ -260,7 +275,7 @@ fn an_app_router_at_the_root_still_applies_to_files_with_no_package_of_their_own
         ("packages/ui/package.json", "{}"),
         ("packages/ui/src/components/Help.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes
             .runtime_of("packages/ui/src/components/Help.tsx")
@@ -276,7 +291,7 @@ fn a_page_file_that_is_not_code_or_is_vendored_is_not_an_app_router() {
         ("node_modules/acme-kit/app/page.js", "export {};\n"),
         ("src/components/Help.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("src/components/Help.tsx").value(),
         Some(&Runtime::Browser)
@@ -317,7 +332,7 @@ fn spa(manifest: &str, path: &str) -> Fact<Runtime> {
 fn spa_with(manifest: &str, entries: &[&str], path: &str) -> Fact<Runtime> {
     let mut pairs: Vec<(&str, &str)> = vec![("web/package.json", manifest), (path, "export {};\n")];
     pairs.extend(entries.iter().map(|e| (*e, "<div id=\"root\"></div>\n")));
-    RepoRuntimes::new(&repo(&pairs)).runtime_of(path)
+    RepoRuntimes::new(&repo(&pairs), &HighlightBudget::unhurried()).runtime_of(path)
 }
 
 #[test]
@@ -432,6 +447,35 @@ fn a_file_that_starts_a_bullmq_worker_is_a_worker() {
     assert_eq!(rt("jobs/digest.ts", &client), Some(Runtime::Browser));
 }
 
+/// A file that may start a queue worker but that the highlighter cannot read (#1023): whether it
+/// is a worker is not known, so a browser path does not decide it. A queue worker misread as
+/// browser code would make a provider call there a Defect it is not.
+#[test]
+fn a_possible_worker_that_cannot_be_read_is_not_decided_by_a_browser_path() {
+    let deep = format!(
+        "{BULLMQ}export const n = {}0{};\n",
+        "[".repeat(1_200),
+        "]".repeat(1_200)
+    );
+    let fact = path_runtime(
+        "web/src/components/digest.ts",
+        &deep,
+        &HighlightBudget::unhurried(),
+    );
+    assert_eq!(fact.value(), None, "{fact:?}");
+    assert_eq!(
+        fact.reason().map(Reason::as_str),
+        Some(JS_WORKER_UNREADABLE)
+    );
+    // A server path still decides it: a worker and a server file are both server-side.
+    assert_eq!(rt("server/digest.ts", &deep), Some(Runtime::Server));
+    // The twin: the same file, readable, is a worker wherever it sits.
+    assert_eq!(
+        rt("web/src/components/digest.ts", BULLMQ),
+        Some(Runtime::Worker)
+    );
+}
+
 #[test]
 fn a_worker_without_bullmq_or_bullmq_without_a_worker_is_not_a_worker() {
     for src in [
@@ -454,7 +498,7 @@ fn a_worker_without_bullmq_or_bullmq_without_a_worker_is_not_a_worker() {
 
 #[test]
 fn python_is_server_code_or_a_queue_worker() {
-    let py = |src: &str| python_runtime("app/x.py", src);
+    let py = |src: &str| python_runtime("app/x.py", src, &HighlightBudget::unhurried());
     assert_eq!(
         py("import json\nimport anthropic\n").value(),
         Some(&Runtime::Server)
@@ -484,7 +528,7 @@ fn a_python_task_shape_without_its_library_is_server_code() {
         "from celery import Celery\n\n@app.subtask\ndef a():\n    pass\n",
     ] {
         assert_eq!(
-            python_runtime("app/x.py", src).value(),
+            python_runtime("app/x.py", src, &HighlightBudget::unhurried()).value(),
             Some(&Runtime::Server),
             "{src}"
         );
@@ -500,7 +544,9 @@ fn python_that_may_run_in_the_browser_is_not_determined() {
         "from pyscript import display\n",
     ] {
         assert_eq!(
-            python_runtime("app/x.py", src).reason().map(Reason::as_str),
+            python_runtime("app/x.py", src, &HighlightBudget::unhurried())
+                .reason()
+                .map(Reason::as_str),
             Some(PYTHON_IN_BROWSER),
             "{src}"
         );
@@ -516,7 +562,7 @@ fn a_python_file_that_cannot_be_read_is_not_determined() {
         ")".repeat(5000)
     );
     assert_eq!(
-        python_runtime("app/x.py", &deep)
+        python_runtime("app/x.py", &deep, &HighlightBudget::unhurried())
             .reason()
             .map(Reason::as_str),
         Some(PYTHON_UNREADABLE)
@@ -532,7 +578,7 @@ fn the_repo_runtimes_answer_for_python_files_too() {
             "from celery import shared_task\n\n@shared_task\ndef a():\n    pass\n",
         ),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("api/app/main.py").value(),
         Some(&Runtime::Server)
@@ -564,7 +610,7 @@ fn a_file_imported_only_by_one_server_side_runtime_runs_there() {
         ),
         ("lib/job.ts", "export const y = 1;\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes.runtime_of("lib/edge.ts").value(),
         Some(&Runtime::EdgeFunction)
@@ -585,7 +631,7 @@ fn a_file_imported_from_both_sides_says_so() {
         ),
         ("src/lib/shared.ts", "export const a = 1;\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes
             .runtime_of("src/lib/shared.ts")
@@ -623,7 +669,12 @@ fn every_runtime_but_the_browser_is_server_side() {
 
 #[test]
 fn only_src_components_gets_the_app_router_reason() {
-    let fact = path_runtime_in("web/src/lib/ask.ts", "export {};\n", &router("web"));
+    let fact = path_runtime_in(
+        "web/src/lib/ask.ts",
+        "export {};\n",
+        &router("web"),
+        &HighlightBudget::unhurried(),
+    );
     assert_eq!(fact.reason().map(Reason::as_str), Some(NOT_SHOWN));
 }
 
@@ -636,7 +687,7 @@ fn an_open_importer_on_one_side_is_not_both_sides() {
             ("lib/open.ts", "import { a } from \"./shared\";\n"),
             ("lib/shared.ts", "export const a = 1;\n"),
         ]);
-        let runtimes = RepoRuntimes::new(&files);
+        let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
         assert_eq!(
             runtimes
                 .runtime_of("lib/shared.ts")
@@ -666,7 +717,7 @@ fn importing_celery_or_dramatiq_without_a_task_is_server_code() {
         "import dramatiq\nbroker = dramatiq.get_broker()\n",
     ] {
         assert_eq!(
-            python_runtime("app/queue.py", src).value(),
+            python_runtime("app/queue.py", src, &HighlightBudget::unhurried()).value(),
             Some(&Runtime::Server),
             "{src}"
         );
@@ -742,7 +793,7 @@ fn a_package_an_app_router_package_depends_on_keeps_the_app_router_reason() {
         ("packages/kit/package.json", "{\"name\": \"@acme/kit\"}"),
         ("packages/kit/src/components/Card.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes
             .runtime_of("packages/ui/src/components/Button.tsx")
@@ -777,7 +828,7 @@ fn only_an_app_router_package_makes_its_dependencies_undetermined() {
         ("packages/kit/package.json", "{\"name\": \"@acme/kit\"}"),
         ("packages/kit/src/components/Card.tsx", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert!(!runtimes
         .runtime_of("packages/ui/src/components/Button.tsx")
         .is_determined());
@@ -799,14 +850,21 @@ fn python_that_imports_brythons_browser_module_is_not_determined() {
         "from browser.html import DIV\n",
     ] {
         assert_eq!(
-            python_runtime("app/x.py", src).reason().map(Reason::as_str),
+            python_runtime("app/x.py", src, &HighlightBudget::unhurried())
+                .reason()
+                .map(Reason::as_str),
             Some(PYTHON_IN_BROWSER),
             "{src}"
         );
     }
     // Twin: a module that only has browser in a longer name is server code.
     assert_eq!(
-        python_runtime("app/x.py", "import browser_cookie3\n").value(),
+        python_runtime(
+            "app/x.py",
+            "import browser_cookie3\n",
+            &HighlightBudget::unhurried()
+        )
+        .value(),
         Some(&Runtime::Server)
     );
 }
@@ -829,7 +887,7 @@ fn a_dependency_of_an_app_router_package_reads_only_its_components_with_that_rea
         ("packages/ui/index.html", "<div id=\"root\"></div>\n"),
         ("packages/ui/src/lib/format.ts", "export {};\n"),
     ]);
-    let runtimes = RepoRuntimes::new(&files);
+    let runtimes = RepoRuntimes::new(&files, &HighlightBudget::unhurried());
     assert_eq!(
         runtimes
             .runtime_of("packages/ui/src/lib/format.ts")
@@ -848,7 +906,7 @@ fn a_queue_library_named_only_in_a_comment_does_not_make_a_task() {
         "# not dramatiq\nfrom acme.roles import actor\n\n@actor\ndef a():\n    pass\n",
     ] {
         assert_eq!(
-            python_runtime("app/x.py", src).value(),
+            python_runtime("app/x.py", src, &HighlightBudget::unhurried()).value(),
             Some(&Runtime::Server),
             "{src}"
         );

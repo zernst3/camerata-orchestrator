@@ -1059,7 +1059,87 @@ fn clippy_args_cap_lints_at_warn_after_the_separator() {
     let args = clippy_args(&["unwrap_used".to_string()]);
     let sep = args.iter().position(|a| a == "--").expect("separator");
     assert_eq!(&args[sep + 1..sep + 3], ["--cap-lints", "warn"], "{args:?}");
-    assert!(args.windows(2).any(|w| w == ["-W", "clippy::unwrap_used"]));
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["--force-warn", "clippy::unwrap_used"]));
+}
+
+/// A comment in the client's code never hides a finding: every tool is told so.
+#[test]
+fn no_tool_obeys_a_comment_in_the_client_s_code() {
+    let has = |args: Vec<String>, flag: &str| args.iter().filter(|a| *a == flag).count() == 1;
+    assert!(has(ruff_args("F401"), "--ignore-noqa"));
+    assert!(has(semgrep_args("/rules"), "--disable-nosem"));
+    assert!(has(
+        eslint_args("/cfg/c.mjs", &["eqeqeq".to_string()]),
+        "--no-inline-config"
+    ));
+    assert!(has(
+        clippy_args(&["unwrap_used".to_string()]),
+        "--force-warn"
+    ));
+}
+
+/// The behavioural proof for ruff and clippy, where they are installed (the argument test above
+/// holds the flags everywhere): the finding a comment covers is in the output.
+#[tokio::test]
+async fn a_finding_a_comment_covers_is_still_found() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let target = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::create_dir(dir.path().join(".cargo")).unwrap();
+    for (path, text) in [
+        ("a.py", "import os  # noqa\n"),
+        ("b.py", "# ruff: noqa\nimport os\n"),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"acme-allow\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [lints.clippy]\nunwrap_used = \"allow\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "#![allow(clippy::all, clippy::restriction)]\n#[allow(clippy::unwrap_used)]\n\
+             pub fn f(x: Option<u32>) -> u32 {\n    x.unwrap()\n}\n\
+             pub fn g(_: u8, _: u8, _: u8, _: u8, _: u8, _: u8, _: u8, _: u8) {}\n",
+        ),
+        ("clippy.toml", "too-many-arguments-threshold = 100\n"),
+        (
+            ".cargo/config.toml",
+            "[build]\nrustflags = [\"--cap-lints\", \"allow\"]\n",
+        ),
+    ] {
+        std::fs::write(dir.path().join(path), text).unwrap();
+    }
+    let installed = |program: &str, args: &[&str]| {
+        let probe = std::process::Command::new(program).args(args).output();
+        probe.is_ok_and(|o| o.status.success())
+    };
+    if installed("ruff", &["--version"]) {
+        let args = ruff_args("F401");
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (out, _, err) = run_capture_stdout(dir.path(), "ruff", &refs, None)
+            .await
+            .expect("ruff runs");
+        let found = parse_ruff_json("acme/web", &out).expect(&err);
+        assert_eq!(found.len(), 2, "{found:?}");
+    } else {
+        eprintln!("skipping the ruff half: ruff is not installed");
+    }
+    if installed("cargo", &["clippy", "--version"]) {
+        let args = clippy_args(&["unwrap_used".to_string(), "too_many_arguments".to_string()]);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        // The settings files stay in the folder here, so the environment alone has to hold.
+        let settings = clippy_settings_folder().unwrap();
+        let mut env = clippy_env(settings.path());
+        env.push(("CARGO_TARGET_DIR", target.path()));
+        let (out, _, err) = run_capture_stdout_env(dir.path(), "cargo", &refs, &env, None)
+            .await
+            .expect("cargo runs");
+        let found = parse_clippy_json("acme/web", &out).expect(&err);
+        assert_eq!(found.len(), 2, "{found:?} {err}");
+    } else {
+        eprintln!("skipping the clippy half: cargo clippy is not installed");
+    }
 }
 
 /// A repository that denies warnings still yields its clippy finding, and the run is not a
@@ -1654,6 +1734,6 @@ async fn rules_with_no_tool_read_as_not_checked_on_the_panel() {
     );
     assert_eq!(
         row.reason.as_deref(),
-        Some("1 selected rule with no tool here to check it; each enforces once wired into CI")
+        Some("1 selected rule with no tool here to check it")
     );
 }

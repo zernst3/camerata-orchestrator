@@ -16,6 +16,7 @@
 //! are re-exported here so `crate::onboard::X` paths remain stable.
 
 // ── Submodules ──────────────────────────────────────────────────────────────────
+pub mod ai_call_map;
 pub mod architectural;
 pub mod audit;
 pub mod clone_advisory;
@@ -37,6 +38,7 @@ pub mod secret_only;
 pub mod selection;
 pub mod self_ref;
 pub mod source_file;
+mod submodules;
 pub mod symbol_refs;
 mod symbol_search;
 
@@ -46,6 +48,8 @@ mod binary_types_tests;
 mod compiled_types_tests;
 #[cfg(test)]
 mod git_reads_tests;
+#[cfg(test)]
+mod system_map_saved_tests;
 #[cfg(test)]
 mod well_known_docs_tests;
 
@@ -805,6 +809,7 @@ pub struct RepoStack {
     pub chain_libraries: Vec<String>,
 }
 
+pub use ai_call_map::{AiCallMap, RepoAiMap, RepoAiMapState};
 /// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
 /// the pure `camerata-ai-detect` crate, which stack detection calls for every file; re-exported
 /// here so the JSON shape of `RepoStack::ai_signals` and every caller stay the same.
@@ -862,7 +867,9 @@ pub struct CoverageNote {
     /// The repo (`owner/repo`) the note is about, for a tool that ran once per repo. `None` for a
     /// note about the whole scan, or one written before notes named their repo. A tool that
     /// failed on one repo and ran on another is two facts; this is what keeps them apart when
-    /// the ledger is reconciled.
+    /// the ledger is reconciled. The reconciliation reads a `None` note for every repo, so the
+    /// preview pass stamps each tool note with its repo before it joins the report
+    /// (`merge_scan_preview`, PR 1150 review).
     #[serde(default)]
     pub repo: Option<String>,
     /// True when the tool was INVOKED and then failed (it crashed, exited non-zero without a
@@ -1056,6 +1063,12 @@ pub struct ScanProvenance {
     /// its start time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspection_started_at: Option<String>,
+    /// The Batch highlight budget per file this run's deterministic checkers read each file
+    /// within, in seconds (#1023), so a Not assessed row that names the budget can be checked
+    /// against the run's own record. `None` when the deterministic checks did not run, or for a
+    /// report saved before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_highlight_budget_seconds: Option<u64>,
 }
 
 pub use crate::run_store::engine_pin::ScanBuild;
@@ -1206,6 +1219,15 @@ pub struct ScanReport {
     /// sealed, so it can never disagree with them.
     #[serde(default)]
     pub patterns_across_services: patterns_matrix::PatternsAcrossServices,
+    /// What the app is made of and how the parts connect (#1674), all repos together. `None` for an
+    /// inspection from before the map existed, which is never the same as a map with nothing in it
+    /// (see [`camerata_api_types::system_map`]). Never a finding and never counted as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_map: Option<camerata_api_types::system_map::SystemMap>,
+    /// The main paths that were followed over the map (#1675). `None` for an inspection without
+    /// that review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_review: Option<camerata_api_types::system_map::ArchitectureReview>,
     /// The files and source lines of each repo read, in scan order. [`Self::code_lines`] and
     /// [`Self::files_scanned`] are the totals over these.
     #[serde(default)]
@@ -1253,6 +1275,12 @@ pub struct ScanReport {
     /// `#[serde(default)]` so a report persisted before this field existed still deserializes.
     #[serde(default)]
     pub ledger: crate::scan_ledger::ScanLedger,
+    /// The AI call map of every repo the inspection read, with the file kinds it does not read
+    /// (#1132). Additive: a report saved before the map existed loads as
+    /// [`ai_call_map::AiCallMap::NotBuilt`], which reads as "the map was not built", never as "no
+    /// model calls".
+    #[serde(default)]
+    pub ai_call_map: ai_call_map::AiCallMap,
 }
 
 impl ScanReport {
@@ -1541,10 +1569,13 @@ impl ScanReport {
             recommendations_by_repo: Vec::new(),
             conventions: Vec::new(),
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
+            system_map: None,
+            architecture_review: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
             ledger: crate::scan_ledger::ScanLedger::new(),
+            ai_call_map: Default::default(),
         }
     }
 
@@ -1584,10 +1615,13 @@ impl ScanReport {
             recommendations_by_repo: Vec::new(),
             conventions: Vec::new(),
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
+            system_map: None,
+            architecture_review: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
             ledger: crate::scan_ledger::ScanLedger::new(),
+            ai_call_map: Default::default(),
         }
     }
 
@@ -1814,6 +1848,11 @@ impl ScanReport {
             self.discarded.extend(thrown);
         }
         self.sweep_secrets_before_seal();
+        // The ledger is complete here. An unrouted note says its rule was not checked, so a rule
+        // the ledger shows as run in its repo loses the note: the app and the export then carry
+        // the same notes.
+        self.coverage_notes =
+            crate::scan_tools::notes_the_ledger_backs(&self.coverage_notes, &self.ledger);
         self.refresh_patterns_across_services();
         // W21: audit every row's `path` HERE, because this is the one moment "every row" is
         // a complete and stable statement, and it is upstream of all three exporters — so
@@ -1985,6 +2024,38 @@ pub fn inspectable_rules_for_scan(
         })
         .cloned()
         .collect()
+}
+
+/// What decides whether the AI findings of a file that did not change may be kept: the
+/// fingerprint of `scan_rules` (which rules, each with its content in `corpus`) and the question
+/// the AI review answers. A prior manifest is reused only when both match
+/// ([`crate::scan_cache::ScanManifest::is_reusable_baseline`]). The engine decides with it, and
+/// **Rescan changes** uses it to say what the engine will do (#1635). `scan_rules` is the
+/// selection after [`inspectable_rules_for_scan`].
+pub(crate) fn reuse_keys(
+    scan_rules: &[SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    model: Option<&str>,
+    calibration_model: Option<&str>,
+    efficiency: &crate::efficiency::EfficiencyConfig,
+) -> (String, crate::scan_cache::AiScanKey) {
+    let rules_fp = crate::scan_cache::rules_fingerprint_with_content(scan_rules.iter().map(|r| {
+        (
+            r.id.as_str(),
+            r.repos.as_slice(),
+            corpus
+                .and_then(|c| c.get_by_id(&r.id))
+                .map(camerata_rules::Rule::content_hash),
+        )
+    }));
+    let ai_key = crate::scan_cache::AiScanKey::new(
+        &crate::ai_audit::resolve_audit_model(model),
+        calibration_model,
+        scan_rules,
+    )
+    .with_terse_output(efficiency.terse_output)
+    .with_applies_to_routing(efficiency.applies_to_routing);
+    (rules_fp, ai_key)
 }
 
 /// [`semantic_rule_ids_for_repo`] for callers outside this crate (the W16 end-to-end test,
@@ -2204,7 +2275,10 @@ pub async fn scan_repos(
                 }
             }
             Ok(Err(e)) => notes.push(format!("{spec}: scan failed ({e})")),
-            Err(e) => notes.push(format!("{spec}: scan task failed ({e})")),
+            Err(e) => notes.push(format!(
+                "{spec}: scan task failed ({})",
+                crate::crash_text::of_join(&e)
+            )),
         }
     }
 
@@ -2562,16 +2636,7 @@ pub async fn audit_repos_with_llm_controlled(
     // the report states exactly which rule SET produced these findings.
     // Each rule's corpus content hash is part of it (when the corpus is loaded), so a corpus
     // edit to a rule (its scope, its options) forces a full rescan rather than reusing findings
-    // produced under the old rule.
-    let rules_fp = crate::scan_cache::rules_fingerprint_with_content(selected.iter().map(|r| {
-        (
-            r.id.as_str(),
-            r.repos.as_slice(),
-            corpus
-                .and_then(|c| c.get_by_id(&r.id))
-                .map(camerata_rules::Rule::content_hash),
-        )
-    }));
+    // produced under the old rule. ([`reuse_keys`], below, computes it.)
     // The set ACTUALLY audited this run (NOT `proposed_rules`, which is only the starter-set
     // proposal) — powers the "what's healthy" (audited rules with zero findings) derivation.
     let audited_rule_ids: Vec<String> = selected.iter().map(|r| r.id.clone()).collect();
@@ -2584,13 +2649,13 @@ pub async fn audit_repos_with_llm_controlled(
     // It must ALSO have answered the same question: the key covers the resolved audit model, the
     // calibration model, the prompt-schema version and every selected rule's directive text. A
     // changed model, prompt or directive re-scans instead of reusing the stale answer.
-    let ai_key = crate::scan_cache::AiScanKey::new(
-        &crate::ai_audit::resolve_audit_model(model),
-        calibration_model,
+    let (rules_fp, ai_key) = reuse_keys(
         selected,
-    )
-    .with_terse_output(controls.efficiency.terse_output)
-    .with_applies_to_routing(controls.efficiency.applies_to_routing);
+        corpus,
+        model,
+        calibration_model,
+        &controls.efficiency,
+    );
     // Rank 5 `result_cache`: OFF forces a full AI re-scan (the same as `--full`), whatever the
     // prior manifest holds.
     let effective_prior = incremental_prior
@@ -2637,6 +2702,8 @@ pub async fn audit_repos_with_llm_controlled(
     let mut lang_lines_total: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     let mut volume_by_repo: Vec<RepoVolume> = Vec::new();
+    // #1132: the AI call map of each repo read, saved on the report.
+    let mut ai_repo_maps: Vec<RepoAiMap> = Vec::new();
     let mut repos_ok = Vec::new();
     let mut notes = extra_notes;
     // Per-rule alternative recommendations, accumulated across every repo this scan touches
@@ -2831,8 +2898,12 @@ pub async fn audit_repos_with_llm_controlled(
             })
         })
         .await
-        .unwrap_or_else(|e| Err(anyhow::anyhow!("scan task failed: {e}")))
-        {
+        .unwrap_or_else(|e| {
+            Err(anyhow::anyhow!(
+                "scan task failed: {}",
+                crate::crash_text::of_join(&e)
+            ))
+        }) {
             Ok((
                 ExtractedRepo {
                     files,
@@ -2854,21 +2925,41 @@ pub async fn audit_repos_with_llm_controlled(
                     excluded_noise,
                     excluded_noise_paths: _,
                     excluded_by_agreement,
+                    // The key-value check's too: Coverage lists them with the files.
+                    excluded_submodules: _,
                     generated,
                     not_inspected,
                     ai_detection_only: _,
                     symlinks,
+                    submodules,
                     names_not_text,
                     // Named in Coverage by type (#855); the operator tally is unchanged.
                     unclassified_types,
                     unrecognized,
                     secret_only,
                     secret_only_unnamed,
+                    // The key-value check's (#1005); a run searches what the walk names.
+                    secret_only_left_out: _,
                     git_read_failure,
                 },
                 noise_lines,
                 ai_manifests,
             )) => {
+                // #1132: the files the walk named and did not hand over, for the AI call map's
+                // coverage statement. Counted here, before any of the lists is consumed.
+                let walk_skipped_for_map = skipped_oversize.len()
+                    + skipped_beyond_cap.len()
+                    + skipped_unreadable.len()
+                    + skipped_long_line.len()
+                    + skipped_too_deep.len()
+                    + too_deep_on_disk.len()
+                    + excluded_by_agreement.len()
+                    + generated.len()
+                    + excluded_noise
+                    + not_inspected.len()
+                    + unrecognized.len()
+                    + names_not_text.len()
+                    + symlinks.len();
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
@@ -3120,6 +3211,7 @@ pub async fn audit_repos_with_llm_controlled(
                             .collect(),
                         generated,
                         symlink: symlinks,
+                        submodule: submodules,
                         name_not_text: names_not_text,
                         sizes: &skipped_sizes,
                         file_cap,
@@ -3172,6 +3264,7 @@ pub async fn audit_repos_with_llm_controlled(
                 let repo_view = camerata_checks::arch_checker::RepoView {
                     spec,
                     files: &files,
+                    highlight_budget: controls.highlight_budget(),
                 };
                 // A scan that stopped at a file limit (code or reference text) cannot prove a
                 // file is unreferenced, so rules that reason from absence are withheld: not run
@@ -3192,7 +3285,11 @@ pub async fn audit_repos_with_llm_controlled(
                         build_rule_alternatives(
                             c,
                             semantic.iter().map(|(id, _)| id.as_str()),
-                            chosen_options,
+                            &crate::choice_rules::chosen_with_picks(
+                                chosen_options,
+                                semantic.iter().map(|(id, d)| (id.as_str(), d.as_str())),
+                                c,
+                            ),
                         )
                     })
                     .unwrap_or_default();
@@ -3205,6 +3302,15 @@ pub async fn audit_repos_with_llm_controlled(
                 // below (P7) can read `repo_stack.frameworks` for THIS repo specifically.
                 let repo_stack = detect_stack_with_ai_manifests(spec, &files, &ai_manifests);
                 stacks.push(repo_stack.clone());
+                // #1132: the AI call map of this repo, built from the same files and the same
+                // stack detection, with no model call. Whatever the scan type: it is token free.
+                ai_repo_maps.push(ai_call_map::for_repo(
+                    spec,
+                    &files,
+                    &repo_stack,
+                    walk_skipped_for_map,
+                    controls.highlight_budget(),
+                ));
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
                 // hardcoded secrets / raw-SQL concat are unsafe in any code repo. It is
@@ -3315,7 +3421,12 @@ pub async fn audit_repos_with_llm_controlled(
                     );
                     let arch_input =
                         architectural::architectural_input(&files, &reference_files, &arch_armed);
-                    let arch = audit_architectural(spec, &arch_input, &arch_armed);
+                    let arch = audit_architectural(
+                        spec,
+                        &arch_input,
+                        &arch_armed,
+                        controls.highlight_budget(),
+                    );
                     if let Some((jstore, jid)) = job {
                         jstore.det_tool_done(
                             jid,
@@ -4213,7 +4324,7 @@ pub async fn audit_repos_with_llm_controlled(
                 // Zach's ruling: a first inspection does not honour a baseline file or waiver
                 // comments found in the client's repository. The rows stay open and the package
                 // prints how many it found.
-                record_first_inspection(&mut repo_findings, &files, &mut pipeline_ledger);
+                record_first_inspection(&mut repo_findings, spec, &files, &mut pipeline_ledger);
                 // Corpus-authored severity bounds (`min_severity` floor, `max_severity` ceiling,
                 // `deviation_ceiling`), applied to the LIVE findings so the triage view shows
                 // the same severity the PDF/xlsx will bill. Before this, the bounds ran only at
@@ -4381,6 +4492,7 @@ pub async fn audit_repos_with_llm_controlled(
     report.code_lines = code_lines_total;
     report.code_lines_by_language = finalize_language_breakdown(lang_lines_total);
     report.volume_by_repo = volume_by_repo;
+    report.ai_call_map = AiCallMap::from_repos(ai_repo_maps);
     report.actual_usage = Some(meter.snapshot());
     report.deep = deep_report;
     // The by-rule view (the repo scanned last wins, as it always did) and the full list, one
@@ -4576,6 +4688,8 @@ pub async fn audit_repos_with_llm_controlled(
         scanned_with: None,
         // Filled by the same callers from the saved run (#780), which knows when it started.
         inspection_started_at: None,
+        batch_highlight_budget_seconds: run_deterministic
+            .then(|| controls.batch_highlight_budget.seconds()),
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -4924,7 +5038,10 @@ fn commits_touching_paths_blocking(
 /// never mistaken for that: each read that failed is returned with its reason, for the
 /// inspection's coverage notes ([`GIT_READ_PASS`]), and a tree whose changes cannot be read is
 /// marked as having them, never as clean.
-async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<String>) {
+pub(crate) async fn capture_audited_ref(
+    spec: &str,
+    dir: &std::path::Path,
+) -> (AuditedRef, Vec<String>) {
     let (spec, dir) = (spec.to_string(), dir.to_path_buf());
     let fallback = AuditedRef {
         repo: spec.clone(),
@@ -5970,6 +6087,24 @@ mod tests {
         assert!(has_code_ext("lib/main.dart"));
         assert!(has_code_ext("lib/MAIN.DART"));
         assert!(!has_code_ext("lib/rules"));
+    }
+
+    /// The pin rule excepts the steps GitHub's workflow lockfile lists, so the lockfile is read
+    /// with the workflows. No other `.lock` file is.
+    #[test]
+    fn the_workflow_lockfile_is_read_with_the_workflows() {
+        assert!(has_code_ext(".github/workflows/actions.lock"));
+        assert!(is_admissible_text(
+            "services/api/.github/workflows/actions.lock"
+        ));
+        assert!(!is_noise_path(".github/workflows/actions.lock", &[]));
+        for other in [
+            "actions.lock",
+            ".github/actions.lock",
+            "x.github/workflows/actions.lock",
+        ] {
+            assert!(!has_code_ext(other), "{other}");
+        }
     }
 
     #[test]
@@ -9271,6 +9406,7 @@ mod tests {
             }],
             scanned_with: None,
             inspection_started_at: None,
+            batch_highlight_budget_seconds: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();
@@ -9928,7 +10064,12 @@ mod tests {
         // fire on the config files either — proves the broadening doesn't leak into the
         // AST/style tier, which self-scopes by interest_globs but is worth asserting directly.
         let all_rule_ids = camerata_checks::arch_checker::all_checker_rule_ids();
-        let arch_findings = audit_architectural("test/repo", &extracted.files, &all_rule_ids);
+        let arch_findings = audit_architectural(
+            "test/repo",
+            &extracted.files,
+            &all_rule_ids,
+            camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+        );
         let arch_noise: Vec<_> = arch_findings
             .iter()
             .filter(|f| config_paths.contains(&f.path.as_str()))
