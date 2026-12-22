@@ -324,6 +324,20 @@ const FIXES: &[Fix] = &[
             "that is done via a second, separate `workflow_run`-triggered job that reads the\nartifact the first job produced, rather than giving the first job secrets directly.",
         ],
     },
+    Fix {
+        rule: "CICD-CODEQL-SECURITY-SCAN-1",
+        silent: &[
+            "GitHub Code Security, which is required to use CodeQL code scanning on non-public code",
+            "build mode `none`",
+        ],
+        reported: &[
+            "The free entitlement applies ONLY to public/open-source repositories",
+        ],
+        gone: &[
+            "requires GitHub Advanced Security",
+            "through GitHub Advanced Security (GHAS)",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
