@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 190 addresses on 80 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 185 addresses on 79 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -25,7 +25,6 @@ developers.google.com
 diataxis.fr
 docs.aws.amazon.com
 docs.djangoproject.com
-docs.github.com
 docs.python.org
 docs.rs
 docs.ruby-lang.org
@@ -205,14 +204,6 @@ xunitpatterns.com
 ### docs.djangoproject.com
 
 - https://docs.djangoproject.com/en/5.2/topics/db/optimization/: SQL-DB-NPLUSONE-1
-
-### docs.github.com
-
-- https://docs.github.com/en/actions/learn-github-actions/contexts#github-context: PROCESS-BRANCH-NAMING-1
-- https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token: CICD-LEAST-PRIVILEGE-TOKEN-1
-- https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-third-party-actions: CICD-PIN-THIRD-PARTY-ACTIONS-1
-- https://docs.github.com/en/actions/security-guides/using-secrets-in-github-actions#storing-secrets: CICD-NO-SECRET-LOGGING-1
-- https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request_target: CICD-NO-SECRETS-ON-FORK-PR-1
 
 ### docs.python.org
 

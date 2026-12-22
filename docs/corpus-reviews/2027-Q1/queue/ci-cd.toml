@@ -407,10 +407,6 @@ version = "undated"
 read_on = "2026-12-22"
 
 [[entry.not_opened]]
-address = "https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
 address = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
 why = "host not allowed by the session's network settings"
 
@@ -448,10 +444,6 @@ address = "https://cwe.mitre.org/data/definitions/532.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
 
-[[entry.not_opened]]
-address = "https://docs.github.com/en/actions/security-guides/using-secrets-in-github-actions#storing-secrets"
-why = "host not allowed by the session's network settings"
-
 [[entry]]
 rule = "CICD-NO-SECRETS-ON-FORK-PR-1"
 rule_version = 6
@@ -486,10 +478,6 @@ read_on = "2026-12-22"
 
 [[entry.not_opened]]
 address = "https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request_target"
 why = "host not allowed by the session's network settings"
 
 [[entry]]
@@ -529,10 +517,6 @@ title = "MITRE CWE-829: Inclusion of Functionality from Untrusted Control Sphere
 address = "https://cwe.mitre.org/data/definitions/829.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-third-party-actions"
-why = "host not allowed by the session's network settings"
 
 [[entry.not_opened]]
 address = "https://github.com/zizmorcore/zizmor"
