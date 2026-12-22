@@ -88,8 +88,16 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
             task(scan, at, id, TRIGGER, false);
             true
         }
-        (package, _) if package.starts_with("@trigger.dev/") => {
+        (package, name) if package.starts_with("@trigger.dev/") => {
             scan.out.companies.insert(TRIGGER);
+            // `hello.trigger({ id })` starts a job, and which one is not followed.
+            if let Some("trigger" | "triggerAndWait" | "batchTrigger" | "batchTriggerAndWait") =
+                name
+            {
+                let reason = NotDeterminedReason::ActionNotShown;
+                let step = super::steps::name_of(code, function, 0);
+                scan.not_shown(at, LinkKind::Calls, reason, PartKind::Job, Some(step));
+            }
             true
         }
         (package, Some("schedule" | "scheduleJob" | "Cron")) if TIMERS.contains(&package) => {

@@ -513,6 +513,9 @@ fn a_request_that_is_not_followed_is_said_although_another_one_goes_to_the_same_
     );
     assert_eq!(
         open_ends(&map),
-        ["action_not_shown calls outside_service - @ app/api/b/route.ts:3 x1"]
+        [
+            "action_not_shown calls - client.post @ app/api/b/route.ts:3 x1",
+            "action_not_shown calls outside_service - @ app/api/b/route.ts:3 x1",
+        ]
     );
 }

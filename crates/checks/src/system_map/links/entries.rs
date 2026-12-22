@@ -8,7 +8,7 @@ use camerata_api_types::system_map::PartId;
 use super::walk::Root;
 use crate::client_server::server::{Framework, Route};
 use crate::client_server::syntax::module::is_class;
-use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::client_server::syntax::{At, Program, Value};
 
 /// The code of each part that code can begin in.
 #[derive(Debug, Default)]
@@ -80,7 +80,7 @@ pub(super) fn handler(
     let stem = path.rsplit('/').next().and_then(|f| f.split('.').next());
     let by_folder = stem == Some("route") || path.contains("/pages/api/");
     if !by_folder || !frameworks.contains(&Framework::NextJs) {
-        let call = registered(program, file, route, method);
+        let call = registered(program, route);
         return call.map(|at| Root { at, own: true }).into_iter().collect();
     }
     // A route file exports one function for each method, an address of the pages router one for all.
@@ -108,38 +108,14 @@ pub(super) fn handler(
 }
 
 /// The arguments of the call that registers `route`: `app.get("/orders", load, answer)`.
-fn registered(
-    program: &Program<'_>,
-    file: FileId,
-    route: &Route,
-    method: Option<&str>,
-) -> Option<At> {
-    let module = program.module(file)?;
-    let tree = &module.tree;
-    let place = &route.place;
-    // The calls come in the order of the file, so the ones of a line stand together.
-    let start = module.calls.partition_point(|c| tree.line(*c) < place.line);
-    let mut calls = module.calls[start..]
-        .iter()
-        .copied()
-        .take_while(|call| tree.line(*call) == place.line)
-        .filter(|call| tree.is(*call, "call_expression"))
-        .filter(|call| tree.end_line(*call) == place.end_line);
-    let registers = |call: &_| {
-        let function = tree.child(*call, "function");
-        let name = function
-            .filter(|f| tree.is(*f, "member_expression"))
-            .and_then(|f| tree.child(f, "property"))
-            .map(|p| tree.text(p).to_ascii_uppercase());
-        name.is_some_and(|name| {
-            let every = matches!(name.as_str(), "ALL" | "ON" | "ROUTE" | "USE" | "ANY");
-            every || method.map_or(METHODS.contains(&name.as_str()), |own| own == name)
-        })
-    };
-    let call = calls.find(registers)?;
-    let arguments = tree.child(call, "arguments")?;
+fn registered(program: &Program<'_>, route: &Route) -> Option<At> {
+    let call = route.call?;
+    let node = program
+        .module(call.file)?
+        .tree
+        .child(call.node, "arguments")?;
     Some(At {
-        file,
-        node: arguments,
+        file: call.file,
+        node,
     })
 }

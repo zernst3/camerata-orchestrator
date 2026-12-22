@@ -27,7 +27,7 @@ use self::pattern::Pattern;
 use self::routers::Routers;
 use super::address::Base;
 use super::fields::Fields;
-use super::syntax::{Program, Unread};
+use super::syntax::{At, Program, Unread};
 use super::Place;
 
 /// The framework a service is written with.
@@ -72,6 +72,8 @@ pub struct Route {
     pub pattern: Pattern,
     pub methods: Methods,
     pub place: Place,
+    /// The call that registers it, when one does: two can stand on one line.
+    pub(crate) call: Option<At>,
     /// The fields the handler refuses a request without.
     pub needs: Fields,
     /// The fields in the answer.
@@ -85,6 +87,7 @@ impl Route {
             pattern,
             methods,
             place,
+            call: None,
             needs: Fields::not_shown(),
             gives: Fields::not_shown(),
         }

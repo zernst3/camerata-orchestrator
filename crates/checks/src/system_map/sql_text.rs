@@ -51,6 +51,8 @@ pub(super) fn tables(text: &str) -> Tables {
     let mut out = Tables::default();
     // The words in front of each open bracket: `extract(year from day)` names no table.
     let mut open: Vec<Option<&str>> = Vec::new();
+    // Between `delete from a` or `merge into a` and its conditions `using` names more tables.
+    let mut takes_using = false;
     let mut at = 0;
     while let Some(token) = tokens.get(at) {
         let before = at.checked_sub(1).and_then(|i| word(&tokens, i));
@@ -64,6 +66,10 @@ pub(super) fn tables(text: &str) -> Tables {
                 open.pop();
                 continue;
             }
+            Token::Sign(';') => {
+                takes_using = false;
+                continue;
+            }
             Token::Word(word) => word.as_str(),
             _ => continue,
         };
@@ -75,12 +81,34 @@ pub(super) fn tables(text: &str) -> Tables {
         );
         let writes = match keyword {
             "from" if in_function || before == Some("distinct") => continue,
-            "from" => before == Some("delete"),
+            "from" => {
+                takes_using |= before == Some("delete");
+                before == Some("delete")
+            }
+            "using" if takes_using => false,
             "join" => false,
-            "into" => matches!(before, Some("insert" | "merge" | "replace")),
-            "update" if matches!(before, Some("for" | "do" | "on" | "no" | "key")) => continue,
+            "into" => {
+                takes_using |= before == Some("merge");
+                matches!(before, Some("insert" | "merge" | "replace"))
+            }
+            "copy" if before.is_none() => {
+                at = copied(&tokens, at, &mut out);
+                continue;
+            }
+            "update"
+                if matches!(
+                    before,
+                    Some("for" | "do" | "on" | "no" | "key" | "then" | "before" | "after" | "or")
+                ) =>
+            {
+                continue
+            }
             "update" => true,
             "truncate" => true,
+            "where" | "when" => {
+                takes_using = false;
+                continue;
+            }
             _ => continue,
         };
         // `into` of `select ... into` makes a value and no table of the app.
@@ -115,7 +143,7 @@ pub(super) fn tables(text: &str) -> Tables {
                 list.insert(name);
             }
             // `from orders o, customers c`
-            if keyword != "from" {
+            if !matches!(keyword, "from" | "using" | "truncate") {
                 break;
             }
             if word(&tokens, at) == Some("as") {
@@ -131,6 +159,71 @@ pub(super) fn tables(text: &str) -> Tables {
         }
     }
     out
+}
+
+/// `copy orders (id) from stdin` writes a table and `copy orders to stdout` reads it. What stands
+/// behind `from` and `to` is a file. Gives where the tokens go on.
+fn copied(tokens: &[Token], at: usize, out: &mut Tables) -> usize {
+    // `copy (select ...) to stdout`: the query is read as any other.
+    let Some((name, mut next)) = one_name(tokens, at) else {
+        out.open |= tokens.get(at) == Some(&Token::Sign(HOLE));
+        return at;
+    };
+    if tokens.get(next) == Some(&Token::Sign('(')) {
+        let close = tokens[next..].iter().position(|t| *t == Token::Sign(')'));
+        next += close.map_or(0, |i| i + 1);
+    }
+    let writes = match word(tokens, next) {
+        Some("from") => true,
+        Some("to") => false,
+        _ => return at,
+    };
+    if name.contains(HOLE) {
+        out.open = true;
+    } else if writes {
+        out.writes.insert(name);
+    } else {
+        out.reads.insert(name);
+    }
+    next + 1
+}
+
+/// The function of the database a text runs, `select purge_all()` or `call purge_all()`: what it
+/// does stands in no table name.
+pub(super) fn runs_function(text: &str) -> Option<String> {
+    const KNOWN: &[&str] = &[
+        "coalesce",
+        "concat",
+        "count",
+        "current_database",
+        "current_setting",
+        "current_user",
+        "exists",
+        "gen_random_uuid",
+        "greatest",
+        "json_build_object",
+        "jsonb_build_object",
+        "least",
+        "now",
+        "pg_advisory_lock",
+        "pg_advisory_unlock",
+        "pg_advisory_xact_lock",
+        "pg_sleep",
+        "pg_try_advisory_lock",
+        "random",
+        "set_config",
+        "to_regclass",
+        "version",
+    ];
+    let tokens = tokens(text);
+    let start = match word(&tokens, 0)? {
+        "select" | "call" | "exec" | "execute" => 1,
+        _ => return None,
+    };
+    let (name, next) = one_name(&tokens, start)?;
+    let is_call = tokens.get(next) == Some(&Token::Sign('(')) || word(&tokens, 0) != Some("select");
+    (is_call && !name.contains(HOLE) && !KNOWN.contains(&name.as_str()))
+        .then(|| format!("{name}()"))
 }
 
 fn word(tokens: &[Token], at: usize) -> Option<&str> {

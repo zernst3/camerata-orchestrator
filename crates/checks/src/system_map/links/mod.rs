@@ -18,11 +18,12 @@ mod requests;
 mod resolve;
 mod routes;
 mod scan;
+mod steps;
 mod stores;
 mod tasks;
 mod walk;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use camerata_api_types::system_map::{
     Certainty, CodeSpot, LinkKind, NotDeterminedReason, PartId, PartKind,
@@ -44,7 +45,7 @@ use super::services::Services;
 use super::sql_text;
 use crate::client_server::app::{self, AppSide, Typed, WrittenAddress};
 use crate::client_server::server::{self, Framework, Methods, ServerSide};
-use crate::client_server::syntax::{in_parallel, FileId, Program, Unread, DAMAGED, TOO_MUCH};
+use crate::client_server::syntax::{in_parallel, At, FileId, Program, Unread, DAMAGED, TOO_MUCH};
 use crate::dead_code_checker::exclusions::{has_generated_marker, is_generated_path};
 use crate::extract::lang_for_path;
 use crate::model_calls::skipped;
@@ -77,7 +78,9 @@ pub(super) struct Sources<'f> {
     pub databases: &'f Databases<'f>,
     pub screens: Vec<Screen>,
     /// The table of each model of a Prisma schema, by the name the client has for it.
-    pub models: BTreeMap<String, String>,
+    pub tables: BTreeMap<String, String>,
+    /// The model behind each relation of a model, by the names the client has for them.
+    pub models: BTreeMap<String, BTreeMap<String, String>>,
     /// [`super::limits::MAX_WALK_STEPS`], smaller in a test.
     pub walk_steps: u64,
 }
@@ -113,26 +116,9 @@ pub(super) fn read(sources: &Sources<'_>, map: &mut Builder) {
     let targets = resolver.all(&files, map);
     schedules(&program, &resolver, &mut entries, map);
     connect(&program, &files, &targets, &entries, sources, map);
-    let app = Written {
-        registered: registered(&server),
-        app: &app,
-        sources: sources
-            .files
-            .iter()
-            .map(|(path, source)| (path.as_str(), source.as_str()))
-            .collect(),
-    };
-    rest(&app, &servers, &files, sources, map);
-}
-
-/// The lines that register addresses, by file: a text there is an address of the server itself.
-fn registered(side: &ServerSide) -> BTreeMap<&str, Vec<(u32, u32)>> {
-    let mut out: BTreeMap<&str, Vec<(u32, u32)>> = BTreeMap::new();
-    for route in side.services.iter().flat_map(|s| &s.routes) {
-        let lines = (route.place.line, route.place.end_line);
-        out.entry(&route.place.file).or_default().push(lines);
-    }
-    out
+    let registered = server.services.iter().flat_map(|s| &s.routes);
+    let registered = registered.filter_map(|r| r.call).collect();
+    rest(&program, &registered, &app, &servers, &files, sources, map);
 }
 
 /// Files whose code is not in the program, or not all of it. One that is nested too deeply is
@@ -285,17 +271,27 @@ fn scanned(
     for (i, call) in app.calls.iter().enumerate() {
         calls.entry(call.at).or_default().push(i);
     }
-    let has_supabase = sources
-        .services
-        .manifests()
-        .any(|m| m.depends_on.keys().any(|k| k.starts_with("@supabase/")));
-    let known = Known {
-        code,
-        calls,
-        has_supabase,
-        models: sources.models.keys().cloned().collect(),
+    let has = |start: &str| {
+        let mut manifests = sources.services.manifests();
+        manifests.any(|m| m.depends_on.keys().any(|k| k.starts_with(start)))
     };
     let ids: Vec<FileId> = program.files().map(|(id, _)| id).collect();
+    let signs = in_parallel(&ids, |id| steps::signs(code, *id));
+    let mut known = Known {
+        code,
+        calls,
+        has_supabase: has("@supabase/"),
+        has_mongoose: has("mongoose"),
+        models: sources.models.clone(),
+        methods: HashSet::new(),
+        uses_a_service: HashSet::new(),
+    };
+    for (id, signs) in ids.iter().zip(signs) {
+        known.methods.extend(signs.methods);
+        if signs.uses_a_service {
+            known.uses_a_service.insert(*id);
+        }
+    }
     let found = in_parallel(&ids, |id| scan::file(&known, *id));
     let mut files: BTreeMap<FileId, FileUses> = ids.into_iter().zip(found).collect();
     // `query(text)` runs the text of the one who calls it.
@@ -494,12 +490,14 @@ fn schedules(
     }
 }
 
-/// Who reached a use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Reached {
-    Nobody,
-    One(PartId),
-    Several,
+/// Parts that are named one by one for one place that is not followed. The ones past it are counted.
+const MAX_NAMED: usize = 25;
+
+/// Who reached a use: the first parts, and how many more.
+#[derive(Debug, Clone, Default)]
+struct Reached {
+    by: Vec<PartId>,
+    more: usize,
 }
 
 /// Walk from every part and link it to what it reaches. What nobody reaches is said.
@@ -535,12 +533,12 @@ fn connect(
             });
         }
         for (id, own) in found {
-            let by = reached.entry(id).or_insert(Reached::Nobody);
-            *by = match by {
-                Reached::Nobody => Reached::One(part.clone()),
-                Reached::One(one) if one == part => continue,
-                _ => Reached::Several,
-            };
+            let by = reached.entry(id).or_default();
+            if by.by.len() < MAX_NAMED {
+                by.by.push(part.clone());
+            } else {
+                by.more += 1;
+            }
             let one = &files[&id.0].uses[id.1];
             for end in targets.get(&id).into_iter().flatten() {
                 if let (Ok((to, sure)), Some(link)) = (end, &one.link) {
@@ -558,18 +556,30 @@ fn connect(
     for (id, file) in files {
         for (i, one) in file.uses.iter().enumerate() {
             let use_id = (*id, i);
-            let by = reached.get(&use_id).unwrap_or(&Reached::Nobody);
+            let nobody = Reached::default();
+            let by = reached.get(&use_id).unwrap_or(&nobody);
             for end in targets.get(&use_id).into_iter().flatten() {
                 let at = place(use_id, one);
                 let service = sources.services.of(&at.path);
                 let gap = match end {
-                    Err(miss) => Gap {
-                        part: match by {
-                            Reached::One(part) => Some(part.clone()),
-                            _ => None,
-                        },
-                        ..Gap::of(miss.clone())
-                    },
+                    Err(miss) => {
+                        // Every part that came here is said, so none looks as if it had no
+                        // connection.
+                        let named = by.by.iter().map(|part| (Some(part.clone()), 1));
+                        let rest = (by.more > 0 || by.by.is_empty())
+                            .then(|| (None, count(by.more.max(1))));
+                        for (part, count) in named.chain(rest) {
+                            map.gap(Gap {
+                                part,
+                                count,
+                                service: service.clone(),
+                                link_kind: one.link.clone(),
+                                at: Some(at.clone()),
+                                ..Gap::of(miss.clone())
+                            });
+                        }
+                        continue;
+                    }
                     Ok((part, _)) if one.link.is_none() => Gap {
                         part_kind: map.kind_of(part),
                         subject: map.name_of(part).map(Into::into),
@@ -577,7 +587,7 @@ fn connect(
                         ..Gap::new(NotDeterminedReason::ActionNotShown)
                     },
                     // Past the limit nobody knows who else would have come here.
-                    Ok((part, _)) if *by == Reached::Nobody && followed => Gap {
+                    Ok((part, _)) if by.by.is_empty() && followed => Gap {
                         part_kind: map.kind_of(part),
                         part: Some(part.clone()),
                         ..Gap::new(NotDeterminedReason::CallerNotShown)
@@ -595,45 +605,39 @@ fn connect(
     }
 }
 
-/// The app side with the lines that register addresses.
-struct Written<'a> {
-    app: &'a AppSide,
-    registered: BTreeMap<&'a str, Vec<(u32, u32)>>,
-    /// The text of each file.
-    sources: HashMap<&'a str, &'a str>,
-}
-
-impl Written<'_> {
-    /// Whether `address` stands where the server is put together: `app.use("/orders", orders)`.
-    fn is_registered(&self, address: &WrittenAddress) -> bool {
-        let line = address.place.line;
-        let file = address.place.file.as_str();
-        let of_file = self.registered.get(file).into_iter().flatten();
-        if of_file
-            .clone()
-            .any(|(start, end)| (*start..=*end).contains(&line))
-        {
-            return true;
+/// Whether `address` stands where the server is put together, `app.use("/orders", orders)`, and not
+/// in the code of a handler that stands there too.
+fn is_registered(code: Code<'_, '_>, calls: &HashSet<At>, address: &WrittenAddress) -> bool {
+    const PUTS_TOGETHER: &[&str] = &["basePath", "mount", "register", "route", "use"];
+    let mut at = address.at;
+    // A list of addresses or `{ url: "/orders" }` may stand between the text and the call.
+    for _ in 0..6 {
+        let Some(up) = code.around(at) else {
+            return false;
+        };
+        match code.kind(up) {
+            _ if code.is_function(up) => return false,
+            "call_expression" => {
+                let method = code.method(up);
+                return calls.contains(&up)
+                    || method.is_some_and(|(_, name)| PUTS_TOGETHER.contains(&name));
+            }
+            _ => at = up,
         }
-        let source = self.sources.get(file);
-        let text = source.and_then(|s| s.lines().nth(line.saturating_sub(1) as usize));
-        text.is_some_and(|text| {
-            [".use(", ".route(", ".mount(", ".register(", ".basePath("]
-                .iter()
-                .any(|call| text.contains(call))
-        })
     }
+    false
 }
 
 /// What is known to be missing beside the uses themselves.
 fn rest(
-    side: &Written<'_>,
+    program: &Program<'_>,
+    registered: &HashSet<At>,
+    app: &AppSide,
     servers: &Servers,
     files: &BTreeMap<FileId, FileUses>,
     sources: &Sources<'_>,
     map: &mut Builder,
 ) {
-    let app = side.app;
     let calls = |reason| Gap {
         link_kind: Some(LinkKind::Calls),
         ..Gap::new(reason)
@@ -662,7 +666,7 @@ fn rest(
     for written in &app.written {
         // A text such as `/logo.png` stands in many places and is no address of the server.
         let is_address = written.start.starts_with("/api/") || servers.knows(&written.start);
-        if is_address && !side.is_registered(written) {
+        if is_address && !is_registered(Code { program }, registered, written) {
             let path = &written.place.file;
             map.gap(Gap {
                 service: sources.services.of(path),

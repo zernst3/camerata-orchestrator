@@ -3,7 +3,8 @@
 
 use std::cell::Cell;
 
-use crate::client_server::syntax::module::{is_function, Binding, Param};
+use crate::client_server::syntax::module::{is_class, is_function, Binding, Param};
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::text::{Piece, Reader};
 
@@ -268,32 +269,52 @@ impl<'p, 's> Code<'p, 's> {
             }),
             Value::Param(file, param) => self.given(file, &param, left),
             Value::Code(code) => self.made_by(code, written && code == bare, left),
-            Value::Unknown | Value::Absent => match self.kind(bare) {
-                "member_expression" => {
-                    let (object, name) = self.member(bare)?;
-                    let from = self.origin_in(object, written, left)?;
-                    let direct = from.direct.map(|mut path| {
-                        path.push(name);
-                        path
-                    });
-                    Some(Origin { direct, ..from })
+            Value::Unknown | Value::Absent => self.unshown(bare, written, left),
+            _ => None,
+        }
+    }
+
+    /// The package behind a name whose one value is not shown: one that is filled on first use, a
+    /// part of an object, or a field.
+    fn unshown(self, bare: At, written: bool, left: Left<'_>) -> Option<Origin<'s>> {
+        let given = self.program.given(bare).into_iter();
+        let of_a_value = given
+            .filter(|v| *v != bare)
+            .find_map(|v| self.origin_in(v, false, left));
+        if of_a_value.is_some() {
+            return of_a_value;
+        }
+        let further = |from: Origin<'s>, names: &[&'s str]| {
+            let direct = from.direct.map(|mut path| {
+                path.extend(names);
+                path
+            });
+            Origin { direct, ..from }
+        };
+        match self.kind(bare) {
+            "member_expression" => {
+                let (object, name) = self.member(bare)?;
+                if self.kind(self.bare(object)) == "this" {
+                    let (file, declared) = self.field_type(bare, name)?;
+                    return self.package_of_type(file, declared);
                 }
-                // `const files = db.storage`: the value of the name is not shown, its start is.
-                "identifier" => {
-                    let module = self.program.module(bare.file)?;
-                    match module.binding(module.tree.text(bare.node), bare.node)? {
-                        Binding::Value(node) if *node != bare.node => {
-                            let from = At {
-                                file: bare.file,
-                                node: *node,
-                            };
-                            self.origin_in(from, false, left)
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
+                let from = self.origin_in(object, written, left)?;
+                Some(further(from, &[name]))
+            }
+            "identifier" => {
+                let module = self.program.module(bare.file)?;
+                // `const { charges } = stripe`
+                let Binding::Taken { from, path } =
+                    module.binding(module.tree.text(bare.node), bare.node)?
+                else {
+                    return None;
+                };
+                let object = At {
+                    file: bare.file,
+                    node: *from,
+                };
+                Some(further(self.origin_in(object, false, left)?, path))
+            }
             _ => None,
         }
     }
@@ -376,33 +397,205 @@ impl<'p, 's> Code<'p, 's> {
     }
 
     fn declared_type(self, function: At, param: &Param<'s>) -> Option<Origin<'s>> {
+        self.package_of_type(function.file, self.type_of(function, param)?)
+    }
+
+    /// The type a parameter is declared with. `{ db }: { db: Client }` names one type for each
+    /// key: only a plain one is read.
+    fn type_of(self, function: At, param: &Param<'s>) -> Option<NodeId> {
         let parameters = self.child(function, "parameters")?;
         let one = *self.children(parameters).get(param.index)?;
         let declared = self.child(one, "type")?;
-        // `{ db }: { db: Client }` names one type for each key: only a plain one is read.
-        if !param.path.is_empty() {
-            return None;
-        }
-        let module = self.program.module(function.file)?;
-        module
+        param.path.is_empty().then_some(declared.node)
+    }
+
+    /// The type of `this.name`: of the field, or of the parameter of the constructor that makes it
+    /// (`constructor(private repo: Repo)`).
+    fn field_type(self, at: At, name: &str) -> Option<(FileId, NodeId)> {
+        let class = self.program.class_of(at)?;
+        let members = self.children(self.child(class, "body")?);
+        let is = |at: At, field: &str| self.child(at, field).is_some_and(|n| self.text(n) == name);
+        let of_member = members.iter().find_map(|member| {
+            if self.kind(*member) != "method_definition" {
+                let named = is(*member, "name") || is(*member, "property");
+                return named.then(|| self.child(*member, "type")).flatten();
+            }
+            let constructor = self.child(*member, "name")?;
+            if self.text(constructor) != "constructor" {
+                return None;
+            }
+            let parameters = self.children(self.child(*member, "parameters")?);
+            let one = parameters.into_iter().find(|p| {
+                let kinds = self.children(*p);
+                let is_field = kinds
+                    .iter()
+                    .any(|k| matches!(self.kind(*k), "accessibility_modifier" | "readonly"));
+                is_field && is(*p, "pattern")
+            })?;
+            self.child(one, "type")
+        })?;
+        Some((class.file, of_member.node))
+    }
+
+    /// The names of a type, the first ones of a long one.
+    fn names_of_type(self, file: FileId, declared: NodeId) -> Vec<At> {
+        let Some(module) = self.program.module(file) else {
+            return Vec::new();
+        };
+        let names = module
             .tree
-            .subtree(declared.node)
-            .filter(|n| module.tree.is(*n, "type_identifier"))
+            .subtree(declared)
+            .filter(|n| module.tree.is(*n, "type_identifier"));
+        names
             .take(MAX_ORIGIN)
-            .find_map(|node| {
-                let name = module.tree.text(node);
-                match module.binding(name, node)? {
-                    Binding::Import { specifier, .. }
-                        if self.program.import(function.file, specifier).is_none() =>
-                    {
-                        Some(Origin {
-                            specifier,
-                            direct: None,
-                        })
-                    }
-                    _ => None,
+            .map(|node| At { file, node })
+            .collect()
+    }
+
+    fn package_of_type(self, file: FileId, declared: NodeId) -> Option<Origin<'s>> {
+        let module = self.program.module(file)?;
+        let names = self.names_of_type(file, declared);
+        names.into_iter().find_map(|at| {
+            match module.binding(module.tree.text(at.node), at.node)? {
+                Binding::Import { specifier, .. }
+                    if self.program.import(file, specifier).is_none() =>
+                {
+                    Some(Origin {
+                        specifier,
+                        direct: None,
+                    })
                 }
+                _ => None,
+            }
+        })
+    }
+
+    /// The class of the app that a type names.
+    fn class_of_type(self, file: FileId, declared: NodeId) -> Option<Value<'s>> {
+        let names = self.names_of_type(file, declared).into_iter();
+        names
+            .map(|at| self.program.name_at(at))
+            .find_map(|value| match value {
+                Value::Code(class) if is_class(self.kind(class)) => Some(Value::Instance(class)),
+                _ => None,
             })
+    }
+
+    /// Everything that `at` may stand for, for an expression that has more than one value or whose
+    /// value is only shown by its type or by what a function gives back.
+    pub(super) fn values(self, at: At) -> Vec<Value<'s>> {
+        self.values_counted(at).0
+    }
+
+    /// [`Code::values`] with the steps they took.
+    fn values_counted(self, at: At) -> (Vec<Value<'s>>, usize) {
+        let steps = Cell::new(MAX_ORIGIN_STEPS);
+        let left = Left {
+            depth: MAX_ORIGIN,
+            steps: &steps,
+        };
+        let mut out = Vec::new();
+        self.values_in(at, left, &mut out);
+        (out, MAX_ORIGIN_STEPS - steps.get())
+    }
+
+    fn values_in(self, at: At, left: Left<'_>, out: &mut Vec<Value<'s>>) {
+        let Some(left) = left.next() else { return };
+        let each = |all: Vec<At>, out: &mut Vec<Value<'s>>| {
+            for one in all {
+                self.values_in(one, left, out);
+            }
+        };
+        let bare = self.bare(at);
+        match self.program.value(bare) {
+            Value::Code(code) => match self.kind(code) {
+                "call_expression" => match self.program.callee(code) {
+                    Some(function) => each(self.program.returns(function), out),
+                    None => out.push(Value::Code(code)),
+                },
+                "binary_expression" => each(self.sides(code, &["left", "right"]), out),
+                "ternary_expression" => {
+                    each(self.sides(code, &["consequence", "alternative"]), out);
+                }
+                "assignment_expression" | "augmented_assignment_expression" => {
+                    each(self.sides(code, &["right"]), out);
+                }
+                _ => out.push(Value::Code(code)),
+            },
+            // `repo.all` of a parameter `repo`
+            Value::Param(..) if self.kind(bare) == "member_expression" => {
+                self.parts(bare, left, out);
+            }
+            Value::Param(file, param) => {
+                let function = At {
+                    file,
+                    node: param.function,
+                };
+                if let Some(node) = param.default {
+                    return each(vec![At { file, node }], out);
+                }
+                let class = self
+                    .type_of(function, &param)
+                    .and_then(|declared| self.class_of_type(file, declared));
+                out.push(class.unwrap_or(Value::Param(file, param)));
+            }
+            Value::Unknown | Value::Absent => {
+                let given: Vec<At> = self.program.given(bare);
+                let given: Vec<At> = given.into_iter().filter(|v| *v != bare).collect();
+                if !given.is_empty() {
+                    return each(given, out);
+                }
+                self.parts(bare, left, out);
+            }
+            value => out.push(value),
+        }
+    }
+
+    fn sides(self, at: At, fields: &[&str]) -> Vec<At> {
+        fields.iter().filter_map(|f| self.child(at, f)).collect()
+    }
+
+    /// The values of `object.name` and of a name that is taken from an object.
+    fn parts(self, bare: At, left: Left<'_>, out: &mut Vec<Value<'s>>) {
+        let mut from = Vec::new();
+        let names = match self.kind(bare) {
+            "member_expression" => {
+                let Some((object, name)) = self.member(bare) else {
+                    return;
+                };
+                if self.kind(self.bare(object)) == "this" {
+                    let declared = self.field_type(bare, name);
+                    out.extend(declared.and_then(|(file, node)| self.class_of_type(file, node)));
+                    return;
+                }
+                self.values_in(object, left, &mut from);
+                vec![name]
+            }
+            "identifier" => {
+                let binding = self
+                    .program
+                    .module(bare.file)
+                    .and_then(|m| m.binding(m.tree.text(bare.node), bare.node));
+                let Some(Binding::Taken { from: node, path }) = binding else {
+                    return;
+                };
+                let object = At {
+                    file: bare.file,
+                    node: *node,
+                };
+                self.values_in(object, left, &mut from);
+                path.clone()
+            }
+            _ => return,
+        };
+        for mut value in from {
+            for name in &names {
+                value = self.program.member_of(value, name);
+            }
+            if !matches!(value, Value::Unknown | Value::Absent) {
+                out.push(value);
+            }
+        }
     }
 
     /// The calls that follow `call` in its chain, the next one first.
@@ -465,5 +658,41 @@ impl<'p, 's> Code<'p, 's> {
 
     pub(super) fn is_function(self, at: At) -> bool {
         is_function(self.kind(at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_that_are_given_to_each_other_end_after_a_counted_number_of_steps() {
+        let names: Vec<String> = (0..60).map(|i| format!("a{i}")).collect();
+        let mut text = String::new();
+        for name in &names {
+            text.push_str(&format!("let {name} = null;\n"));
+        }
+        // Each name gets every other one: every path through them would never end.
+        for name in &names {
+            for other in &names {
+                text.push_str(&format!("{name} = {other} ?? {other}.b;\n"));
+            }
+        }
+        text.push_str("a0();\n");
+        let files = vec![("a.ts".to_string(), text)];
+        let (program, _) = Program::read(&files, |_| true);
+        let code = Code { program: &program };
+        let file = program.file_at("a.ts").expect("the file is read");
+        let call = *program
+            .module(file)
+            .expect("read")
+            .calls
+            .last()
+            .expect("a call");
+        let function = code.child(At { file, node: call }, "function").expect("a0");
+        let (values, steps) = code.values_counted(function);
+        assert!(steps <= MAX_ORIGIN_STEPS && steps > 100, "{steps}");
+        assert!(values.len() <= steps);
+        assert_eq!(code.origin(function), None);
     }
 }

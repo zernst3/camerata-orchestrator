@@ -17,6 +17,8 @@ pub struct WrittenAddress {
     pub place: Place,
     /// The text up to its first hole.
     pub start: String,
+    /// The text itself: other code can stand on its line.
+    pub(crate) at: At,
 }
 
 pub(crate) fn read(
@@ -53,6 +55,7 @@ pub(crate) fn read(
             out.push(WrittenAddress {
                 place: Place::of(program, at),
                 start,
+                at,
             });
         }
     }

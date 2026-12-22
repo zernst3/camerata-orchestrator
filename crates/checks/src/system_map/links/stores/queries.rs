@@ -1,6 +1,8 @@
 //! SQL in the code and the query builders that write it: Knex, Kysely, the clients of the
 //! databases and the raw queries of Prisma.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// Packages that run a text of SQL.
@@ -44,13 +46,13 @@ pub(super) fn builder(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     let method = code.method(at).map(|(_, name)| name);
     let does = match (origin.specifier, method) {
         ("kysely", Some("selectFrom" | "innerJoin" | "leftJoin" | "rightJoin" | "fullJoin")) => {
-            LinkKind::Reads
+            vec![Some(LinkKind::Reads)]
         }
         ("kysely", Some("insertInto" | "updateTable" | "deleteFrom" | "replaceInto")) => {
-            LinkKind::Writes
+            vec![Some(LinkKind::Writes)]
         }
         ("knex", Some("join" | "innerJoin" | "leftJoin" | "rightJoin" | "fullOuterJoin")) => {
-            LinkKind::Reads
+            vec![Some(LinkKind::Reads)]
         }
         // A query that does not write reads: `knex("orders").where({ id })`.
         ("knex", None | Some("from" | "into" | "table")) => {
@@ -64,11 +66,20 @@ pub(super) fn builder(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
                 "update",
                 "upsert",
             ];
-            let writes =
-                method == Some("into") || followed(code, at).iter().any(|name| DOES.contains(name));
-            match writes {
-                true => LinkKind::Writes,
-                false => LinkKind::Reads,
+            if method == Some("into") {
+                vec![Some(LinkKind::Writes)]
+            } else {
+                let mut chains = followed(code, at);
+                // `const orders = knex("orders")` does nothing where it stands.
+                if chains.len() > 1 && chains[0].is_empty() {
+                    chains.remove(0);
+                }
+                let one = |c: &Vec<&str>| match c.iter().any(|name| DOES.contains(name)) {
+                    true => LinkKind::Writes,
+                    false => LinkKind::Reads,
+                };
+                let all: BTreeSet<LinkKind> = chains.iter().map(one).collect();
+                all.into_iter().map(Some).collect()
             }
         }
         // What stands on a table was read with the table.
@@ -87,7 +98,7 @@ pub(super) fn builder(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         // `orders as o` and `shop.orders`
         name: name.split(' ').next().unwrap_or_default().to_string(),
     };
-    named(scan, at, Some(does), name, true, make, &PartKind::Store);
+    named(scan, at, &does, name, true, make, &PartKind::Store);
     true
 }
 
@@ -166,7 +177,16 @@ pub(super) fn sql(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
 /// `db.query("select ...")` on a client whose package the code does not show. The text is the sign,
 /// so a table is only taken when the app has it, and one that it does not have is said.
 fn sql_of_nowhere(scan: &mut Scan<'_, '_, '_>, at: At, method: Option<&str>) -> bool {
-    const STARTS: &[&str] = &["select ", "insert ", "update ", "delete ", "with "];
+    const STARTS: &[&str] = &[
+        "select ",
+        "insert ",
+        "update ",
+        "delete ",
+        "with ",
+        "merge ",
+        "copy ",
+        "truncate ",
+    ];
     let code = scan.code;
     if !matches!(
         method,
@@ -189,6 +209,11 @@ fn sql_of_nowhere(scan: &mut Scan<'_, '_, '_>, at: At, method: Option<&str>) -> 
             continue;
         }
         let tables = sql_text::tables(shown.text());
+        if tables.open {
+            found = true;
+            let reason = NotDeterminedReason::NameBuiltAtRunTime;
+            scan.not_shown(at, None, reason, PartKind::Store, None);
+        }
         for (link, names) in [
             (LinkKind::Reads, tables.reads),
             (LinkKind::Writes, tables.writes),
@@ -215,6 +240,11 @@ fn run(scan: &mut Scan<'_, '_, '_>, at: At, text: At) {
         // A text that begins with a hole, or is one, may be any query.
         let start = shown.text().trim_start();
         tables.open |= tables.is_empty() && (start.is_empty() || start.starts_with(HOLE));
+        let function = tables.is_empty().then(|| sql_text::runs_function(start));
+        if let Some(name) = function.flatten() {
+            let reason = NotDeterminedReason::ActionNotShown;
+            scan.not_shown(at, None, reason, PartKind::Store, Some(name));
+        }
         scan.sql(at, tables, None);
     }
 }

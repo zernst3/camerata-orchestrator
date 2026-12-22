@@ -27,6 +27,18 @@ pub(super) struct Walk<'w, 's> {
 }
 
 impl Walk<'_, '_> {
+    /// Whether `to` is the call that registers a job, and `from` is not inside it.
+    fn is_job(&mut self, to: At, from: At) -> bool {
+        let (Some(module), Some(file)) = (self.program.module(to.file), self.files.get(&to.file))
+        else {
+            return false;
+        };
+        self.steps += file.tasks.len() as u64;
+        file.tasks.iter().any(|t| {
+            t.call == to.node && !(from.file == to.file && module.tree.holds(t.call, from.node))
+        })
+    }
+
     /// What the code at `roots` uses, each with whether it stands in the part's own code. The
     /// second is false when the limit was reached first.
     pub(super) fn from(&mut self, roots: &[Root]) -> (BTreeMap<UseId, bool>, bool) {
@@ -71,7 +83,12 @@ impl Walk<'_, '_> {
                 self.steps += step;
                 // Code inside this part is read with it.
                 let inside = to.file == root.at.file && tree.holds(root.at.node, to.node);
-                if !inside && !of_a_job(*node) && !seen.contains(to) {
+                if inside || of_a_job(*node) || seen.contains(to) {
+                    continue;
+                }
+                // Code that hands a job on, such as the address that serves Inngest, does not run
+                // it: what a job does belongs to the job.
+                if !self.is_job(*to, root.at) {
                     open.push_back(Root {
                         at: *to,
                         own: false,

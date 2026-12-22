@@ -122,7 +122,7 @@ fn read(repository: &RepoView<'_>, left_out: &[String], walk_steps: u64) -> Coll
     let readable = unread::read(files, &of, &mut map);
     let screens = screens::read(files, &of, &mut map);
     let databases = Databases::read(files, &of);
-    let models = prisma::read(files, &databases, &mut map);
+    let prisma::Models { tables, models } = prisma::read(files, &databases, &mut map);
     sql::read(files, &databases, &of, &mut map);
     tools::code(files, &of, &mut map);
     sql::declared_buckets(files, &of, &databases, &mut map);
@@ -135,6 +135,7 @@ fn read(repository: &RepoView<'_>, left_out: &[String], walk_steps: u64) -> Coll
         services: &of,
         databases: &databases,
         screens,
+        tables,
         models,
         walk_steps,
     };

@@ -1,5 +1,6 @@
 //! Planted apps for the system map. Every app and name is made up.
 
+mod apps;
 mod history;
 mod ids;
 mod jobs;

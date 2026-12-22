@@ -9,14 +9,23 @@ use super::databases::Databases;
 use super::sql::table_name;
 use crate::model_calls::skipped;
 
-/// Read the tables. Gives the table of each model by the name the client has for it: `prisma.order`
-/// for `model Order`.
+/// The models by the name the client has for them: `prisma.order` for `model Order`.
+#[derive(Debug, Default)]
+pub(super) struct Models {
+    /// The table of each model.
+    pub tables: BTreeMap<String, String>,
+    /// The model behind each relation: `items` of `order` is `item`.
+    pub models: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// Read the tables and the relations between them.
 pub(super) fn read(
     files: &[(String, String)],
     databases: &Databases<'_>,
     map: &mut Builder,
-) -> BTreeMap<String, String> {
-    let mut tables = BTreeMap::new();
+) -> Models {
+    let mut out = Models::default();
+    let mut fields: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for (path, text) in files {
         map.work.add(1);
         if !path.ends_with(".prisma") || skipped(path) {
@@ -35,14 +44,29 @@ pub(super) fn read(
                 told_apart: None,
                 seen_in: database.service.clone(),
             });
-            let mut letters = model.name.chars();
-            if let Some(first) = letters.next() {
-                let client = first.to_lowercase().chain(letters).collect();
-                tables.insert(client, table_name(&model.schema, &model.table));
+            let client = client_name(&model.name);
+            let table = table_name(&model.schema, &model.table);
+            out.tables.insert(client.clone(), table);
+            fields.push((client, model.fields));
+        }
+    }
+    // A field whose type is a model leads to it. The model may stand in another file.
+    for (model, fields) in fields {
+        let relations = out.models.entry(model).or_default();
+        for (field, kind) in fields {
+            let kind = client_name(&kind);
+            if out.tables.contains_key(&kind) {
+                relations.insert(field, kind);
             }
         }
     }
-    tables
+    out
+}
+
+fn client_name(model: &str) -> String {
+    let mut letters = model.chars();
+    let first = letters.next().into_iter().flat_map(char::to_lowercase);
+    first.chain(letters).collect()
 }
 
 /// One `model` block.
@@ -52,6 +76,8 @@ struct Model {
     table: String,
     /// The one in `@@schema("billing")`, else empty.
     schema: String,
+    /// The name and the type of each field, `[]` and `?` left out.
+    fields: Vec<(String, String)>,
     line: u32,
 }
 
@@ -70,6 +96,7 @@ fn models(text: &str) -> Vec<Model> {
                 table: name.clone(),
                 name,
                 schema: String::new(),
+                fields: Vec::new(),
                 line: u32::try_from(i + 1).unwrap_or(u32::MAX),
             });
         } else if line.starts_with('}') {
@@ -78,6 +105,12 @@ fn models(text: &str) -> Vec<Model> {
             (open, quoted_after(line, "@@map("), out.last_mut())
         {
             model.table = name.to_string();
+        } else if let (true, Some(model)) = (open, out.last_mut()) {
+            let mut words = line.split_whitespace();
+            if let (Some(name), Some(kind)) = (words.next(), words.next()) {
+                let kind = kind.trim_end_matches(['[', ']', '?']);
+                model.fields.push((name.to_string(), kind.to_string()));
+            }
         }
         if let (true, Some(schema), Some(model)) =
             (open, quoted_after(line, "@@schema("), out.last_mut())

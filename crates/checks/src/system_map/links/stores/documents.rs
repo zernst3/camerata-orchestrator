@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// Every package that is read here.
+pub(super) const PACKAGES: &[&str] = &[
+    "mongodb",
+    "mongoose",
+    "firebase",
+    "firebase-admin",
+    "@google-cloud/firestore",
+    "ioredis",
+    "redis",
+    "@upstash/redis",
+    "@vercel/kv",
+    S3,
+];
+/// Methods of a library itself that only look like a query: `mongoose.set("strictQuery", true)`.
+const SETS_UP: &[&str] = &["get", "set", "add", "stream", "watch"];
 const REDIS: &[&str] = &["ioredis", "redis", "@upstash/redis", "@vercel/kv"];
 
 // ─── Collections ────────────────────────────────────────────────────────────────────────
@@ -72,26 +87,50 @@ pub(super) fn collection(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
             }
             return true;
         };
-        let does = action(&modular(code, at), READS, WRITES);
-        let system = Some(system);
-        scan.uses(at, does, What::Store { system, name });
+        // Each function that gets it stands alone: one may read and the next one write.
+        let chains: Vec<Vec<&str>> = modular(code, at).into_iter().map(|n| vec![n]).collect();
+        for does in actions(&chains, READS, WRITES) {
+            let (system, name) = (Some(system), name.clone());
+            scan.uses(at, does, What::Store { system, name });
+        }
         return true;
     }
     if code.method(at).map(|(_, name)| name) != Some("collection") {
         // `.get()` and the others were read with the collection they follow.
-        return system == "MongoDB" || in_collection(code, at);
+        if system != "MongoDB" || in_collection(code, at) {
+            return in_collection(code, at);
+        }
+        // A query on something of the library that names no collection here.
+        let name = code.method(at).map_or("", |(_, name)| name);
+        let is_answer = code
+            .method(at)
+            .is_some_and(|(object, _)| code.kind(code.bare(object)) == "call_expression");
+        if !is_answer
+            && (READS.contains(&name) || WRITES.contains(&name))
+            && !SETS_UP.contains(&name)
+        {
+            let reason = NotDeterminedReason::ActionNotShown;
+            scan.not_shown(
+                at,
+                action(&[name], READS, WRITES),
+                reason,
+                PartKind::Store,
+                None,
+            );
+        }
+        return true;
     }
     let after = followed(code, at);
-    if after.contains(&"collection") {
+    if after.iter().any(|c| c.contains(&"collection")) {
         return true;
     }
     if let Some(name) = arguments.first().copied() {
-        let does = action(&after, READS, WRITES);
+        let does = actions(&after, READS, WRITES);
         let make = |name| What::Store {
             system: Some(system),
             name,
         };
-        named(scan, at, does, name, true, make, &PartKind::Store);
+        named(scan, at, &does, name, true, make, &PartKind::Store);
     }
     true
 }
@@ -269,6 +308,14 @@ pub(in crate::system_map::links) fn command(scan: &mut Scan<'_, '_, '_>, at: At)
             system: "Amazon S3",
             name,
         };
-        named(scan, at, Some(does), bucket, true, make, &PartKind::Bucket);
+        named(
+            scan,
+            at,
+            &[Some(does)],
+            bucket,
+            true,
+            make,
+            &PartKind::Bucket,
+        );
     }
 }

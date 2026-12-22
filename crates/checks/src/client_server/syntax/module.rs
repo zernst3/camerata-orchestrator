@@ -72,7 +72,11 @@ pub(crate) type Scoped<'s> = (NodeId, &'s str);
 #[derive(Debug)]
 pub(crate) struct Module<'s> {
     pub(crate) tree: Syntax<'s>,
-    bindings: HashMap<Scoped<'s>, Binding<'s>>,
+    pub(super) bindings: HashMap<Scoped<'s>, Binding<'s>>,
+    /// Every value a name, or one key of its object, is given after its declaration.
+    pub(super) given: HashMap<(Scoped<'s>, Option<&'s str>), Vec<NodeId>>,
+    /// The same for `this.<name>`.
+    pub(super) fields_given: HashMap<&'s str, Vec<NodeId>>,
     /// Names assigned again after their declaration, and how often: their value is not the
     /// declared one.
     written: HashMap<Scoped<'s>, usize>,
@@ -133,6 +137,8 @@ impl<'s> Module<'s> {
         let mut module = Module {
             tree,
             bindings: HashMap::new(),
+            given: HashMap::new(),
+            fields_given: HashMap::new(),
             written: HashMap::new(),
             changed: HashMap::new(),
             fields_written: HashMap::new(),
@@ -596,11 +602,17 @@ impl<'s> Module<'s> {
                     if let Some(left) = self.tree.child(id, "left") {
                         self.read_common_js(id, left);
                         self.write(left, self.tree.child(id, "right"));
+                        if let Some(right) = self.tree.child(id, "right") {
+                            self.give(left, right);
+                        }
                     }
                 }
                 "augmented_assignment_expression" => {
                     if let Some(left) = self.tree.child(id, "left") {
                         self.write(left, None);
+                        if let Some(right) = self.tree.child(id, "right") {
+                            self.give(left, right);
+                        }
                     }
                 }
                 "update_expression" | "unary_expression" => {

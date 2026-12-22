@@ -1,6 +1,7 @@
 //! The JavaScript and TypeScript of a repository as names that can be followed: each file as a
 //! flat tree with its scopes ([`module`]) and the lookups that cross files ([`Program`]).
 
+mod given;
 pub(crate) mod module;
 pub(crate) mod tree;
 
@@ -230,6 +231,11 @@ impl<'s> Program<'s> {
     /// [`MAX_FOLLOW`] steps. Anything else is the expression itself.
     pub(crate) fn value(&self, at: At) -> Value<'s> {
         fresh(|left| self.value_in(at, left))
+    }
+
+    /// What the name at `at` stands for, also where it names a type.
+    pub(crate) fn name_at(&self, at: At) -> Value<'s> {
+        fresh(|left| self.name_in(at, self.text(at), left))
     }
 
     fn name_in(&self, at: At, name: &'s str, left: Left<'_>) -> Value<'s> {
@@ -500,7 +506,7 @@ impl<'s> Program<'s> {
     }
 
     /// The class whose body holds `at`.
-    fn class_of(&self, at: At) -> Option<At> {
+    pub(crate) fn class_of(&self, at: At) -> Option<At> {
         let module = self.module(at.file)?;
         let mut node = at.node;
         for _ in 0..super::limits::MAX_SCOPES {

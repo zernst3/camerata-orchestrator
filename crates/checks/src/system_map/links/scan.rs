@@ -2,17 +2,19 @@
 //! goes on to. Each is kept with the node it stands at, so what a function does is a slice of
 //! these lists and no code is read twice.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use camerata_api_types::system_map::{LinkKind, NotDeterminedReason, PartKind};
 
 use super::code::{is_own, Code, Step, GIVES_CLIENT};
-use super::{requests, stores, tasks};
-use crate::client_server::syntax::module::is_class;
+use super::{requests, steps, stores, tasks};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::system_map::outside;
 use crate::system_map::sql_text::Tables;
+
+/// Functions of one module that are followed when the whole module is handed on.
+const MAX_HANDED: usize = 200;
 
 /// What a place in the code uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +37,8 @@ pub(super) enum What {
     Host(String),
     /// A file of the app that the code uses and that is not in the repository.
     NoCode(String),
+    /// A step that is not followed: what stands behind it is not shown.
+    Step(String),
     /// One of the calls the app side of #1640 lists, with the hosts that its address starts with.
     Call(usize, Vec<String>),
     Message {
@@ -102,8 +106,14 @@ pub(super) struct Known<'p, 's> {
     pub calls: Calls,
     /// Whether the app has the Supabase library at all.
     pub has_supabase: bool,
-    /// The models of its Prisma schemas, as the client names them.
-    pub models: BTreeSet<String>,
+    /// Whether it has Mongoose.
+    pub has_mongoose: bool,
+    /// The models of its Prisma schemas, as the client names them, with the model of each relation.
+    pub models: BTreeMap<String, BTreeMap<String, String>>,
+    /// The names of the methods that the classes and objects of the app have.
+    pub methods: HashSet<&'s str>,
+    /// Files that import a package which reaches a store or a service.
+    pub uses_a_service: HashSet<FileId>,
 }
 
 /// Collects what one file uses.
@@ -183,13 +193,34 @@ impl<'s> Scan<'_, '_, 's> {
         self.out.uses.extend(uses_of_sql(at.node, tables, system));
     }
 
-    fn goes_to(&mut self, from: At, value: Value<'s>) {
+    pub(super) fn goes_to(&mut self, from: At, value: Value<'s>) {
         match value {
             Value::Code(to) => {
-                let kind = self.code.kind(to);
-                let runs = self.code.is_function(to) || is_class(kind) || kind == "call_expression";
-                if runs && to != from {
+                // A function, a call that gives one, and what may hold one: an object, a list or
+                // the two sides of `a ?? b`.
+                let holds_none = matches!(
+                    self.code.kind(to),
+                    "string" | "template_string" | "number" | "regex" | "true" | "false" | "null"
+                );
+                if !holds_none && to != from {
                     self.out.next.push((from.node, to));
+                }
+            }
+            // `import * as orders` handed on as an object of functions.
+            Value::Module(file) => {
+                let exports = self.code.program.module(file).map(|m| &m.exports);
+                let mut names: Vec<&str> = exports
+                    .into_iter()
+                    .flat_map(|e| e.keys())
+                    .copied()
+                    .collect();
+                names.sort_unstable();
+                for name in names.into_iter().take(MAX_HANDED) {
+                    if let Value::Code(to) = self.code.program.exported(file, name) {
+                        if self.code.is_function(to) {
+                            self.out.next.push((from.node, to));
+                        }
+                    }
                 }
             }
             // `new Orders()` runs its constructor. A method runs where it is called.
@@ -234,9 +265,13 @@ pub(super) fn file(known: &Known<'_, '_>, file: FileId) -> FileUses {
                 stores::command(&mut scan, at);
                 requests::opened(&mut scan, at);
                 tasks::made(&mut scan, at);
+                if let Some(class) = code.child(at, "constructor") {
+                    steps::handed(&mut scan, at, class);
+                }
                 let value = code.program.value(at);
                 scan.goes_to(at, value);
             }
+            "subscript_expression" => steps::by_key(&mut scan, at),
             "jsx_opening_element" | "jsx_self_closing_element" => {
                 if let Some(name) = code.child(at, "name") {
                     element(&mut scan, at, name);
@@ -257,8 +292,9 @@ pub(super) fn file(known: &Known<'_, '_>, file: FileId) -> FileUses {
     scan.out
 }
 
-/// Whether the name at `at` is handed to something that may run it: an argument, a value of an
-/// attribute, of an object or of a list, or what a function gives back.
+/// Whether the name at `at` is handed to something that may run it. It is, unless the place is one
+/// where a name is only declared, compared, read from or called: what a call runs is followed from
+/// the call.
 fn is_handed_on(code: Code<'_, '_>, at: At) -> bool {
     if code.kind(at) == "shorthand_property_identifier" {
         return true;
@@ -266,11 +302,25 @@ fn is_handed_on(code: Code<'_, '_>, at: At) -> bool {
     let Some(around) = code.around(at) else {
         return false;
     };
+    let is = |field: &str| code.child(around, field).map(|n| code.bare(n)) == Some(at);
     match code.kind(around) {
-        "arguments" | "jsx_expression" | "array" | "return_statement" | "ternary_expression"
-        | "binary_expression" => true,
-        "pair" => code.child(around, "value") == Some(at),
-        "arrow_function" => code.child(around, "body") == Some(at),
+        "arguments"
+        | "array"
+        | "arrow_function"
+        | "assignment_pattern"
+        | "await_expression"
+        | "jsx_expression"
+        | "object_assignment_pattern"
+        | "return_statement"
+        | "spread_element"
+        | "yield_expression" => !is("left") && !is("parameter"),
+        "binary_expression" => {
+            let sign = code.child(around, "operator").map_or("", |o| code.text(o));
+            matches!(sign, "||" | "&&" | "??" | "")
+        }
+        "ternary_expression" => !is("condition"),
+        "pair" | "public_field_definition" | "field_definition" => is("value"),
+        "assignment_expression" | "augmented_assignment_expression" => is("right"),
         _ => false,
     }
 }
@@ -294,7 +344,11 @@ fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
     let program = code.program;
     if let Some(function) = code.child(at, "function") {
         let value = program.value(function);
-        scan.goes_to(at, value);
+        // A module is no function: what is called is one of its exports.
+        if !matches!(value, Value::Module(_)) {
+            scan.goes_to(at, value);
+        }
+        steps::handed(scan, at, function);
     }
     loaded(scan, at);
     // Each reader takes the calls it knows. What is left may be a call of an outside service.
@@ -309,6 +363,7 @@ fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
         return;
     }
     company(scan, at);
+    steps::call(scan, at);
 }
 
 /// The file of the app that `at` comes from when it is not in the repository: `orders` or

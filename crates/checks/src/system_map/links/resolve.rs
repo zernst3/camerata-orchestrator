@@ -92,7 +92,12 @@ impl Resolver<'_, '_> {
                 kind: None,
                 subject: Some(file.clone()),
             })),
-            What::Model(name) => Some(match self.sources.models.get(name) {
+            What::Step(name) => Some(Target::Missing(Miss {
+                reason: NotDeterminedReason::ActionNotShown,
+                kind: None,
+                subject: Some(name.clone()),
+            })),
+            What::Model(name) => Some(match self.sources.tables.get(name) {
                 Some(table) => self.known(PartKind::Store, table, None, at, map),
                 None => missing(PartKind::Store, name),
             }),

@@ -236,6 +236,7 @@ fn route_file<'s>(
             pattern: pattern.clone(),
             methods: Methods::of([method]),
             place,
+            call: None,
             needs,
             gives,
         });
@@ -286,6 +287,7 @@ fn api_file(program: &Program<'_>, file: FileId, pattern: Pattern, app: &mut Nex
         } else {
             place
         },
+        call: None,
         needs,
         gives,
     });

@@ -116,6 +116,7 @@ impl<'s> Routers<'_, 's> {
                     pattern,
                     methods: methods.clone(),
                     place: Place::of(self.program, call.call),
+                    call: Some(call.call),
                     needs: needs.clone(),
                     gives: gives.clone(),
                 }),
@@ -259,6 +260,7 @@ impl<'s> Routers<'_, 's> {
                     pattern: below.join(&Pattern(vec![Part::ManyOrNone])),
                     methods: Methods::Any,
                     place: Place::of(self.program, call),
+                    call: Some(call),
                     needs,
                     gives,
                 }));
@@ -315,6 +317,7 @@ impl<'s> Routers<'_, 's> {
                     pattern,
                     methods: methods.clone(),
                     place: Place::of(self.program, call),
+                    call: Some(call),
                     needs: needs.clone(),
                     gives: gives.clone(),
                 }),
