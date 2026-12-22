@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-two-sdks-openai"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/two_sdks.py"
+marker = "planted: two-sdks-openai"
+expect = "finding"

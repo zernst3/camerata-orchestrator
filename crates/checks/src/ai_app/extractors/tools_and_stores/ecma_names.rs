@@ -12,7 +12,7 @@ use crate::extract::ecma_walk::{
 };
 
 /// The declarations and uses of one file.
-pub(super) fn read<'t>(tree: &'t Tree, source: &str) -> Names<'t> {
+pub(crate) fn read<'t>(tree: &'t Tree, source: &str) -> Names<'t> {
     let root = tree.root_node();
     let nodes = descendants(root);
     let mut names = Names::default();

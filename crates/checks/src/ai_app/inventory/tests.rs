@@ -138,6 +138,17 @@ fn filled_call() -> CallSite {
         }),
         timeout: Fact::determined(Setting::NotSet),
         step_limit: Fact::not_determined(reason("a single generation has no steps")),
+        unset: UnsetLimits {
+            output_cap: WhenUnset::NoLimit,
+            timeout: WhenUnset::LibraryLimit {
+                limit: "10 minutes".into(),
+            },
+            step_limit: WhenUnset::NotNeeded,
+        },
+        agent_loop: Some(LineRef {
+            file: path("src/chat/route.ts"),
+            line: 38,
+        }),
     };
     site
 }

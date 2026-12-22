@@ -16,7 +16,7 @@ use tree_sitter::Node;
 
 /// What a declaration binds a name to.
 #[derive(Debug, Clone)]
-pub(super) enum Bound<'t> {
+pub(crate) enum Bound<'t> {
     /// A value the code states: `const x = value`, `x = value`, `with value as x`.
     Value(Node<'t>),
     /// A parameter of a function: its value comes from the caller.
@@ -39,7 +39,7 @@ pub(super) enum Bound<'t> {
 
 /// One declaration of a name.
 #[derive(Debug, Clone)]
-pub(super) struct Decl<'t> {
+pub(crate) struct Decl<'t> {
     pub name: String,
     /// The byte range of the scope it belongs to.
     pub scope: Range<usize>,
@@ -55,7 +55,7 @@ pub(super) struct Decl<'t> {
 
 /// How a name resolves at a place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Resolved {
+pub(crate) enum Resolved {
     /// One declaration, by index.
     One(usize),
     /// More than one declaration in the innermost scope that declares it.
@@ -66,7 +66,7 @@ pub(super) enum Resolved {
 
 /// The declarations of one file and the uses of each.
 #[derive(Debug, Default)]
-pub(super) struct Names<'t> {
+pub(crate) struct Names<'t> {
     decls: Vec<Decl<'t>>,
     by_name: HashMap<String, Vec<usize>>,
     /// The scopes, to know the innermost one around a place (Python class bodies).
@@ -76,12 +76,12 @@ pub(super) struct Names<'t> {
 
 impl<'t> Names<'t> {
     /// Record a scope (a function or class body, or the file).
-    pub(super) fn scope(&mut self, range: Range<usize>, class_scope: bool) {
+    pub(crate) fn scope(&mut self, range: Range<usize>, class_scope: bool) {
         self.scopes.push((range, class_scope));
     }
 
     /// Record a declaration.
-    pub(super) fn declare(&mut self, decl: Decl<'t>) {
+    pub(crate) fn declare(&mut self, decl: Decl<'t>) {
         let index = self.decls.len();
         self.by_name
             .entry(decl.name.clone())
@@ -92,12 +92,12 @@ impl<'t> Names<'t> {
     }
 
     /// The declaration at `index`.
-    pub(super) fn decl(&self, index: usize) -> &Decl<'t> {
+    pub(crate) fn decl(&self, index: usize) -> &Decl<'t> {
         &self.decls[index]
     }
 
     /// The innermost scope around `at` that declares `name`, by its range, when one does.
-    pub(super) fn declaring_scope(&self, name: &str, at: usize) -> Option<Range<usize>> {
+    pub(crate) fn declaring_scope(&self, name: &str, at: usize) -> Option<Range<usize>> {
         let innermost = self.innermost_scope(at);
         self.by_name
             .get(name)?
@@ -110,7 +110,7 @@ impl<'t> Names<'t> {
     }
 
     /// What `name` refers to at byte `at`.
-    pub(super) fn resolve(&self, name: &str, at: usize) -> Resolved {
+    pub(crate) fn resolve(&self, name: &str, at: usize) -> Resolved {
         let Some(scope) = self.declaring_scope(name, at) else {
             return Resolved::Free;
         };
@@ -135,7 +135,7 @@ impl<'t> Names<'t> {
     }
 
     /// Record `node` as a use of the name it spells, when that name resolves to one declaration.
-    pub(super) fn add_use(&mut self, name: &str, node: Node<'t>) {
+    pub(crate) fn add_use(&mut self, name: &str, node: Node<'t>) {
         if let Resolved::One(index) = self.resolve(name, node.start_byte()) {
             if self.decls[index].at.id() != node.id() {
                 self.uses[index].push(node);
@@ -144,12 +144,12 @@ impl<'t> Names<'t> {
     }
 
     /// Every use of the declaration at `index`, in document order.
-    pub(super) fn uses(&self, index: usize) -> &[Node<'t>] {
+    pub(crate) fn uses(&self, index: usize) -> &[Node<'t>] {
         &self.uses[index]
     }
 
     /// Every declaration, by index.
-    pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Decl<'t>)> {
+    pub(crate) fn all(&self) -> impl Iterator<Item = (usize, &Decl<'t>)> {
         self.decls.iter().enumerate()
     }
 }
@@ -159,7 +159,7 @@ pub const MAX_NAME_CHARS: usize = 128;
 
 /// Why a literal name is not copied into the map, or `None` when it may be. `what` names the
 /// position in the reason ("the index name", "the tool name").
-pub(super) fn refusal(value: &str, what: &str) -> Option<String> {
+pub(crate) fn refusal(value: &str, what: &str) -> Option<String> {
     if value.trim().is_empty() {
         return Some(format!("{what} in the code is an empty string"));
     }
@@ -217,7 +217,7 @@ fn looks_like_secret(value: &str) -> bool {
 /// digits, `_`, `$` and dots) that [`refusal`] passes, otherwise "a name the inventory does not
 /// copy". A reason names the place (file and line) and never quotes other code text, so a key or
 /// an address written in a call can never reach the map through a reason (#460 review, round 1).
-pub(super) fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     if plain_name(name) && refusal(name, "the name").is_none() {
         format!("`{name}`")
     } else {
@@ -230,7 +230,7 @@ pub(super) fn shown(name: &str) -> String {
 /// starts with `/` is refused too: `//host/x.js` is a scheme-relative URL a browser resolves
 /// against the page, and `/srv/x.js` is a path on a machine, so either would copy a host or a
 /// machine path into the map (#460 review, round 4).
-pub(super) fn shown_module(module: &str) -> String {
+pub(crate) fn shown_module(module: &str) -> String {
     let ok = !module.is_empty()
         && !module.starts_with('/')
         && module
@@ -246,7 +246,7 @@ pub(super) fn shown_module(module: &str) -> String {
 
 /// The last segment of a callee's text, when that segment is a plain name a reason may show.
 /// `None` for a callee such as `make("...")()` or `table["x"]`, whose text is not a name.
-pub(super) fn callee_name(callee: &str) -> Option<&str> {
+pub(crate) fn callee_name(callee: &str) -> Option<&str> {
     let trimmed = callee.trim();
     let last = trimmed.rsplit('.').next().unwrap_or(trimmed).trim();
     (plain_name(last) && !last.contains('.') && refusal(last, "the name").is_none()).then_some(last)

@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-unresolved-model-id-import"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/imported-model.ts"
+marker = "planted: unresolved-model-id-import"
+expect = "finding"

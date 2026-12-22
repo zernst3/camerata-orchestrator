@@ -1,0 +1,7 @@
+# The same two functions, with a loop that counts.
+id = "limits-agent-through-a-helper-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/billing-agent-counted.ts"
+marker = "planted: limits-agent-through-a-helper-twin"
+expect = "no finding"

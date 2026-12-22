@@ -42,16 +42,16 @@
 //! extractor reads only the name positions of [`store_table`] and the name fields of a tool. A
 //! reason names a place and plain names only, never the code's own text ([`names::shown`]).
 
-mod ecma_names;
-mod ecma_syntax;
+pub(crate) mod ecma_names;
+pub(crate) mod ecma_syntax;
 mod elsewhere;
-mod names;
-mod py_names;
-mod py_syntax;
+pub(crate) mod names;
+pub(crate) mod py_names;
+pub(crate) mod py_syntax;
 mod store_table;
 mod store_walk;
 mod stores;
-mod syntax;
+pub(crate) mod syntax;
 mod tool_shapes;
 mod tool_types;
 mod tools;
@@ -363,7 +363,7 @@ impl StoreReach {
 /// The call node of a call site: the call starting at its line and column. Several calls can
 /// start there (`openai.chat.completions.create(...).then(...)`, `getClient().chat...`): the one
 /// whose callee ends in a name the SDK table lists wins, then the innermost.
-fn site_node<'t, S: Syntax>(
+pub(crate) fn site_node<'t, S: Syntax>(
     calls: &[Node<'t>],
     site: &CallSite,
     source: &str,
@@ -390,7 +390,7 @@ fn site_node<'t, S: Syntax>(
 }
 
 /// Every last name segment of a method, constructor or function the SDK table lists.
-fn model_call_names(lang: SdkLang) -> Vec<&'static str> {
+pub(crate) fn model_call_names(lang: SdkLang) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for sdk in table::sdks_for(lang) {
         for shape in sdk

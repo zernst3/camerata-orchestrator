@@ -10,7 +10,7 @@ use crate::ai_app::inventory::Scope;
 use crate::extract::ecma_walk::named_children;
 use crate::model_calls::table::SdkLang;
 
-pub(super) struct Py;
+pub(crate) struct Py;
 
 const WRAPPERS: &[&str] = &["parenthesized_expression", "await"];
 

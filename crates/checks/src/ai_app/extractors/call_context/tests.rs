@@ -138,7 +138,7 @@ fn the_slot_registers_the_extractor() {
 }
 
 #[test]
-fn the_runtime_is_filled_and_the_rest_stays_not_extracted() {
+fn the_runtime_and_the_limits_are_filled_and_the_endpoints_stay_not_extracted() {
     let files = repo_of(&[
         ("web/src/components/Ask.tsx", CALL),
         ("web/pages/api/ask.ts", CALL),
@@ -170,11 +170,17 @@ fn the_runtime_is_filled_and_the_rest_stays_not_extracted() {
     );
     for site in map.call_sites() {
         assert!(!site.context.entrypoint.is_complete());
-        assert_eq!(
-            site.limits,
-            crate::ai_app::inventory::CallLimits::default(),
-            "the limits are a later part of #786"
-        );
+        // The limits part of #786 (#382): every limit was looked at.
+        for limit in [
+            &site.limits.output_cap,
+            &site.limits.timeout,
+            &site.limits.step_limit,
+        ] {
+            assert_ne!(
+                limit.reason().map(|r| r.as_str()),
+                Some(crate::ai_app::inventory::NOT_EXTRACTED)
+            );
+        }
     }
     let json = map.to_json().unwrap();
     assert!(json.contains("\"value\": \"browser\""), "{json}");

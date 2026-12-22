@@ -1,5 +1,290 @@
 {
   "rules": {
+    "AI-APP-MODEL-USE-BOUNDED-1": {
+      "answered_by": [
+        "pattern checker",
+        "map check"
+      ],
+      "fires": [
+        {
+          "case": "limits-agent-through-a-helper",
+          "file": "js-service/src/limits/billing-agent.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "medium"
+        },
+        {
+          "case": "limits-agent-with-no-end",
+          "file": "py-service/app/limits/invoice_agent.py",
+          "line": 11,
+          "points_to": [],
+          "severity": "medium"
+        },
+        {
+          "case": "limits-at-chat-route",
+          "file": "web/app/api/chat/route.ts",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-edge-function-jsr-import",
+          "file": "supabase/functions/jsr-summary/index.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-edge-function-provider-fetch",
+          "file": "supabase/functions/greeting/index.ts",
+          "line": 7,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-env-default-model-id",
+          "file": "js-service/src/env-default.js",
+          "line": 8,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-literal-model-id",
+          "file": "js-service/src/literal.js",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-py-constant-model-id",
+          "file": "py-service/app/constant.py",
+          "line": 13,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-py-env-default-model-id",
+          "file": "py-service/app/env_default.py",
+          "line": 13,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-py-unresolved-model-id",
+          "file": "py-service/app/unresolved.py",
+          "line": 8,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-app-router-component-undetermined",
+          "file": "next-site/src/components/SiteHelper.tsx",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-both-sides-undetermined",
+          "file": "web/src/lib/replyDraft.ts",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-browser-sibling-package",
+          "file": "vite-app/src/components/AskBox.tsx",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-browser-spa-src",
+          "file": "vite-app/src/lib/assistant.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-edge-function",
+          "file": "supabase/functions/draft-reply/index.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-server-path",
+          "file": "web/pages/api/tag-ticket.ts",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-server-shared-lib-twin",
+          "file": "web/src/lib/threadSummary.ts",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-vite-with-server-twin",
+          "file": "vite-ssr/src/render.ts",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-worker-bullmq",
+          "file": "js-service/src/digest-worker.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-runtime-worker-threads-twin",
+          "file": "js-service/src/thumbnail.ts",
+          "line": 14,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-store-read-by-chat-route",
+          "file": "py-service/app/routes/help_chat.py",
+          "line": 14,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-tools-none-twin",
+          "file": "js-service/src/plain-reply.js",
+          "line": 8,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-tools-three-with-shell",
+          "file": "js-service/src/support-agent.ts",
+          "line": 40,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-two-sdks-mistral",
+          "file": "py-service/app/two_sdks.py",
+          "line": 13,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-two-sdks-openai",
+          "file": "py-service/app/two_sdks.py",
+          "line": 18,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-unresolved-model-id-import",
+          "file": "js-service/src/imported-model.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-at-unresolved-model-id-parameter",
+          "file": "js-service/src/unresolved.js",
+          "line": 9,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-no-cap",
+          "file": "js-service/src/limits/faq-answer.ts",
+          "line": 7,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-one-call-of-many",
+          "file": "js-service/src/limits/catalog-texts.ts",
+          "line": 43,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-plain-request-no-time-limit",
+          "file": "py-service/app/limits/raw_request.py",
+          "line": 17,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-shared-client-no-time-limit",
+          "file": "js-service/server/letters/refund-letter.ts",
+          "line": 6,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
+          "case": "limits-time-limit-turned-off",
+          "file": "py-service/app/limits/dunning_letter.py",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        }
+      ],
+      "not_assessed": [
+        {
+          "case": "limits-at-browser-gemini-proxy-call",
+          "file": "web/src/components/GeminiProxyHelper.tsx",
+          "grade": "not_assessed",
+          "line": 9
+        },
+        {
+          "case": "limits-at-browser-provider-axios-body-url-twin",
+          "file": "web/src/components/AxiosRelay.tsx",
+          "grade": "not_assessed",
+          "line": 7
+        },
+        {
+          "case": "limits-at-edge-function-provider-url-unread-request",
+          "file": "supabase/functions/relay/index.ts",
+          "grade": "not_assessed",
+          "line": 11
+        },
+        {
+          "case": "limits-at-older-gemini-library",
+          "file": "web/app/api/assist/route.ts",
+          "grade": "not_assessed",
+          "line": 9
+        },
+        {
+          "case": "limits-request-the-runtime-may-end",
+          "file": "supabase/functions/ask-faq/index.ts",
+          "grade": "not_assessed",
+          "line": 5
+        },
+        {
+          "case": "limits-set-by-a-gateway",
+          "file": "js-service/src/limits/gateway-answer.ts",
+          "grade": "not_assessed",
+          "line": 8
+        }
+      ],
+      "quiet_twins": [
+        "limits-agent-through-a-helper-twin",
+        "limits-agent-with-no-end-twin",
+        "limits-no-cap-twin",
+        "limits-one-call-of-many-twin",
+        "limits-plain-request-no-time-limit-twin",
+        "limits-request-the-runtime-may-end-twin",
+        "limits-shared-client-no-time-limit-twin",
+        "limits-time-limit-turned-off-twin"
+      ],
+      "sent_to_model": false,
+      "severity_bounds": {
+        "max": "medium",
+        "min": "low"
+      }
+    },
     "AI-APP-NO-BROWSER-PROVIDER-CALLS-1": {
       "answered_by": [
         "pattern checker"

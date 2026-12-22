@@ -271,6 +271,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
+    (
+        "crates/ai-detect/src/tests/providers.rs",
+        "AI-app detection tests (#723): URLs that name model API hosts, read for their provider; \
+         the crate has no HTTP dependency",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
     // The model call-site extractor (#458): names model SDKs, their client classes and their
     // methods as DATA, to recognize calls in a client's code. It reads syntax trees and opens no
     // connection or process.
@@ -334,6 +340,88 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "the model call-site extractor's tests (#872): read client-source fixture files that call \
          model SDKs, as text",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/inline_loaders.rs",
+        "the model call-site extractor's inline loader tests (#1106): client-source fixtures that \
+         name a provider host, read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call model API hosts with fetch, axios, requests and httpx, read as text (`.post(` \
+         appears only inside fixture strings; the checks crate has no HTTP dependency)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http_bounded.rs",
+        "the model call-site extractor's plain HTTP tests for bounded work (#872): made-up \
+         client-source text that calls a model API host with fetch, axios and requests, counted \
+         in steps and never sent (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/docs.rs",
+        "the limits extractor's table of library defaults (#382): it names the publishers' pages, \
+         one of which has a request path in its address, and sends nothing",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/http.rs",
+        "the limits extractor's table of request addresses (#382): it matches an address in the \
+         client's source text to the key that holds the output limit, and sends nothing",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/plain_http.rs",
+        "the limits extractor's plain HTTP tests (#382): made-up client source that calls model API \
+         hosts, read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/output_cap.rs",
+        "the limits extractor's tests (#382): made-up client source with a provider address as a \
+         client option, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/bounded_work.rs",
+        "the limits extractor's tests for bounded work (#382): made-up client source that calls a \
+         model API host, counted in steps and never sent (`.post(` is inside a fixture string)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/time_limit.rs",
+        "the limits extractor's time limit tests (#382): made-up client source that calls a model \
+         API host, read as text (`.post(` is inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/map_checker/tests.rs",
+        "the tests of the checker that runs the AI map's rules (#382): made-up client source that \
+         calls a model API host with fetch, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/checks/unbounded_use/tests.rs",
+        "the bounded use rule's tests (#382): made-up client source that calls a model API host \
+         with fetch, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http_shapes.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call model API hosts with fetch, axios, ky, got, requests and httpx, read as text \
+         (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/plain_http_cloud.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call the customer's own cloud deployment hosts and a model API host with fetch, \
+         requests and httpx, read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
         "crates/checks/src/model_calls/tests/endpoint_kinds.rs",

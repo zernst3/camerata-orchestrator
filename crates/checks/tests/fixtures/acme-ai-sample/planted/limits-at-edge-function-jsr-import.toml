@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-edge-function-jsr-import"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "supabase/functions/jsr-summary/index.ts"
+marker = "planted: edge-function-jsr-import"
+expect = "finding"

@@ -1,0 +1,96 @@
+id = "AI-APP-MODEL-USE-BOUNDED-1"
+version = 1
+title = "Every model call has a limit on the length of the answer and a time limit, and an agent has a limit on its steps"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+cwe = ["CWE-770"]
+# Severity from the product ruling on #374 (2026-12-22): low to medium. An agent with no step
+# limit is medium, because one request can call the model without end. A call with no output
+# limit or no time limit is low.
+min_severity = "low"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "A deterministic check over the map of model calls, never a model judgment. It reads JavaScript, TypeScript and Python. For each call the map says whether the code sets three limits: the length of the answer, the time and, for an agent that calls the model again with the results of its tools, the number of steps. One finding for each call, at the call's line, naming every limit that is missing. A limit counts wherever the code sets it: at the call, in its request options, on the client (also when another file of the repository makes the client), in shared settings the call spreads, in a constant, in a setting the code reads, by a timer that stops the call and in the head of the loop or an if that leaves it. A limit the library documents as its own default counts too, however long it is, because the call does end: 10 minutes for the OpenAI and Anthropic libraries, 5 minutes for Mistral's, one step for the AI SDK. So a missing time limit is reported only where the library documents that there is none (Google's Gen AI libraries, LangChain for Python with calls that wait, Requests, urllib, axios and got) or where the code turns the library's own limit off. The library pages behind each default were opened on 2026-12-22. Where the code does not settle a limit the result is not determined, with the reason and the call, in the coverage statement and never a finding: a value a caller passes in, options built in another place, a client handed in or wrapped, a client that goes to a gateway address or sends its requests through code of its own, middleware around the model, an abort signal that may be a visitor's and a library whose page was not read (LlamaIndex for Google, the older Google Generative AI libraries, LlamaIndex for TypeScript and the time limit of LangChain.js for Google and Mistral). A request made with the fetch function of the JavaScript runtime, or with the AI SDK, and no time limit is not determined as well, because the runtime may end a long request by itself. Anthropic's API refuses a request with no output limit, so a call that shows none is not determined. An agent loop is a loop that feeds tool results back to the model; a worker that takes jobs from a queue is not one. Not read: a loop over a LangChain model object, the agent classes of LangChain, LangGraph and the OpenAI Agents SDK, a limit that a gateway's own configuration sets and whether a limit is a sensible one. The limit on how often one user can call an endpoint is a rule of its own. In browser code that AI-APP-NO-BROWSER-PROVIDER-CALLS-1 reports, only that finding is given."
+
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM06:2026 Unbounded Consumption (step limits, recursion limits, time limits and cost ceilings on agent runs)"
+
+[[sources]]
+url = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications 2025: LLM10:2025 Unbounded Consumption (timeouts and throttling, a limit on the number of actions)"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/770.html"
+title = "CWE-770: Allocation of Resources Without Limits or Throttling"
+
+[[sources]]
+url = "https://github.com/openai/openai-node/blob/master/README.md"
+title = "OpenAI TypeScript and JavaScript library: requests time out after 10 minutes by default, set with the timeout option"
+
+[[sources]]
+url = "https://github.com/openai/openai-python/blob/main/README.md"
+title = "OpenAI Python library: requests time out after 10 minutes by default, set with the timeout option"
+
+[[sources]]
+url = "https://platform.claude.com/docs/en/api/messages/create"
+title = "Claude API: create a message, where max_tokens is required"
+
+[[sources]]
+url = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-runner"
+title = "Claude docs: the tool runner loops until the model stops using tools, or until max_iterations if it is set"
+
+[[sources]]
+url = "https://github.com/googleapis/js-genai/blob/main/src/_api_client.ts"
+title = "Google Gen AI SDK for TypeScript and JavaScript: no client-side timeout by default, set with httpOptions.timeout"
+
+[[sources]]
+url = "https://github.com/vercel/ai/blob/main/content/docs/03-ai-sdk-core/25-settings.mdx"
+title = "AI SDK settings: maxOutputTokens, timeout and abortSignal"
+
+[[sources]]
+url = "https://github.com/psf/requests/blob/main/docs/user/advanced.rst"
+title = "Requests: requests do not time out unless a timeout value is set explicitly"
+
+[decision]
+question = "Does every model call have a limit on the length of the answer and a time limit, and does every agent have a limit on the number of steps?"
+default = "model-use-has-limits"
+why = """
+A model is paid for by the length of what it reads and writes, and it answers slowly. A call with
+no limit on the answer can run to the longest the model allows. A call with no time limit waits as
+long as a slow provider lets it, while the visitor looks at a spinner and the server holds the
+request open. An agent with no limit on its steps is the costly case: it calls the model again
+after every tool result, and a tool that keeps failing or a text that leads it in circles keeps it
+going until somebody notices the bill. OWASP lists this as unbounded consumption and asks for step
+limits, time limits and a cost ceiling on every agent run. Each limit is one line where the call
+or the client is made.
+"""
+
+[[option]]
+id = "model-use-has-limits"
+label = "Model calls and agents have limits"
+directive = "Every call that asks a model for text sets a limit on the length of the answer, in the option the library documents for it, and has a time limit: its own, the client's or a default the library documents. No code turns a library's time limit off without setting another. Every loop that calls a model again with the results of its tools stops after a fixed number of steps, whether the code writes the loop or a library runs it, and says so to the user when it stops there."
+remediation = """
+At the call in `<path>`, set each limit the finding names. For the length of the answer, set the
+library's own option: max_completion_tokens for OpenAI chat, max_output_tokens for OpenAI
+responses, maxOutputTokens for the AI SDK and for Google's JavaScript library. For the time, set
+the timeout once on the shared client, a little longer than the slowest answer that is still
+useful, and show the user a message with a way to try again when it is reached. For an agent,
+count the steps and stop at a fixed number (max_iterations for Anthropic's tool runner, stopWhen
+for the AI SDK), then return what is there with a note that the agent stopped. Put the numbers in
+one settings file so that they can be changed in one place. Verify by re-running the inspection:
+the line no longer appears under this rule.
+"""
+effort = "low"
+why = "One request costs at most a known amount and ends after a known time, so a slow provider or a confused agent is an error message and not a bill."
+
+[[option]]
+id = "model-use-has-no-limit"
+violates = true
+label = "A model call or an agent has no limit"
+directive = "A model call sets no limit on the length of the answer, or has no time limit because the library sets none or the code turns it off, or a loop calls the model again after every tool result with nothing that stops it after a number of steps."
+why = "One request can run up the bill or hold the server open, and nothing in the app ends it."

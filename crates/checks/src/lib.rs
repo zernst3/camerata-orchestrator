@@ -139,8 +139,8 @@ pub mod weak_randomness_checker;
 
 /// The `ai-app` domain (epic #369): the AI surface map of a client's own product code
 /// ([`ai_app::inventory`], #457), the extractors that build it and the deterministic AI checks
-/// over it, each registered through its own slot ([`ai_app::registry`]). Not wired into the
-/// scan yet.
+/// over it, each registered through its own slot ([`ai_app::registry`]). The
+/// inspection runs the checks through one checker ([`ai_app::map_checker`], #382).
 pub mod ai_app;
 
 /// The model call-site extractor (#458): every call to a model SDK in JavaScript, TypeScript and

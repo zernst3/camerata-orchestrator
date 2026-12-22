@@ -1,0 +1,7 @@
+# One call with no limit among four calls that set theirs in three correct ways.
+id = "limits-one-call-of-many"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/catalog-texts.ts"
+marker = "planted: limits-one-call-of-many"
+expect = "finding"

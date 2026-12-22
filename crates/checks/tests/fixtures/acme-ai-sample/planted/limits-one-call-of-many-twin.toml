@@ -1,0 +1,7 @@
+# The same file with every call bounded, in several correct ways at once.
+id = "limits-one-call-of-many-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/catalog-texts-right.ts"
+marker = "planted: limits-one-call-of-many-twin"
+expect = "no finding"

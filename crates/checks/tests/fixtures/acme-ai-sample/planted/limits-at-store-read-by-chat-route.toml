@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-store-read-by-chat-route"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/routes/help_chat.py"
+marker = "planted: store-read-by-chat-route"
+expect = "finding"

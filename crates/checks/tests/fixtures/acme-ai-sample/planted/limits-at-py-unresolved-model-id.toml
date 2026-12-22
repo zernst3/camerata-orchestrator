@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-py-unresolved-model-id"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/unresolved.py"
+marker = "planted: py-unresolved-model-id"
+expect = "finding"

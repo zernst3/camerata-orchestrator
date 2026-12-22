@@ -1,0 +1,7 @@
+# A request made with the runtime's own function and no time limit in the code.
+id = "limits-request-the-runtime-may-end"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "supabase/functions/ask-faq/index.ts"
+marker = "planted: limits-request-the-runtime-may-end"
+expect = "not determined"

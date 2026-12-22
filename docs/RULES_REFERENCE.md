@@ -324,17 +324,18 @@ fastest way to predict what changing it does.
     (`expand_parent_domains`, `propose.rs:478`).
   - The `ai-app` domain is armed by the `AI app` framework label, which stack detection sets (through the `camerata-ai-detect` crate) from an
     AI library in a dependency file, a Deno import of a model SDK or a string literal naming a
-    model provider host (see TECHNICAL.md, "AI detection"). It has a witness and no corpus folder
-    yet; `DOMAINS_AWAITING_FIRST_RULE` in the `propose.rs` tests carries it until the first rule
-    lands. When the domain is armed, the model call-site extractor (#458) lists each call to a model
+    model provider host (see TECHNICAL.md, "AI detection"). When the domain is armed, the model call-site extractor (#458) lists each call to a model
     SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
     reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
     has no AI inventory at all. The map is built through the AI map registry behind that gate
     (#835), and a file the extractor could not read is listed with the reason, never dropped.
     The tools and stores extractor (#460) adds each call's tools by name and the vector stores
     with their access, or "not determined" with the reason; tool and store names are copied,
-    endpoints and keys never are (TECHNICAL.md, "Tools and vector stores"). The inspection does
-    not build the map yet: no rule reads it until its checks register.
+    endpoints and keys never are (TECHNICAL.md, "Tools and vector stores"). The
+    limits extractor (#382) adds the limit on the answer, the time limit and the step limit of
+    each call. The rules over the map run in the inspection through one checker
+    (`ai_app::map_checker`), never through a model: today `AI-APP-MODEL-USE-BOUNDED-1`
+    (TECHNICAL.md, "Limits on model use").
   - The `ai-app` spend rules (epic #385) read the capability band of a call's model
     (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
     (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says

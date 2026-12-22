@@ -1,0 +1,7 @@
+# The same request with a timer that ends it.
+id = "limits-request-the-runtime-may-end-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "supabase/functions/ask-faq-timed/index.ts"
+marker = "planted: limits-request-the-runtime-may-end-twin"
+expect = "no finding"

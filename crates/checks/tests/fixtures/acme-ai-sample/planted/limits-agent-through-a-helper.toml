@@ -1,0 +1,7 @@
+# The loop is in one function and the call in another, and nothing counts the rounds.
+id = "limits-agent-through-a-helper"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/billing-agent.ts"
+marker = "planted: limits-agent-through-a-helper"
+expect = "finding"

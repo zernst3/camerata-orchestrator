@@ -1,0 +1,7 @@
+# The client goes to the company's own gateway, which may set the limits.
+id = "limits-set-by-a-gateway"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/gateway-answer.ts"
+marker = "planted: limits-set-by-a-gateway"
+expect = "not determined"

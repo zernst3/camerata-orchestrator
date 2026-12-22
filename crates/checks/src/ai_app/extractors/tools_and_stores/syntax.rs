@@ -11,7 +11,7 @@ use crate::model_calls::table::SdkLang;
 
 /// One argument of a call, as the walkers read it.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Arg<'t> {
+pub(crate) enum Arg<'t> {
     /// A positional argument.
     Positional(Node<'t>),
     /// A Python keyword argument.
@@ -22,7 +22,7 @@ pub(super) enum Arg<'t> {
 
 /// One member of an object literal (JavaScript) or a dictionary (Python).
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Member<'t> {
+pub(crate) enum Member<'t> {
     /// `key: value` with a key the code spells (an identifier or a string).
     Pair {
         key: &'t str,
@@ -35,7 +35,7 @@ pub(super) enum Member<'t> {
     Other(Node<'t>),
 }
 
-pub(super) trait Syntax {
+pub(crate) trait Syntax {
     const LANG: SdkLang;
 
     /// The node with every wrapper that keeps its value stripped from inside it: parentheses,
@@ -132,12 +132,12 @@ pub(super) trait Syntax {
 }
 
 /// A node's exact source text.
-pub(super) fn text<'s>(node: Node<'_>, source: &'s str) -> &'s str {
+pub(crate) fn text<'s>(node: Node<'_>, source: &'s str) -> &'s str {
     source.get(node.byte_range()).unwrap_or_default()
 }
 
 /// The 1-based line and column of a node.
-pub(super) fn position(node: Node<'_>) -> (u32, u32) {
+pub(crate) fn position(node: Node<'_>) -> (u32, u32) {
     let start = node.start_position();
     (
         u32::try_from(start.row + 1).unwrap_or(u32::MAX),
@@ -146,6 +146,6 @@ pub(super) fn position(node: Node<'_>) -> (u32, u32) {
 }
 
 /// The 1-based line of a node.
-pub(super) fn line(node: Node<'_>) -> u32 {
+pub(crate) fn line(node: Node<'_>) -> u32 {
     position(node).0
 }

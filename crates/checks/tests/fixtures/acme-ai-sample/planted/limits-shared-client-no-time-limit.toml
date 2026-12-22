@@ -1,0 +1,7 @@
+# The client is made in another file, and neither file sets a time limit.
+id = "limits-shared-client-no-time-limit"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/server/letters/refund-letter.ts"
+marker = "planted: limits-shared-client-no-time-limit"
+expect = "finding"

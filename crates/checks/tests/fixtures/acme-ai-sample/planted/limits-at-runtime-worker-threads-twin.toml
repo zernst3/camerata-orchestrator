@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-runtime-worker-threads-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/thumbnail.ts"
+marker = "planted: runtime-worker-threads-twin"
+expect = "finding"

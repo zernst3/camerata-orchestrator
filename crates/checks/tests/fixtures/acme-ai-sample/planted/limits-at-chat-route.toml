@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-chat-route"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "web/app/api/chat/route.ts"
+marker = "const reply = await client.chat.completions.create({"
+expect = "finding"

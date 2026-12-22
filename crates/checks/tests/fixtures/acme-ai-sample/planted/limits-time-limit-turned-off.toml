@@ -1,0 +1,7 @@
+# The code turns the library's own time limit off.
+id = "limits-time-limit-turned-off"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/dunning_letter.py"
+marker = "planted: limits-time-limit-turned-off"
+expect = "finding"

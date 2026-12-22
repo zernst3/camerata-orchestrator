@@ -27,13 +27,14 @@ mod ai_calibration;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use ai_calibration::run::{
-    cases_outside_the_run, compare_with_pinned, evaluate, gate_view_rows, judge, map_rows,
-    scan_view_rows, views_disagree, Row,
+    cases_outside_the_run, compare_with_pinned, evaluate, gate_view_rows, judge,
+    map_and_scan_disagree, map_rows, scan_view_rows, views_disagree, Row,
 };
 use ai_calibration::{
     ai_rules, ai_sample_root, corpus_rules, expected_path, no_ai_sample_root, planted_cases,
     AiRule, Case, CorpusRule, Expect, AI_DOMAIN,
 };
+use camerata_checks::ai_app::map_checker::MAP_RULE_IDS;
 use camerata_checks::arch_checker::{all_checkers, checker_applies};
 use serde_json::{json, Value};
 
@@ -49,7 +50,15 @@ fn rows_of(root: &std::path::Path, ai_ids: &HashSet<&str>) -> (Vec<Row>, Vec<Str
     failures.extend(views_disagree(&root.display().to_string(), &scan, &gate));
     let mut rows = scan;
     match map_rows(root, &corpus_ids) {
-        Ok(map) => rows.extend(map),
+        Ok(map) => {
+            // The inspection runs the map checks through one checker (#382), so their rows are
+            // already in the scan's view. The map read directly must say the same.
+            let (in_scan, only_on_map): (Vec<Row>, Vec<Row>) = map
+                .into_iter()
+                .partition(|r| MAP_RULE_IDS.contains(&r.rule_id.as_str()));
+            failures.extend(map_and_scan_disagree(&in_scan, &rows));
+            rows.extend(only_on_map);
+        }
         Err(e) => failures.push(e),
     }
     rows.sort();
