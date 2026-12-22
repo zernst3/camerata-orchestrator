@@ -28,8 +28,11 @@ const FIXES: &[Fix] = &[
         rule: "PYTHON-FASTAPI-PYDANTIC-MODELS-1",
         silent: &[
             "either as the return type annotation of the function or as `response_model`",
+            "A redirect, a file or a page needs no schema.",
         ],
         reported: &[
+            "A `Response` class as the annotation and `response_model=None` do not count as a schema, because FastAPI filters nothing by them",
+            "(a `Response` class or `response_model=None` names none)",
             "ORM objects and raw dicts are never accepted as request bodies",
             "with neither a return type annotation nor a `response_model`",
         ],
@@ -465,6 +468,31 @@ const FIXES: &[Fix] = &[
     },
 ];
 
+/// Code for a rule that reports correct code less often now: the unsafe file must still be
+/// reported and the right one must not. A model has to answer that, so here the pair is only
+/// kept honest: the fault is in the first file, it is not in the second one and the rule names it.
+struct Planted {
+    rule: &'static str,
+    unsafe_code: &'static str,
+    right_code: &'static str,
+    fault: &'static [&'static str],
+    named: &'static str,
+}
+
+const PLANTED: &[Planted] = &[
+    Planted {
+        rule: "PYTHON-FASTAPI-PYDANTIC-MODELS-1",
+        unsafe_code: include_str!("fixtures/corpus_fix_python_ci/fastapi_response_unsafe.py"),
+        right_code: include_str!("fixtures/corpus_fix_python_ci/fastapi_response_right.py"),
+        fault: &[
+            "return JSONResponse(jsonable_encoder(customer))",
+            "@app.get(\"/customers\", response_model=None)",
+        ],
+        named:
+            "`Response` class as the annotation and `response_model=None` do not count as a schema",
+    },
+];
+
 /// Everything of `rule` that an inspection hands to the model.
 fn judged_text(rule: &Rule) -> String {
     let mut text = vec![rule.title.clone()];
@@ -525,4 +553,24 @@ async fn corrected_rules_name_the_correct_form_and_keep_the_unsafe_one() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn each_planted_fault_is_named_by_its_rule_and_absent_from_the_right_code() {
+    let corpus = load_corpus_lenient(&corpus_path()).await.0;
+    for case in PLANTED {
+        let rule = corpus
+            .get_by_id(case.rule)
+            .expect("the rule is in the corpus");
+        assert!(
+            judged_text(rule).contains(case.named),
+            "{}: does not name its planted fault",
+            case.rule
+        );
+        let has = |code: &str, line: &str| code.lines().any(|l| l.trim() == line);
+        for line in case.fault {
+            assert!(has(case.unsafe_code, line), "{}: `{line}`", case.rule);
+            assert!(!has(case.right_code, line), "{}: `{line}`", case.rule);
+        }
+    }
 }
