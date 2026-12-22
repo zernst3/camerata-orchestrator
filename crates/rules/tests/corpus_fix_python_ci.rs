@@ -1,0 +1,100 @@
+//! Quarterly review 2027-Q1 (#1221), rules for Python, CI/CD, infrastructure code, tests,
+//! process, agents and integrations: the corrected texts stay corrected.
+//!
+//! Most of these rules are judged by a model that reads the rule text, so the text IS the check
+//! and no unit test can run it without a paid model call. What can be pinned is what the text
+//! tells the model. For each corrected rule:
+//!
+//! - `silent`: the text names the correct form that was reported before (or states the corrected
+//!   fact), so the model has the words to stay silent on it;
+//! - `reported`: the text still names the unsafe form, so the correction did not open a hole;
+//! - `gone`: the wrong sentence is not in the file anymore.
+//!
+//! `silent` and `reported` are looked up in what the model is given (title, `qualifies`, option
+//! labels, directives and remediation), `gone` in the whole file. The sources behind each row are
+//! in `docs/corpus-reviews/2027-Q1/fixes/python-ci.md`.
+
+use camerata_rules::{corpus_path, load_corpus_lenient, Rule};
+
+struct Fix {
+    rule: &'static str,
+    silent: &'static [&'static str],
+    reported: &'static [&'static str],
+    gone: &'static [&'static str],
+}
+
+const FIXES: &[Fix] = &[Fix {
+    rule: "PYTHON-FASTAPI-PYDANTIC-MODELS-1",
+    silent: &["either as the return type annotation of the function or as `response_model`"],
+    reported: &[
+        "ORM objects and raw dicts are never accepted as request bodies",
+        "with neither a return type annotation nor a `response_model`",
+    ],
+    gone: &[
+        "every endpoint that returns data declares a `response_model` Pydantic schema",
+        "directly with no response_model\"",
+        "https://fastapi.tiangolo.com/tutorial/request-body/",
+    ],
+}];
+
+/// Everything of `rule` that an inspection hands to the model.
+fn judged_text(rule: &Rule) -> String {
+    let mut text = vec![rule.title.clone()];
+    text.extend(rule.qualifies().map(str::to_string));
+    for option in &rule.options {
+        text.push(option.label.clone());
+        text.push(option.directive.clone());
+        text.extend(option.remediation.clone());
+    }
+    text.join("\n")
+}
+
+/// The raw rule file that declares `rule_id`.
+fn raw_file(rule_id: &str) -> String {
+    let wanted = format!("id = \"{rule_id}\"");
+    let mut folders = vec![corpus_path()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("a readable corpus folder") {
+            let path = entry.expect("a readable corpus entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "toml") {
+                let text = std::fs::read_to_string(&path).expect("a readable rule file");
+                if text.lines().any(|line| line == wanted) {
+                    return text;
+                }
+            }
+        }
+    }
+    panic!("no rule file declares {rule_id}");
+}
+
+#[tokio::test]
+async fn corrected_rules_name_the_correct_form_and_keep_the_unsafe_one() {
+    let corpus = load_corpus_lenient(&corpus_path()).await.0;
+    let mut wrong: Vec<String> = Vec::new();
+    for fix in FIXES {
+        let Some(rule) = corpus.get_by_id(fix.rule) else {
+            wrong.push(format!("{}: not in the corpus", fix.rule));
+            continue;
+        };
+        let judged = judged_text(rule);
+        for text in fix.silent {
+            if !judged.contains(text) {
+                wrong.push(format!("{}: does not say `{text}`", fix.rule));
+            }
+        }
+        for text in fix.reported {
+            if !judged.contains(text) {
+                wrong.push(format!("{}: no longer reports `{text}`", fix.rule));
+            }
+        }
+        let raw = raw_file(fix.rule);
+        for text in fix.gone {
+            if raw.contains(text) {
+                wrong.push(format!("{}: still says `{text}`", fix.rule));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
