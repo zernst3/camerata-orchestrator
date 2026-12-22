@@ -2612,6 +2612,8 @@ Nothing from them reaches a model prompt in the audit: its calibration line abou
 shape uses `detect_stack` over the files the audit holds, so it names the frameworks of the
 inspected files only (the report's stack does show `AI app`). The project grounding the in-project agents receive (`grounding::render_repo_digest`)
 reads the repo from disk and does name `AI app` from an unread file.
+It quotes the README and the agent files at the root only when they are the repository's own files,
+never through a link.
 
 Not detected, and to be named in the AI coverage statement (#725): a model reached through a proxy
 host this table does not list, a library imported in source with no dependency-file entry, a
@@ -10200,6 +10202,12 @@ the moment a client is built, and nothing copies a credential into process env (
 `set_var` hydration is gone), so a credential saved or replaced in the UI takes effect on the
 next call with no restart.
 
+Git, the scan tools, osv-scanner and every `claude` call are started without the three variables
+(`claude_cli::scrub_credentials_env`): they need no credential.
+A `.env` file sets only the names `.env.example` documents (`camerata_api_types::env_file`): it is
+found from the working folder, which can be a client's, so it cannot name a program to run, a
+library to load, a proxy, a data folder or a listen address.
+
 Because a saved value beats the env var, there is a way to remove one:
 `CredentialStore::delete` / `DELETE /api/credentials/:name` / the Remove button on a saved
 credential row. `API_KEY_FIX_HINT`, the one shared "missing key" hint, states the precedence.
@@ -11736,6 +11744,38 @@ repository path is made absolute once against the current folder, and is an erro
 is gone. Absolute paths are unaffected, and nothing changes while the folder exists.
 `client_source/current_folder_tests.rs` and `janitor_gone_folder_tests.rs` prove it in child
 processes whose current folder has been removed.
+
+**A repository's own filter commands never run.** `filter.<name>.clean`, `smudge` and `process` in
+a repository's own `.git/config` are commands git runs on a file's content when it compares or
+writes the working tree. `client_source/own_filters.rs` leaves them out: `open_trusted` removes the
+sections from the configuration in memory (the file is not changed), and `workspace::git_command`
+passes `--config-env` overrides to the system git. A filter the operator set up for the whole
+machine (`git lfs install`) keeps working. A file such a filter would have changed reads as it is
+on disk, so it can show as changed. The governance update (`apply_local`) also runs none of the
+repository's hooks when it switches branch and commits, and does not sign with a program the
+repository's configuration names.
+
+**A network step starts no program of the repository either.** Every fetch, pull and push in a
+folder goes through `workspace::git_network_step`: no hook, no sign-in program
+(`credential.helper`, `core.askPass`), no `core.sshCommand`, no push signing, no
+`core.alternateRefsCommand` and no `gc.recentObjectsHook` that the folder's own configuration names.
+It goes to the address the app gives and to no other: https is the only transport
+(`GIT_ALLOW_PROTOCOL`), a rewrite rule of the folder (`url.<base>.insteadOf`, `pushInsteadOf`) does
+not apply, submodules take no part, `fetch.bundleURI` is left out and a partial clone fetches no
+left-out object during the step (`GIT_NO_LAZY_FETCH`, for a git that knows it). A folder whose own
+configuration holds another `http.*` setting than a size, a time or a header (a proxy, `sslVerify`,
+a certificate) gets no network step: the error names the setting, which belongs in the operator's
+own git configuration. A folder whose `core.worktree` keeps its files in another folder gets neither
+a network step nor a governance write. The folder's own configuration is `.git/config`,
+`config.worktree` and every file they include. `tests/network_steps.rs` proves each case, and plants
+a program under every setting the installed git lists that can name one. Two network steps start
+outside this function, both in a clone the app makes, which has no configuration of the repository:
+the first clone (`clone_or_pull`) and the fetch of one commit (`client_source/remote.rs`
+`fetch_commit_from`, through gitoxide).
+Every git the app starts also leaves out `log.showSignature` and `merge.verifySignatures`, so
+reading a log or merging starts no signature program. The push of the governance branch records
+`origin` as the branch's remote, never the address it pushed to. The folder's log of ref changes
+names these steps `camerata`, so no address of a step is written there.
 
 **Through gitoxide (no git program):**
 

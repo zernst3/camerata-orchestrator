@@ -37,6 +37,7 @@ pub mod guard;
 pub mod handlers;
 pub mod ops;
 pub mod outside_runs;
+pub(crate) mod own_filters;
 pub mod purge;
 pub mod read;
 pub mod records;
@@ -69,6 +70,8 @@ mod list_lock_race_tests;
 mod list_reread_tests;
 #[cfg(test)]
 mod outside_runs_tests;
+#[cfg(all(test, unix))]
+mod own_filters_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]

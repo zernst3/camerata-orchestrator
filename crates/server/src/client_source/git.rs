@@ -56,12 +56,13 @@ pub async fn read(dir: &Path, args: &[&str]) -> Option<String> {
 /// Open the repository `dir` belongs to, found as git finds it (walking up from `dir`), in
 /// process through gitoxide: no system git is needed (#587). A repository git would refuse
 /// because another user owns it ("dubious ownership") is refused here too, so a read never
-/// reports more than git did.
+/// reports more than git did. The filter commands its own configuration defines are left out
+/// ([`super::own_filters`]).
 pub(crate) fn open_trusted(dir: &Path) -> Result<gix::Repository, String> {
     // gitoxide reads the process's current folder; a path that is already absolute must not
     // depend on it (a server started in a folder that was later removed still reads).
     let dir = camerata_checks::repo_path::absolute_for_gix(dir)?;
-    let repo = gix::discover(&dir)
+    let mut repo = gix::discover(&dir)
         .map_err(|e| format!("{} is not a git repository ({e})", dir.display()))?;
     if repo.git_dir_trust() != gix::sec::Trust::Full {
         return Err(format!(
@@ -69,6 +70,7 @@ pub(crate) fn open_trusted(dir: &Path) -> Result<gix::Repository, String> {
             repo.git_dir().display()
         ));
     }
+    super::own_filters::switch_off(&mut repo);
     Ok(repo)
 }
 
