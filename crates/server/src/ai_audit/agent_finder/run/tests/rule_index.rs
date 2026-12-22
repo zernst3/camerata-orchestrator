@@ -112,6 +112,11 @@ async fn a_not_applicable_answer_from_the_index_alone_needs_no_follow_up() {
     assert_eq!(answers.not_applicable_from_index, 2, "{answers:?}");
     assert_eq!(answers.not_applicable, 2, "{answers:?}");
     assert!(answers.rules_asked >= 2, "{answers:?}");
+    // #1126: no rule file was read, so every rule asked was given without its text.
+    assert_eq!(
+        answers.rules_text_not_given, answers.rules_asked,
+        "{answers:?}"
+    );
     // #885: the ledger keeps it in a field of its own beside the finder's coverage, never in the
     // runner notes (a section for spend the ledger cannot count).
     let mut ledger = crate::scan_ledger::ScanLedger::new();
@@ -124,6 +129,7 @@ async fn a_not_applicable_answer_from_the_index_alone_needs_no_follow_up() {
             "rules_asked": answers.rules_asked,
             "not_applicable": 2,
             "not_applicable_from_index": 2,
+            "rules_text_not_given": answers.rules_asked,
         }]),
         "{saved:#}"
     );

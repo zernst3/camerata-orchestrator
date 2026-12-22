@@ -67,16 +67,33 @@ const NO_FAULTS: Scale = Scale {
 /// The environment variable a lane sets to give the server a Claude Code session folder (#889).
 pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 
-/// What stands in for the model: the two seams the job reads when it starts.
+/// What stands in for the model: the two seams the job reads when it starts, and the replies of
+/// the steps that have no seam.
 #[derive(Clone)]
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
+    replies: Replies,
 }
+
+/// What a step that asks a model once (the chat, a mockup) answers in this test: the body the
+/// server sends the app after the model's reply, by the end of the request's path. Empty unless a
+/// test fills it with [`AppServer::reply_to`]; the step itself then does not run.
+type Replies = Arc<Mutex<HashMap<&'static str, String>>>;
 
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
+    let recorded = lock(&judgments.replies)
+        .iter()
+        .find(|(end, _)| req.method() == "POST" && req.uri().path().ends_with(**end))
+        .map(|(_, body)| body.clone());
+    if let Some(body) = recorded {
+        return Response::builder()
+            .header("content-type", "application/json")
+            .body(body.into())
+            .expect("a recorded reply");
+    }
     with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
@@ -337,6 +354,7 @@ pub struct AppServer {
     pub finder_gate: Arc<FinderGate>,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
+    replies: Replies,
     /// The refusing proxy's count when this server started, and when its stack had opened.
     refused_at_start: usize,
     refused_at_open: AtomicUsize,
@@ -396,7 +414,9 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
+        let replies = Replies::default();
         let judgments = Judgments {
+            replies: replies.clone(),
             model: Arc::new(BatchSeam::new(batches.clone())),
             finder: {
                 let shared = finder.clone();
@@ -461,6 +481,7 @@ impl AppServer {
             finder,
             finder_gate,
             batches,
+            replies,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
             dead_at_start,
@@ -474,6 +495,13 @@ impl AppServer {
 }
 
 impl AppServer {
+    /// Answer every POST whose path ends with `path_end` with `body`, as the server does once the
+    /// model has replied. (Used by the `clickthrough` binary; the other lanes build this file too.)
+    #[allow(dead_code)]
+    pub fn reply_to(&self, path_end: &'static str, body: &serde_json::Value) {
+        lock(&self.replies).insert(path_end, body.to_string());
+    }
+
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
     /// seed's. (Saving a provider key in the seed makes the app read that provider's model list.)
     pub fn opened(&self) {

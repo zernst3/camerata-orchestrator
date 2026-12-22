@@ -96,6 +96,7 @@ pub(crate) fn scan_report() -> ScanReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 
