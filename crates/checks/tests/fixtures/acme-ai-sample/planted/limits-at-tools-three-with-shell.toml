@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-tools-three-with-shell"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/support-agent.ts"
+marker = "planted: tools-three-with-shell"
+expect = "finding"

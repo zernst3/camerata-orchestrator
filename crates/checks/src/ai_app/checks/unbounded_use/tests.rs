@@ -67,7 +67,7 @@ fn a_call_that_lacks_two_limits_is_still_one_finding_that_names_both() {
         report.violations[0].message,
         "This model call has no limit on the length of the answer and no time limit. One answer \
          can run to the longest the model allows. Every part of it is billed. When the \
-         provider is slow or down, the request waits with no end and the user sees nothing."
+         provider is slow or down, the request waits with no end."
     );
 }
 
@@ -142,6 +142,22 @@ fn a_limit_the_code_does_not_settle_is_one_note_and_never_a_finding() {
     }
 }
 
+/// A call gives one row: what is open on a call with a finding is said in the finding.
+#[test]
+fn a_finding_names_what_is_still_open_on_the_same_call() {
+    let source = "export const ask = (q) => fetch(\"https://api.openai.com/v1/chat/completions\", { method: \"POST\", body: JSON.stringify({ model: \"gpt-4o\", messages: [] }) });\n";
+    let report = report(&[("src/ask.ts", source)]);
+    assert_eq!(report.violations.len(), 1, "{report:?}");
+    assert!(report.coverage_notes.is_empty(), "{report:?}");
+    assert_eq!(
+        report.violations[0].message,
+        "This model call has no limit on the length of the answer. One answer can run to the \
+         longest the model allows. Every part of it is billed. Not determined for this call: \
+         time limit (the code sets none, and whether the place it runs in ends a long request by \
+         itself is not shown in the code)."
+    );
+}
+
 /// Two limits open on one call are one note that names both.
 #[test]
 fn two_open_limits_are_one_note_that_names_both() {
@@ -149,10 +165,10 @@ fn two_open_limits_are_one_note_that_names_both() {
     let report = report(&[("src/a.ts", source)]);
     let text = report.coverage_notes[0].reason.as_str();
     assert!(
-        text.starts_with("limit on the length of the answer: "),
+        text.starts_with("limit on the length of the answer ("),
         "{text}"
     );
-    assert!(text.contains("; time limit: "), "{text}");
+    assert!(text.contains("; time limit ("), "{text}");
 }
 
 /// One app that sets the limits in two correct ways, with one call that has none.
@@ -243,15 +259,18 @@ fn a_browser_call_the_browser_rule_leaves_alone_is_reported_here() {
     );
 }
 
-/// No other checker of this build answers the rule or reports the same places.
+/// No other checker of this build reports the same places.
 #[test]
-fn no_pattern_checker_reports_the_same_places() {
+fn no_other_checker_reports_the_same_places() {
     let files = owned(&[("src/ask.ts", NOTHING), ("src/two.ts", NO_CAP)]);
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
     };
-    for checker in all_checkers() {
+    let others = all_checkers()
+        .into_iter()
+        .filter(|c| !c.rule_ids().contains(&RULE_MODEL_USE_BOUNDED));
+    for checker in others {
         let same: Vec<_> = checker
             .check(&repo)
             .into_iter()

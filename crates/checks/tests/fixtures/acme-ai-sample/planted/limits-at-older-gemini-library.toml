@@ -1,0 +1,7 @@
+# A call another story planted, whose limits the code does not settle.
+id = "limits-at-older-gemini-library"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "web/app/api/assist/route.ts"
+marker = "genAI.getGenerativeModel("
+expect = "not determined"

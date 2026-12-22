@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-runtime-edge-function"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "supabase/functions/draft-reply/index.ts"
+marker = "planted: runtime-edge-function"
+expect = "finding"

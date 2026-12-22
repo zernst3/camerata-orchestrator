@@ -1,0 +1,7 @@
+# The same agent, which stops after a number of steps.
+id = "limits-agent-with-no-end-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/invoice_agent_counted.py"
+marker = "planted: limits-agent-with-no-end-twin"
+expect = "no finding"

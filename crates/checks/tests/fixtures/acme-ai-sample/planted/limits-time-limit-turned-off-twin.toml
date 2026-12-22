@@ -1,0 +1,7 @@
+# The same call with a longer time limit.
+id = "limits-time-limit-turned-off-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/dunning_letter_timed.py"
+marker = "planted: limits-time-limit-turned-off-twin"
+expect = "no finding"

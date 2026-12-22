@@ -191,6 +191,16 @@ impl<'a, 't, S: Syntax> Reader<'a, 't, S> {
         if S::is_identifier(object) {
             return self.key_of_name(object, key);
         }
+        // `Object.freeze({ .. })` is the object itself.
+        if S::is_call(object)
+            && S::callee(object).is_some_and(|c| {
+                matches!(self.compact(c).as_str(), "Object.freeze" | "Object.seal")
+            })
+        {
+            if let Shown::Value(inner) = self.positional(object, 0) {
+                return self.key(inner, key);
+            }
+        }
         if S::LANG == SdkLang::Python && S::is_call(object) {
             let class = self.callee_name(object);
             if class == "dict" || class.starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -387,11 +397,14 @@ impl<'a, 't, S: Syntax> Reader<'a, 't, S> {
         match value.kind() {
             "number" | "integer" | "float" => self.literal(value, zero_is_none),
             "unary_expression" | "unary_operator" => {
-                // `-1` is how some libraries spell "no limit".
-                if self.compact(value).starts_with('-') {
-                    Number::Off
-                } else {
-                    Number::Open(COMPUTED.to_string())
+                let text = self.compact(value);
+                let of = value.child_by_field_name("argument");
+                match (text.chars().next(), of) {
+                    // `-1` is how some libraries spell "no limit".
+                    (Some('-'), _) => Number::Off,
+                    // `+process.env.LIMIT` makes a number of a setting.
+                    (Some('+'), Some(of)) => self.converted(of, zero_is_none, hops),
+                    _ => Number::Open(COMPUTED.to_string()),
                 }
             }
             "identifier" | "shorthand_property_identifier" => self.name(value, zero_is_none, hops),
@@ -511,6 +524,20 @@ impl<'a, 't, S: Syntax> Reader<'a, 't, S> {
             return Number::Off;
         }
         let (base, path) = self.base_of(value);
+        if self.is_self(base) {
+            let [Some(field)] = path.as_slice() else {
+                return Number::Open(
+                    "it is held in an object whose value is not shown".to_string(),
+                );
+            };
+            return match self.field_values(base, field).as_slice() {
+                [only] => self.number_at(*only, zero_is_none, hops + 1),
+                _ => Number::Open(format!(
+                    "it is {} of the object, which the class does not set once",
+                    names::shown(field)
+                )),
+            };
+        }
         if !S::is_identifier(base) {
             return Number::Open("it is held in an object whose value is not shown".to_string());
         }
@@ -544,6 +571,48 @@ impl<'a, 't, S: Syntax> Reader<'a, 't, S> {
             Resolved::Several => Number::Open(format!("{shown} is given a value more than once")),
             Resolved::Free => Number::Open(format!("{shown} is not made in this file")),
         }
+    }
+
+    /// `this` or `self`.
+    pub(crate) fn is_self(&self, node: Node<'_>) -> bool {
+        node.kind() == "this" || (node.kind() == "identifier" && self.text(node) == "self")
+    }
+
+    /// The values the class around `at` gives `this.name` or `self.name`, `null` left out: a
+    /// field with a value, and each assignment.
+    pub(crate) fn field_values(&self, at: Node<'t>, name: &str) -> Vec<Node<'t>> {
+        let mut class = at.parent();
+        while let Some(n) = class {
+            if matches!(
+                n.kind(),
+                "class_declaration" | "class" | "abstract_class_declaration" | "class_definition"
+            ) {
+                break;
+            }
+            class = n.parent();
+        }
+        let Some(class) = class else {
+            return Vec::new();
+        };
+        let mut values = Vec::new();
+        for node in crate::extract::ecma_walk::descendants(class) {
+            self.step(1);
+            let value = match node.kind() {
+                "public_field_definition" | "field_definition" => node
+                    .child_by_field_name("name")
+                    .or_else(|| node.child_by_field_name("property"))
+                    .filter(|n| self.text(*n) == name)
+                    .and_then(|_| node.child_by_field_name("value")),
+                "assignment_expression" | "assignment" => node
+                    .child_by_field_name("left")
+                    .and_then(|l| S::member_parts(l, self.source))
+                    .filter(|(object, prop)| *prop == name && self.is_self(*object))
+                    .and_then(|_| node.child_by_field_name("right")),
+                _ => None,
+            };
+            values.extend(value.filter(|v| !is_nothing(S::inner(*v), self.source)));
+        }
+        values
     }
 
     fn uses_a_parameter(&self, value: Node<'t>) -> bool {
@@ -696,7 +765,7 @@ fn may_name_any_key(member: Node<'_>) -> bool {
 }
 
 /// Whether `target` is written: the left side of an assignment, or deleted.
-fn is_written(target: Node<'_>) -> bool {
+pub(crate) fn is_written(target: Node<'_>) -> bool {
     let Some(parent) = target.parent() else {
         return false;
     };

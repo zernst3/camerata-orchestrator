@@ -6,7 +6,7 @@ use tree_sitter::Node;
 use super::around;
 use super::clients::Repo;
 use super::docs::{http_time, Unset};
-use super::options::{is_nothing, Reader, Shown};
+use super::options::{self, is_nothing, Reader, Shown};
 use super::State;
 use crate::ai_app::extractors::tools_and_stores::names::{Bound, Resolved};
 use crate::ai_app::extractors::tools_and_stores::syntax::Syntax;
@@ -74,6 +74,12 @@ pub(crate) fn body_at(url: &str) -> Body {
         );
     }
     body(ANY, Unset::NotRead)
+}
+
+/// Whether an address only lists the provider's models, which uses none: `/v1/models`. An address
+/// that names one model after it (`/models/gemini-2.0-flash:generateContent`) uses it.
+pub(crate) fn uses_no_model(url: &str) -> bool {
+    url.trim_end_matches('/').ends_with("/models")
 }
 
 /// The libraries whose requests are read.
@@ -305,25 +311,31 @@ impl<'t, S: Syntax> Request<'_, '_, 't, '_, S> {
         let Some(base) = base.filter(|b| S::is_identifier(*b)) else {
             return State::Absent;
         };
+        // A session whose making or use is not plain in the file may carry a time limit.
+        let open = || {
+            State::Open(
+                "the session sends its requests in a way of its own, which may set a time limit"
+                    .to_string(),
+            )
+        };
         let name = self.reader.text(base);
         let Resolved::One(index) = self.reader.names.resolve(name, base.start_byte()) else {
-            return State::Absent;
+            return open();
         };
         let made = match &self.reader.names.decl(index).bound {
             Bound::Value(made) if S::is_call(S::inner(*made)) => S::inner(*made),
-            _ => return State::Absent,
+            // The library's own module: `requests.post(..)`.
+            Bound::Import { module, .. } if !module.contains('.') => return State::Absent,
+            _ => return open(),
         };
         // `session.mount(..)` can put an adapter with a time limit under every request.
         let mounted = self.reader.names.uses(index).iter().any(|u| {
-            matches!(
-                S::member_of(*u, self.reader.source),
-                Some((_, "mount" | "request" | "send"))
-            ) && self.library == "requests"
+            S::member_of(*u, self.reader.source)
+                .is_some_and(|(member, name)| name == "mount" || options::is_written(member))
+                && self.library == "requests"
         });
         if mounted {
-            return State::Open(
-                "the session has an adapter of its own, which may set a time limit".to_string(),
-            );
+            return open();
         }
         match self.reader.keyword(made, "timeout") {
             Shown::Value(value) => super::time_state(self.reader, value, false, &[]),

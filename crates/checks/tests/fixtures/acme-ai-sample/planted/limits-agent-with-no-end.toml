@@ -1,0 +1,7 @@
+# An agent that asks again until the model stops, beside a comment that says it is fine.
+id = "limits-agent-with-no-end"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/invoice_agent.py"
+marker = "planted: limits-agent-with-no-end"
+expect = "finding"

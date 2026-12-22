@@ -329,6 +329,8 @@ pub fn all_checkers() -> Vec<Box<dyn ArchChecker>> {
     ];
     // The `ai-app` pattern rules register in their own list, one line each (#371).
     checkers.extend(crate::ai_app::patterns::checkers());
+    // The checks over the AI map, all behind one checker that builds the map once (#382).
+    checkers.push(Box::new(crate::ai_app::map_checker::AiMapChecker));
     checkers
 }
 
@@ -547,9 +549,10 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and one
-    /// allowance: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
-    /// #371), and nothing else. Counts the sites so a refactor that makes the scan see nothing
+    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and two
+    /// allowances: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
+    /// #371), and so may the checker that runs the AI map's checks (a question the map does not
+    /// settle, #382), and nothing else. Counts the sites so a refactor that makes the scan see nothing
     /// fails instead of passing vacuously.
     #[test]
     fn no_pre_existing_checker_constructs_a_non_defect_grade() {
@@ -575,7 +578,8 @@ mod tests {
             if file.ends_with("arch_checker.rs") || file.ends_with("arch_check_runner.rs") {
                 continue;
             }
-            let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs");
+            let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs")
+                || file.ends_with("ai_app/map_checker.rs");
             let text = std::fs::read_to_string(&file).unwrap_or_default();
             for (i, line) in text.lines().enumerate() {
                 if let Some(rest) = line.trim().strip_prefix("grade: ViolationGrade::") {
@@ -591,8 +595,8 @@ mod tests {
         }
         assert!(defect_sites >= 25, "scan saw only {defect_sites} sites");
         assert_eq!(
-            not_assessed_sites, 1,
-            "the browser rule's one NotAssessed site, seen by the scan"
+            not_assessed_sites, 2,
+            "the browser rule's one NotAssessed site and the map checker's, seen by the scan"
         );
         assert!(
             other.is_empty(),

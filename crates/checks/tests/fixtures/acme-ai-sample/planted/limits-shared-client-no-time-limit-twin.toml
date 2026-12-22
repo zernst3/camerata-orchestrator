@@ -1,0 +1,7 @@
+# The time limit is on the shared client in the other file.
+id = "limits-shared-client-no-time-limit-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/server/letters/refund-letter-timed.ts"
+marker = "planted: limits-shared-client-no-time-limit-twin"
+expect = "no finding"

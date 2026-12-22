@@ -23,7 +23,7 @@ use crate::extract::ecma_walk::{descendants, is_function_like, named_children};
 use crate::model_calls::table::SdkLang;
 
 /// How many names, helpers and files a client is followed through.
-const MAX_HOPS: usize = 6;
+const MAX_HOPS: usize = 16;
 
 /// What the construction of one client says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,11 +156,7 @@ impl<'r> Repo<'r> {
         };
         let names = S::names(&tree, source);
         let reader = Reader::<S>::new(&names, source, file);
-        let finder = Finder {
-            reader: &reader,
-            repo: self,
-            path,
-        };
+        let finder = Finder::new(&reader, self, path);
         let root = tree.root_node();
         let name = match S::LANG {
             SdkLang::Python => export.to_string(),
@@ -301,6 +297,8 @@ pub(crate) struct Finder<'f, 'a, 't, 'r, S> {
     pub(crate) reader: &'f Reader<'a, 't, S>,
     pub(crate) repo: &'f Repo<'r>,
     pub(crate) path: &'f str,
+    /// The clients of each value read once. `None` while it is being read, which ends a circle.
+    seen: RefCell<HashMap<usize, Option<Clients>>>,
 }
 
 /// What a call's receiver is.
@@ -310,7 +308,16 @@ pub(crate) struct Receiver {
     pub(crate) copy: State,
 }
 
-impl<'t, S: Syntax> Finder<'_, '_, 't, '_, S> {
+impl<'f, 'a, 't, 'r, S: Syntax> Finder<'f, 'a, 't, 'r, S> {
+    pub(crate) fn new(reader: &'f Reader<'a, 't, S>, repo: &'f Repo<'r>, path: &'f str) -> Self {
+        Finder {
+            reader,
+            repo,
+            path,
+            seen: RefCell::new(HashMap::new()),
+        }
+    }
+
     /// The client `call` is made on, through `client.withOptions({..})`.
     pub(crate) fn receiver(&self, call: Node<'t>, family: Family) -> Receiver {
         let mut copy = State::Absent;
@@ -324,7 +331,7 @@ impl<'t, S: Syntax> Finder<'_, '_, 't, '_, S> {
             // `this.client.chat..`: the member that holds the client.
             if let Some((object, name)) = S::member_parts(current, self.reader.source) {
                 let object = S::inner(object);
-                if is_self(object, self.reader) {
+                if self.reader.is_self(object) {
                     return Receiver {
                         clients: self.of_field(object, name, 0),
                         copy,
@@ -333,12 +340,7 @@ impl<'t, S: Syntax> Finder<'_, '_, 't, '_, S> {
                 current = object;
                 continue;
             }
-            if S::is_call(current)
-                && matches!(
-                    self.reader.callee_name(current).as_str(),
-                    "withOptions" | "with_options" | "copy"
-                )
-            {
+            if S::is_call(current) && self.copies_a_client(current) {
                 if copy == State::Absent {
                     copy = self.client_time(current, family);
                 }
@@ -360,20 +362,40 @@ impl<'t, S: Syntax> Finder<'_, '_, 't, '_, S> {
 
     /// The clients a value holds.
     fn of_value(&self, value: Node<'t>, hops: usize) -> Clients {
+        let value = S::inner(value);
+        if let Some(known) = self.seen.borrow().get(&value.id()) {
+            return known
+                .clone()
+                .unwrap_or_else(|| Clients::Unknown(ELSEWHERE.to_string()));
+        }
+        self.seen.borrow_mut().insert(value.id(), None);
+        let found = self.read_value(value, hops);
+        self.seen
+            .borrow_mut()
+            .insert(value.id(), Some(found.clone()));
+        found
+    }
+
+    fn read_value(&self, value: Node<'t>, hops: usize) -> Clients {
         self.reader.step(1);
         let unknown = || Clients::Unknown(ELSEWHERE.to_string());
         if hops > MAX_HOPS {
             return unknown();
         }
-        let value = S::inner(value);
         if S::is_call(value) {
             if let Some(client) = self.construction(value) {
                 return Clients::Known(vec![client]);
+            }
+            if let Some(copies) = self.copied(value, hops) {
+                return copies;
             }
             return self.returned(value, hops + 1);
         }
         if S::is_identifier(value) {
             return self.of_name(self.reader.text(value), value.start_byte(), hops + 1);
+        }
+        if is_function_like(value) {
+            return self.of_function(value, hops + 1);
         }
         let branches = match value.kind() {
             "ternary_expression" | "conditional_expression" => self.reader.branches(value),
@@ -427,6 +449,8 @@ impl<'t, S: Syntax> Finder<'_, '_, 't, '_, S> {
                     Clients::Unknown("the client is one the caller passes in".to_string())
                 }
                 Bound::Import { module, export } => self.of_import(module, export.as_deref(), hops),
+                // Reached through the import of a helper the call runs: what it returns.
+                Bound::Function(function) => self.of_function(*function, hops + 1),
                 _ => unknown(),
             },
             // `let client; ... client = new OpenAI()`, or one client in each branch of an `if`.
@@ -523,38 +547,35 @@ impl<'t, S: Syntax> Finder<'_, '_, 't, '_, S> {
 
     /// The clients a class keeps in `this.name` or `self.name`.
     fn of_field(&self, at: Node<'t>, name: &str, hops: usize) -> Clients {
-        let mut class = at.parent();
-        while let Some(n) = class {
-            if matches!(
-                n.kind(),
-                "class_declaration" | "class" | "abstract_class_declaration" | "class_definition"
-            ) {
-                break;
-            }
-            class = n.parent();
+        self.all(self.reader.field_values(at, name), hops + 1)
+    }
+
+    /// `client.withOptions({ timeout })`: a copy with some options of its own.
+    fn copies_a_client(&self, call: Node<'t>) -> bool {
+        matches!(
+            self.reader.callee_name(call).as_str(),
+            "withOptions" | "with_options" | "copy"
+        )
+    }
+
+    /// The clients a copy is made of, with the time limit the copy sets.
+    fn copied(&self, call: Node<'t>, hops: usize) -> Option<Clients> {
+        if !self.copies_a_client(call) {
+            return None;
         }
-        let Some(class) = class else {
-            return Clients::Unknown(ELSEWHERE.to_string());
+        let callee = S::callee(call).map(S::inner)?;
+        let (object, _) = S::member_parts(callee, self.reader.source)?;
+        let Clients::Known(clients) = self.of_value(object, hops + 1) else {
+            return None;
         };
-        let mut values = Vec::new();
-        for node in descendants(class) {
-            self.reader.step(1);
-            let value = match node.kind() {
-                "public_field_definition" | "field_definition" => node
-                    .child_by_field_name("name")
-                    .or_else(|| node.child_by_field_name("property"))
-                    .filter(|n| self.reader.text(*n) == name)
-                    .and_then(|_| node.child_by_field_name("value")),
-                "assignment_expression" | "assignment" => node
-                    .child_by_field_name("left")
-                    .and_then(|l| S::member_parts(l, self.reader.source))
-                    .filter(|(object, prop)| *prop == name && is_self(*object, self.reader))
-                    .and_then(|_| node.child_by_field_name("right")),
-                _ => None,
-            };
-            values.extend(value.filter(|v| !is_nothing(S::inner(*v), self.reader.source)));
-        }
-        self.all(values, hops + 1)
+        let copy = |mut client: Client| {
+            match self.client_time(call, client.family) {
+                State::Absent => {}
+                time => client.time = time,
+            }
+            client
+        };
+        Some(Clients::Known(clients.into_iter().map(copy).collect()))
     }
 
     /// The client a call constructs, when its class comes from an SDK with clients.
@@ -674,11 +695,6 @@ fn provider_of(family: Family) -> Option<&'static str> {
         Family::Mistral => Some("mistral"),
         _ => None,
     }
-}
-
-/// `this` or `self`.
-fn is_self<S: Syntax>(node: Node<'_>, reader: &Reader<'_, '_, S>) -> bool {
-    node.kind() == "this" || (node.kind() == "identifier" && reader.text(node) == "self")
 }
 
 /// Whether a name is declared with no value (`let client;`).

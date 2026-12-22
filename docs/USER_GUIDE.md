@@ -550,7 +550,18 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    "Found in:" with up to three signals and "and N more", for example "package.json (openai)",
    "package.json (openai, dev dependency)", "npm:openai in supabase/functions/chat/index.ts" or
    "calls api.openai.com in src/ai.ts". The chip says only that the repo was detected as an AI
-   app; there are no AI rules (the `ai-app` domain) to propose yet. A repo with no such signal
+   app. The AI rules (the `ai-app` domain) are recommended for it:
+   - **Browser code never calls a model provider with the app's key.**
+   - **Model calls and agents have limits.** Each call that asks a model for text has a limit on
+     the length of the answer and a time limit, and an agent has a limit on its steps. The
+     inspection reads this from the code, with no model and at no cost. You get one row for each
+     call, which names every limit that is missing: medium for an agent with no step limit, low
+     for the others. A limit the library sets by itself counts, such as the 10 minutes of the
+     OpenAI and Anthropic libraries. Where the code does not show whether there is a limit (a
+     value a caller passes in, a gateway, a request made with `fetch` and no time limit) the row
+     is under **Not assessed** with the reason, and it is never a finding.
+
+   A repo with no such signal
    shows no chip and no line, and a package only named like a library (`openai-notes`) does not
    count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
@@ -2727,7 +2738,7 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
+- **All rules**: the full corpus (**457 rules across 23 domains** as of 2026-12-06: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -2760,7 +2771,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-456 corpus rules are emit-only.** For the operator, that means:
+457 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.

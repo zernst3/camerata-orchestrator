@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-edge-function-provider-fetch"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "supabase/functions/greeting/index.ts"
+marker = "planted: edge-function-provider-fetch"
+expect = "finding"

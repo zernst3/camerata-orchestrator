@@ -362,6 +362,36 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/ai_app/extractors/call_context/limits/docs.rs",
+        "the limits extractor's table of library defaults (#382): it names the publishers' pages, \
+         one of which has a request path in its address, and sends nothing",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/http.rs",
+        "the limits extractor's table of request addresses (#382): it matches an address in the \
+         client's source text to the key that holds the output limit, and sends nothing",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/plain_http.rs",
+        "the limits extractor's plain HTTP tests (#382): made-up client source that calls model API \
+         hosts, read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/extractors/call_context/limits/tests/output_cap.rs",
+        "the limits extractor's tests (#382): made-up client source with a provider address as a \
+         client option, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/checks/unbounded_use/tests.rs",
+        "the bounded use rule's tests (#382): made-up client source that calls a model API host \
+         with fetch, read as text",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/plain_http_shapes.rs",
         "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
          call model API hosts with fetch, axios, ky, got, requests and httpx, read as text \

@@ -1,0 +1,7 @@
+# A call another story planted, which sets no limit on its answer.
+id = "limits-at-runtime-app-router-component-undetermined"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "next-site/src/components/SiteHelper.tsx"
+marker = "planted: runtime-app-router-component-undetermined"
+expect = "finding"

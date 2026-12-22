@@ -126,7 +126,7 @@ fn read_file<S: Syntax>(
     let file = File {
         reader: &reader,
         repo,
-        path,
+        finder: Finder::new(&reader, repo, path),
         loops: Loops::new(&reader, model_calls),
     };
     let limits = sites
@@ -165,7 +165,7 @@ fn method_node<'t, S: Syntax>(
 struct File<'f, 'a, 't, 'r, S> {
     reader: &'f Reader<'a, 't, S>,
     repo: &'f Repo<'r>,
-    path: &'f str,
+    finder: Finder<'f, 'a, 't, 'r, S>,
     loops: Loops<'f, 'a, 't, S>,
 }
 
@@ -197,12 +197,9 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
             operation: site.operation.value().copied(),
             provider: site.provider.value().map(String::as_str),
         });
-        let finder = Finder {
-            reader: self.reader,
-            repo: self.repo,
-            path: self.path,
-        };
-        let receiver = family.has_client().then(|| finder.receiver(call, family));
+        let receiver = family
+            .has_client()
+            .then(|| self.finder.receiver(call, family));
         let clients = receiver.as_ref().map(|r| &r.clients);
 
         let output = self.output(call, family, &docs, clients);
@@ -237,7 +234,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
                 .iter()
                 .find_map(|c| c.on_the_way.clone())
                 .map_or(State::Absent, State::Open),
-            None if family.is_model_object() && self.set_later(&docs.output) => {
+            None if family.is_model_object() && self.set_later() => {
                 State::Open("a limit is set on the model object after it is made".to_string())
             }
             None => State::Absent,
@@ -245,17 +242,19 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         (state, docs.output.unset)
     }
 
-    /// Whether the code sets one of the limit's keys on a model object after it is made: bound
+    /// Whether the code sets an output limit on a model object after it is made: bound
     /// in any file, or given to one of its calls in this one.
-    fn set_later(&self, limit: &Limit) -> bool {
-        let keys: Vec<&str> = limit
-            .places
-            .iter()
-            .filter_map(|p| match p {
-                Place::Request(path) | Place::SecondArgument(path) => path.last().copied(),
-            })
-            .collect();
-        if self.repo.binds_later(&keys) {
+    fn set_later(&self) -> bool {
+        // Every spelling the table's libraries use, since each passes unknown keys on.
+        let keys = &[
+            "maxTokens",
+            "maxCompletionTokens",
+            "maxOutputTokens",
+            "max_tokens",
+            "max_completion_tokens",
+            "max_output_tokens",
+        ];
+        if self.repo.binds_later(keys) {
             return true;
         }
         const CALLS: &[&str] = &[
@@ -298,6 +297,14 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
                     && self.only_calls_that_wait()
                 {
                     unset = Unset::NoLimit;
+                }
+            }
+        }
+        if let (State::Absent, Some((Clients::Known(clients), _))) = (&state, receiver) {
+            // A gateway may end a request that nothing in the code ends.
+            if !matches!(unset, Unset::Library(_)) {
+                if let Some(why) = clients.iter().find_map(|c| c.on_the_way.clone()) {
+                    state = State::Open(why);
                 }
             }
         }
@@ -454,7 +461,12 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         if request.makes_a_client() {
             return all_open("the requests are made on this HTTP client, which is not followed");
         }
-        let format = http::body_at(&request.url());
+        let url = request.url();
+        if http::uses_no_model(&url) {
+            let none = || (State::Absent, Unset::NotNeeded);
+            return limits_of(none(), none(), none(), None);
+        }
+        let format = http::body_at(&url);
         let body = request.body();
         let read = |path: &[&str]| match &body {
             Shown::Value(object) => self.reader.path(*object, path),

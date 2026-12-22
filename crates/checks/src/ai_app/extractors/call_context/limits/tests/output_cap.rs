@@ -389,3 +389,35 @@ fn a_call_of_an_unknown_kind_is_open_on_every_limit() {
         "open / library / open"
     );
 }
+
+/// A limit an object keeps: set once in its class, with a default or from a number.
+#[test]
+fn a_cap_held_on_the_object_is_followed_to_where_it_is_set() {
+    let py = |init: &str, value: &str| {
+        format!("from openai import OpenAI\nclient = OpenAI()\nclass Bot:\n    def __init__(self{init}):\n        self.limit = {value}\n    def ask(self, q):\n        return client.chat.completions.create(model=\"gpt-4o\", messages=[], max_tokens=self.limit)\n")
+    };
+    let cases = [
+        (
+            "a default",
+            py(", limit=1024", "limit"),
+            "set:7 / library / n/a",
+        ),
+        ("a number", py("", "900"), "set:7 / library / n/a"),
+        (
+            "the caller's",
+            py(", limit", "limit"),
+            "open / library / n/a",
+        ),
+        ("none", py(", limit=None", "limit"), "open / library / n/a"),
+    ];
+    let cases: Vec<(&str, &str, &str)> =
+        cases.iter().map(|(n, s, w)| (*n, s.as_str(), *w)).collect();
+    table("app/bot.py", &cases);
+    assert_eq!(
+        one(
+            "src/bot.ts",
+            "import OpenAI from \"openai\";\nconst openai = new OpenAI();\nexport class Bot {\n  private limit = 900;\n  ask() {\n    return openai.chat.completions.create({ model: \"gpt-4o\", messages: [], max_tokens: this.limit });\n  }\n}\n"
+        ),
+        "set:6 / library / n/a"
+    );
+}

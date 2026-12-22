@@ -9,9 +9,10 @@
 //! - **Not set**, and the library documents that there is no limit then (or the code turns it
 //!   off): part of the finding.
 //! - **Anything else** (a value the caller passes in, a client made in a file the map did not
-//!   follow, a default that was not read): one coverage note at the call, never a finding.
+//!   follow, a default that was not read): not determined, never a finding.
 //!
-//! One finding per call, whichever limits are missing (PO ruling on #374, 2026-12-22). The limit
+//! One row per call: one finding, whichever limits are missing (PO ruling on #374, 2026-12-22),
+//! or one coverage note. A limit that is open on a call with a finding is named in the finding. The limit
 //! on how often one user can call an endpoint is its own rule (#1625).
 //!
 //! # No double report
@@ -58,12 +59,11 @@ impl AiMapCheck for UnboundedUseCheck {
             let answers = answers(&site.limits);
             if let Some(violation) = finding(site, &answers) {
                 report.violations.push(violation);
-            }
-            if let Some(reason) = open_questions(&answers) {
+            } else if let Some(open) = open_questions(&answers) {
                 report.coverage_notes.push(CoverageNote {
                     rule_id: RULE_MODEL_USE_BOUNDED.to_string(),
                     entry: Some(site.id().clone()),
-                    reason,
+                    reason: Reason::new(open).unwrap_or_else(|_| Reason::not_extracted()),
                 });
             }
         }
@@ -174,6 +174,9 @@ fn finding(site: &CallSite, answers: &[(Limit, Answer)]) -> Option<ArchViolation
             ));
         }
     }
+    if let Some(open) = open_questions(answers) {
+        message.push_str(&format!(" Not determined for this call: {open}."));
+    }
     let severity = if missing.iter().any(|(limit, _)| *limit == Limit::Steps) {
         SEVERITY_MEDIUM
     } else {
@@ -203,9 +206,9 @@ fn consequence(limit: Limit, site: &CallSite) -> String {
         Limit::Output => "One answer can run to the longest the model allows. Every part of it \
                           is billed."
             .to_string(),
-        Limit::Time => "When the provider is slow or down, the request waits with no end and the \
-                        user sees nothing."
-            .to_string(),
+        Limit::Time => {
+            "When the provider is slow or down, the request waits with no end.".to_string()
+        }
         Limit::Steps => {
             let place = match &site.limits.agent_loop {
                 Some(at) if at.line != site.location().line => format!(
@@ -232,19 +235,17 @@ fn joined(parts: &[&str]) -> String {
     }
 }
 
-/// The one coverage note of a call whose limits the map does not settle, naming each.
-fn open_questions(answers: &[(Limit, Answer)]) -> Option<Reason> {
+/// What the map does not settle about a call, each limit with its reason. Said once: in the
+/// call's finding when it has one, otherwise in its coverage note.
+fn open_questions(answers: &[(Limit, Answer)]) -> Option<String> {
     let parts: Vec<String> = answers
         .iter()
         .filter_map(|(limit, answer)| match answer {
-            Answer::Open(reason) => Some(format!("{}: {reason}", label(*limit))),
+            Answer::Open(reason) => Some(format!("{} ({reason})", label(*limit))),
             _ => None,
         })
         .collect();
-    if parts.is_empty() {
-        return None;
-    }
-    Reason::new(parts.join("; ")).ok()
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 fn label(limit: Limit) -> &'static str {

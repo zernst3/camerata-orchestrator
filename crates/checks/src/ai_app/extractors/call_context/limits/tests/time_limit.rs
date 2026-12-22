@@ -89,6 +89,11 @@ fn a_library_with_no_default_needs_one_in_the_code() {
             "set:3 / open / n/a",
         ),
         (
+            "the app's own proxy, which may end it",
+            ts("{ httpOptions: { baseUrl: \"/api/ai\" } }", "", plain),
+            "set:3 / open / n/a",
+        ),
+        (
             "client settings from elsewhere",
             ts("options", "", plain),
             "set:3 / open / n/a",
@@ -204,5 +209,16 @@ fn the_ai_sdk_with_no_timeout_is_open() {
     ];
     let cases: Vec<(&str, &str, &str)> =
         cases.iter().map(|(n, s, w)| (*n, s.as_str(), *w)).collect();
+    table("src/ask.ts", &cases);
+}
+
+#[test]
+fn common_ways_to_write_a_setting_are_read() {
+    let cases = [
+        ("a plus sign that makes a number", "import OpenAI from \"openai\";\nconst openai = new OpenAI({ timeout: +process.env.LIMIT! });\nexport const ask = () => openai.chat.completions.create({ model: \"gpt-4o\", messages: [], max_tokens: 5 });\n", "set:3 / set:2 / n/a"),
+        ("frozen settings", "import OpenAI from \"openai\";\nconst LIMITS = Object.freeze({ max_tokens: 5 });\nconst openai = new OpenAI();\nexport const ask = () => openai.chat.completions.create({ model: \"gpt-4o\", messages: [], ...LIMITS });\n", "set:2 / library / n/a"),
+        ("a copy of the client in a name", "import OpenAI from \"openai\";\nconst openai = new OpenAI();\nconst quick = openai.withOptions({ timeout: 5000 });\nexport const ask = () => quick.chat.completions.create({ model: \"gpt-4o\", messages: [], max_tokens: 5 });\n", "set:4 / set:3 / n/a"),
+        ("a copy that sets something else", "import OpenAI from \"openai\";\nconst openai = new OpenAI({ timeout: 9000 });\nconst patient = openai.withOptions({ maxRetries: 9 });\nexport const ask = () => patient.chat.completions.create({ model: \"gpt-4o\", messages: [], max_tokens: 5 });\n", "set:4 / set:2 / n/a"),
+    ];
     table("src/ask.ts", &cases);
 }

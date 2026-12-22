@@ -141,3 +141,17 @@ fn the_python_module_as_a_client_has_the_default() {
         "set:3 / library / n/a"
     );
 }
+
+/// A helper in another file that makes the client once and keeps it.
+#[test]
+fn a_helper_of_another_file_that_keeps_its_client_is_followed() {
+    let kept = "import OpenAI from \"openai\";\nlet kept: OpenAI | null = null;\nexport function getClient(): OpenAI {\n  if (!kept) {\n    kept = new OpenAI({ timeout: 9000 });\n  }\n  return kept;\n}\n";
+    let arrow = "import OpenAI from \"openai\";\nexport const getClient = () => new OpenAI({ timeout: 9000 });\n";
+    let ask = "import { getClient } from \"./client\";\nexport const ask = () => {\n  const openai = getClient();\n  return openai.chat.completions.create({ model: \"gpt-4o\", messages: [] });\n};\n";
+    for (source, line) in [(kept, 5), (arrow, 2)] {
+        assert_eq!(
+            one_of(&[("src/ask.ts", ask), ("src/client.ts", source)]),
+            format!("none / set:src/client.ts:{line} / n/a")
+        );
+    }
+}

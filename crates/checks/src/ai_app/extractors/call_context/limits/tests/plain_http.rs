@@ -197,6 +197,32 @@ fn a_tool_loop_over_plain_http_is_found() {
     );
 }
 
+/// A request that only asks which models there are uses no model.
+#[test]
+fn a_request_that_uses_no_model_needs_no_limit() {
+    for call in [
+        "fetch(\"https://api.openai.com/v1/models\", { method: \"HEAD\" })",
+        "fetch(\"https://api.openai.com/v1/models\")",
+    ] {
+        assert_eq!(
+            one(
+                "src/status.ts",
+                &format!("export const up = () => {call};\n")
+            ),
+            "n/a / n/a / n/a",
+            "{call}"
+        );
+    }
+    // Gemini's addresses name a model under the same word.
+    assert_eq!(
+        one(
+            "src/ask.ts",
+            "export const ask = (b) => fetch(\"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent\", { method: \"POST\", body: JSON.stringify({ contents: b }) });\n"
+        ),
+        "none / open / n/a"
+    );
+}
+
 /// A host handed to a helper of another file: nothing about the request is shown.
 #[test]
 fn a_request_the_map_does_not_read_is_open() {
@@ -206,5 +232,17 @@ fn a_request_the_map_does_not_read_is_open() {
             &format!("import {{ callModel }} from \"./http\";\nexport const ask = (q) => callModel(\"{URL}\", q);\n")
         ),
         "open / open / open"
+    );
+}
+
+/// A session whose own request function is replaced may carry a time limit in it.
+#[test]
+fn a_session_with_a_replaced_function_is_open() {
+    assert_eq!(
+        one(
+            "app/ask.py",
+            &format!("import requests\nfrom functools import partial\nsession = requests.Session()\nsession.post = partial(session.post, timeout=9)\ndef ask(q):\n    return session.post(\"{URL}\", json={{\"model\": \"gpt-4o\", \"messages\": [], \"max_tokens\": 5}})\n")
+        ),
+        "set:6 / open / n/a"
     );
 }

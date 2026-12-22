@@ -206,6 +206,40 @@ pub fn views_disagree(label: &str, scan: &[Row], gate: &[Row]) -> Option<String>
     })
 }
 
+/// A failure when the inspection's rows of the map rules are not the rows the map checks give
+/// when they are run over the map directly. An open question is a coverage note there and a
+/// not-assessed row in the inspection, at the same place.
+pub fn map_and_scan_disagree(map: &[Row], scan: &[Row]) -> Option<String> {
+    let key = |r: &Row| {
+        (
+            r.rule_id.clone(),
+            r.file.clone(),
+            r.line,
+            r.is_finding(),
+            if r.is_finding() {
+                r.severity.clone()
+            } else {
+                String::new()
+            },
+        )
+    };
+    let mut on_map: Vec<_> = map.iter().map(key).collect();
+    let mut in_scan: Vec<_> = scan
+        .iter()
+        .filter(|r| {
+            camerata_checks::ai_app::map_checker::MAP_RULE_IDS.contains(&r.rule_id.as_str())
+        })
+        .map(key)
+        .collect();
+    on_map.sort();
+    in_scan.sort();
+    (on_map != in_scan).then(|| {
+        format!(
+            "the map checks and the inspection disagree.\n  map: {on_map:?}\n  scan: {in_scan:?}"
+        )
+    })
+}
+
 /// How bad a severity is, for the bounds check. An unknown word ranks above everything, so it
 /// fails a ceiling instead of passing quietly.
 fn rank(severity: &str) -> u8 {

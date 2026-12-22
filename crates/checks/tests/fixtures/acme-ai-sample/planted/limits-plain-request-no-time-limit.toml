@@ -1,0 +1,7 @@
+# A request over plain HTTP with a library that has no time limit of its own.
+id = "limits-plain-request-no-time-limit"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/raw_request.py"
+marker = "planted: limits-plain-request-no-time-limit"
+expect = "finding"

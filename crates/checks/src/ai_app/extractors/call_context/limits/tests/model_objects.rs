@@ -97,3 +97,18 @@ fn llama_index_sets_some_limits_itself() {
         ],
     );
 }
+
+/// A limit bound under any spelling of the key leaves the object open.
+#[test]
+fn a_limit_bound_under_another_spelling_is_seen() {
+    for key in ["max_tokens", "maxTokens", "maxOutputTokens"] {
+        assert_eq!(
+            one_of(&[(
+                "src/llm.ts",
+                format!("import {{ ChatOpenAI }} from \"@langchain/openai\";\nexport const llm = new ChatOpenAI({{ model: \"gpt-4o\" }}).bind({{ {key}: 5 }});\n").as_str()
+            )]),
+            "open / library / n/a",
+            "{key}"
+        );
+    }
+}

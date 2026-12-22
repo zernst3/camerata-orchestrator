@@ -31,14 +31,16 @@
 //!
 //! The map is built through the registry behind the `ai-app` domain gate, by
 //! [`crate::model_calls::model_call_inventory`] (#835), with every file an extractor could not
-//! read in its `unread` list. The inspection does not build it yet: no check is registered on
-//! the map, and the run record and the package read it once the coverage statement (#725) and
-//! the package sections land.
+//! read in its `unread` list. The inspection runs the checks on the map through one checker
+//! ([`map_checker`], #382), which builds the map from the files it is handed. The run record and
+//! the package read the map itself once the coverage statement (#725) and the package sections
+//! land.
 
 pub mod checks;
 // Crate-private (#835): the map is built through `model_calls::model_call_inventory`.
 pub(crate) mod extractors;
 pub mod inventory;
+pub mod map_checker;
 pub mod patterns;
 pub mod registry;
 

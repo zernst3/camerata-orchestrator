@@ -1,0 +1,7 @@
+# The same request with a time limit for the connection and for the answer.
+id = "limits-plain-request-no-time-limit-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/raw_request_timed.py"
+marker = "planted: limits-plain-request-no-time-limit-twin"
+expect = "no finding"

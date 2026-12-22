@@ -1,0 +1,7 @@
+# One call with no limit on the length of the answer.
+id = "limits-no-cap"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/faq-answer.ts"
+marker = "planted: limits-no-cap"
+expect = "finding"
