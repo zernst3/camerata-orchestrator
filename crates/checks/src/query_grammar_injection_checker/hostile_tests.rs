@@ -165,3 +165,43 @@ fn a_second_filter_on_the_line_is_read_too() {
     );
     assert!(v.iter().any(|r| r.grade == ViolationGrade::Defect), "{v:?}");
 }
+
+#[test]
+fn a_replacement_that_leaves_the_separators_is_no_check() {
+    assert_high_defects(&[
+        (
+            "a.ts",
+            "db.or(`name.eq.${encodeURIComponent(req.query.q)}`);\n",
+        ),
+        (
+            "a.ts",
+            "db.or(`name.eq.${req.query.q.replace(/\\s+/g, ' ')}`);\n",
+        ),
+        (
+            "a.ts",
+            "db.or(`name.eq.\"${req.query.q.replace(/\"/g, '')}\"`);\n",
+        ),
+        (
+            "a.ts",
+            "db.or(`name.eq.${req.query.q.replaceAll(',', '')}`);\n",
+        ),
+        (
+            "a.py",
+            "q = re.sub(r'\\s+', ' ', request.args['q'])\nrows = db.or_('name.eq.' + q)\n",
+        ),
+    ]);
+    assert_open(&[
+        (
+            "a.ts",
+            "db.or(`name.eq.${req.query.q.replace(/[,()]/g, '')}`);\n",
+        ),
+        (
+            "a.ts",
+            "db.or(`name.eq.${req.query.q.replace(/[^a-z0-9]/gi, '')}`);\n",
+        ),
+        (
+            "a.py",
+            "q = re.sub(r'[^a-z]', '', request.args['q'])\nrows = db.or_('name.eq.' + q)\n",
+        ),
+    ]);
+}

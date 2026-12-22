@@ -4,7 +4,7 @@ use super::guard::{checks, is_checked};
 use super::scope::{
     all_bindings, binding_above, bindings_between, bound_value, has_word, indent_of, is_name,
 };
-use super::text::{closing_bracket, code_chars, is_literal, operands, ways};
+use super::text::{closing_bracket, code_chars, is_literal, operands, split_top_level, ways};
 
 /// How many bindings a value is followed through.
 const STEPS: usize = 6;
@@ -106,6 +106,7 @@ const KEEPS_THE_TEXT: &[&str] = &[
     "escapeHtml",
     "escape_html",
     "encodeURI",
+    "encodeURIComponent",
 ];
 
 /// Reads of the session that check it with the server or its signature.
@@ -359,9 +360,31 @@ fn names_input(path: &str, value: &str) -> bool {
 
 /// Whether the value goes through a call that may check or clean it.
 fn changes_the_text(code: &[String], value: &str) -> bool {
-    calls_in(value)
+    calls_in(value).iter().any(|name| {
+        if REPLACES.contains(&name.as_str()) {
+            return takes_out_separators(value);
+        }
+        !keeps_the_text(name) && !is_own_plain_function(code, name)
+    })
+}
+
+const REPLACES: &[&str] = &["replace", "replaceAll", "sub"];
+
+/// Whether the replacements in `value` leave no comma and no bracket: they take these out, or
+/// everything but a list of characters.
+fn takes_out_separators(value: &str) -> bool {
+    let patterns: String = REPLACES
         .iter()
-        .any(|name| !keeps_the_text(name) && !is_own_plain_function(code, name))
+        .flat_map(|name| value.match_indices(name).map(|(at, name)| at + name.len()))
+        .filter_map(|end| value[end..].strip_prefix('('))
+        .map(|rest| {
+            let first = split_top_level(rest, ',').into_iter().next();
+            first.unwrap_or_default()
+        })
+        .collect();
+    patterns.contains("[^")
+        || patterns.contains("\\W")
+        || (patterns.contains(',') && patterns.contains(')'))
 }
 
 /// The names of the calls in `text`; `JSON.parse` keeps its first part, a schema's `parse` is
