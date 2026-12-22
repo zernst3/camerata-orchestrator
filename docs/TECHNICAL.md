@@ -207,7 +207,9 @@ replaced; disregard it for current code.
 
 `camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
 
-In tests: a crate's own unit tests run with every part on. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
+Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is taken off reports, saved drafts and the Rules screen while `governed_development` is off; the library rule with the same id stays. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
+
+In tests: a crate's own unit tests run with every part on, except where a test switches them off; `version_one_path_tests` walks version 1 from a new project to the client package with all of them off. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
 
 ## Enforcement model overview
 
@@ -8565,7 +8567,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check (`check-sources --strict` is the link check). | `check`: 0 printed, 1 the watermark file or the framework registry could not be read. `check-sources --strict`: 1 when any cited source did not check out |
 | `camerata stories`, `run`, `uows`, `assign`, `rescan-changes`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
-| `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
+| `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. They belong to governed development and are refused unless `CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true`. | |
 
 The `integrity-gate` flag help in `main.rs` still says the ledger is `<repo>/.camerata-scan-ledger.json`.
 That is the pre 2026-10-18 location. The ledger is in the state folder (below); `inspect` prints its

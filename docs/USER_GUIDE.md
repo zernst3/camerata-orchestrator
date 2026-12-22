@@ -52,13 +52,13 @@ This version has one path: rules, checks, AI review, one result file, one table 
 
 | Flag | What it switches off |
 |---|---|
-| `governed_development` | Units of work, issues, agent runs that write code, remediation runs |
+| `governed_development` | Units of work, issues, agent runs that write code, remediation runs, the proposed integration contract across repositories, and the demo commands (`camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live`) |
 | `design_canvas` | The design canvas |
 | `routines` | Routines, their escalations and their scheduler |
 | `scheduled_inspections` | Schedules, Schedule health and `camerata schedule` |
 | `create_app` | A new app from a template |
-| `repo_git_writes` | Commit, branch, cherry-pick, push and pull requests from the app |
-| `emit_rules_to_repos` | Writing rules into a repository |
+| `repo_git_writes` | Commit, create a branch, cherry-pick, push and pull requests from the app. Switching to a branch the clone already has stays on: it is how you choose the branch to inspect |
+| `emit_rules_to_repos` | Writing rules into a repository. Adopting a convention stays on: it saves the rule to the project |
 | `deep_security_review` | The advisory extra security report |
 | `walkthrough` | The guided walkthrough |
 | `rule_updates` | Rule updates and drift |
@@ -632,7 +632,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    run with nothing left out still says "Everything in scope was checked."
 
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
-   not check out or select a branch for the operator. Switch branches first if the operator wants a different branch
+   not check out or select a branch for the operator. Switch branches first (**Repository Workspace**, click a branch on the repository card) if the operator wants a different branch
    scanned.
 
    **The scan follows the operator's `.gitignore`** (gitignore-aware walking). For git repos, Camerata walks
