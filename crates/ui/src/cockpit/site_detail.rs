@@ -1736,6 +1736,9 @@ pub(crate) struct RulingsDone {
     pub replaced: usize,
     /// The refusals, in the server's words.
     pub refused: Vec<String>,
+    /// How many rows kept a decision made elsewhere after the lane read them (#1713): said once
+    /// for all of them, not as a refusal each.
+    pub kept: usize,
 }
 
 impl RulingsDone {
@@ -1750,9 +1753,16 @@ impl RulingsDone {
     /// Whether a refusal says a row was out of date (#798), so the lane must read its rows again
     /// even when nothing was decided.
     pub(crate) fn reads_again(&self) -> bool {
-        self.refused
-            .iter()
-            .any(|m| camerata_ui_core::edits::replaces::read_again_after(m))
+        self.kept > 0
+            || self
+                .refused
+                .iter()
+                .any(|m| camerata_ui_core::edits::replaces::read_again_after(m))
+    }
+
+    /// What the toast says when rows kept a decision made elsewhere (#1713).
+    pub(crate) fn kept_toast(&self) -> Option<String> {
+        camerata_ui_core::edits::replaces::kept_elsewhere_sentence(self.kept)
     }
 }
 
@@ -1774,6 +1784,9 @@ pub(crate) async fn post_rulings(
                     done.replaced += 1;
                 }
                 done.last = Some((decision, note));
+            }
+            Err(message) if camerata_ui_core::edits::replaces::decided_since(&message) => {
+                done.kept += 1;
             }
             Err(message) => done.refused.push(message),
         }

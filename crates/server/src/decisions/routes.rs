@@ -56,6 +56,7 @@ fn store_refusal(e: &DecisionStoreError) -> Response {
         DecisionStoreError::EmptyNode(_)
         | DecisionStoreError::AlreadyRevoked(_)
         | DecisionStoreError::AckNeedsIgnored(_)
+        | DecisionStoreError::DecidedSince
         | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
         DecisionStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,
         DecisionStoreError::Corrupt => StatusCode::SERVICE_UNAVAILABLE,
@@ -231,6 +232,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // or the reviewer decided against a screen that is out of date (fail closed).
             if let Some(sent) = sent {
                 if pending.as_deref() != Some(sent) {
+                    // The stale one is gone because the row was decided: say that one.
+                    if state.decisions.decided_since(id, req) {
+                        return store_refusal(&DecisionStoreError::DecidedSince);
+                    }
                     return refusal(
                         StatusCode::CONFLICT,
                         REPLACES_CHANGED_CODE,
@@ -399,6 +404,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 place_ruling_refusal(&reviewed, node_id, head.as_deref(), &written, &with_held)
             {
                 return refused;
+            }
+            // Every row the screen meant to write was decided on the row itself since: nothing is
+            // left for the group decision, and the rows keep theirs (#1713).
+            if written.is_empty() && !kept_own.is_empty() {
+                return store_refusal(&DecisionStoreError::DecidedSince);
             }
             state
                 .decisions

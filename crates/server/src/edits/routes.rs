@@ -79,6 +79,7 @@ fn decision_refusal(e: &DecisionStoreError) -> Response {
         DecisionStoreError::EmptyNode(_)
         | DecisionStoreError::AlreadyRevoked(_)
         | DecisionStoreError::AckNeedsIgnored(_)
+        | DecisionStoreError::DecidedSince
         | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
         DecisionStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,
         DecisionStoreError::Corrupt => StatusCode::SERVICE_UNAVAILABLE,
@@ -637,6 +638,7 @@ pub(crate) async fn post_merge(
         .get(req.key.trim())
         .cloned();
     let decision = NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces,
         ruling_scope: None,

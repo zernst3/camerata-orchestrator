@@ -13,6 +13,9 @@
 //!   (no scan rows yet, or the server down) leaves the draft as it was.
 //! - The sync loop is per key. A change the store refuses is remembered and shown, and the next
 //!   key goes on. Only an unreachable store ends the pass.
+//! - A row decided elsewhere after this screen read it keeps that decision (#1713). The store
+//!   refuses the change, the sync reads the store again, and the screen takes what is there. A
+//!   change queued while the store could not be read is held to the same rule when it is read.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,8 +23,8 @@ use std::collections::HashMap;
 use camerata_api_types::decisions::{DecisionsResp, MigrateDraftReq, NewDecisionReq};
 
 use crate::decisions::{
-    dispositions_from_decisions, migration_request, overlay_pending, Availability, BridgeOp,
-    DecisionBridge, DraftQueue, Refusal,
+    decided_elsewhere, dispositions_from_decisions, migration_request, overlay_pending,
+    Availability, BridgeOp, DecisionBridge, DraftQueue, Refusal, TakenRow,
 };
 use crate::triage::Disposition;
 
@@ -48,6 +51,9 @@ pub enum OpError {
     /// the old decisions back (`409 no_rows`). The store is reachable and correct; it is not an
     /// outage, and the draft's queue stays as it is until rows exist.
     NoRows(String),
+    /// The row was decided elsewhere after the screen read it (`409 decided_since`, #1713). The
+    /// store kept that decision; `message` is its reason.
+    DecidedSince(String),
 }
 
 /// The store, as the UI reaches it.
@@ -80,6 +86,9 @@ pub struct Loaded {
     pub bridge: DecisionBridge,
     /// The banner to draw, when the state is not Live.
     pub banner: Option<&'static str>,
+    /// The queued changes left out because their row was decided elsewhere while the store could
+    /// not be read here (#1713): each row shows the decision the store holds.
+    pub kept: Vec<String>,
 }
 
 impl Loaded {
@@ -135,11 +144,19 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
     let stored = dispositions_from_decisions(&got.decisions);
     // Right after a migration the draft's entries were the old ones, now in the store; otherwise
     // they are changes waiting to be stored.
-    let pending = if migrated_now {
+    let mut pending = if migrated_now {
         HashMap::new()
     } else {
         queue.pending.clone()
     };
+    // Entries held back are under their old keys, so they are compared with nothing.
+    let kept = match &queue.last_known {
+        Some(last_known) if !held_back => decided_elsewhere(last_known, &pending, &stored),
+        _ => Vec::new(),
+    };
+    for key in &kept {
+        pending.remove(key);
+    }
     let mut bridge = DecisionBridge::from_decisions(&got.decisions);
     bridge.restore_stamps(&queue.stamps, &pending);
     if held_back {
@@ -152,6 +169,7 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
         shown: overlay_pending(stored, &pending),
         bridge,
         banner: None,
+        kept,
     }
 }
 
@@ -161,6 +179,7 @@ fn unreachable_store(queue: &DraftQueue) -> Loaded {
             shown: overlay_pending(last_known.clone(), &queue.pending),
             bridge: DecisionBridge::from_last_known(last_known, queue),
             banner: Some(LAST_KNOWN_BANNER),
+            kept: Vec::new(),
         },
         None => Loaded {
             shown: queue
@@ -171,6 +190,7 @@ fn unreachable_store(queue: &DraftQueue) -> Loaded {
                 .collect(),
             bridge: DecisionBridge::unknown(queue.clone()),
             banner: Some(UNKNOWN_BANNER),
+            kept: Vec::new(),
         },
     }
 }
@@ -187,31 +207,60 @@ pub struct SyncOutcome {
     /// Every site decision the store recorded in this run, by key, in order, with whether it
     /// replaced a stale decision (#1007). A key decided twice is here twice.
     pub posted: Vec<(String, bool)>,
+    /// The rows that took the store's decision when it was read again (#1713), `kept` on each
+    /// that kept a decision made elsewhere over the change this screen asked for.
+    pub taken: Vec<TakenRow>,
 }
 
+impl SyncOutcome {
+    /// How many rows kept a decision made elsewhere.
+    pub fn kept_count(&self) -> usize {
+        self.taken.iter().filter(|r| r.kept).count()
+    }
+}
+
+/// How often one sync reads the store again: a store that keeps changing under it is left to the
+/// next sync, and the refusal stands on the screen until then.
+const MAX_READS: usize = 3;
+
 /// Make the requests the bridge plans until the store equals the screen, re-reading the screen
-/// after every pass. `site_of` names a key in words for an error. The borrow of `bridge` is never
-/// held across a request.
-pub async fn sync_decisions<T, D, S>(
+/// after every pass. `take` puts the rows that took the store's decision on the screen (#1713); it
+/// is called before the screen is read again. `site_of` names a key in words for an error. The
+/// borrow of `bridge` is never held across a request.
+pub async fn sync_decisions<T, D, K, S>(
     bridge: &RefCell<DecisionBridge>,
     t: &T,
     desired: D,
+    take: K,
     site_of: S,
 ) -> SyncOutcome
 where
     T: DecisionTransport,
     D: Fn() -> HashMap<String, Disposition>,
+    K: Fn(&[TakenRow]),
     S: Fn(&str) -> String,
 {
     let mut out = SyncOutcome::default();
     if !bridge.borrow_mut().begin() {
         return out;
     }
+    let mut reads = 0;
     'passes: loop {
         let want = desired();
         let ops = bridge.borrow().next_ops(&want);
         if ops.is_empty() {
-            break;
+            if reads == MAX_READS || !bridge.borrow().needs_reading(&want) {
+                break;
+            }
+            reads += 1;
+            // Not read: the refusals stand on the screen, and the next sync reads again.
+            let Some(got) = t.fetch().await else {
+                break;
+            };
+            let taken = bridge.borrow_mut().read_again(&got.decisions, &desired());
+            take(&taken);
+            out.taken.extend(taken);
+            continue;
         }
         for op in ops {
             let result = match &op {
@@ -253,10 +302,11 @@ where
                 }
                 (Ok(None), BridgeOp::Post { .. }) => {}
                 (Err(OpError::Refused { message, .. } | OpError::NoRows(message)), op) => {
-                    let key = match op {
-                        BridgeOp::Post { key, .. } | BridgeOp::Revoke { key, .. } => key,
-                    };
-                    bridge.borrow_mut().nack(op, &site_of(key), &message);
+                    bridge.borrow_mut().nack(op, &site_of(op.key()), &message);
+                }
+                (Err(OpError::DecidedSince(message)), op) => {
+                    let site = site_of(op.key());
+                    bridge.borrow_mut().nack_decided_since(op, &site, &message);
                 }
                 (Err(OpError::Unreachable(e)), _) => {
                     out.unreachable = Some(e);

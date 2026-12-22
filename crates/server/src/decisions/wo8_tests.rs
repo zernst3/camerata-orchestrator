@@ -60,6 +60,7 @@ fn report_of(rows: Vec<Finding>) -> ScanReport {
 
 fn req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,

@@ -116,6 +116,10 @@ mod queue_replaced;
 #[path = "clickthrough/open_finished_inspection.rs"]
 mod open_finished_inspection;
 
+/// #1713: with two windows on one project, a group decision in one keeps the rows the other decided.
+#[path = "clickthrough/two_windows.rs"]
+mod two_windows;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

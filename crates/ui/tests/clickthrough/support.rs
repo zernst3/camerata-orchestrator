@@ -650,6 +650,25 @@ pub struct Stack {
 }
 
 impl Stack {
+    /// Open the page again in a second window of the same browser and go on in it, as a reviewer
+    /// with two windows on one project does. Answers the window left behind, for
+    /// [`Self::use_window`].
+    pub fn open_second_window(&mut self) -> Arc<Tab> {
+        let second = self._browser.new_tab().expect("a second window");
+        second.set_default_timeout(PATIENCE);
+        let first = std::mem::replace(&mut self.tab, second);
+        self.load_page();
+        first
+    }
+
+    /// Go on in `window`; answers the one left. Chrome draws only the window in front.
+    pub fn use_window(&mut self, window: Arc<Tab>) -> Arc<Tab> {
+        window
+            .bring_to_front()
+            .expect("the window comes to the front");
+        std::mem::replace(&mut self.tab, window)
+    }
+
     /// Close every open undo window: the undo clock jumps past the five seconds. Until a test calls
     /// this, no window closes, however slow the machine is.
     pub fn close_undo_windows(&self) {

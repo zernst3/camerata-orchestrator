@@ -297,6 +297,13 @@ pub fn refusal_message(status: u16, body: &[u8]) -> String {
     }) {
         return camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE.to_string();
     }
+    // The row was decided elsewhere since it was read (#1713): the same for these words.
+    if serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
+        v.get("code").and_then(|c| c.as_str())
+            == Some(camerata_api_types::decisions::DECIDED_SINCE_CODE)
+    }) {
+        return camerata_api_types::decisions::DECIDED_SINCE_MESSAGE.to_string();
+    }
     if let Ok(e) = serde_json::from_slice::<ReviewViewError>(body) {
         return e.message;
     }

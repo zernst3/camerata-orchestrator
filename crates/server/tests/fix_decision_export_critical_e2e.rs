@@ -133,6 +133,7 @@ async fn post_body(
 
 fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,

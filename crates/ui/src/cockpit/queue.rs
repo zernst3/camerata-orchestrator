@@ -1200,6 +1200,9 @@ pub(crate) fn QueueHost(
                 if let Some(text) = done.replaced_toast(st) {
                     toast.call((crate::toast::ToastKind::Info, text));
                 }
+                if let Some(text) = done.kept_toast() {
+                    toast.call((crate::toast::ToastKind::Info, text));
+                }
                 for message in done.refused {
                     toast.call((crate::toast::ToastKind::Error, message));
                 }
@@ -1251,7 +1254,9 @@ pub(crate) fn QueueHost(
                                 TreeUndo::for_batch(
                                     &recorded.decision.id,
                                     camerata_ui_core::tree::batch::committed_row_count(
-                                        &plan, &also,
+                                        &plan,
+                                        &recorded.decision,
+                                        &also,
                                     ),
                                     p.state,
                                     crate::cockpit::undo_clock::now_ms(epoch),
@@ -1266,6 +1271,9 @@ pub(crate) fn QueueHost(
                                     &camerata_ui_core::tree::batch::head_rule_name(&plan),
                                 ),
                             ));
+                            if let Some(text) = super::tree::kept_toast(&plan, &recorded.decision) {
+                                toast.call((crate::toast::ToastKind::Info, text));
+                            }
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
                             after_write.call(());
@@ -1285,11 +1293,7 @@ pub(crate) fn QueueHost(
                         }
                         // The place changed under the screen (#1215): say so, close the prompt
                         // and read the queue again.
-                        Err(failure)
-                            if camerata_api_types::decisions::is_members_changed(
-                                &failure.message,
-                            ) =>
-                        {
+                        Err(failure) if super::tree::screen_was_out_of_date(&failure.message) => {
                             prompt.set(None);
                             toast.call((crate::toast::ToastKind::Error, failure.message));
                             after_write.call(());

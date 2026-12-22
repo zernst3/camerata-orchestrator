@@ -36,6 +36,9 @@ mod migrate;
 #[cfg(test)]
 mod replaces_tests;
 pub(crate) mod routes;
+mod seen;
+#[cfg(test)]
+mod seen_tests;
 pub(crate) mod stale;
 #[cfg(test)]
 mod tests;
@@ -100,6 +103,8 @@ pub enum DecisionStoreError {
     NeededMeNeedsSite(String),
     #[error("decision {0} was already acknowledged by the client")]
     AlreadyAcknowledged(String),
+    #[error("{}", camerata_api_types::decisions::DECIDED_SINCE_MESSAGE)]
+    DecidedSince,
     #[error(
         "the decision file for this project is damaged and was moved aside; nothing was changed"
     )]
@@ -124,6 +129,7 @@ impl DecisionStoreError {
             Self::AckNeedsWho => "ack_needs_who",
             Self::NeededMeNeedsSite(_) => "needed_me_needs_site",
             Self::AlreadyAcknowledged(_) => "already_acknowledged",
+            Self::DecidedSince => camerata_api_types::decisions::DECIDED_SINCE_CODE,
             Self::Corrupt => "store_corrupt",
             Self::Persist(_) => "persist_failed",
         }
@@ -307,6 +313,13 @@ impl DecisionStore {
             .filter(|r| !r.is_empty())
             .map(str::to_string);
         self.mutate(project_id, |pd| {
+            // Checked under the lock the record is written under, so two windows that decide the
+            // same row at the same moment cannot both find it as they last saw it (#1713).
+            match seen::check(&pd.decisions, key, req) {
+                seen::Seen::UpToDate => {}
+                seen::Seen::SentAgain(there) => return Ok(*there),
+                seen::Seen::DecidedSince => return Err(DecisionStoreError::DecidedSince),
+            }
             if let Some(earlier) = &replaces {
                 if !pd
                     .decisions

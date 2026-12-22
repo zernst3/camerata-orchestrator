@@ -7610,6 +7610,38 @@ in `crates/ui/tests/clickthrough.rs` reads the bar's place once the first press 
 harness scrolls a target to the middle of the view before it presses, and the second press of a
 double click lands where the pointer is after that scroll.
 
+### A decision names the one the screen last saw on the row (#1713)
+
+With two windows open on a project, a group decision made in one used to write over a decision made
+by name in the other: the second window still showed the row undecided and nothing compared the two.
+
+- Every site decision the app sends says what the screen has of the row:
+  `NewDecisionReq.seen_decision`, `undecided` or the id of the live decision. The Queue's
+  write-through fills it from what it last read (`DecisionBridge::seen` in
+  `crates/ui-core/src/decisions.rs`), the review lanes from the row (`seen_decision` in
+  `crates/ui-core/src/edits/replaces.rs`). A request without it (an older client, a script) is
+  recorded as before.
+- `check` in `crates/server/src/decisions/seen.rs` compares it with the live decision inside the
+  store's lock. Another one live is refused with 409 `decided_since` and nothing is recorded
+  (`DECIDED_SINCE_CODE` and its words in `crates/api-types/src/decisions.rs`). The same request sent
+  again (its answer was lost) gets the record it already made. The app's merge is such a request; the
+  `/merge` route, which no screen calls, names no decision and is not checked.
+- A group decision on a node (`record_node`) needs no such field: it already leaves out every row
+  decided on the row itself. When every row of it was, the answer is `decided_since` too.
+- The Queue then reads the store again (`sync_decisions`, at most three times in one run). The rows
+  decided elsewhere take the decision that is there (`crates/ui-core/src/decisions/elsewhere.rs`),
+  the undo bar forgets them, the rest of the group is written and a toast says how many rows kept
+  their own (`kept_elsewhere_sentence`). A change that waited in the draft while the store could not
+  be read is compared the same way when it can be read again.
+- The Tree, the Escalations lane, the stacked view and the detail say the same sentence and read
+  their rows again. The undo bar of a group counts only the rows that were written.
+- Not covered: a group decision over another window's GROUP decision. It is a later ruling on the
+  same node, it replaces the earlier one and both records stay.
+
+Tests: `crates/server/src/decisions/seen_tests.rs` (two clients on one server),
+`crates/ui-core/src/decision_sync/tests/elsewhere.rs` and the click-throughs in
+`crates/ui/tests/clickthrough/two_windows.rs`.
+
 ### A fresh decision names the stale decision it replaces (#798)
 
 A moved row shows a decision of its old key as stale (`apply_to` in

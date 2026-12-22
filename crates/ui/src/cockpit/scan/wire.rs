@@ -926,6 +926,12 @@ pub(super) async fn refusal_of(
     {
         return OpError::NoRows(body.map(|e| e.message).unwrap_or_default());
     }
+    if let Some(e) = body
+        .as_ref()
+        .filter(|e| e.code == camerata_api_types::decisions::DECIDED_SINCE_CODE)
+    {
+        return OpError::DecidedSince(e.message.clone());
+    }
     let message = body
         .map(|e| e.message)
         .unwrap_or_else(|| format!("the server answered {status}"));
@@ -1040,11 +1046,22 @@ pub(super) struct DecisionSync {
     pub(super) project_id: Signal<String>,
     /// The sites in words, for an error that names one (`path:line`).
     pub(super) sites: Signal<std::collections::HashMap<String, String>>,
+    /// The rows that last took a decision made elsewhere (#1713), for the Queue table.
+    pub(super) taken: Signal<Vec<camerata_ui_core::decisions::TakenRow>>,
+    pub(super) toasts: Signal<Vec<crate::toast::Toast>>,
+}
+
+/// Say how many rows kept a decision made elsewhere over the one this screen asked for (#1713).
+fn say_kept(toasts: Signal<Vec<crate::toast::Toast>>, kept: usize) {
+    if let Some(text) = camerata_ui_core::edits::replaces::kept_elsewhere_sentence(kept) {
+        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, text);
+    }
 }
 
 impl DecisionSync {
     /// Store what the screen has changed, and say what was refused. Errors are returned as the
-    /// text the reviewer reads.
+    /// text the reviewer reads. A row decided elsewhere since this screen read it takes that
+    /// decision, and a toast says how many did (#1713).
     pub(super) async fn flush(
         &self,
         dispositions: Signal<std::collections::HashMap<String, Disposition>>,
@@ -1053,10 +1070,19 @@ impl DecisionSync {
             project_id: self.project_id.peek().clone(),
         };
         let sites = self.sites;
-        camerata_ui_core::decision_sync::sync_decisions(
+        let taken = self.taken;
+        let out = camerata_ui_core::decision_sync::sync_decisions(
             &self.bridge,
             &transport,
             || dispositions.peek().clone(),
+            |rows| {
+                if rows.is_empty() {
+                    return;
+                }
+                let (mut screen, mut taken) = (dispositions, taken);
+                screen.with_mut(|shown| camerata_ui_core::decisions::take_rows(shown, rows));
+                taken.set(rows.to_vec());
+            },
             |key| {
                 sites
                     .peek()
@@ -1065,7 +1091,9 @@ impl DecisionSync {
                     .unwrap_or_else(|| key.to_string())
             },
         )
-        .await
+        .await;
+        say_kept(self.toasts, out.kept_count());
+        out
     }
 }
 
@@ -1074,7 +1102,8 @@ impl DecisionSync {
 /// could not be read. `queue` is the draft's (first load) or the live bridge's (a retry).
 ///
 /// A decision made on the screen while the store is being read stays: it goes over what was read,
-/// and the write-through stores it like any other.
+/// and the write-through stores it like any other. A row decided elsewhere while the store could
+/// not be read keeps that decision over the one queued here, and a toast says so (#1713).
 pub(super) async fn apply_decision_load(
     queue: camerata_ui_core::decisions::DraftQueue,
     bridge: std::rc::Rc<std::cell::RefCell<camerata_ui_core::decisions::DecisionBridge>>,
@@ -1082,6 +1111,7 @@ pub(super) async fn apply_decision_load(
     mut availability: Signal<Option<camerata_ui_core::decisions::Availability>>,
     mut banner: Signal<Option<&'static str>>,
     mut project_id: Signal<String>,
+    toasts: Signal<Vec<crate::toast::Toast>>,
 ) {
     let before = dispositions.peek().clone();
     let pid = fetch_active_project()
@@ -1096,7 +1126,18 @@ pub(super) async fn apply_decision_load(
             .await
     };
     let now = dispositions.peek().clone();
-    let made = camerata_ui_core::decisions::changes_since(&before, &now);
+    let mut made = camerata_ui_core::decisions::changes_since(&before, &now);
+    if let Some(last_known) = &queue.last_known {
+        for key in camerata_ui_core::decisions::decided_elsewhere(
+            last_known,
+            &made,
+            &loaded.bridge.snapshot(),
+        ) {
+            made.remove(&key);
+            loaded.kept.push(key);
+        }
+    }
+    say_kept(toasts, loaded.kept.len());
     // Each keeps the moment and the run it was made on.
     let stamps = bridge.borrow().draft_queue(&now).stamps;
     loaded.bridge.restore_stamps(&stamps, &made);

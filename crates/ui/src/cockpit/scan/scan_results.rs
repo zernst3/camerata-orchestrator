@@ -594,10 +594,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
     // The sites in words (`path:line`), for those errors.
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
+    // The rows that took a decision made elsewhere, for the Queue table (#1713).
+    let taken_rows = use_signal(Vec::<camerata_ui_core::decisions::TakenRow>::new);
     use_context_provider(|| DecisionSync {
         bridge: decision_bridge.clone(),
         project_id: bridge_pid,
         sites: site_labels,
+        taken: taken_rows,
+        toasts,
     });
     use_context_provider(|| draft_loaded);
     {
@@ -683,6 +687,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     decision_availability,
                     decision_banner,
                     bridge_pid,
+                    toasts,
                 )
                 .await;
                 draft_loaded.set(true);
@@ -802,6 +807,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     bridge: decision_bridge_save.clone(),
                     project_id: bridge_pid,
                     sites: site_labels,
+                    taken: taken_rows,
+                    toasts,
                 };
                 spawn(async move {
                     let out = sync.flush(dispositions).await;
@@ -824,7 +831,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     if *sync_errors.peek() != texts {
                         sync_errors.set(texts);
                     }
-                    if out.stored_any {
+                    if out.stored_any || !out.taken.is_empty() {
                         // Re-save the draft now that those changes are stored.
                         bridge_tick += 1;
                         // The release gate reads the store: read it again, so the export line
@@ -946,6 +953,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     decision_availability,
                                     decision_banner,
                                     bridge_pid,
+                                    toasts,
                                 )
                                 .await;
                             });

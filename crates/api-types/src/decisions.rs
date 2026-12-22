@@ -392,6 +392,14 @@ pub struct NewDecisionReq {
     /// was out of date. Ignored on a group decision, where the server links each row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// Site scope: the decision the screen last showed on the row (#1713). With two windows open
+    /// on a project, a row can be decided in one while the other still draws it as it was; a
+    /// request that does not name the decision live on the row now is refused with
+    /// [`DECIDED_SINCE_CODE`], so no decision is written over unseen. Absent: the client does not
+    /// say, and nothing is checked. Not read on a group decision, which leaves every row decided
+    /// by name as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_decision: Option<SeenDecision>,
     /// Node scope: every member key of the node the screen showed when the reviewer decided
     /// (#1215). The server works the members out when the request arrives, from the tree the
     /// screens show; a row added since (another tab, another reviewer) is a member the reviewer
@@ -399,6 +407,16 @@ pub struct NewDecisionReq {
     /// Required on a node decision: absent is refused. Not read on a site decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_members: Option<Vec<String>>,
+}
+
+/// What a screen showed as the decision of a row when the reviewer decided it (#1713).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeenDecision {
+    /// The row showed no decision.
+    Undecided,
+    /// The row showed the decision with this record id.
+    Decision(String),
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -579,6 +597,15 @@ pub const REPLACES_CHANGED_CODE: &str = "replaces_changed";
 pub const REPLACES_CHANGED_MESSAGE: &str = "The earlier decision this row showed is no longer the \
      one waiting on it. Nothing was recorded. Read the row again and decide.";
 
+/// The code of the refusal of a decision made on a screen that was out of date (#1713): the row
+/// was decided elsewhere (another window, another reviewer) after the screen read it. The
+/// decision that is there is kept, and the app reads the row again.
+pub const DECIDED_SINCE_CODE: &str = "decided_since";
+
+/// The words of that refusal, the same on the server and in the app.
+pub const DECIDED_SINCE_MESSAGE: &str = "This was decided after your screen read it. That \
+     decision is kept and nothing was recorded. Look again and decide.";
+
 /// The body of every refusal from the decision routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionError {
@@ -733,6 +760,7 @@ mod tests {
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
         let new = NewDecisionReq {
+            seen_decision: None,
             seen_members: None,
             replaces: None,
             ruling_scope: None,

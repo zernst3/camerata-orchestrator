@@ -1691,6 +1691,11 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
 - **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
+- **Rows decided in another window** since this screen read them are kept too, in the Queue and in every
+  Review lane, for a group action and for one row. A message says "N rows kept their own decision:
+  they were decided elsewhere after this screen read them. The screen shows those decisions now."
+  The rest of the group is written. To change such a row, decide it again: the screen shows it as it
+  is now.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").

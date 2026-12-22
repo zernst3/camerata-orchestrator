@@ -438,7 +438,6 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     onclick: move |_| {
                         let pid = project_id.clone();
                         let inspection = opened.clone();
-                        let disp_snapshot = dispositions.read().clone();
                         let sync = try_consume_context::<DecisionSync>();
                         let pt = project_title();
                         let pb = prepared_by();
@@ -465,8 +464,11 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                     return;
                                 }
                                 sync.flush(dispositions).await;
-                                unsynced = sync.bridge.borrow().unsynced(&disp_snapshot);
+                                unsynced = sync.bridge.borrow().unsynced(&dispositions.peek());
                             }
+                            // Taken after the changes were stored: a row decided elsewhere has
+                            // that decision by now (#1713).
+                            let disp_snapshot = dispositions.peek().clone();
                             let options = camerata_ui_core::product_export::ProductExportOptions {
                                 project_title: pt,
                                 prepared_by: pb,

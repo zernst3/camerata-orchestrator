@@ -1061,6 +1061,7 @@ impl Seeding {
         };
         let req = NewDecisionReq {
             seen_members,
+            seen_decision: None,
             replaces: None,
             ruling_scope: None,
             scope,

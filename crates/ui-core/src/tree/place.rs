@@ -158,6 +158,7 @@ pub fn place_plan(
         decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
+        head_seen: None,
         seen: if carrier.place_members.is_empty() {
             std::iter::once(carrier.site_key.clone())
                 .chain(carrier.carries.iter().map(|c| c.site_key.clone()))
@@ -329,6 +330,7 @@ fn rule_on_a_held_head_by_name(plan: &mut BatchPlan, head: &SiteRow) {
     {
         let (rule, _) = plan.left_out.remove(at);
         plan.head_by_name = Some((head.site_key.clone(), rule));
+        plan.head_seen = crate::edits::replaces::seen_decision(head);
     }
 }
 
@@ -355,6 +357,7 @@ fn rule_on_a_left_out_head_by_name(plan: &mut BatchPlan, head: &SiteRow) {
     }
     plan.keys.push(key.clone());
     plan.by_name = Some(key.clone());
+    plan.head_seen = crate::edits::replaces::seen_decision(head);
 }
 
 /// Whether a ruling on the whole place may be made at a place whose head is rated `severity`.

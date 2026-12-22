@@ -1004,7 +1004,7 @@ mod held_head_commit {
         assert_eq!(also.len(), 1, "the head's own record");
         let undo = TreeUndo::for_batch(
             &recorded.decision.id,
-            committed_row_count(&plan, &also),
+            committed_row_count(&plan, &recorded.decision, &also),
             TriageState::Confirmed,
             0,
         )

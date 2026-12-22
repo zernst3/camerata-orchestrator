@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope, SeenDecision};
 use camerata_api_types::edits::{EditField, NewEditReq};
 use camerata_api_types::review_view::{HoldReason, SiteRow, TreeNodeView};
 
@@ -75,6 +75,9 @@ pub struct BatchPlan {
     /// site key and rule, ruled on by name in a second record beside the place record, so the row
     /// the reviewer pressed the button on does not stay held.
     pub head_by_name: Option<(String, PlanRule)>,
+    /// What the row a ruling by name is about (`by_name`, `head_by_name`) showed as its decision,
+    /// so the server refuses the ruling when the row was decided elsewhere since (#1713).
+    pub head_seen: Option<SeenDecision>,
     /// Every member key of the node the screen read when the plan was made (#1215). The request
     /// sends it, so the server refuses a decision over a member the screen never showed.
     pub seen: Vec<String>,
@@ -211,6 +214,7 @@ pub fn batch_plan(
         decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
+        head_seen: None,
         seen: rows.iter().map(|r| r.site_key.clone()).collect(),
     };
     let covers = covers_needing_decision(node);
@@ -394,6 +398,7 @@ pub fn decision_request(
     if let Some(key) = &plan.by_name {
         return Ok(NewDecisionReq {
             ruling_scope: plan.ruling_scope,
+            seen_decision: plan.head_seen.clone(),
             ..site_decision_request(key, plan.state.clone(), reason, run_id)
         });
     }
@@ -410,6 +415,7 @@ pub fn decision_request(
         except: plan.except(),
         run_id: run_id.to_string(),
         decided_at: String::new(),
+        seen_decision: None,
         seen_members: Some(plan.seen.clone()),
     })
 }
@@ -427,18 +433,36 @@ pub fn head_by_name_request(
     if reason.trim().is_empty() {
         return Err(BatchError::ReasonRequired);
     }
-    Ok(Some(site_decision_request(
-        key,
-        plan.state.clone(),
-        reason,
-        run_id,
-    )))
+    Ok(Some(NewDecisionReq {
+        seen_decision: plan.head_seen.clone(),
+        ..site_decision_request(key, plan.state.clone(), reason, run_id)
+    }))
 }
 
 /// How many rows a committed plan changed, for the undo bar: the rows the place record writes
-/// plus every other record the commit wrote (#1200: the held head ruled on by name).
-pub fn committed_row_count(plan: &BatchPlan, other_records: &[String]) -> usize {
-    plan.keys.len() + other_records.len()
+/// plus every other record the commit wrote (#1200: the held head ruled on by name). A row the
+/// plan meant to write and the server left as it is ([`kept_elsewhere`]) is not one of them.
+pub fn committed_row_count(
+    plan: &BatchPlan,
+    decision: &camerata_api_types::decisions::Decision,
+    other_records: &[String],
+) -> usize {
+    plan.keys.len() - kept_elsewhere(plan, decision) + other_records.len()
+}
+
+/// How many rows the plan meant to write kept a decision made on the row itself after the screen
+/// read it (#1713): decided by name in another window or by another reviewer while the prompt was
+/// open. A group decision never changes such a row; the plan could not say so.
+pub fn kept_elsewhere(
+    plan: &BatchPlan,
+    decision: &camerata_api_types::decisions::Decision,
+) -> usize {
+    let kept: std::collections::HashSet<&str> =
+        decision.kept_own.iter().map(String::as_str).collect();
+    plan.keys
+        .iter()
+        .filter(|k| kept.contains(k.as_str()))
+        .count()
 }
 
 /// The rule of the held head a place decision also rules on by name, or a plain phrase.
@@ -457,6 +481,7 @@ pub fn site_decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,

@@ -1230,6 +1230,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // which is what lets the code viewer (hosted outside this table) hold it and still decide
     // the finding the cursor is on now, not the one it was on when the viewer opened.
     let key_to_row_id_pane = key_to_row_id.clone();
+    let key_to_row_id_taken = key_to_row_id.clone();
     let focused_for_apply = focused_finding.clone();
     // The review timer is told after a decision is written, never before, and never writes one.
     let review_apply = review.clone();
@@ -1393,7 +1394,12 @@ pub(in crate::cockpit) fn FindingsTable(
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                     let t = epoch.elapsed().as_millis() as u64;
                     now_ms.set(t);
-                    if undo_entry.peek().as_ref() != Some(&armed) {
+                    // The same action's undo may have lost rows since (#1713).
+                    if !undo_entry
+                        .peek()
+                        .as_ref()
+                        .is_some_and(|e| e.same_action(&armed))
+                    {
                         break;
                     }
                     if !armed.is_live(t) {
@@ -1518,6 +1524,46 @@ pub(in crate::cockpit) fn FindingsTable(
         }
         undo_entry.set(None);
         undo_restore.set(None);
+    });
+
+    // Rows that took a decision made elsewhere (#1713): the undo of an action they were part of no
+    // longer covers them, and a row still listed here leaves the table when that decision belongs
+    // to another one.
+    let taken_rows = try_use_context::<DecisionSync>().map(|s| s.taken);
+    use_effect(move || {
+        let Some(taken) = taken_rows else {
+            return;
+        };
+        let taken = taken.read();
+        if taken.is_empty() {
+            return;
+        }
+        let keys: std::collections::HashSet<&str> = taken.iter().map(|r| r.key.as_str()).collect();
+        let entry = undo_entry.peek().clone();
+        if let Some(mut entry) = entry.filter(|e| e.decided_keys().any(|k| keys.contains(k))) {
+            undo_entry.set(entry.forget(&keys).then_some(entry));
+            let restore = undo_restore.peek().clone();
+            undo_restore.set(restore.map(|rows| {
+                rows.into_iter()
+                    .filter(|(_, _, f)| !keys.contains(finding_key(f).as_str()))
+                    .collect()
+            }));
+        }
+        // By what the screen shows now, not by the event: this also runs when the table is drawn.
+        let shown = dispositions.peek();
+        let gone: Vec<RowId> = taken
+            .iter()
+            .filter(|r| {
+                shown
+                    .get(&r.key)
+                    .map_or(TriageState::Unresolved, |d| d.state)
+                    != triage_view
+            })
+            .filter_map(|r| key_to_row_id_taken.get(&r.key).copied())
+            .collect();
+        if !gone.is_empty() {
+            handle.remove_rows(&gone);
+        }
     });
 
     // ── COMMITTING A RAISED TOOLBAR REASON (design §3, §9.2) ───────────────────────────

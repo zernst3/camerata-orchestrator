@@ -6,7 +6,8 @@ use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
 use camerata_api_types::decisions::{
-    Decision, DecisionState, DecisionsResp, MigrateDraftReq, NewDecisionReq, Scope, UnsyncedKind,
+    effective_by_key, Decision, DecisionState, DecisionsResp, MigrateDraftReq, NewDecisionReq,
+    Scope, SeenDecision, UnsyncedKind,
 };
 
 use super::*;
@@ -77,6 +78,8 @@ struct FakeStore {
     posted: RefCell<Vec<NewDecisionReq>>,
     revoked: RefCell<Vec<String>>,
     migrations: RefCell<usize>,
+    /// Posts are answered and the records cannot be read.
+    unreadable: bool,
     /// Keys with a stale decision waiting: the store's record of a post on one replaces it.
     stale: Vec<String>,
 }
@@ -94,14 +97,29 @@ impl FakeStore {
             posted: RefCell::new(Vec::new()),
             revoked: RefCell::new(Vec::new()),
             migrations: RefCell::new(0),
+            unreadable: false,
             stale: Vec::new(),
         }
     }
 }
 
+impl FakeStore {
+    fn live_id(&self, key: &str) -> Option<String> {
+        let all = self.decisions.borrow();
+        effective_by_key(&all).get(key).map(|d| d.id.clone())
+    }
+
+    /// Another window decides `key`.
+    fn elsewhere(&self, id: &str, key: &str, state: DecisionState, reason: &str) {
+        self.decisions
+            .borrow_mut()
+            .push(record(id, key, state, reason));
+    }
+}
+
 impl DecisionTransport for FakeStore {
     async fn fetch(&self) -> Option<DecisionsResp> {
-        self.reachable.then(|| DecisionsResp {
+        (self.reachable && !self.unreadable).then(|| DecisionsResp {
             decisions: self.decisions.borrow().clone(),
             standings: Vec::new(),
             migrated_from_draft: *self.migrated.borrow(),
@@ -131,6 +149,16 @@ impl DecisionTransport for FakeStore {
                 status: *status,
                 message: message.clone(),
             });
+        }
+        // As the server does (#1713): another decision is live there than the one named.
+        let live = self.live_id(&req.key);
+        let named = match &req.seen_decision {
+            Some(SeenDecision::Decision(id)) => Some(id.clone()),
+            Some(SeenDecision::Undecided) => None,
+            None => live.clone(),
+        };
+        if live.is_some() && live != named {
+            return Err(OpError::DecidedSince("decided since".into()));
         }
         self.posted.borrow_mut().push(req.clone());
         let id = format!("d{}", self.decisions.borrow().len() + 1);
@@ -165,6 +193,8 @@ impl DecisionTransport for FakeStore {
     }
 }
 
+mod elsewhere;
+
 fn site(key: &str) -> String {
     format!("src/{key}.rs:10")
 }
@@ -174,7 +204,13 @@ fn sync(
     store: &FakeStore,
     screen: &HashMap<String, Disposition>,
 ) -> SyncOutcome {
-    block_on(sync_decisions(bridge, store, || screen.clone(), site))
+    block_on(sync_decisions(
+        bridge,
+        store,
+        || screen.clone(),
+        |_: &[TakenRow]| {},
+        site,
+    ))
 }
 
 // ── offline at load ───────────────────────────────────────────────────────────────────────

@@ -210,6 +210,9 @@ pub const UNDO_WINDOW_MS: u64 = 5_000;
 pub struct UndoEntry {
     /// What the toast says it will reverse.
     pub(super) message: String,
+    /// The decision the action made, and how many rows it left out, for the message.
+    state: TriageState,
+    left_out: usize,
     /// `(finding_key, prior disposition)` for every touched row. `None` = absent from the map.
     prior: Vec<(String, Option<Disposition>)>,
     /// When the action was applied, in the caller's millisecond clock.
@@ -271,6 +274,21 @@ impl UndoEntry {
         UNDO_WINDOW_MS.saturating_sub(now_ms.saturating_sub(self.armed_at_ms))
     }
 
+    /// Take `keys` out of the undo: each kept a decision made elsewhere over this action
+    /// (#1713), so putting the row back would take that decision away. The message counts what is
+    /// left. `false` when no row is left to undo.
+    #[must_use]
+    pub fn forget(&mut self, keys: &HashSet<&str>) -> bool {
+        self.prior.retain(|(k, _)| !keys.contains(k.as_str()));
+        self.message = action_message(self.state, self.prior.len(), self.left_out);
+        !self.prior.is_empty()
+    }
+
+    /// Whether `other` is the undo of the same action, whatever rows either has left.
+    pub fn same_action(&self, other: &Self) -> bool {
+        self.armed_at_ms == other.armed_at_ms && self.state == other.state
+    }
+
     /// How many rows this entry would put back.
     pub fn row_count(&self) -> usize {
         self.prior.len()
@@ -306,6 +324,22 @@ fn undo_message(state: TriageState, n: usize) -> String {
         TriageState::Unresolved => format!("Moved {n} {noun} back to Unresolved."),
         other => format!("Marked {n} {noun} as {}.", other.label()),
     }
+}
+
+/// [`undo_message`], and how many rows the action left for a decision of their own.
+fn action_message(state: TriageState, n: usize, left_out: usize) -> String {
+    let mut message = undo_message(state, n);
+    if left_out > 0 {
+        message.push_str(&format!(
+            " {left_out} major or unsure {} left for a decision of their own.",
+            if left_out == 1 {
+                "finding was"
+            } else {
+                "findings were"
+            }
+        ));
+    }
+    message
 }
 
 impl TriageModel {
@@ -419,20 +453,9 @@ impl TriageModel {
             other => self.move_to(rows, other),
         }
         Some(UndoEntry {
-            message: {
-                let mut message = undo_message(state, prior.len());
-                if left_out > 0 {
-                    message.push_str(&format!(
-                        " {left_out} major or unsure {} left for a decision of their own.",
-                        if left_out == 1 {
-                            "finding was"
-                        } else {
-                            "findings were"
-                        }
-                    ));
-                }
-                message
-            },
+            message: action_message(state, prior.len(), left_out),
+            state,
+            left_out,
             prior,
             armed_at_ms: now_ms,
             spent: false,

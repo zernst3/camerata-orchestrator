@@ -7,7 +7,7 @@
 //! ("Replaces the earlier Confirmed of 11-05: <reason>."). A group decision's bar adds how many
 //! of its rows replaced one.
 
-use camerata_api_types::decisions::{Decision, DecisionState};
+use camerata_api_types::decisions::{Decision, DecisionState, SeenDecision};
 use camerata_api_types::review_view::SiteRow;
 
 use crate::tree::{decision_label, short_date, thousands};
@@ -17,7 +17,42 @@ use crate::tree::{decision_label, short_date, thousands};
 /// person decided or discarded it). The lane then reads its rows again, so the next press sends
 /// what the row is now instead of being refused the same way.
 pub fn read_again_after(refusal: &str) -> bool {
-    refusal == camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE
+    refusal == camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE || decided_since(refusal)
+}
+
+/// Whether the server refused a decision because the row, or every row of the group, was decided
+/// elsewhere after the screen read it (#1713). That decision is kept.
+pub fn decided_since(refusal: &str) -> bool {
+    refusal == camerata_api_types::decisions::DECIDED_SINCE_MESSAGE
+}
+
+/// The decision `row` showed when the reviewer decided it, as the request names it (#1713), so
+/// the server refuses it when another is live there since. A row the engine threw out is in no
+/// tree, so it shows no decision whether or not it has one: the request then does not say.
+pub fn seen_decision(row: &SiteRow) -> Option<SeenDecision> {
+    match &row.decision {
+        Some(d) => Some(SeenDecision::Decision(d.id.clone())),
+        None if row.thrown_out_reason.is_some() => None,
+        None => Some(SeenDecision::Undecided),
+    }
+}
+
+/// What the screen says after a group action when `count` rows kept a decision made elsewhere
+/// (another window, another reviewer) after it read them (#1713); `None` when none did.
+pub fn kept_elsewhere_sentence(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(
+            "1 row kept its own decision: it was decided elsewhere after this screen read it. \
+             The screen shows that decision now."
+                .to_string(),
+        ),
+        n => Some(format!(
+            "{} rows kept their own decision: they were decided elsewhere after this screen read \
+             them. The screen shows those decisions now.",
+            thousands(n)
+        )),
+    }
 }
 
 /// The stale decision waiting on `row`, by id: the one a decision made on it now replaces. A row

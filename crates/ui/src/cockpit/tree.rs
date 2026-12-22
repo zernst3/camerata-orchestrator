@@ -1643,6 +1643,9 @@ pub(crate) fn TreeHost(
                 if let Some(text) = done.replaced_toast(st) {
                     toast.call((crate::toast::ToastKind::Info, text));
                 }
+                if let Some(text) = done.kept_toast() {
+                    toast.call((crate::toast::ToastKind::Info, text));
+                }
                 for message in done.refused {
                     toast.call((crate::toast::ToastKind::Error, message));
                 }
@@ -1816,7 +1819,9 @@ pub(crate) fn TreeHost(
                                     TreeUndo::for_batch(
                                         &decision_id,
                                         camerata_ui_core::tree::batch::committed_row_count(
-                                            &plan, &also,
+                                            &plan,
+                                            &recorded.decision,
+                                            &also,
                                         ),
                                         st,
                                         crate::cockpit::undo_clock::now_ms(epoch),
@@ -1827,6 +1832,9 @@ pub(crate) fn TreeHost(
                                         &camerata_ui_core::tree::batch::head_rule_name(&plan),
                                     ),
                                 ));
+                                if let Some(text) = kept_toast(&plan, &recorded.decision) {
+                                    toast.call((crate::toast::ToastKind::Info, text));
+                                }
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
                                 after_write.call(());
@@ -1846,11 +1854,7 @@ pub(crate) fn TreeHost(
                             }
                             // The place changed under the screen (#1215): say so, close the
                             // prompt (its plan is out of date) and read the tree again.
-                            Err(failure)
-                                if camerata_api_types::decisions::is_members_changed(
-                                    &failure.message,
-                                ) =>
-                            {
+                            Err(failure) if screen_was_out_of_date(&failure.message) => {
                                 prompt.set(None);
                                 toast.call((crate::toast::ToastKind::Error, failure.message));
                                 after_write.call(());
@@ -2340,6 +2344,25 @@ pub(crate) async fn commit_batch_recorded(
     commit_batch_partial(writes, plan, reason, run_id)
         .await
         .map_err(|f| f.message)
+}
+
+/// What the lane says when rows of a committed group decision kept a decision made elsewhere while
+/// the prompt was open (#1713).
+pub(crate) fn kept_toast(
+    plan: &BatchPlan,
+    decision: &camerata_api_types::decisions::Decision,
+) -> Option<String> {
+    camerata_ui_core::edits::replaces::kept_elsewhere_sentence(
+        camerata_ui_core::tree::batch::kept_elsewhere(plan, decision),
+    )
+}
+
+/// Whether a refused group decision was made on a plan that is out of date: rows were added to
+/// the group (#1215), or its rows were decided elsewhere (#1713). The prompt then closes and the
+/// lane reads again.
+pub(crate) fn screen_was_out_of_date(refusal: &str) -> bool {
+    camerata_api_types::decisions::is_members_changed(refusal)
+        || camerata_ui_core::edits::replaces::read_again_after(refusal)
 }
 
 /// A commit that did not finish. `head_written` is the id of the held head's own record when it

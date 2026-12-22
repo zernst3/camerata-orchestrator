@@ -22,10 +22,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use camerata_api_types::decisions::{
     effective_by_key, live_by_key, Decision, DecisionState, DraftDisposition, MigrateDraftReq,
-    MigrationOutcome, NewDecisionReq, Scope, UnsyncedChange, UnsyncedKind,
+    MigrationOutcome, NewDecisionReq, Scope, SeenDecision, UnsyncedChange, UnsyncedKind,
 };
 
 use crate::triage::{Disposition, TechDebtBucket, TriageState};
+
+mod elsewhere;
+
+pub use elsewhere::{decided_elsewhere, take_rows, TakenRow};
 
 /// The triage-table disposition a stored decision means. A merge has no triage state of its own
 /// (the merge screen is a later work order), so it maps to none.
@@ -148,6 +152,15 @@ pub enum BridgeOp {
     },
 }
 
+impl BridgeOp {
+    /// The site the request is about.
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Post { key, .. } | Self::Revoke { key, .. } => key,
+        }
+    }
+}
+
 /// What the store is known to hold for one site.
 #[derive(Debug, Clone)]
 struct Synced {
@@ -221,6 +234,9 @@ struct RefusedAt {
     wanted: Option<Disposition>,
     site: String,
     reason: String,
+    /// The row was decided elsewhere after this screen read it (#1713): the store is read again
+    /// and its decision taken, rather than the refusal standing.
+    elsewhere: bool,
 }
 
 /// Plans the requests that keep the store equal to the review screen's map. See the module docs.
@@ -238,6 +254,9 @@ pub struct DecisionBridge {
     /// They are under untranslated keys: never planned as requests, never shown as refusals, kept
     /// in the draft verbatim until a migration succeeds.
     held_legacy: DraftQueue,
+    /// The live record of a site whose decision the table cannot show (a merge), by key: what the
+    /// screen has of that row, so a decision made on it here names it (#1713).
+    unshown: HashMap<String, String>,
 }
 
 impl DecisionBridge {
@@ -245,7 +264,7 @@ impl DecisionBridge {
     /// whose live decision the table cannot show (a merge) is left alone: the bridge never posts
     /// over it or revokes it unless the screen sets a disposition for that site.
     pub fn from_decisions(decisions: &[Decision]) -> Self {
-        let synced = live_by_key(decisions)
+        let synced: HashMap<String, Synced> = live_by_key(decisions)
             .into_iter()
             .filter_map(|(key, records)| {
                 let disposition = disposition_of(records.last()?)?;
@@ -258,11 +277,28 @@ impl DecisionBridge {
                 ))
             })
             .collect();
+        let unshown = effective_by_key(decisions)
+            .into_iter()
+            .filter(|(key, _)| !synced.contains_key(*key))
+            .map(|(key, d)| (key.to_string(), d.id.clone()))
+            .collect();
         Self {
             synced,
+            unshown,
             availability: Availability::Live,
             ..Self::default()
         }
+    }
+
+    /// The decision this screen has of `key`, as a request names it (#1713).
+    fn seen(&self, key: &str) -> SeenDecision {
+        self.synced
+            .get(key)
+            .and_then(|s| s.ids.last())
+            .or_else(|| self.unshown.get(key))
+            .map_or(SeenDecision::Undecided, |id| {
+                SeenDecision::Decision(id.clone())
+            })
     }
 
     /// A bridge for a store that could not be reached, over the state it was last read in. The
@@ -432,6 +468,7 @@ impl DecisionBridge {
                 key: key.clone(),
                 disposition: d.clone(),
                 request: Box::new(NewDecisionReq {
+                    seen_decision: Some(self.seen(key)),
                     seen_members: None,
                     replaces: None,
                     ruling_scope: None,
@@ -463,7 +500,7 @@ impl DecisionBridge {
                 decision_ids: synced.ids.clone(),
             });
         }
-        ops.sort_by(|a, b| op_key(a).cmp(op_key(b)));
+        ops.sort_by(|a, b| a.key().cmp(b.key()));
         ops
     }
 
@@ -500,6 +537,7 @@ impl DecisionBridge {
                 wanted,
                 site: site.to_string(),
                 reason: reason.to_string(),
+                elsewhere: false,
             },
         );
     }
@@ -606,12 +644,6 @@ impl DecisionBridge {
                     }),
             )
             .collect()
-    }
-}
-
-fn op_key(op: &BridgeOp) -> &str {
-    match op {
-        BridgeOp::Post { key, .. } | BridgeOp::Revoke { key, .. } => key,
     }
 }
 
