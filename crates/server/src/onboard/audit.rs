@@ -500,10 +500,30 @@ pub(crate) fn audit_content_with(
             });
         }
     }
+    let mut findings = fit_floor_rows(path, content, findings);
     // Construction-time redaction (docs/design/2026-10-23): every row this function built is
     // complete here, so this is the one place the floor's rows stop being able to carry a value.
     super::redact::redact_findings(&mut findings);
     findings
+}
+
+/// The floor's rows against the texts of their rules. Every floor rule is about security, so no
+/// row is left out: a place that the text calls correct or leaves open is held for a reviewer.
+/// Wallet key material and a row that is held already keep what they have.
+fn fit_floor_rows(path: &str, content: &str, rows: Vec<Finding>) -> Vec<Finding> {
+    if rows.is_empty() {
+        return rows;
+    }
+    let file = camerata_checks::text_fit::FileText::new(path, content);
+    rows.into_iter()
+        .map(|row| {
+            if row.needs_review || row.captures.contains_key("secret-kind") {
+                return row;
+            }
+            let fit = file.floor_row(&row.rule_id, row.line);
+            crate::scan_tools::apply_fit(row, fit)
+        })
+        .collect()
 }
 
 /// The wallet key material (#856 story 3) the `SEC-NO-HARDCODED-SECRETS-1` shapes find in

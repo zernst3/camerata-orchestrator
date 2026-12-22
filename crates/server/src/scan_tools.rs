@@ -52,12 +52,14 @@ mod invoke;
 mod languages;
 mod parsers;
 mod routing;
+mod rule_text;
 
 pub use eslint::*;
 pub use invoke::*;
 pub use languages::*;
 pub use parsers::*;
 pub use routing::*;
+pub(crate) use rule_text::*;
 
 /// The deterministic tools the scan preview can drive. Each maps to a known
 /// invocation + output parser. Tools we don't fully wire degrade gracefully (a
@@ -298,6 +300,8 @@ mod provisioned_tools_tests;
 #[cfg(test)]
 mod redaction_tests;
 
+#[cfg(test)]
+mod rule_text_tests;
 #[cfg(test)]
 mod tests_parsers;
 #[cfg(test)]
