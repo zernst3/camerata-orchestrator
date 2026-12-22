@@ -93,9 +93,14 @@ async fn a_resumed_run_is_refused_at_two_of_two() {
         model: "claude-opus-5".to_string(),
         project_id: None,
     });
-    let (run_id, _mode) = crate::routes::resume_governed_run(&state, &ckpt, "Approved: proceed.")
-        .await
-        .expect("the resume call answers");
+    let (run_id, _mode) = crate::routes::resume_governed_run(
+        &state,
+        &ckpt,
+        "Approved: proceed.",
+        crate::escalation::EscalationAction::Approve,
+    )
+    .await
+    .expect("the resume call answers");
     assert_eq!(failure_of(&state, &run_id), TWO_OF_TWO);
 }
 

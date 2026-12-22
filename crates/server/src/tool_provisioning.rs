@@ -314,7 +314,10 @@ pub(crate) async fn acquire_provision_lock_with_notice(
     .await
     .map_err(|e| ProvisionError::InstallFailed {
         tool,
-        detail: format!("provisioning lock task failed: {e}"),
+        detail: format!(
+            "provisioning lock task failed: {}",
+            crate::crash_text::of_join(&e)
+        ),
     })?
 }
 

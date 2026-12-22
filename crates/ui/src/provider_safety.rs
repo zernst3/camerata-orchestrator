@@ -271,6 +271,15 @@ pub fn DataSafetySettings() -> Element {
 
 // ── §5: the provider picker ──────────────────────────────────────────────────────
 
+/// True when `id` is one of the registry's OpenRouter models.
+fn is_openrouter_model(models: &Option<ModelsResp>, id: &str) -> bool {
+    models
+        .as_ref()
+        .and_then(|m| m.models.iter().find(|o| o.id == id))
+        .map(|o| o.provider == "openrouter")
+        .unwrap_or(false)
+}
+
 /// The per-model OpenRouter provider sub-selector. Renders nothing when the currently
 /// selected model (`model()`, looked up against `models` for its `provider` field) is not
 /// an OpenRouter model — Claude models have no provider concept here.
@@ -284,17 +293,22 @@ pub fn DataSafetySettings() -> Element {
 pub fn ProviderPicker(model: Signal<String>, models: Option<ModelsResp>) -> Element {
     let policy_signal = use_context::<ProviderPolicySignal>().0;
 
-    let provider_res = use_resource(move || {
-        let id = model();
-        async move { fetch_model_providers(&id).await }
-    });
-
+    // Only an OpenRouter model has providers to list: any other pick (a Claude model, or the chat
+    // picker's router choice) asks the server for nothing.
     let current_id = model();
-    let is_openrouter = models
-        .as_ref()
-        .and_then(|m| m.models.iter().find(|o| o.id == current_id))
-        .map(|o| o.provider == "openrouter")
-        .unwrap_or(false);
+    let is_openrouter = is_openrouter_model(&models, &current_id);
+    // `models` is a plain prop and the list can arrive after the saved model (the chat opens
+    // before the server has answered), so the fetch follows both through `use_reactive`.
+    let provider_res = use_resource(use_reactive(
+        (&is_openrouter, &current_id),
+        |(is_openrouter, id)| async move {
+            if is_openrouter {
+                fetch_model_providers(&id).await
+            } else {
+                None
+            }
+        },
+    ));
 
     if !is_openrouter {
         return rsx! {};
@@ -639,6 +653,58 @@ mod tests {
             backend: String::new(),
         });
         rsx! { ProviderPicker { model, models } }
+    }
+
+    fn picker_harness_late_list() -> Element {
+        use_context_provider(|| ProviderPolicySignal(Signal::new(ProviderPolicyView::default())));
+        let model = use_signal(|| "deepseek/deepseek-chat".to_string());
+        let mut models = use_signal(|| None::<ModelsResp>);
+        use_future(move || async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            models.set(Some(ModelsResp {
+                models: vec![model_option("deepseek/deepseek-chat", "openrouter")],
+                default: String::new(),
+                backend: String::new(),
+            }));
+        });
+        rsx! { ProviderPicker { model, models: models() } }
+    }
+
+    // The chat opens before the server has answered the model list: the providers of a saved
+    // OpenRouter model are still asked for once the list arrives.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn picker_asks_for_providers_when_the_model_list_arrives_late() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/models/providers"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model_id": "deepseek/deepseek-chat",
+                "providers": []
+            })))
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+        let mut vdom = VirtualDom::new(picker_harness_late_list);
+        vdom.rebuild_in_place();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut html = dioxus_ssr::render(&vdom);
+        while html.contains("Loading providers") || !html.contains("provider-picker") {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the picker never settled; html=\n{html}"
+            );
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_millis(20), vdom.wait_for_work())
+                    .await;
+            vdom.render_immediate(&mut dioxus::dioxus_core::NoOpMutations);
+            html = dioxus_ssr::render(&vdom);
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[test]

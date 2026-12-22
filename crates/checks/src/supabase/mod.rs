@@ -13,6 +13,10 @@
 //! - [`timeline`]: the shared migration-timeline replay fold both checkers below build on.
 //! - [`config`]: the exposed schemas (`api.schemas`) from the Supabase settings file in force:
 //!   `config.jsonc`, `config.json` or `config.toml`.
+//! - [`function_access`]: who can call each function, replayed from the statements that grant and
+//!   revoke that right. The three function checkers below read it.
+//! - [`query_text`]: whether the caller sends the statement an `EXECUTE` runs, and whether every
+//!   value put into it is quoted.
 //! - [`rls_checker`]: [`rls_checker::SupabaseRlsChecker`] — the three RLS rule ids.
 //! - [`search_path_checker`]: [`search_path_checker::SupabaseFnSearchPathChecker`] —
 //!   `SUPABASE-FUNC-SEARCH-PATH-1`.
@@ -22,12 +26,12 @@
 //!   variable in `.env*` and build configuration files).
 //! - [`dynamic_sql_exec_checker`]: [`dynamic_sql_exec_checker::DynamicSqlExecInjectionChecker`]
 //!   — `SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1` (a function body `EXECUTE`-ing a
-//!   dynamically-assembled, non-quoted query string — including the build-then-EXECUTE
-//!   two-statement idiom, tracked via intra-function dataflow).
+//!   dynamically-assembled, non-quoted query string or SQL its caller sends, including the
+//!   build-then-EXECUTE two-statement idiom, tracked via intra-function dataflow).
 //! - [`privileged_no_authz_checker`]:
 //!   [`privileged_no_authz_checker::PrivilegedFunctionNoAuthzChecker`] —
-//!   `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1` (a `SECURITY DEFINER`, mutating, broadly-granted
-//!   function whose body never checks who the caller is — the WRITE shape).
+//!   `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1` (a `SECURITY DEFINER`, mutating function that any
+//!   caller can reach and whose body never checks who the caller is: the WRITE shape).
 //! - [`cross_tenant_definer_read_checker`]:
 //!   [`cross_tenant_definer_read_checker::CrossTenantDefinerReadChecker`] —
 //!   `SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1` (the READ shape of the same missing-
@@ -37,10 +41,17 @@
 pub mod config;
 pub mod cross_tenant_definer_read_checker;
 pub mod dynamic_sql_exec_checker;
+mod function_access;
+mod harmless_types;
 pub mod privileged_no_authz_checker;
+mod query_text;
 pub mod rls_checker;
 pub mod search_path_checker;
 pub mod service_role_client_checker;
 pub mod splitter;
 pub mod sql_parse;
+mod sql_quotes;
 pub mod timeline;
+
+#[cfg(test)]
+mod function_rules_tests;

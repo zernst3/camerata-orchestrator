@@ -118,3 +118,29 @@ fn the_gate_records_the_problem_under_the_content_check() {
         other => panic!("a false tool claim must block the release: {other:?}"),
     }
 }
+
+#[test]
+fn a_rule_that_ran_in_another_repo_does_not_hide_the_gap_in_this_one() {
+    let mut report = scan_report();
+    let mut note = crate::scan_tools::unrouted_note("JAVASCRIPT-A-1");
+    note.repo = Some("acme/api".to_string());
+    report.coverage_notes.push(note);
+    for (repo, ran) in [("acme/web", true), ("acme/api", false)] {
+        report
+            .ledger
+            .record_rule(repo, "JAVASCRIPT-A-1", RuleTier::Semantic, ran, None, 4, 0);
+    }
+    let json = json_of(&report);
+    assert!(
+        json.executive_summary
+            .failed_passes
+            .iter()
+            .any(|l| l == NO_PREVIEW_TOOL_LINE),
+        "anti-vacuity: the summary claims the gap in acme/api"
+    );
+    let problems = tool_claim::problems(&report, &json);
+    assert!(problems.is_empty(), "{problems:?}");
+    let sealed = report.seal();
+    let problems = tool_claim::problems(&sealed, &json);
+    assert!(problems.is_empty(), "{problems:?}");
+}

@@ -221,7 +221,10 @@ pub fn build_digest(files: &[(String, String)], nonce: &crate::prompt_frame::Fra
 ///
 /// 7: convention model. The agent finder's checklist asks for the counts and up to ten places
 /// under options on every answer, `problems` included.
-pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 7;
+///
+/// 8: a rule that describes a choice is sent with every way it accepts, never its default way
+/// alone (#1706, [`crate::choice_rules`]).
+pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 8;
 
 /// H5: the sampling temperature asked for on every pass that decides WHICH findings exist (the
 /// scan passes, batch or not, the alternatives choice, calibration and the deep security pass).

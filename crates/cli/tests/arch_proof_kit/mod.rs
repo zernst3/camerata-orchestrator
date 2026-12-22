@@ -1,0 +1,593 @@
+//! The kit of the proof apps' tests (#1663): the saved finder answers and the playback of a
+//! whole inspection over them, with no model and no network.
+//!
+//! The saved answers (`answers/<app>.json`) are what a finder would write for the app: one
+//! problem per entry, in the finder's own words, at the line whose text it quotes. The playback
+//! builds the apps into git repositories, runs the whole inspection with the real finder
+//! transport over a scripted wire that writes those answers, and hands back the client package.
+//! Every request the run sends is kept, so a test can prove that no text of a key reached it.
+#![allow(dead_code)]
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use camerata::inspect_cmd::finder::FinderArgs;
+use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, InspectOutcome, Seams};
+use camerata_server::ai_audit::agent_finder::api_agent::scripted::{ScriptedFailure, ScriptedWire};
+use camerata_server::ai_audit::agent_finder::api_agent::ApiPieceAgent;
+use camerata_server::ai_audit::agent_finder::brief_text::JOINTS_BRIEF;
+use camerata_server::ai_audit::agent_finder::run::{
+    with_agent_factory_override, AgentFactoryOverride,
+};
+use camerata_server::ai_audit::agent_finder::{
+    AgentRun, ConversationHandle, FinderChoice, FollowUp, PieceAgent, PieceLimits, Room,
+    DEFAULT_FINDER_MODEL,
+};
+use camerata_server::ai_audit::{BatchSeam, UsageMeter};
+use camerata_server::llm::{LlmResponse, ProjectBackend};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::rehearsal::{self, Batches, Scale, Spend};
+
+/// One saved answer: a problem the finder writes, at the one line of `path` whose text is
+/// `code`, in the app named `app`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    pub app: String,
+    pub path: String,
+    pub code: String,
+    pub label: String,
+    pub severity: String,
+    pub title: String,
+    pub what: String,
+    pub why: String,
+    pub business: String,
+    pub fix: String,
+}
+
+/// The saved answers of every app under `answers`.
+pub fn load_answers(answers: &Path) -> Vec<Answer> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(answers)
+        .unwrap_or_else(|e| panic!("{}: {e}", answers.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    paths.sort();
+    let mut out = Vec::new();
+    for path in paths {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let list: Vec<Answer> =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        out.extend(list);
+    }
+    out
+}
+
+/// The line numbers of `file` (1-based) whose text, trimmed, is `code` trimmed.
+pub fn lines_quoting(file: &str, code: &str) -> Vec<usize> {
+    file.lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == code.trim())
+        .map(|(i, _)| i + 1)
+        .collect()
+}
+
+/// A size with no fault played: no 429 burst, no slow batch, no hiccup.
+pub const CALM: Scale = Scale {
+    name: "arch-proof",
+    divisor: 1,
+    file_lines: 0,
+    force_pieces: None,
+    slow_polls: 0,
+    burst: 0,
+    finder_hiccups: 0,
+    core_min_pieces: 1,
+};
+
+/// What every scripted wire of the playback shares.
+pub struct Seen {
+    /// Every request body the finder sent, as text.
+    pub bodies: Mutex<Vec<String>>,
+    /// The answers the script wrote, by (app, path, line).
+    pub written: Mutex<BTreeSet<(String, String, usize)>>,
+    pub spend: Arc<Spend>,
+    pub turns: AtomicUsize,
+    pub other: AtomicBool,
+}
+
+struct Wire {
+    turns: Vec<Vec<Value>>,
+    seen: Arc<Seen>,
+}
+
+#[async_trait]
+impl ScriptedWire for Wire {
+    async fn send(&self, body: &Value, _use_caching: bool) -> Result<LlmResponse, ScriptedFailure> {
+        self.seen.bodies.lock().unwrap().push(body.to_string());
+        self.seen.turns.fetch_add(1, Ordering::SeqCst);
+        let assistant_turns = body["messages"]
+            .as_array()
+            .map_or(0, |m| m.iter().filter(|x| x["role"] == "assistant").count());
+        let micro = self.seen.spend.charge(rehearsal::FINDER_TURN_MICRO);
+        Ok(match self.turns.get(assistant_turns) {
+            Some(calls) => {
+                let blocks: Vec<Value> = calls
+                    .iter()
+                    .enumerate()
+                    .map(|(k, c)| {
+                        let mut call = c.clone();
+                        call["id"] = json!(format!("toolu_{assistant_turns}_{k}"));
+                        call
+                    })
+                    .collect();
+                rehearsal::message_reply(blocks, "tool_use", 20_000, 800, micro)
+            }
+            None => rehearsal::message_reply(
+                vec![json!({"type": "text", "text": "Done."})],
+                "end_turn",
+                20_000,
+                200,
+                micro,
+            ),
+        })
+    }
+}
+
+/// Every file of every app under `apps`, relative to its app, by app.
+pub fn app_files(apps: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for entry in std::fs::read_dir(apps).unwrap().flatten() {
+        if entry.path().is_dir() {
+            let mut files = BTreeSet::new();
+            walk(&entry.path(), &entry.path(), &mut files);
+            out.insert(entry.file_name().to_string_lossy().into_owned(), files);
+        }
+    }
+    out
+}
+
+/// The text of a room file with the Read numbering (`<n>\t`) taken off each line.
+fn plain(text: &str) -> String {
+    text.lines()
+        .map(|l| l.split_once('\t').map_or(l, |(_, rest)| rest))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The file paths of a `tree.txt`: after a line of help, a folder's whole path ending in `/`
+/// (the root is `./`), then its files, one a line, two spaces in (`group_tree` in the room).
+fn tree_paths(tree: &str) -> BTreeSet<String> {
+    let mut folder = String::new();
+    let mut paths = BTreeSet::new();
+    for line in tree.lines().skip(1) {
+        if let Some(path) = line.strip_suffix('/') {
+            folder = if path == "." {
+                String::new()
+            } else {
+                format!("{path}/")
+            };
+        } else if let Some(name) = line.strip_prefix("  ") {
+            paths.insert(format!("{folder}{name}"));
+        }
+    }
+    paths
+}
+
+/// The app a room was built from. A room does not name its repository, and an app and its twin
+/// share most paths, so it is told by the files: the repository's whole file list when the room
+/// has one (`_camerata/context/tree.txt`, in a piece of a split repository), else its own files.
+/// The app whose files match the most of them and miss the fewest.
+fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
+    let listed: BTreeSet<String> = match room.read("_camerata/context/tree.txt", 1, 100_000) {
+        Ok(page) if page.lines_returned > 0 => tree_paths(&plain(&page.text)),
+        _ => room.piece_files().iter().cloned().collect(),
+    };
+    apps.iter()
+        .map(|(app, files)| {
+            let hit = listed.intersection(files).count() as i64;
+            let miss = listed.difference(files).count() as i64;
+            (hit - 2 * miss, app)
+        })
+        .max()
+        .filter(|(score, _)| *score > 0)
+        .map(|(_, app)| app.clone())
+}
+
+/// The saved answers this room holds: those of its app whose file is in the room, at the one
+/// line whose text the answer quotes.
+fn answers_in_room<'a>(
+    room: &Room,
+    answers: &'a [Answer],
+    apps: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<(&'a Answer, usize)> {
+    let Some(app) = room_app(room, apps) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for answer in answers.iter().filter(|a| a.app == app) {
+        let Some(text) = room.piece_file_text(&answer.path) else {
+            continue;
+        };
+        if let [line] = lines_quoting(&plain(&text), &answer.code).as_slice() {
+            out.push((answer, *line));
+        }
+    }
+    out
+}
+
+/// The script of one piece: read every file in full, write the saved answers this room holds,
+/// read the checklist and answer each rule (with its problems where there are some), then the
+/// card and the list of files not read.
+fn script_for(
+    room: &Room,
+    joints: bool,
+    answers: &[Answer],
+    apps: &BTreeMap<String, BTreeSet<String>>,
+    seen: &Seen,
+) -> Vec<Vec<Value>> {
+    let write = |file: &str, text: String| {
+        rehearsal::tool(
+            "Write",
+            json!({"file_path": format!("_camerata/out/{file}"), "content": text}),
+        )
+    };
+    if joints {
+        return vec![vec![
+            write("problems-1.json", "[]".to_string()),
+            write("leads-answers.json", json!({"answers": []}).to_string()),
+        ]];
+    }
+    let counts = room.piece_line_counts();
+    let mut reads: Vec<Value> = Vec::new();
+    for (path, lines) in &counts {
+        let mut first = 1usize;
+        while first <= *lines {
+            let out = room.read(path, first, 2_000).unwrap();
+            if out.lines_returned == 0 {
+                break;
+            }
+            reads.push(rehearsal::tool(
+                "Read",
+                json!({"file_path": path, "offset": first, "limit": 2_000}),
+            ));
+            first += out.lines_returned;
+        }
+    }
+    let mut turns: Vec<Vec<Value>> = reads.chunks(8).map(<[Value]>::to_vec).collect();
+
+    let here = answers_in_room(room, answers, apps);
+    let mut by_rule: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for (n, (answer, line)) in here.iter().enumerate() {
+        let n = n + 1;
+        by_rule
+            .entry(answer.label.to_ascii_uppercase())
+            .or_default()
+            .push(n as u32);
+        seen.written
+            .lock()
+            .unwrap()
+            .insert((answer.app.clone(), answer.path.clone(), *line));
+        problems.push(json!({
+            "n": n, "path": answer.path, "line": line, "end_line": line,
+            "severity": answer.severity, "title": answer.title, "code": answer.code.trim(),
+            "what": answer.what, "why": answer.why, "business": answer.business,
+            "fix": answer.fix, "sure": "yes", "effort": "medium", "label": answer.label,
+        }));
+    }
+    turns.push(vec![write(
+        "problems-1.json",
+        Value::Array(problems).to_string(),
+    )]);
+
+    let mut checklist = String::new();
+    let mut checklist_reads: Vec<Value> = Vec::new();
+    let mut page_first = 1usize;
+    loop {
+        let page = room
+            .read_plain("_camerata/checklist.md", page_first, 2_000)
+            .unwrap();
+        if page.lines_returned == 0 {
+            break;
+        }
+        checklist.push_str(&page.text);
+        checklist_reads.push(rehearsal::tool(
+            "Read",
+            json!({"file_path": "_camerata/checklist.md", "offset": page_first, "limit": 2_000}),
+        ));
+        page_first += page.lines_returned;
+        if page_first > page.total_lines {
+            break;
+        }
+    }
+    let first = counts.first().map(|(p, _)| p.clone()).unwrap_or_default();
+    let mut citations = Vec::new();
+    let answers_json: Vec<Value> = checklist
+        .lines()
+        .filter_map(|l| l.strip_prefix("## "))
+        .filter_map(|l| l.split_once(": ").map(|(id, _)| id.to_string()))
+        .map(|id| match by_rule.get(&id.to_ascii_uppercase()) {
+            Some(ns) => {
+                for n in ns {
+                    citations.push(json!({"n": n, "rule": id}));
+                }
+                json!({"rule": id, "answer": "problems", "problems": ns})
+            }
+            None => json!({"rule": id, "answer": "clean", "places": [{"path": first, "line": 1}]}),
+        })
+        .collect();
+    turns.extend(checklist_reads.chunks(8).map(<[Value]>::to_vec));
+    turns.push(vec![
+        write(
+            "checklist.json",
+            json!({"citations": citations, "answers": answers_json}).to_string(),
+        ),
+        write("card.md", "A small web shop.".to_string()),
+        write("unread.json", "[]".to_string()),
+    ]);
+    turns
+}
+
+/// The finder of the playback: the real API transport over a scripted wire, one per call.
+pub struct Playback {
+    pub meter: Arc<UsageMeter>,
+    pub seen: Arc<Seen>,
+    pub answers: Arc<Vec<Answer>>,
+    pub apps: Arc<BTreeMap<String, BTreeSet<String>>>,
+    pub kept: Mutex<HashMap<String, Arc<ApiPieceAgent>>>,
+}
+
+impl Playback {
+    fn agent_over(&self, turns: Vec<Vec<Value>>) -> Arc<ApiPieceAgent> {
+        let wire = Arc::new(Wire {
+            turns,
+            seen: self.seen.clone(),
+        });
+        let pause: rehearsal::PauseFn = Arc::new(|_| Box::pin(async {}));
+        Arc::new(
+            ApiPieceAgent::new(DEFAULT_FINDER_MODEL, "sk-ant-playback-not-a-real-key")
+                .with_meter(self.meter.clone())
+                .with_scripted_wire(wire)
+                .with_pause(pause),
+        )
+    }
+}
+
+#[async_trait]
+impl PieceAgent for Playback {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        let joints = brief.starts_with(JOINTS_BRIEF);
+        let agent = self.agent_over(script_for(
+            room,
+            joints,
+            &self.answers,
+            &self.apps,
+            &self.seen,
+        ));
+        let run = agent.run(room, brief, limits).await?;
+        self.kept
+            .lock()
+            .unwrap()
+            .insert(run.conversation.as_str().to_string(), agent);
+        Ok(run)
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        let agent = self
+            .kept
+            .lock()
+            .unwrap()
+            .get(prior.conversation.as_str())
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("no conversation kept for this handle"))?;
+        let run = agent.follow_up(room, prior, turn, limits).await?;
+        self.kept
+            .lock()
+            .unwrap()
+            .insert(run.conversation.as_str().to_string(), agent);
+        Ok(run)
+    }
+
+    fn release(&self, conversation: &ConversationHandle) {
+        if let Some(agent) = self.kept.lock().unwrap().remove(conversation.as_str()) {
+            agent.release(conversation);
+        }
+    }
+
+    fn meters_its_own_turns(&self) -> bool {
+        true
+    }
+}
+
+/// What a playback leaves.
+pub struct Played {
+    /// The run's outcome, when the release gate let the package out.
+    pub outcome: Option<InspectOutcome>,
+    /// The client package, when it was written.
+    pub export: Option<PathBuf>,
+    /// The saved run's folder (its `report.json`): what a run held for reviewer decisions leaves.
+    pub run: PathBuf,
+    /// The release gate's refusal, when it held the run: it must be for missing reviewer
+    /// decisions only (a high finding has none on the command line), so every other check of the
+    /// client package passed.
+    pub held: Option<String>,
+    pub seen: Arc<Seen>,
+    /// Every prompt the batch stages were sent (calibration, fixes, the group review).
+    pub batch_prompts: Vec<String>,
+    _built: tempfile::TempDir,
+    _out: tempfile::TempDir,
+}
+
+/// The folder of the one run saved under the state folder (the test's own, empty at its start).
+fn saved_run() -> PathBuf {
+    let runs = camerata_server::run_store::runs_dir();
+    let mut stack = vec![runs.clone()];
+    let mut found = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .file_name()
+                .is_some_and(|n| n == camerata_server::run_store::REPORT_FILE)
+            {
+                found.push(dir.clone());
+            }
+        }
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "one saved run under {}: {found:?}",
+        runs.display()
+    );
+    found.remove(0)
+}
+
+/// Build `apps` into git repositories and inspect `app` and `twin` as one project, the finder
+/// answering from `answers`. Run it under [`rehearsal::zero_token_env`].
+pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> Played {
+    let built = tempfile::tempdir().unwrap();
+    camerata::arch_proof::build::build_apps(apps, built.path())
+        .await
+        .expect("the apps build");
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("inspection.zip");
+    let spend = Arc::new(Spend::default());
+    let seen = Arc::new(Seen {
+        bodies: Mutex::new(Vec::new()),
+        written: Mutex::new(BTreeSet::new()),
+        spend: spend.clone(),
+        turns: AtomicUsize::new(0),
+        other: AtomicBool::new(false),
+    });
+    let fake = Arc::new(Batches::new(spend, &CALM));
+    let seam = BatchSeam::new(fake.clone());
+    let answers = Arc::new(answers);
+    let files = Arc::new(app_files(apps));
+    let factory: AgentFactoryOverride = {
+        let seen = seen.clone();
+        Arc::new(move |meter| {
+            Arc::new(Playback {
+                meter,
+                seen: seen.clone(),
+                answers: answers.clone(),
+                apps: files.clone(),
+                kept: Mutex::new(HashMap::new()),
+            }) as Arc<dyn PieceAgent>
+        })
+    };
+    let tools = camerata_server::pinned_tools::fixtures::FakeTools::new();
+    let _dead_api = camerata_server::api_base::DeadApiGuard::set();
+    let args = InspectArgs {
+        repo: built.path().join(app),
+        also_repos: vec![built.path().join(twin)],
+        repo_names: vec![
+            format!("{}/{app}", camerata::arch_proof::cli::OWNER),
+            format!("{}/{twin}", camerata::arch_proof::cli::OWNER),
+        ],
+        export: export.clone(),
+        backend: ProjectBackend::Api,
+        batch: true,
+        realtime: false,
+        model: None,
+        calibration_model: None,
+        fix_model: None,
+        clone_judge_model: None,
+        group_review_model: None,
+        dup_check_model: None,
+        rule_fit_model: None,
+        escalation_rate: None,
+        escalation_floor: None,
+        full: true,
+        verbose: false,
+        max_cost_usd: None,
+        efficiency: Vec::new(),
+        client: "Acme Proof".to_string(),
+        client_engagement: true,
+        run_client_tooling: false,
+        consensus: false,
+        finder: FinderArgs {
+            finder: FinderChoice::Agent,
+            ..FinderArgs::default()
+        },
+        exclude: Vec::new(),
+    };
+    let seams = Seams {
+        resume: None,
+        llm: Some(&seam),
+        preflight_sink: &|_| {},
+        tools: Some(&tools.env),
+    };
+    let result = Box::pin(with_agent_factory_override(
+        factory,
+        run_inspect_pipeline_with(args, true, &rehearsal::store(), seams),
+    ))
+    .await;
+    let (outcome, held) = match result {
+        Ok(outcome) => (Some(outcome), None),
+        Err(camerata::inspect_cmd::InspectError::ReleaseBlocked(failure))
+            if failure.report.only_missing_decisions() =>
+        {
+            (None, Some(failure.to_string()))
+        }
+        Err(err) => {
+            panic!("the playback ended with an error other than a hold for decisions: {err}")
+        }
+    };
+    let run = saved_run();
+    let batch_prompts = fake
+        .items
+        .lock()
+        .unwrap()
+        .values()
+        .flatten()
+        .map(|item| {
+            let req = rehearsal::request_of(item);
+            format!("{}\n{}", req.system.unwrap_or_default(), req.prompt)
+        })
+        .collect();
+    Played {
+        outcome,
+        export: export.exists().then_some(export),
+        run,
+        held,
+        seen,
+        batch_prompts,
+        _built: built,
+        _out: out,
+    }
+}

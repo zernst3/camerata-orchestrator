@@ -86,7 +86,7 @@ impl Planted {
         run.record_files(REPO, &self.files());
         let record = run.into_record();
         match &record {
-            KeyValueRecord::Recorded { set } => assert!(!set.is_empty(), "nothing recorded"),
+            KeyValueRecord::Recorded { set, .. } => assert!(!set.is_empty(), "nothing recorded"),
             other => panic!("not recorded: {other:?}"),
         }
         record
@@ -232,10 +232,13 @@ fn a_found_key_in_a_model_row_is_refused_in_every_file_it_reaches() {
 #[test]
 fn a_found_value_in_a_text_member_a_member_name_or_the_pdf_text_is_refused() {
     let planted = Planted::new();
-    let KeyValueRecord::Recorded { set } = planted.record() else {
+    let KeyValueRecord::Recorded { set, .. } = planted.record() else {
         unreachable!()
     };
-    let record = KeyValueRecord::Recorded { set };
+    let record = KeyValueRecord::Recorded {
+        set,
+        backfill: None,
+    };
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     entries.insert(
         "README.txt".to_string(),

@@ -9,6 +9,7 @@ fn record(repo: &str, from_index: usize) -> FinderRuleIndexRecord {
         rules_asked: 10,
         not_applicable: 4,
         not_applicable_from_index: from_index,
+        rules_text_not_given: 5,
     }
 }
 
@@ -46,8 +47,24 @@ fn the_rule_index_field_round_trips_and_is_absent_while_empty() {
             "rules_asked": 10,
             "not_applicable": 4,
             "not_applicable_from_index": 3,
+            "rules_text_not_given": 5,
         }])
     );
     let back: ScanLedger = serde_json::from_value(saved).unwrap();
     assert_eq!(back.finder_rule_index(), &[record("acme/web", 3)]);
+}
+
+/// #1126: a record saved before the count existed reads back with none, so an older ledger
+/// still loads.
+#[test]
+fn a_record_saved_before_the_text_count_reads_back_as_none() {
+    let older = serde_json::json!({
+        "repo": "acme/web",
+        "rules_asked": 10,
+        "not_applicable": 4,
+        "not_applicable_from_index": 3,
+    });
+    let back: FinderRuleIndexRecord = serde_json::from_value(older).unwrap();
+    assert_eq!(back.rules_text_not_given, 0);
+    assert_eq!(back.not_applicable_from_index, 3);
 }

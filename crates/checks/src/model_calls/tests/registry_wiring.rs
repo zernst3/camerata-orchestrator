@@ -40,6 +40,7 @@ fn the_registry_builds_the_call_sites_through_its_slot() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = build_map(&repo, &registered_extractors()).unwrap();
     assert_eq!(map.call_sites().len(), 1, "{:#?}", map.call_sites());
@@ -65,6 +66,7 @@ fn the_registry_keeps_a_file_it_could_not_read() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = build_map(&repo, &registered_extractors()).unwrap();
     let unread: Vec<&str> = map.unread().iter().map(|u| u.file.as_str()).collect();
@@ -89,10 +91,17 @@ fn the_entry_point_and_the_registry_give_the_same_map_and_unread_files() {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let via_registry = build_map(&repo, &registered_extractors()).unwrap();
     let via_entry = model_call_inventory(&repo, AiAppDomain::Armed).unwrap();
-    assert_eq!(via_entry.map, via_registry);
+    // The entry point also states what the map does not read (#1132); the registry alone does not.
+    assert_eq!(
+        via_registry.coverage(),
+        &crate::ai_app::inventory::Coverage::NotStated
+    );
+    let stated = via_registry.with_coverage(crate::model_calls::coverage::coverage_of(&repo));
+    assert_eq!(via_entry.map, stated);
     assert_eq!(via_entry.unread, via_entry.map.unread().to_vec());
     assert_eq!(via_entry.unread.len(), 1, "{:?}", via_entry.unread);
     assert!(via_entry.map.call_sites().len() > 20);
@@ -105,6 +114,7 @@ fn a_repository_the_domain_is_not_armed_on_still_has_no_map() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     assert_eq!(model_call_inventory(&repo, AiAppDomain::NotArmed), None);
 }
@@ -137,6 +147,7 @@ fn a_refused_map_names_every_source_file_unread() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let extractors: Vec<Box<dyn AiExtractor>> =
         vec![Box::new(ModelCallExtractor), Box::new(Replacing)];
@@ -177,6 +188,7 @@ fn unread_files_from_several_extractors_are_sorted_and_counted_once() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let one: Vec<Box<dyn AiExtractor>> = vec![
         Box::new(Names(&["b.ts", "a.ts"])),
@@ -202,6 +214,7 @@ fn the_unread_list_is_written_with_the_map_and_reads_back() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
     let json = map.to_json().unwrap();

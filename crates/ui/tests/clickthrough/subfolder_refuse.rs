@@ -175,14 +175,7 @@ fn a_project_that_scanned_the_repository_is_named_in_the_confirm_though_it_lists
     assert_eq!(status, 200, "{body}");
     stack.reload();
     stack.open_project(INSPECTED_ONLY, &INSPECTION);
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.wait_text(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
+    stack.propose_rules();
     wait_for_saved_draft_of(&stack, "acme/portal");
 
     // Back to Projects and into Acme Portal, which has the same repository.

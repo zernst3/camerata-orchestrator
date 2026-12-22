@@ -14,11 +14,24 @@
 /// The env var the `claude` CLI would pick up as an API key. Private on purpose.
 const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 
-/// Remove the Anthropic API key from a `claude` subprocess's environment. Takes the std command
-/// so it works for both `std::process::Command` and, via `as_std_mut()`,
-/// `tokio::process::Command`.
+/// The variables the app's other saved credentials can come from. Private for the same reason.
+const OTHER_CREDENTIAL_ENVS: [&str; 2] = ["OPENROUTER_API_KEY", "CAMERATA_GITHUB_TOKEN"];
+
+/// Remove the Anthropic API key from a `claude` subprocess's environment, and with it every other
+/// credential ([`scrub_credentials_env`]). Takes the std command so it works for both
+/// `std::process::Command` and, via `as_std_mut()`, `tokio::process::Command`.
 pub fn scrub_anthropic_key_env(cmd: &mut std::process::Command) {
+    scrub_credentials_env(cmd);
+}
+
+/// Remove the app's credentials from the environment a program is started with. For every program
+/// that reads or runs a repository's content (git with its hooks, a scan tool, a build): none of
+/// them needs one, and the repository can decide what they do.
+pub fn scrub_credentials_env(cmd: &mut std::process::Command) {
     cmd.env_remove(ANTHROPIC_API_KEY_ENV);
+    for name in OTHER_CREDENTIAL_ENVS {
+        cmd.env_remove(name);
+    }
 }
 
 /// The env var that names the `claude` binary every cli call launches (an absolute path).
@@ -478,9 +491,16 @@ mod tests {
     fn the_key_is_explicitly_removed_from_the_child_environment() {
         let mut cmd = std::process::Command::new("claude");
         scrub_anthropic_key_env(&mut cmd);
-        assert!(cmd
-            .get_envs()
-            .any(|(k, v)| k == "ANTHROPIC_API_KEY" && v.is_none()));
+        for name in [
+            "ANTHROPIC_API_KEY",
+            "OPENROUTER_API_KEY",
+            "CAMERATA_GITHUB_TOKEN",
+        ] {
+            assert!(
+                cmd.get_envs().any(|(k, v)| k == name && v.is_none()),
+                "{name} is handed on"
+            );
+        }
     }
 
     /// A writer that fails every write with `kind`.

@@ -52,6 +52,8 @@ pub(crate) enum GateRead {
     Read,
     /// The read failed. A group action is refused aloud and has the gate read again.
     Failed,
+    /// There is no open project, so no gate is asked for and no answer is on its way.
+    NoProject,
 }
 
 impl HeldRows {
@@ -314,6 +316,10 @@ pub(crate) fn ExportGateHost(
     /// latest. A screen's shared [`ReviewApi`] already carries its own.
     #[props(default)]
     inspection: Option<String>,
+    /// The open project was asked for and there is none. A blank `project_id` alone only says
+    /// that it is not known yet.
+    #[props(default)]
+    no_project: bool,
     #[props(default)] on_open: Callback<Door>,
     children: Element,
 ) -> Element {
@@ -324,9 +330,10 @@ pub(crate) fn ExportGateHost(
     rsx! {
         for (project_id , inspection) in std::iter::once(shown) {
             GateOnProject {
-                key: "{project_id}/{inspection.as_deref().unwrap_or(\"latest\")}",
+                key: "{project_id}/{inspection.as_deref().unwrap_or(\"latest\")}/{no_project}",
                 project_id,
                 inspection,
+                no_project,
                 on_open,
                 {children.clone()}
             }
@@ -339,12 +346,13 @@ pub(crate) fn ExportGateHost(
 fn GateOnProject(
     project_id: String,
     inspection: Option<String>,
+    no_project: bool,
     on_open: Callback<Door>,
     children: Element,
 ) -> Element {
     // Read the context outside the hook: a hook may not be called inside another hook's closure.
     let shared = try_use_context::<ReviewApi>();
-    // With no project there is no gate to ask for: the group decisions go on waiting.
+    // With no project there is no gate to ask for: the group decisions stay off.
     let has_gate = shared.is_some() || !project_id.is_empty();
     let api = use_hook(|| {
         shared.unwrap_or_else(|| {
@@ -369,6 +377,15 @@ fn GateOnProject(
     let mut tree = use_signal(|| Option::<TreeView>::None);
     let mut tree_error = use_signal(|| Option::<String>::None);
     let reads = use_hook(SharedReads::default);
+    // The answer the screen holds is about the project and inspection shown before: it does not
+    // vouch for a group decision on this one.
+    use_effect(move || {
+        read.set(if no_project && !has_gate {
+            GateRead::NoProject
+        } else {
+            GateRead::Reading
+        });
+    });
     // Read the gate now and again whenever a decision is written (the tree bumps the counter).
     use_effect(move || {
         if let Some(r) = refresh {

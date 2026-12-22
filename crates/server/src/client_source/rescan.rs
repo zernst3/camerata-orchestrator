@@ -16,6 +16,9 @@
 //! current inspection: a delta that covered one repo of two would drop the other repo's findings
 //! from the review and the exports. So every repo the inspection covered must have its source on
 //! disk; if one does not, the operator is told which to re-fetch.
+//!
+//! The rules are compared too ([`super::rescan_rules`], #1635): when the code is the same and a
+//! rule the inspection ran with is not, the answer says so and offers a full inspection.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -23,11 +26,12 @@ use std::path::Path;
 use axum::extract::{Path as AxPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use camerata_api_types::rescan::RescanRules;
 
 use super::git::{self, commit_exists, head_sha};
 use super::resolution::source_deleted_refusal;
 use super::status::{deleted_record, project_and_repo, resolve_dir, source_status};
-use super::Refusal;
+use super::{rescan_rules, Refusal};
 use crate::inspections::InspectionEntry;
 use crate::onboard::{Finding, ScanReport};
 use crate::reinspection::importers::{self, ImporterSearch};
@@ -38,8 +42,12 @@ use crate::AppState;
 /// What a "Rescan changes" request produced.
 #[derive(Debug)]
 pub enum RescanOutcome {
-    /// Nothing differs from the inspection in any repo: no job was started.
+    /// Nothing differs from the inspection, in the code of any repo or in the rules it ran with:
+    /// no job was started.
     NothingChanged,
+    /// The code is the same, but the rules the inspection ran with are not, or could not be
+    /// compared (#1635): no job was started and the saved inspection is as it was.
+    RulesDiffer(RescanRules),
     /// A delta job is running; poll it like any audit job.
     Started {
         job_id: String,
@@ -53,6 +61,8 @@ pub enum RescanOutcome {
         /// #791: what was also read because it imports a changed file. `None` when the request
         /// did not tick **Also read files that import a changed file**.
         importers: Option<ImportersRead>,
+        /// #1635: what to say about the rules, when they changed too or could not be compared.
+        rules: Option<RescanRules>,
     },
 }
 
@@ -447,8 +457,7 @@ pub async fn rescan_changes_with(
     // #816: a rule library that did not load in full starts no inspection, so the rescan checks it
     // first, before it claims the repository, reads a file or lists a change: a refused start
     // changes nothing. `start_audit_job` checks again at the start itself.
-    let (_corpus, load_failures) =
-        crate::load_corpus_for_scan(&camerata_rules::corpus_path()).await;
+    let (corpus, load_failures) = crate::load_corpus_for_scan(&camerata_rules::corpus_path()).await;
     crate::refuse_short_rule_library(&load_failures).map_err(|refusal| {
         Refusal::conflict("rule_library_not_loaded", refusal.message)
             .with_rule_file(refusal.rule_file)
@@ -542,7 +551,12 @@ pub async fn rescan_changes_with(
                 crate::onboard::read_local_repo_files(&dir, &repo_scope)
             })
             .await
-            .map_err(|e| Refusal::conflict("scan_in_progress", format!("read task failed: {e}")))?
+            .map_err(|e| {
+                Refusal::conflict(
+                    "scan_in_progress",
+                    format!("read task failed: {}", crate::crash_text::of_join(&e)),
+                )
+            })?
             .map_err(|e| not_present_because(&name, &e.to_string()))?
             .files
         };
@@ -605,8 +619,20 @@ pub async fn rescan_changes_with(
             .map_err(|why| Refusal::conflict("importer_files_over_limit", why))?;
     }
     let importers_read = importer_limit.map(|_| importers_read(&searches));
+    // #1635: the rules come before "nothing changed": findings under a rule that was corrected
+    // since are not today's answer, whether or not the code moved.
+    let corpus = corpus.unwrap_or_default();
+    let compared = |code| {
+        rescan_rules::compare(
+            &entry.report,
+            crate::export_rules::rules_for_export(state, &project.id, &entry.report),
+            &corpus,
+            code,
+        )
+    };
     if !anything_differs {
-        return Ok(RescanOutcome::NothingChanged);
+        return Ok(compared(rescan_rules::Code::Same)
+            .map_or(RescanOutcome::NothingChanged, RescanOutcome::RulesDiffer));
     }
 
     let request = project_scan_request(&project, &repo_names)
@@ -614,6 +640,9 @@ pub async fn rescan_changes_with(
         .map_err(|e| {
             Refusal::conflict("scan_in_progress", format!("could not build the scan: {e}"))
         })?;
+    let rules = compared(rescan_rules::Code::Changed(unchanged_files(
+        state, &project, &request, &corpus, &prior,
+    )));
 
     let job_id = crate::start_audit_job(
         state,
@@ -643,7 +672,62 @@ pub async fn rescan_changes_with(
         to_sha,
         commits_newer,
         importers: importers_read,
+        rules,
     })
+}
+
+/// What the job that `request` starts does with the files `prior` lists as unchanged: keep the
+/// AI findings there or read every file again. The engine's own decision
+/// ([`crate::onboard::reuse_keys`]) on the same rules, library, models and settings, so what
+/// **Rescan changes** says is what the inspection does (#1635).
+fn unchanged_files(
+    state: &AppState,
+    project: &crate::project::Project,
+    request: &crate::AuditReq,
+    corpus: &camerata_rules::RuleSet,
+    prior: &ScanManifest,
+) -> rescan_rules::UnchangedFiles {
+    use crate::project::StepKind;
+    use rescan_rules::UnchangedFiles;
+    if matches!(
+        crate::resolve_backend_for_project(state, Some(project)),
+        crate::llm::BackendResolution::Blocked { .. }
+    ) {
+        return UnchangedFiles::NoReview;
+    }
+    let efficiency = request.run_controls_for_project(Some(project)).efficiency;
+    let selected: Vec<crate::onboard::SelectedRule> = request
+        .rules
+        .iter()
+        .filter(|r| !r.id.trim().is_empty())
+        .map(|r| crate::onboard::SelectedRule {
+            id: r.id.clone(),
+            directive: r.directive.clone(),
+            repos: r.repos.clone(),
+        })
+        .collect();
+    let model =
+        crate::project_step_model_or(Some(project), StepKind::Audit, request.model.as_deref());
+    let calibration = crate::project_step_model_or(
+        Some(project),
+        StepKind::Calibration,
+        request.calibration_model.as_deref(),
+    );
+    let (rules_fp, ai_key) = crate::onboard::reuse_keys(
+        &crate::onboard::inspectable_rules_for_scan(&selected, Some(corpus)),
+        Some(corpus),
+        Some(&model),
+        Some(&calibration),
+        &efficiency,
+    );
+    let kept = efficiency.result_cache
+        && prior.is_reusable_baseline(&rules_fp, &ai_key)
+        && prior.files.values().any(|unchanged| !unchanged.is_empty());
+    if kept {
+        UnchangedFiles::Kept
+    } else {
+        UnchangedFiles::ReadAgain
+    }
 }
 
 /// Every repository's importers as one list, by repository then path.
@@ -761,6 +845,12 @@ pub async fn rescan_changes_handler(
             "nothing_changed": true,
         }))
         .into_response(),
+        Ok(RescanOutcome::RulesDiffer(rules)) => Json(serde_json::json!({
+            "ok": true,
+            "nothing_changed": false,
+            "rules": rules,
+        }))
+        .into_response(),
         Ok(RescanOutcome::Started {
             job_id,
             notes,
@@ -769,6 +859,7 @@ pub async fn rescan_changes_handler(
             to_sha,
             commits_newer,
             importers,
+            rules,
         }) => Json(serde_json::json!({
             "ok": true,
             "job_id": job_id,
@@ -778,6 +869,7 @@ pub async fn rescan_changes_handler(
             "to_sha": to_sha,
             "commits_newer": commits_newer,
             "importers": importers.as_ref().map(ImportersRead::to_json),
+            "rules": rules,
         }))
         .into_response(),
     }

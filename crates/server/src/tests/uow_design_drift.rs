@@ -2217,15 +2217,15 @@ async fn panic_guard_does_not_clobber_a_bodys_own_fail_message() {
 }
 
 #[test]
-fn panic_message_extracts_str_and_string_payloads_with_generic_fallback() {
+fn panic_message_shows_a_text_of_the_program_and_no_text_made_at_run_time() {
     let payload: Box<dyn std::any::Any + Send> = Box::new("literal panic message");
     assert_eq!(panic_message(&payload), "literal panic message");
     let payload: Box<dyn std::any::Any + Send> = Box::new(String::from("owned panic message"));
-    assert_eq!(panic_message(&payload), "owned panic message");
+    assert_eq!(panic_message(&payload), crate::crash_text::LEFT_OUT);
     // A non-string payload (a custom panic type) still produces a usable message
     // rather than failing to report one at all.
     let payload: Box<dyn std::any::Any + Send> = Box::new(42i32);
-    assert_eq!(panic_message(&payload), "no panic message available");
+    assert_eq!(panic_message(&payload), crate::crash_text::LEFT_OUT);
 }
 
 /// Regression guard for the exact footgun `panic_message`'s signature was designed to

@@ -23,6 +23,7 @@ fn registry_map(files: &[(&str, &str)]) -> AiInventory {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     build_map(&repo, &registered_extractors()).expect("the registry builds the map")
 }
@@ -121,11 +122,13 @@ fn enriched_after(
     let first = RepoView {
         spec: "acme/acme-shop",
         files: located,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     extractor.locate(&first, &mut Found::default());
     let repo = RepoView {
         spec: "acme/acme-shop",
         files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let call_sites: Vec<Box<dyn AiExtractor>> = vec![Box::new(ModelCallExtractor)];
     let mut map = build_map(&repo, &call_sites).expect("the call sites build");
@@ -185,6 +188,7 @@ fn twin_the_same_repository_fills_from_its_kept_scan_as_from_a_fresh_one() {
         let repo = RepoView {
             spec: "acme/acme-shop",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let call_sites: Vec<Box<dyn AiExtractor>> = vec![Box::new(ModelCallExtractor)];
         let mut map = build_map(&repo, &call_sites).expect("the call sites build");

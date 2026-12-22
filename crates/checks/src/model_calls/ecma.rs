@@ -5,7 +5,7 @@
 //! matches it against the table ([`super::table`]). The model id is then resolved by
 //! [`super::ecma_values`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -16,7 +16,7 @@ use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
 use super::Recognized;
-use crate::ai_app::inventory::{Fact, Reason};
+use crate::ai_app::inventory::{Fact, Operation, Reason};
 use crate::extract::ecma_walk::{
     descendants, import_bindings, named_children, namespace_imports, parse_path, text, unquote,
 };
@@ -79,41 +79,11 @@ fn worth_parsing(source: &str) -> bool {
         .any(|hint| source.contains(hint))
 }
 
-/// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts and versions
-/// dropped (`npm:openai@4` and `https://esm.sh/openai@4.20.0` are both `openai`).
-pub(super) fn normalize_specifier(specifier: &str) -> String {
-    let mut s = specifier.trim();
-    for prefix in ["npm:", "jsr:"] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            s = rest;
-        }
-    }
-    if let Some(rest) = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))
-    {
-        s = rest.split_once('/').map_or("", |(_, path)| path);
-        s = s.strip_prefix("npm/").unwrap_or(s);
-    }
-    let s = s.trim_start_matches('/');
-    let mut parts = s.split('/');
-    let mut package = Vec::new();
-    if let Some(first) = parts.next() {
-        if first.starts_with('@') {
-            package.push(first.to_string());
-            if let Some(second) = parts.next() {
-                package.push(strip_version(second).to_string());
-            }
-        } else {
-            package.push(strip_version(first).to_string());
-        }
-    }
-    package.extend(parts.map(str::to_string));
-    package.join("/")
-}
-
-fn strip_version(segment: &str) -> &str {
-    segment.split('@').next().unwrap_or(segment)
+/// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts, builds and
+/// versions dropped (`npm:openai@4`, `jsr:@openai/openai` and `https://esm.sh/v135/openai@4.20.0`
+/// are all `openai`). The forms are in [`super::specifier`] (#723).
+pub(crate) fn normalize_specifier(specifier: &str) -> String {
+    super::specifier::module_of(specifier)
 }
 
 /// The file's imports by local name: the module and the export path (`["default"]` for a default
@@ -186,7 +156,7 @@ impl Imports {
 }
 
 /// The module of `require("m")` or `import("m")`.
-fn required_module(call: Node<'_>, source: &str) -> Option<String> {
+pub(super) fn required_module(call: Node<'_>, source: &str) -> Option<String> {
     if call.kind() != "call_expression" {
         return None;
     }
@@ -226,8 +196,27 @@ enum Base<'t> {
     Name(String),
     /// `this`.
     This,
-    /// An inline construction or call: `new OpenAI().chat...`.
+    /// Anything else: an inline construction or call (`new OpenAI().chat...`), an inline loader
+    /// (`require("ai").f(...)`), a computed subscript (`clients[name].chat...`), a fallback.
     Inline(Node<'t>),
+}
+
+/// The property a subscript with a string literal names: `client["chat"]` is `client.chat`.
+fn literal_subscript<'s>(subscript: Node<'_>, source: &'s str) -> Option<&'s str> {
+    let index = unwrap(subscript.child_by_field_name("index")?);
+    (index.kind() == "string").then(|| unquote(text(index, source)))
+}
+
+/// Whether a callee reads a subscript on the way to its method.
+fn reads_a_subscript(callee: Node<'_>) -> bool {
+    let mut node = unwrap(callee);
+    while node.kind() == "member_expression" {
+        let Some(object) = node.child_by_field_name("object") else {
+            return false;
+        };
+        node = unwrap(object);
+    }
+    node.kind() == "subscript_expression"
 }
 
 /// A callee as its base and the property names after it: `this.client.chat.completions.create`
@@ -248,15 +237,27 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
             segments.push(text(property, source).to_string());
             (base, segments)
         }
+        "subscript_expression" => {
+            let (Some(object), Some(property)) = (
+                node.child_by_field_name("object"),
+                literal_subscript(node, source),
+            ) else {
+                return (Base::Inline(node), Vec::new());
+            };
+            let (base, mut segments) = chain(object, source);
+            segments.push(property.to_string());
+            (base, segments)
+        }
         _ => (Base::Inline(node), Vec::new()),
     }
 }
 
-/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`).
+/// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`) or a
+/// variable that may be made by more than one factory or another value.
 #[derive(Clone, Copy)]
-pub(super) struct FactoryBinding {
-    pub(super) sdk: &'static Sdk,
-    pub(super) base_url: bool,
+pub(super) enum FactoryBinding {
+    Factory { sdk: &'static Sdk, base_url: bool },
+    NotDetermined,
 }
 
 struct File<'s, 't> {
@@ -277,15 +278,31 @@ struct File<'s, 't> {
 const MAX_RETURN_HOPS: usize = 4;
 
 impl<'s, 't> File<'s, 't> {
-    /// What a name resolves to through the file's imports.
+    /// What a callee resolves to through the file's imports, following module-level `const`
+    /// aliases of an imported name or namespace (`const Aws = AnthropicAws`). A module loaded
+    /// inline (`require("ai").f`, `(await import("ai")).f`) is that module whole (#1106).
     fn qualify(&self, base: &Base<'_>, segments: &[String]) -> Option<Qualified> {
-        let Base::Name(name) = base else {
-            return None;
+        let (module, path) = match base {
+            Base::Name(name) => self.import_of(name)?,
+            Base::Inline(loader) => (required_module(*loader, self.source)?, Vec::new()),
+            Base::This => return None,
         };
-        let (module, path) = self.imports.get(name)?;
-        let mut full = path.clone();
+        let mut full = path;
         full.extend(segments.iter().cloned());
-        Some((module.clone(), full))
+        Some((module, full))
+    }
+
+    /// The import a name stands for, following module-level `const` aliases of an imported
+    /// name or namespace.
+    fn import_of(&self, name: &str) -> Option<(String, Vec<String>)> {
+        let mut current = name.to_string();
+        for _ in 0..=resolve::MAX_CONSTANT_HOPS {
+            if let Some((module, path)) = self.imports.get(&current) {
+                return Some((module.clone(), path.clone()));
+            }
+            current = self.names.alias_of(&current, self.source)?;
+        }
+        None
     }
 
     /// The SDK client a `new` expression constructs, if it constructs one.
@@ -312,17 +329,49 @@ impl<'s, 't> File<'s, 't> {
             return;
         };
         if node.kind() == "call_expression" {
-            if let Some(binding) = self.factory_of(node) {
-                self.factories.insert(key, binding);
+            let factory = self.factory_of(node);
+            let sibling_not_factory =
+                conditional_siblings(node, self.source)
+                    .into_iter()
+                    .any(|branch| {
+                        let branch = unwrap(branch);
+                        branch.kind() != "call_expression" || self.factory_of(branch).is_none()
+                    });
+            match factory {
+                Some(binding) => {
+                    let state = if self.factories.contains_key(&key) || sibling_not_factory {
+                        FactoryBinding::NotDetermined
+                    } else {
+                        binding
+                    };
+                    self.factories.insert(key, state);
+                }
+                None if self.factories.contains_key(&key) => {
+                    self.factories.insert(key, FactoryBinding::NotDetermined);
+                }
+                None => {}
             }
             return;
+        }
+        if self.factories.contains_key(&key) {
+            self.factories
+                .insert(key.clone(), FactoryBinding::NotDetermined);
         }
         // A class the file defines itself is not stored: it stays open to the shape rule.
         let Some(held) = self.held_of(node) else {
             return;
         };
+        let other_branch = conditional_siblings(node, self.source)
+            .into_iter()
+            .any(|branch| {
+                let branch = unwrap(branch);
+                !matches!(branch.kind(), "null" | "undefined") && self.held_of(branch).is_none()
+            });
         let visible = visible_range(node, &key, self.source);
-        self.clients.insert(key, visible, held);
+        self.clients.insert(key.clone(), visible.clone(), held);
+        if other_branch {
+            self.clients.insert(key, visible, Held::Other);
+        }
     }
 
     /// What a `new` expression of an imported class makes: a listed client; an unlisted class
@@ -450,20 +499,33 @@ impl<'s, 't> File<'s, 't> {
                     .iter()
                     .any(|f| names_export(&path, f))
             })
-            .map(|sdk| FactoryBinding {
+            .map(|sdk| FactoryBinding::Factory {
                 sdk,
                 base_url: values::has_option(call, &["baseURL"], self.source),
             })
     }
 
-    /// The call site `node` is, if it is one.
+    /// The call site `node` is, if it is one. What a subscript reads out of an object
+    /// (`clients["openai"]`) may be an SDK client whatever the object's own class is, so a call
+    /// through one that is no entry otherwise is still open to the shape rule (#1061).
     fn recognize(&self, node: Node<'t>) -> Option<Recognized> {
+        self.recognize_callee(node).or_else(|| {
+            let callee = node.child_by_field_name("function")?;
+            reads_a_subscript(callee)
+                .then(|| self.by_shape(node, &chain(callee, self.source).1))
+                .flatten()
+        })
+    }
+
+    fn recognize_callee(&self, node: Node<'t>) -> Option<Recognized> {
         if node.kind() == "new_expression" {
             let callee = node.child_by_field_name("constructor")?;
             let (base, segments) = chain(callee, self.source);
             let (module, path) = self.qualify(&base, &segments)?;
-            let (sdk, shape) = find_shape(&module, &path, |sdk| sdk.constructors)?;
-            return Some(self.bound(node, sdk, shape, None));
+            if let Some((sdk, shape)) = find_shape(&module, &path, |sdk| sdk.constructors) {
+                return Some(self.bound(node, sdk, shape, None));
+            }
+            return self.unlisted_name(node, &module, &path, true);
         }
         let callee = node.child_by_field_name("function")?;
         let (base, segments) = chain(callee, self.source);
@@ -471,7 +533,10 @@ impl<'s, 't> File<'s, 't> {
             if let Some((sdk, shape)) = find_shape(&module, &path, |sdk| sdk.functions) {
                 return Some(self.bound(node, sdk, shape, None));
             }
-            if let Some(found) = self.unlisted_function(node, &module, &path) {
+            let class = path
+                .first()
+                .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
+            if let Some(found) = self.unlisted_name(node, &module, &path, class) {
                 return Some(found);
             }
         }
@@ -484,13 +549,11 @@ impl<'s, 't> File<'s, 't> {
                     "call_expression" => self.returned(*inline, 0),
                     _ => self.held_of(*inline).into_iter().collect(),
                 };
-                // A call whose result the file does not show (a function from another file) is
-                // read by the call's shape, as when its result is stored in a variable first.
-                if held.is_empty() && inline.kind() == "call_expression" {
-                    return self.by_shape(node, &segments);
-                }
+                // A receiver the file does not settle (the result of a function from another
+                // file, a computed subscript, a fallback) is read by the call's shape, as when
+                // it is stored in a variable first (#1061).
                 if held.is_empty() {
-                    return None;
+                    return self.by_shape(node, &segments);
                 }
                 let path = segments.join(".");
                 return match self.client_method(node, &held, &path) {
@@ -548,7 +611,8 @@ impl<'s, 't> File<'s, 't> {
     /// A method the table does not list on a receiver that may hold an SDK client, when the
     /// call passes an options object with a `model` key ([`receiver::unlisted_method`], #998).
     fn unlisted_method(&self, node: Node<'t>, held: &[Held], path: &str) -> Option<Recognized> {
-        let position = values::model_key_position(node, self.source)?;
+        let position =
+            values::model_key_position(node, table::UNLISTED_ECMA[0].model.keys, self.source)?;
         let call = receiver::unlisted_method(held, path)?;
         let shape = table::UNLISTED_ECMA.get(position)?;
         let mut found = self.bound(node, call.sdk, shape, call.provider);
@@ -557,25 +621,27 @@ impl<'s, 't> File<'s, 't> {
         Some(found)
     }
 
-    /// A function the table does not list, imported from a listed SDK module (or a path inside
-    /// it, `ai/rsc`), when the call passes an options object with a `model` key among its first
-    /// three arguments (#1025). It is an entry with the operation not determined, as an unlisted
-    /// method on a client is (#998); the provider and model id are read as for a listed function
-    /// of that SDK. Only the function the module exports counts: a method of something it
-    /// exports (`ns.chat.complete`), its default export and a name the table lists in any other
-    /// role (a client, a constructor, a provider function or factory) are not one.
-    fn unlisted_function(
+    /// A name the table does not list, imported from a listed SDK module (or a path inside it,
+    /// `ai/rsc`), when the call passes an options object with a model key among its first three
+    /// arguments (#1025, #1065). A capitalised name or a `new` expression is a class; any other
+    /// is a function. Only the name the module exports counts: a method of something it exports
+    /// (`ns.chat.complete`), its default export and a name the table lists in any other role (a
+    /// client, a constructor, a provider function or factory) are not one.
+    fn unlisted_name(
         &self,
         node: Node<'t>,
         module: &str,
         path: &[String],
+        class: bool,
     ) -> Option<Recognized> {
-        let sdk = table::sdks_for(SdkLang::Ecma).find(|sdk| {
-            sdk.modules
-                .iter()
-                .any(|m| module == *m || module.strip_prefix(m).is_some_and(|r| r.starts_with('/')))
+        let sdk = listed_sdk(module).or_else(|| {
+            if class {
+                listed_rows(module).into_iter().next()
+            } else {
+                None
+            }
         })?;
-        // The function the module exports itself (`{ x }`, `ns.x`), not a method of something it
+        // The name the module exports itself (`{ x }`, `ns.x`), not a method of something it
         // exports (`ns.chat.complete`) nor its default export.
         let [name] = path else {
             return None;
@@ -583,7 +649,18 @@ impl<'s, 't> File<'s, 't> {
         if name == "default" || table::lists_name(sdk, name) {
             return None;
         }
-        let position = values::model_key_position(node, self.source)?;
+        if class {
+            let keys = table::unlisted_class_model_keys(sdk);
+            let position = values::model_key_position(node, &keys, self.source)?;
+            let operation = resolve::unlisted_constructor(name, module);
+            let provider = resolve::unlisted_constructor_provider(name, module);
+            let mut found =
+                self.bound_with(node, sdk, &keys, Some(position), operation, Some(provider));
+            found.library = module.to_string();
+            return Some(found);
+        }
+        let keys = table::UNLISTED_ECMA[0].model.keys;
+        let position = values::model_key_position(node, keys, self.source)?;
         let shape = table::UNLISTED_ECMA.get(position)?;
         let mut found = self.bound(node, sdk, shape, None);
         found.operation = resolve::unlisted_function(name, module);
@@ -608,10 +685,33 @@ impl<'s, 't> File<'s, 't> {
         shape: &'static Shape,
         provider: Option<Fact<String>>,
     ) -> Recognized {
+        self.bound_with(
+            node,
+            sdk,
+            shape.model.keys,
+            shape.model.position,
+            resolve::operation(shape),
+            provider,
+        )
+    }
+
+    /// A recognized call of `sdk` whose model sits at `position` under one of `keys`, with
+    /// `operation` as the call's kind. The provider is the SDK's own (or, for the Vercel AI SDK,
+    /// the one the model value names) unless `provider` overrides it.
+    fn bound_with(
+        &self,
+        node: Node<'t>,
+        sdk: &'static Sdk,
+        keys: &[&str],
+        position: Option<usize>,
+        operation: Fact<Operation>,
+        provider: Option<Fact<String>>,
+    ) -> Recognized {
         let args = node.child_by_field_name("arguments");
         let resolved = values::model_of_call(
             args,
-            shape.model,
+            keys,
+            position,
             sdk,
             &self.names,
             &self.factories,
@@ -630,7 +730,7 @@ impl<'s, 't> File<'s, 't> {
             self.source,
             sdk.modules[0],
             provider,
-            resolve::operation(shape),
+            operation,
             model,
         )
     }
@@ -646,7 +746,8 @@ impl<'s, 't> File<'s, 't> {
         let args = node.child_by_field_name("arguments");
         let resolved = values::model_of_call(
             args,
-            first_shape.model,
+            first_shape.model.keys,
+            first_shape.model.position,
             first_sdk,
             &self.names,
             &self.factories,
@@ -685,6 +786,15 @@ fn is_sdk_module(module: &str) -> bool {
     table::sdks_for(SdkLang::Ecma).any(|sdk| sdk.modules.contains(&module))
 }
 
+/// The first row whose module is `module` or a parent of it (`ai/acme`).
+fn listed_sdk(module: &str) -> Option<&'static Sdk> {
+    table::sdks_for(SdkLang::Ecma).find(|sdk| {
+        sdk.modules
+            .iter()
+            .any(|m| module == *m || module.strip_prefix(m).is_some_and(|r| r.starts_with('/')))
+    })
+}
+
 /// The constructor or function shape named by an import path.
 fn find_shape(
     module: &str,
@@ -714,7 +824,8 @@ fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
             | "as_expression"
             | "satisfies_expression"
             | "non_null_expression"
-    ) {
+    ) || branch_of_conditional(parent, value, source)
+    {
         value = parent;
         parent = value.parent()?;
     }
@@ -730,11 +841,91 @@ fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
             .map(|n| text(n, source).to_string()),
         "assignment_expression" if is("right") => parent
             .child_by_field_name("left")
-            .map(|l| text(l, source).split_whitespace().collect::<String>()),
+            .map(|l| assignment_key(l, source)),
         "public_field_definition" | "field_definition" if is("value") => parent
             .child_by_field_name("name")
             .or_else(|| parent.child_by_field_name("property"))
             .map(|n| format!("this.{}", text(n, source))),
+        _ => None,
+    }
+}
+
+/// The key of an assignment's left side, spelled as [`chain`] spells a receiver, so
+/// `clients["main"] = ...` and `clients.main` are one key.
+fn assignment_key(left: Node<'_>, source: &str) -> String {
+    let (base, segments) = chain(left, source);
+    let mut key = match base {
+        Base::Name(name) => name,
+        Base::This => "this".to_string(),
+        Base::Inline(_) => return text(left, source).split_whitespace().collect(),
+    };
+    for segment in segments {
+        key.push('.');
+        key.push_str(&segment);
+    }
+    key
+}
+
+/// Whether `value` is one of the result branches of a ternary expression or a logical fallback
+/// (`??`, `||`, `&&`), which a variable declaration or assignment can take as its value.
+fn branch_of_conditional(parent: Node<'_>, value: Node<'_>, source: &str) -> bool {
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "ternary_expression" => is_field("consequence") || is_field("alternative"),
+        "binary_expression" => {
+            let operator = parent
+                .child_by_field_name("operator")
+                .map(|o| text(o, source))
+                .unwrap_or_default();
+            matches!(operator, "??" | "||" | "&&") && (is_field("left") || is_field("right"))
+        }
+        _ => false,
+    }
+}
+
+/// The branch of each conditional expression or logical fallback that `node` is not, along the
+/// walk from the construction to the variable it is stored in.
+fn conditional_siblings<'t>(node: Node<'t>, source: &str) -> Vec<Node<'t>> {
+    let mut siblings = Vec::new();
+    let mut value = node;
+    let mut parent = value.parent();
+    while let Some(p) = parent {
+        if branch_of_conditional(p, value, source) {
+            if let Some(sibling) = sibling_branch(p, value) {
+                siblings.push(sibling);
+            }
+        } else if !matches!(
+            p.kind(),
+            "await_expression"
+                | "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        ) {
+            break;
+        }
+        value = p;
+        parent = value.parent();
+    }
+    siblings
+}
+
+/// The other result branch of a ternary expression or a logical fallback.
+fn sibling_branch<'t>(parent: Node<'t>, value: Node<'t>) -> Option<Node<'t>> {
+    let is = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "ternary_expression" if is("consequence") => parent.child_by_field_name("alternative"),
+        "ternary_expression" if is("alternative") => parent.child_by_field_name("consequence"),
+        "binary_expression" if is("left") => parent.child_by_field_name("right"),
+        "binary_expression" if is("right") => parent.child_by_field_name("left"),
         _ => None,
     }
 }
@@ -789,36 +980,87 @@ fn listed_rows(module: &str) -> Vec<&'static Sdk> {
         .collect()
 }
 
-/// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const` or
-/// `var` in its body, outside the functions nested in it.
-fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
-    if name.contains('.') {
-        return false;
-    }
-    fn walk(node: Node<'_>, name: &str, source: &str) -> bool {
+/// Whether `function` declares the variable `name` itself ([`declared_names`]).
+pub(super) fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
+    !name.contains('.') && each_declared(function, source, &mut |declared| declared == name)
+}
+
+/// The variables `function` declares itself: its parameters, and each `let`, `const`, `var`, loop
+/// variable, `catch` parameter, function and class in its body, outside the functions nested in
+/// it. A name a pattern binds (`{ payload }`) counts.
+pub(super) fn declared_names(function: Node<'_>, source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    each_declared(function, source, &mut |declared| {
+        names.insert(declared.to_string());
+        false
+    });
+    names
+}
+
+/// Hand each variable `function` declares itself to `found`, until it says to stop.
+fn each_declared(function: Node<'_>, source: &str, found: &mut dyn FnMut(&str) -> bool) -> bool {
+    fn walk(node: Node<'_>, source: &str, found: &mut dyn FnMut(&str) -> bool) -> bool {
         named_children(node).into_iter().any(|child| {
             if crate::extract::ecma_walk::is_function_like(child) {
-                return false;
+                return child.kind().ends_with("function_declaration")
+                    && child
+                        .child_by_field_name("name")
+                        .is_some_and(|n| found(text(n, source)));
             }
-            (child.kind() == "variable_declarator"
-                && child
-                    .child_by_field_name("name")
-                    .is_some_and(|n| n.kind() == "identifier" && text(n, source) == name))
-                || walk(child, name, source)
+            (declares(child) && found(text(child, source))) || walk(child, source, found)
         })
     }
     let params = function
         .child_by_field_name("parameters")
         .or_else(|| function.child_by_field_name("parameter"));
     let in_params = params.is_some_and(|p| {
-        descendants(p).into_iter().any(|n| {
-            n.kind() == "identifier"
-                && text(n, source) == name
-                && (n.id() == p.id() || crate::extract::ecma_walk::is_binding_position(n))
-        })
+        descendants(p)
+            .into_iter()
+            .any(|n| (declares(n) || n.id() == p.id()) && found(text(n, source)))
     });
     in_params
         || function
             .child_by_field_name("body")
-            .is_some_and(|body| walk(body, name, source))
+            .is_some_and(|body| walk(body, source, found))
+}
+
+/// Whether `node` is a name where it is bound: in a declarator, a parameter, a pattern, a
+/// `catch` or the head of a `for (const name of ..)` loop.
+fn declares(node: Node<'_>) -> bool {
+    let loop_variable = || {
+        node.parent().is_some_and(|p| {
+            p.kind() == "for_in_statement"
+                && p.child_by_field_name("kind").is_some()
+                && p.child_by_field_name("left")
+                    .is_some_and(|l| l.id() == node.id())
+        })
+    };
+    matches!(
+        node.kind(),
+        "identifier" | "shorthand_property_identifier_pattern"
+    ) && (crate::extract::ecma_walk::is_binding_position(node) || loop_variable())
+}
+
+impl Imports {
+    /// The imports of a parsed file, read the way [`calls`] reads them: named, default and
+    /// namespace imports and `require` or `import()` bindings. The plain HTTP reader (#723) uses
+    /// it to tell an SDK construction and an HTTP client import.
+    pub(super) fn of_tree(tree: &tree_sitter::Tree, source: &str) -> Self {
+        let mut imports = Imports::default();
+        for (local, binding) in import_bindings(tree, source) {
+            let module = normalize_specifier(&binding.specifier);
+            imports.0.insert(local, (module, vec![binding.origin]));
+        }
+        for (local, specifier) in namespace_imports(tree, source) {
+            imports
+                .0
+                .insert(local, (normalize_specifier(&specifier), Vec::new()));
+        }
+        for node in descendants(tree.root_node()) {
+            if node.kind() == "variable_declarator" {
+                imports.add_require(node, source);
+            }
+        }
+        imports
+    }
 }

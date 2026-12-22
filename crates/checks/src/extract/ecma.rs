@@ -1004,7 +1004,7 @@ fn inner_text<'s>(node: Node, source: &'s str) -> Option<&'s str> {
 
 /// Resolve JavaScript string escapes. Unknown escapes keep the escaped character; a line
 /// continuation (`\` + newline) vanishes.
-fn unescape_js(raw: &str) -> String {
+pub(crate) fn unescape_js(raw: &str) -> String {
     if !raw.contains('\\') {
         return raw.to_string();
     }
