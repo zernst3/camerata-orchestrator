@@ -282,6 +282,17 @@ const FIXES: &[Fix] = &[
             "scales quadratically with case count",
         ],
     },
+    Fix {
+        rule: "PYTHON-TYPE-HINTS-1",
+        silent: &[],
+        reported: &[
+            "Every public function and method declares parameter and return type hints",
+        ],
+        gone: &[
+            "missing-type-function-argument",
+            "missing-return-type-undocumented-public-function",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
