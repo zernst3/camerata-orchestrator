@@ -30,3 +30,12 @@ correct_text = "Request, system, feature, routing and view specs have no class u
 unsafe = "RSpec.describe 'User' do in spec/models/user_spec.rb"
 unsafe_text = "In unit specs the top-level describe takes the class constant (not a string like 'User')"
 gone = ["never a string like 'User'", "mechanically enforce all four"]
+
+[[case]]
+rule = "RUBY-TESTING-FACTORIES-OVER-FIXTURES-1"
+correct = "test/fixtures/users.yml with users(:alice) in every test of a Minitest suite"
+correct_text = "A suite that uses Rails fixtures throughout is a valid choice and not a finding."
+unsafe = "User.create!(name: 'Alice', email: 'a@example.com', role: 'admin') repeated in each spec of a suite that has factories"
+unsafe_text = "Where the project uses factories, avoid fixtures (test/fixtures/) and bare Model.create calls in spec bodies."
+not_a_fault = "rails-fixtures"
+gone = ["cannot express dynamic values", "touching every fixture file", "avoid Rails fixtures and bare", "one file per model,,"]
