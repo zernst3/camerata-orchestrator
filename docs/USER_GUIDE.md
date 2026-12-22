@@ -746,7 +746,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    "excluded by agreement". A symbolic link the list names (under an excluded folder, or of an
    excluded file type) is listed the same way, as excluded by agreement, when a file of its type
    would be (a `.png` link there is listed nowhere, as a `.png` file is); a link the list does not
-   name is listed as "a symbolic link; what it points to is not read through it". Before a run starts, the desktop and `camerata inspect` check the list
+   name is listed as "a symbolic link; what it points to is not read through it". A Git submodule
+   whose folder holds no file is listed by its path as "a Git submodule that was not fetched; none
+   of its files were read". To include it, run `git submodule update --init --recursive` in the
+   checkout first. Before a run starts, the desktop and `camerata inspect` check the list
    against the files of each repo. A pattern that matches no file anywhere stops the start until
    you remove it or fix it ("Excluded by agreement holds a pattern that matches no file"). A
    pattern that matches only files in a folder Camerata never reads anyway (`node_modules`,

@@ -37,6 +37,7 @@ pub mod secret_only;
 pub mod selection;
 pub mod self_ref;
 pub mod source_file;
+mod submodules;
 pub mod symbol_refs;
 mod symbol_search;
 
@@ -2204,7 +2205,10 @@ pub async fn scan_repos(
                 }
             }
             Ok(Err(e)) => notes.push(format!("{spec}: scan failed ({e})")),
-            Err(e) => notes.push(format!("{spec}: scan task failed ({e})")),
+            Err(e) => notes.push(format!(
+                "{spec}: scan task failed ({})",
+                crate::crash_text::of_join(&e)
+            )),
         }
     }
 
@@ -2829,8 +2833,12 @@ pub async fn audit_repos_with_llm_controlled(
             })
         })
         .await
-        .unwrap_or_else(|e| Err(anyhow::anyhow!("scan task failed: {e}")))
-        {
+        .unwrap_or_else(|e| {
+            Err(anyhow::anyhow!(
+                "scan task failed: {}",
+                crate::crash_text::of_join(&e)
+            ))
+        }) {
             Ok((
                 ExtractedRepo {
                     files,
@@ -2856,6 +2864,7 @@ pub async fn audit_repos_with_llm_controlled(
                     not_inspected,
                     ai_detection_only: _,
                     symlinks,
+                    submodules,
                     names_not_text,
                     // Named in Coverage by type (#855); the operator tally is unchanged.
                     unclassified_types,
@@ -3118,6 +3127,7 @@ pub async fn audit_repos_with_llm_controlled(
                             .collect(),
                         generated,
                         symlink: symlinks,
+                        submodule: submodules,
                         name_not_text: names_not_text,
                         sizes: &skipped_sizes,
                         file_cap,

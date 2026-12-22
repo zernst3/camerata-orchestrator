@@ -113,7 +113,7 @@ pub(crate) async fn blocking_until_dropped<T: Send + 'static>(
     let _guard = StopOnDrop(std::sync::Arc::clone(&stop));
     tokio::task::spawn_blocking(move || read(&stop))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::crash_text::of_join(&e))
 }
 
 /// Run `read` over the repository at `dir` off the async runtime (gitoxide reads block). `None`

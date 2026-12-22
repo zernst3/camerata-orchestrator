@@ -366,7 +366,12 @@ async fn read_repo_files(
         crate::onboard::read_local_repo_files(&dir, &scope).map(|e| e.files)
     })
     .await
-    .map_err(|e| RecheckError::Refused(format!("reading the repository failed: {e}")))?
+    .map_err(|e| {
+        RecheckError::Refused(format!(
+            "reading the repository failed: {}",
+            crate::crash_text::of_join(&e)
+        ))
+    })?
     .map_err(|e| RecheckError::Refused(format!("the repository could not be read: {e:#}")))
 }
 
@@ -924,7 +929,8 @@ async fn plan_secret_search(
             }
             Err(e) => {
                 return SecretStep::NotRun(format!(
-                    "the secret search was not run: reading {name} failed ({e})"
+                    "the secret search was not run: reading {name} failed ({})",
+                    crate::crash_text::of_join(&e)
                 ))
             }
         };

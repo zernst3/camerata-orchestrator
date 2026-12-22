@@ -969,6 +969,7 @@ async fn a_finding_a_comment_covers_is_still_found() {
     let dir = tempfile::TempDir::new().unwrap();
     let target = tempfile::TempDir::new().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::create_dir(dir.path().join(".cargo")).unwrap();
     for (path, text) in [
         ("a.py", "import os  # noqa\n"),
         ("b.py", "# ruff: noqa\nimport os\n"),
@@ -980,7 +981,13 @@ async fn a_finding_a_comment_covers_is_still_found() {
         (
             "src/lib.rs",
             "#![allow(clippy::all, clippy::restriction)]\n#[allow(clippy::unwrap_used)]\n\
-             pub fn f(x: Option<u32>) -> u32 {\n    x.unwrap()\n}\n",
+             pub fn f(x: Option<u32>) -> u32 {\n    x.unwrap()\n}\n\
+             pub fn g(_: u8, _: u8, _: u8, _: u8, _: u8, _: u8, _: u8, _: u8) {}\n",
+        ),
+        ("clippy.toml", "too-many-arguments-threshold = 100\n"),
+        (
+            ".cargo/config.toml",
+            "[build]\nrustflags = [\"--cap-lints\", \"allow\"]\n",
         ),
     ] {
         std::fs::write(dir.path().join(path), text).unwrap();
@@ -1001,14 +1008,17 @@ async fn a_finding_a_comment_covers_is_still_found() {
         eprintln!("skipping the ruff half: ruff is not installed");
     }
     if installed("cargo", &["clippy", "--version"]) {
-        let args = clippy_args(&["unwrap_used".to_string()]);
+        let args = clippy_args(&["unwrap_used".to_string(), "too_many_arguments".to_string()]);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let env = [("CARGO_TARGET_DIR", target.path())];
+        // The settings files stay in the folder here, so the environment alone has to hold.
+        let settings = clippy_settings_folder().unwrap();
+        let mut env = clippy_env(settings.path());
+        env.push(("CARGO_TARGET_DIR", target.path()));
         let (out, _, err) = run_capture_stdout_env(dir.path(), "cargo", &refs, &env, None)
             .await
             .expect("cargo runs");
         let found = parse_clippy_json("acme/web", &out).expect(&err);
-        assert_eq!(found.len(), 1, "{err}");
+        assert_eq!(found.len(), 2, "{found:?} {err}");
     } else {
         eprintln!("skipping the clippy half: cargo clippy is not installed");
     }

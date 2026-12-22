@@ -1155,6 +1155,9 @@ mod tests {
                 "osv-scanner.toml",
                 "web/OSV-Scanner.toml",
                 "web/.semgrepignore",
+                "clippy.toml",
+                "api/.clippy.toml",
+                ".cargo/config.toml",
             ];
             for f in steering {
                 write(repo.path(), f, "src/\n");

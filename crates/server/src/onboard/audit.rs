@@ -722,7 +722,7 @@ pub(crate) fn record_first_inspection(
     ledger: &mut crate::scan_ledger::ScanLedger,
 ) {
     let found = open_every_row_on_first_inspection(findings, repo, files);
-    ledger.record_client_suppressions(found);
+    ledger.record_client_suppressions(repo, found);
 }
 
 /// Classify a repo's findings against its suppressions (inline `camerata:allow` waivers
@@ -992,10 +992,94 @@ mod classify_tests {
         assert_eq!(ledger.client_suppressions_found(), 1);
         let named: Vec<String> = ledger
             .client_suppression_places()
-            .iter()
             .map(|p| p.named(false))
             .collect();
         assert_eq!(named, ["a.rs line 1 (camerata:allow)"]);
+    }
+
+    fn tools_ran_on(ledger: &mut crate::scan_ledger::ScanLedger, repo: &str, tools: &[&str]) {
+        let ran = tools.iter().map(|tool| crate::scan_ledger::PreviewToolRan {
+            repo: repo.to_string(),
+            tool: (*tool).to_string(),
+        });
+        ledger.record_preview_tools_ran(ran.collect());
+    }
+
+    fn audited(ledger: &mut crate::scan_ledger::ScanLedger, repo: &str) {
+        ledger.record_audited_dependency_files(vec![crate::scan_ledger::AuditedDependencyFile {
+            repo: repo.to_string(),
+            path: "package-lock.json".to_string(),
+            vendored: false,
+        }]);
+    }
+
+    /// "This inspection did not honour them" is only true of a check that ran on that repository.
+    #[test]
+    fn only_the_exceptions_of_checks_that_ran_are_counted() {
+        let files = |of: &[(&str, &str)]| -> Vec<(String, String)> {
+            of.iter()
+                .map(|(p, t)| ((*p).to_string(), (*t).to_string()))
+                .collect()
+        };
+        let held = files(&[
+            (
+                "a.rs",
+                "#![allow(clippy::all)]\n// camerata:allow R-ONE -- known\n",
+            ),
+            ("clippy.toml", ""),
+            ("a.py", "import os  # noqa\nrun(x)  # nosemgrep\n"),
+            (".semgrepignore", "src/\n"),
+            ("a.ts", "// eslint-disable-next-line\n"),
+            ("osv-scanner.toml", ""),
+        ]);
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        for repo in ["o/api", "o/web"] {
+            record_first_inspection(&mut Vec::new(), repo, &held, &mut ledger);
+        }
+        let named = |ledger: &crate::scan_ledger::ScanLedger| -> Vec<String> {
+            ledger
+                .client_suppression_places()
+                .map(|p| p.named(true))
+                .collect()
+        };
+        // No tool ran: only the inspection's own waivers were overruled.
+        assert_eq!(ledger.client_suppressions_found(), 2);
+        assert_eq!(
+            named(&ledger),
+            [
+                "o/api: a.rs line 2 (camerata:allow)",
+                "o/web: a.rs line 2 (camerata:allow)"
+            ]
+        );
+        for (tool, more) in [("ruff", 1), ("semgrep", 2), ("eslint", 1), ("clippy", 2)] {
+            tools_ran_on(&mut ledger, "o/api", &[tool]);
+            assert_eq!(ledger.client_suppressions_found(), 2 + more, "{tool}");
+            assert_eq!(named(&ledger).len(), 2 + more, "{tool}");
+        }
+        audited(&mut ledger, "o/web");
+        assert_eq!(ledger.client_suppressions_found(), 5);
+        assert_eq!(
+            named(&ledger).last().unwrap(),
+            "o/web: osv-scanner.toml (tool settings file)"
+        );
+    }
+
+    /// A part done again replaces its own record and leaves the other repositories alone.
+    #[test]
+    fn a_repository_looked_at_again_is_not_counted_twice() {
+        let of = |text: &str| vec![("a.rs".to_string(), text.to_string())];
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        let two = "// camerata:allow R-ONE -- a\nx();\n// camerata:allow R-TWO -- b\n";
+        record_first_inspection(&mut Vec::new(), "o/api", &of(two), &mut ledger);
+        record_first_inspection(&mut Vec::new(), "o/web", &of(two), &mut ledger);
+        record_first_inspection(&mut Vec::new(), "o/api", &of(two), &mut ledger);
+        assert_eq!(ledger.client_suppressions_found(), 4);
+        assert_eq!(ledger.client_suppression_places_found(), 4);
+        record_first_inspection(&mut Vec::new(), "o/api", &of("x();\n"), &mut ledger);
+        assert_eq!(ledger.client_suppressions_found(), 2);
+        assert!(ledger
+            .client_suppression_places()
+            .all(|p| p.repo == "o/web"));
     }
 
     /// A tool's own comment and a file that steers a tool are counted and named too, over all the
@@ -1016,8 +1100,10 @@ mod classify_tests {
         ] {
             record_first_inspection(&mut Vec::new(), repo, &files, &mut ledger);
         }
+        tools_ran_on(&mut ledger, "o/api", &["ruff"]);
+        audited(&mut ledger, "o/web");
         assert_eq!(ledger.client_suppressions_found(), 2);
-        let places = ledger.client_suppression_places();
+        let places: Vec<_> = ledger.client_suppression_places().collect();
         assert_eq!(places.len(), 2);
         assert!(
             places[0].named(true).starts_with("o/api: app.py line 2 ("),

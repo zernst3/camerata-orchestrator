@@ -221,6 +221,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("not_inspected_type", Number),
             ("not_inspected_versions_only", Number),
             ("symlink", Number),
+            ("submodule", Number),
             ("name_not_text", Number),
             ("smart_contract", Number),
             ("unrecognized_type", Number),
@@ -441,6 +442,19 @@ pub(super) fn build_standard() -> DecisionTable {
             ("kind", Allowed),
             ("entries", Number),
         ],
+    );
+    t.leaves(
+        "ledger.client_suppression_totals[]",
+        &[
+            ("repo", Repo),
+            ("kind", Allowed),
+            ("entries", Number),
+            ("places", Number),
+        ],
+    );
+    t.leaves(
+        "ledger.preview_tools_ran[]",
+        &[("repo", Repo), ("tool", Allowed)],
     );
     // (open) The design calls the values globs; the type holds the repos each rule is bound
     // to, so they get repo labels, and the keys (rule ids) the rule id class.

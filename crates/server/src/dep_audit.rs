@@ -94,7 +94,7 @@ pub const DEP_AUDIT_RULE_ID: &str = "DEP-AUDIT-1";
 pub const DEP_AUDIT_RULE_NODE: &str = "rule:DEP-AUDIT-1";
 
 /// The tool name carried on every dep-audit finding and coverage note.
-const TOOL_NAME: &str = "osv-scanner";
+pub(crate) const TOOL_NAME: &str = "osv-scanner";
 
 /// The phrase in the coverage note osv-scanner's "no lockfiles" outcome produces. That outcome is
 /// a completed scan with nothing to report, unlike every other note this module emits (the scan

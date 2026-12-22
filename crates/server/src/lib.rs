@@ -58,6 +58,7 @@ pub mod connections;
 pub mod consensus;
 pub mod conventions;
 mod corpus_freshness;
+pub mod crash_text;
 /// `POST /api/apps` (Part 2 of the Rust-fullstack scaffolder): drives
 /// `camerata-scaffold`, creates + pushes the GitHub repo, and registers the
 /// resulting Camerata project. See the module doc comment for the full flow.
@@ -2045,7 +2046,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/projects/:id/repos/:repo/source/remote",
-            get(crate::client_source::refetch::remote_probe),
+            post(crate::client_source::refetch::remote_probe),
         )
         .route(
             "/api/projects/:id/repos/:repo/source/refetch",

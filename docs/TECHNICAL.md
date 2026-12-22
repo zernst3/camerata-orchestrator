@@ -2655,6 +2655,19 @@ nobody has listed, out of the PDF's capped list. A
 tracked name that is not UTF-8 and of no recognized type is named under the name-not-text
 reason, never silent.
 
+A Git submodule that was not fetched is named by path (`SkipReason::Submodule`,
+`onboard/submodules.rs`), wherever it is, in a never-read folder such as `vendor/` too. The index
+says which paths are submodules. A folder that is no git checkout and the submodules of a fetched
+submodule are read from `.gitmodules`. A submodule counts as fetched when its folder holds anything
+but `.git`; it is then read like any other folder. One the exclusion list names, itself or through
+a pattern for its files, is "excluded by agreement". It counts as one file in the totals.
+
+**What a crash may say (`crash_text.rs`).** The text of a panic can quote the text the code was
+working on. A failed job, a report note and a refusal show it only when it is a literal of the
+program (`of_payload`); a task that did not finish is described by `of_join`, never by its
+`JoinError`, whose text holds the panic's. The server and the CLI print a crash on the console as
+the place in Camerata's code and that same text (`keep_off_the_console`).
+
 ### `ai_audit.rs` — LLM architectural audit
 
 `audit_repo(llm, repo, files, selected, model, calibration_model, mode, ...)` is
@@ -2841,12 +2854,17 @@ into one row) looks exactly like a detection miss. Five guarantees were added on
 **A first inspection obeys no request for silence.** `client_suppressions::find` lists every place in
 the client's repository that asks a check to stay quiet: `camerata:allow` waivers, the baseline file,
 the tools' own comments (`nosemgrep`, `noqa`, `eslint-disable` and `eslint <rule>: ...`,
-`allow(clippy::...)`) and the two files that steer a tool (`.semgrepignore`, `osv-scanner.toml`).
+`allow(clippy::...)`) and the files that steer a tool (`.semgrepignore`, `osv-scanner.toml`,
+`clippy.toml` and a `.cargo/config.toml` with compiler flags).
 The tools do not obey them: ruff runs with `--ignore-noqa`, semgrep with `--disable-nosem`, eslint
-with `--no-inline-config` and clippy with `--force-warn`, and the two files are left out of the
-private copy the tools run on. The ledger keeps the count (`client_suppressions_found`) and the
-places (`client_suppression_places`), and the package's counts sentence names the first ten by path,
-line and kind. Semgrep's own built-in ignore list still applies.
+with `--no-inline-config` and clippy with `--force-warn`, an empty `RUSTFLAGS` and a settings folder
+of our own (`CLIPPY_CONF_DIR`), and those files are left out of the private copy the tools run on.
+The ledger keeps the counts for each repository and kind (`client_suppression_totals`), the first 50
+places of each (`client_suppression_places`) and which tool ran where (`preview_tools_ran`). Only
+what speaks to a check that ran on that repository is counted, since a check that did not run
+overruled nothing, and a repository looked at again replaces its own record. `json/inspection.json`
+lists the first 100 places and says how many more there are; the package's counts sentence names the
+first ten by path, line and kind. Semgrep's own built-in ignore list still applies.
 
 **Suppression (the baseline ratchet):** a finding is suppressed when it matches an
 accepted-debt record; only `Active` findings drive gate enforcement. `suppression.rs`
@@ -5136,11 +5154,13 @@ their repository ("found no lockfiles in", "timed out after N s for" and the
 
 **Requirements lines that leave the repository.** A requirements file can include another
 (`-r`, `-c` and their long forms). `dep_audit::outside_includes::blank_in` reads the requirements
-files of the private copy before `osv-scanner` starts, follows the includes that stay inside the
-repository and blanks every line whose file is outside it (a path that climbs past the root, an
-absolute path, a home folder path or a URL with a path). The line stays empty, so line numbers do
-not move, and the checkout is never changed. The audit's note then reads "A requirements file names
-a file outside the repository, which is not read, so the packages listed there were not checked:
+files of the private copy before `osv-scanner` starts and every file they include. A line that could
+start an include for any reader becomes `-r` and a plain relative path that stays in the repository,
+or an empty line: its file is outside (a path that climbs past the root, an absolute path, a home
+folder path or a URL) or its path holds a character that readers take differently (a quote, a
+backslash, a `#`). Line numbers do not move and the checkout is never changed. The audit's note then
+reads "A requirements file names a file outside the repository or by a path that is not plain, which
+is not read, so the packages listed there were not checked:
 app/requirements.txt.", takes the "In acme/api: " prefix like the notes above and is never read as a
 clean audit. If the files cannot be checked the audit does not run and says so.
 
@@ -10219,7 +10239,7 @@ record: an operator who cloned the repo back by hand has source.
 | `POST /api/projects/:id/repos/:repo/source/delete-preview` | Runs the guard (no typed name needed) and returns the plan: items worded with the record's own formatter, totals, and the uncommitted/unpushed warnings. Removes nothing. |
 | `POST /api/projects/:id/repos/:repo/source/delete` | Body `{ confirm, include_uncommitted }`. Guard, purge, record. A second call on a deleted repo returns `already_deleted` and writes no second record. A partly failed purge returns `code: "partial"` with the record. |
 | `GET /api/projects/:id/source/records`, `.../records/:record_id/text` | Records as JSON, and the plain-text proof ("Save record as .txt"). |
-| `GET /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
+| `POST /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
 | `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
 | `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id. |
 

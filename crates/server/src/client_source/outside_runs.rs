@@ -339,7 +339,10 @@ pub async fn import_outside_run(
     .unwrap_or_else(|e| {
         Err(ImportRefusal::StoreWriteFailed {
             run_id: run_id.to_string(),
-            why: format!("the import task failed ({e})"),
+            why: format!(
+                "the import task failed ({})",
+                crate::crash_text::of_join(&e)
+            ),
         })
     })
 }

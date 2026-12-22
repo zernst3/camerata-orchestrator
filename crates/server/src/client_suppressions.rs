@@ -1,6 +1,6 @@
 //! What a client's repository holds that asks a check to stay quiet: Camerata's own waiver
 //! comments and baseline file, the tools' own comments (`nosemgrep`, `noqa`, `eslint-disable`,
-//! `allow(clippy::...)`) and the two files that steer a tool.
+//! `allow(clippy::...)`) and the files that steer a tool.
 //!
 //! A first inspection obeys none of them. The tools are started so that they do not
 //! (`scan_tools::invoke`), the steering files are left out of the private copy the tools run on
@@ -27,8 +27,12 @@ pub enum SuppressionKind {
     Eslint,
     /// An `allow(clippy::...)` attribute.
     Clippy,
-    /// A `.semgrepignore` or `osv-scanner.toml` file.
-    ToolFile,
+    /// A `.semgrepignore` file.
+    SemgrepFile,
+    /// An `osv-scanner.toml` file.
+    OsvFile,
+    /// A `clippy.toml` file, or a `.cargo/config.toml` file with compiler flags.
+    ClippyFile,
 }
 
 impl SuppressionKind {
@@ -41,7 +45,21 @@ impl SuppressionKind {
             Self::Ruff => "noqa",
             Self::Eslint => "eslint comment",
             Self::Clippy => "clippy allow",
-            Self::ToolFile => "tool settings file",
+            Self::SemgrepFile | Self::OsvFile | Self::ClippyFile => "tool settings file",
+        }
+    }
+
+    /// The tool it speaks to, by the name the tool has everywhere else; `None` for Camerata's own
+    /// two, which speak to the inspection itself.
+    pub fn tool(self) -> Option<&'static str> {
+        use crate::scan_tools::ScanTool;
+        match self {
+            Self::Waiver | Self::Baseline => None,
+            Self::Semgrep | Self::SemgrepFile => Some(ScanTool::Semgrep.name()),
+            Self::Ruff => Some(ScanTool::Ruff.name()),
+            Self::Eslint => Some(ScanTool::Eslint.name()),
+            Self::Clippy | Self::ClippyFile => Some(ScanTool::Clippy.name()),
+            Self::OsvFile => Some(crate::dep_audit::TOOL_NAME),
         }
     }
 }
@@ -78,12 +96,43 @@ impl SuppressionPlace {
 
 /// Files a tool reads from the folder it runs on to learn what to leave out. Compared in any
 /// letter case, because the usual macOS disk opens them in any letter case.
-const STEERING_FILES: &[&str] = &[".semgrepignore", "osv-scanner.toml"];
+const STEERING_FILES: &[(&str, SuppressionKind)] = &[
+    (".semgrepignore", SuppressionKind::SemgrepFile),
+    ("osv-scanner.toml", SuppressionKind::OsvFile),
+    ("clippy.toml", SuppressionKind::ClippyFile),
+    (".clippy.toml", SuppressionKind::ClippyFile),
+];
 
-/// True for a file that tells semgrep or osv-scanner what to leave out.
-pub fn is_steering_file(path: &str) -> bool {
+/// Cargo's own settings, which can hand flags to the compiler and so to clippy. They count by
+/// their folder too, because `config.toml` alone is an ordinary name.
+const CARGO_SETTINGS: &[&str] = &[".cargo/config.toml", ".cargo/config"];
+
+fn is_cargo_settings(path: &str) -> bool {
+    CARGO_SETTINGS.iter().any(|name| {
+        path.len()
+            .checked_sub(name.len())
+            .and_then(|at| path.get(at..))
+            .is_some_and(|end| end.eq_ignore_ascii_case(name))
+            && matches!(
+                path.as_bytes().get(path.len().wrapping_sub(name.len() + 1)),
+                None | Some(b'/')
+            )
+    })
+}
+
+/// The kind of a file whose name alone says that it steers a tool.
+fn steering_kind(path: &str) -> Option<SuppressionKind> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    STEERING_FILES.iter().any(|f| name.eq_ignore_ascii_case(f))
+    STEERING_FILES
+        .iter()
+        .find(|(file, _)| name.eq_ignore_ascii_case(file))
+        .map(|(_, kind)| *kind)
+}
+
+/// True for a file that can tell semgrep, osv-scanner or clippy what to leave out. None of them is
+/// in the private copy the tools run on.
+pub fn is_steering_file(path: &str) -> bool {
+    steering_kind(path).is_some() || is_cargo_settings(path)
 }
 
 fn pattern(source: &str) -> Option<Regex> {
@@ -132,8 +181,10 @@ pub fn find(repo: &str, files: &[(String, String)]) -> Vec<SuppressionPlace> {
                 found.push(place(0, SuppressionKind::Baseline, entries));
             }
         }
-        if is_steering_file(path) {
-            found.push(place(0, SuppressionKind::ToolFile, 1));
+        if let Some(kind) = steering_kind(path) {
+            found.push(place(0, kind, 1));
+        } else if is_cargo_settings(path) && content.contains("rustflags") {
+            found.push(place(0, SuppressionKind::ClippyFile, 1));
         }
         let language = language_kind(path);
         for (at, line) in content.lines().enumerate() {
@@ -197,12 +248,19 @@ mod tests {
                 "x(); // camerata:allow R-ONE -- known\n",
                 vec![(1, Waiver)],
             ),
-            ("web/.semgrepignore", "src/\n", vec![(0, ToolFile)]),
+            ("web/.semgrepignore", "src/\n", vec![(0, SemgrepFile)]),
             (
-                "OSV-Scanner.toml",
-                "[[IgnoredVulns]]\n",
-                vec![(0, ToolFile)],
+                "clippy.toml",
+                "too-many-arguments-threshold = 100\n",
+                vec![(0, ClippyFile)],
             ),
+            ("api/.clippy.toml", "", vec![(0, ClippyFile)]),
+            (
+                "api/.cargo/config.toml",
+                "[build]\nrustflags = [\"--cap-lints\", \"allow\"]\n",
+                vec![(0, ClippyFile)],
+            ),
+            ("OSV-Scanner.toml", "[[IgnoredVulns]]\n", vec![(0, OsvFile)]),
         ] {
             assert_eq!(places(path, text), want, "{path}: {text:?}");
         }
@@ -217,8 +275,35 @@ mod tests {
             ("a.md", "Write `# noqa` to silence ruff.\n"),
             ("scanner.toml", "[a]\n"),
             (".camerata/baseline.json", "{\"entries\":[]}"),
+            (".cargo/config.toml", "[net]\nretry = 3\n"),
+            ("app/config.toml", "rustflags = [\"x\"]\n"),
         ] {
             assert!(places(path, text).is_empty(), "{path}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_can_steer_a_tool_is_known_by_its_whole_name() {
+        for path in [
+            ".cargo/config.toml",
+            ".cargo/config",
+            "api/.Cargo/Config.toml",
+            "a/b/clippy.toml",
+            ".clippy.toml",
+            "osv-scanner.toml",
+        ] {
+            assert!(is_steering_file(path), "{path}");
+        }
+        for path in [
+            "config.toml",
+            "cargo/config.toml",
+            "x.cargo/config.toml",
+            "é.cargo/config.toml",
+            ".cargo/config.toml.bak",
+            "myclippy.toml",
+            "",
+        ] {
+            assert!(!is_steering_file(path), "{path}");
         }
     }
 

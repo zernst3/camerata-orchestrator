@@ -28,6 +28,7 @@ fn init_tracing() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    camerata_server::crash_text::keep_off_the_console();
     init_tracing();
     // Auto-load the gitignored .env (standalone-server path).
     let _ = dotenvy::dotenv();

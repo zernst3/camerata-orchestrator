@@ -160,6 +160,64 @@ fn the_package_says_how_many_client_waivers_and_baseline_entries_it_did_not_hono
     );
 }
 
+/// ruff ran on each of `repos`.
+fn ran(repos: &[&str]) -> Vec<crate::scan_ledger::PreviewToolRan> {
+    repos
+        .iter()
+        .map(|repo| crate::scan_ledger::PreviewToolRan {
+            repo: (*repo).to_string(),
+            tool: "ruff".to_string(),
+        })
+        .collect()
+}
+
+/// The largest inspection planned: 13 repositories and 8,500 problems, each with a comment on its
+/// line. The package gives the whole number, lists a bounded part and says how many it leaves out.
+#[test]
+fn a_large_inspection_lists_a_bounded_part_of_the_client_exceptions_and_says_the_rest() {
+    let repos: Vec<String> = (0..13).map(|r| format!("acme/r{r:02}")).collect();
+    let findings: Vec<crate::onboard::Finding> = (0..8_500)
+        .map(|k| crate::onboard::Finding {
+            repo: repos[k % 13].clone(),
+            ..finding("SYN-B-1", &format!("src/f{k}.py"), 1, "high")
+        })
+        .collect();
+    let mut report = report_with(findings, vec!["SYN-B-1"]);
+    report.repos = repos.clone();
+    for (r, repo) in repos.iter().enumerate() {
+        let files: Vec<(String, String)> = (0..8_500)
+            .filter(|k| k % 13 == r)
+            .map(|k| (format!("src/f{k}.py"), "import os  # noqa\n".to_string()))
+            .collect();
+        let places = crate::client_suppressions::find(repo, &files);
+        report.ledger.record_client_suppressions(repo, places);
+    }
+    let names: Vec<&str> = repos.iter().map(String::as_str).collect();
+    report.ledger.record_preview_tools_ran(ran(&names));
+    let ledger = serde_json::to_value(&report.ledger).expect("json");
+    let kept = ledger["client_suppression_places"].as_array().unwrap();
+    assert_eq!(kept.len(), 13 * crate::scan_ledger::PLACES_KEPT);
+
+    let sealed = report.seal();
+    let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, None, &empty_opts());
+    let other = &json.counts.other;
+    assert_eq!(other.client_suppressions_found, 8_500);
+    assert_eq!(
+        other.client_suppression_places.len(),
+        crate::report_export::counts::PLACES_LISTED
+    );
+    assert_eq!(other.client_suppression_places_not_listed, 8_400);
+    let line = serde_json::to_value(&json.methodology).expect("json")["reconciliation"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        line.contains("8,500 waivers and baseline entries") && line.contains("and 8,490 more"),
+        "{line}"
+    );
+}
+
 #[test]
 fn the_package_names_the_places_of_the_client_exceptions_it_did_not_honour() {
     let mut report = report_with(
@@ -170,7 +228,8 @@ fn the_package_names_the_places_of_the_client_exceptions_it_did_not_honour() {
         .map(|n| (format!("src/a{n:02}.py"), "import os  # noqa\n".to_string()))
         .collect();
     let places = crate::client_suppressions::find("acme/web", &files);
-    report.ledger.record_client_suppressions(places);
+    report.ledger.record_client_suppressions("acme/web", places);
+    report.ledger.record_preview_tools_ran(ran(&["acme/web"]));
     let sealed = report.seal();
     let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
     let json = build_report_json(&reviewed, None, &empty_opts());

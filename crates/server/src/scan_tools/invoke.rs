@@ -173,6 +173,28 @@ pub(super) fn clippy_args(selectors: &[String]) -> Vec<String> {
     args
 }
 
+/// What `cargo clippy` gets on top of [`clippy_args`], so that no file of the repository quiets
+/// it: `RUSTFLAGS` set, and empty, wins over the `rustflags` of every `.cargo/config.toml`, and
+/// `CLIPPY_CONF_DIR` names the folder clippy reads its settings from in place of the package's.
+/// `settings` is a folder [`clippy_settings_folder`] made.
+pub(super) fn clippy_env(settings: &Path) -> Vec<(&'static str, &Path)> {
+    vec![
+        ("CARGO_ENCODED_RUSTFLAGS", Path::new("")),
+        ("RUSTFLAGS", Path::new("")),
+        ("CLIPPY_CONF_DIR", settings),
+    ]
+}
+
+/// A folder of our own for clippy's settings, removed when the value is dropped. It holds an
+/// empty `clippy.toml`, because clippy goes on to the folders above when it finds none.
+pub(super) fn clippy_settings_folder() -> std::io::Result<tempfile::TempDir> {
+    let folder = tempfile::Builder::new()
+        .prefix("camerata-clippy-")
+        .tempdir()?;
+    std::fs::write(folder.path().join("clippy.toml"), "")?;
+    Ok(folder)
+}
+
 /// `cargo clippy` builds the package in its working directory, so a repository with no
 /// `Cargo.toml` there cannot be built at all. That is a tool that could not run, a disclosed limit,
 /// not a build that failed (which locks a client export until resumed).
@@ -655,10 +677,9 @@ pub(super) async fn run_one_tool<'r>(
             // On a scan mirror, cargo builds into the run's own folder (removed with the
             // mirror), never into a `target/` beside the checkout.
             let target = crate::scan_mirror::cargo_target_dir_for(dir);
-            let envs: Vec<(&str, &Path)> = target
-                .iter()
-                .map(|t| ("CARGO_TARGET_DIR", t.as_path()))
-                .collect();
+            let settings = clippy_settings_folder()?;
+            let mut envs = clippy_env(settings.path());
+            envs.extend(target.iter().map(|t| ("CARGO_TARGET_DIR", t.as_path())));
             let (stdout, status, stderr) =
                 run_capture_status_env(dir, "cargo", &arg_refs, &envs, on_progress.as_ref())
                     .await?;

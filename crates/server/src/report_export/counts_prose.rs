@@ -252,8 +252,9 @@ pub(crate) fn suppressions_sentence(c: &ReportCounts) -> String {
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
-    if places.len() > NAMED {
-        list.push_str(&format!(" and {} more", places.len() - NAMED));
+    let more = places.len().saturating_sub(NAMED) + c.other.client_suppression_places_not_listed;
+    if more > 0 {
+        list.push_str(&format!(" and {} more", n(more)));
     }
     let named = if list.is_empty() {
         String::new()
@@ -261,7 +262,7 @@ pub(crate) fn suppressions_sentence(c: &ReportCounts) -> String {
         format!(" Found in: {list}.")
     };
     format!(
-        " The inspected code held {}; this first inspection did not honour them, so every problem they cover is open.{named}",
+        " The inspected code held {} for the checks that ran; this first inspection did not honour them, so every problem they cover is open.{named}",
         noun(found, "waiver or baseline entry", "waivers and baseline entries"),
     )
 }
