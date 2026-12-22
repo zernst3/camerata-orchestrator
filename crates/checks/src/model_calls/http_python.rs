@@ -13,18 +13,19 @@
 //! An f-string field, a `.format` or `%` field and an operand of `+` that is not a string are
 //! parts the code fills in when it runs ([`RUNTIME_PART`]), so a cloud deployment host written
 //! with its region filled in is read. A name is followed only where it resolves to the
-//! assignment that holds the literal ([`binds_name`] finds the functions that shadow it), and
+//! assignment that holds the literal ([`bound_names`] says which functions shadow it), and
 //! never where it is a keyword argument's or an attribute's name.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost, RUNTIME_PART};
 use tree_sitter::Node;
 
-use super::http::{self, Reached, Unsettled, Use};
+use super::http::{self, Followed, Reached, Unsettled, Use};
+use super::http_names::{enclosing, HostNames, NameId, Place, Seen, Syntax, Write};
 use super::python::Imports;
 use super::python_values::{self as values, assigned_key, unwrap, Names};
-use super::python_writes::{binds_name, declared_global, record_writes};
+use super::python_writes::{bound_names, declared_global, record_writes};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{self, SdkLang};
 use super::{Recognized, PLAIN_HTTP};
@@ -72,8 +73,13 @@ enum Position<'k> {
 
 /// Every plain HTTP call to a model API in one Python file.
 pub(super) fn calls(source: &str) -> Result<Vec<Recognized>, Reason> {
+    counted_calls(source).map(|(calls, _)| calls)
+}
+
+/// [`calls`], with the number of steps the reader took.
+pub(super) fn counted_calls(source: &str) -> Result<(Vec<Recognized>, usize), Reason> {
     if !may_name_provider_host(&source.to_ascii_lowercase()) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let tree = crate::extract::python::parse(source).ok_or_else(resolve::too_nested)?;
     let root = tree.root_node();
@@ -83,8 +89,9 @@ pub(super) fn calls(source: &str) -> Result<Vec<Recognized>, Reason> {
     let mut reader = Reader {
         source,
         imports: &imports,
-        names: &names,
         nodes: &nodes,
+        held: host_names(&nodes, &names, source),
+        names: &names,
         clients: HashMap::new(),
     };
     for node in &nodes {
@@ -99,7 +106,125 @@ pub(super) fn calls(source: &str) -> Result<Vec<Recognized>, Reason> {
             reader.clients.insert(key, library);
         }
     }
-    Ok(reader.read())
+    let calls = reader.read();
+    Ok((calls, reader.held.steps()))
+}
+
+/// Python, as [`HostNames`] reads it.
+struct Python;
+
+impl Syntax for Python {
+    fn is_scope(node: Node<'_>) -> bool {
+        matches!(
+            node.kind(),
+            "function_definition" | "lambda" | "class_definition"
+        )
+    }
+
+    /// The names a function binds itself (a parameter, or a write not declared `global`). A
+    /// class hides none.
+    fn hides(node: Node<'_>, source: &str) -> HashSet<String> {
+        if node.kind() == "class_definition" {
+            return HashSet::new();
+        }
+        let mut names = bound_names(node, source);
+        if let Some(body) = node.child_by_field_name("body") {
+            for global in declared_global(body, source) {
+                names.remove(&global);
+            }
+        }
+        names
+    }
+
+    fn url_text(node: Node<'_>, source: &str) -> (String, bool) {
+        url_text(node, source)
+    }
+
+    /// What [`climb`] follows.
+    fn parts<'t>(node: Node<'t>, source: &str) -> Vec<Node<'t>> {
+        match node.kind() {
+            "parenthesized_expression"
+            | "concatenated_string"
+            | "await"
+            | "string"
+            | "interpolation" => named_children(node),
+            "binary_operator" | "boolean_operator" | "conditional_expression" => branches(node),
+            "call" if builds_url(node, source) => {
+                let format_target = node
+                    .child_by_field_name("function")
+                    .and_then(|f| f.child_by_field_name("object"));
+                node.child_by_field_name("arguments")
+                    .map(named_children)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(format_target)
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The names the file's assignments give a value, with their reads. A name its scope writes more
+/// than once is a rewritten one.
+fn host_names<'r, 't>(
+    nodes: &[Node<'t>],
+    names: &Names<'t>,
+    source: &'r str,
+) -> HostNames<'r, 't, Python> {
+    let targets: Vec<Write<'t>> = nodes
+        .iter()
+        .filter(|n| n.kind() == "assignment")
+        .filter_map(|assignment| {
+            Some(Write {
+                name: assignment
+                    .child_by_field_name("left")
+                    .filter(|l| l.kind() == "identifier")?,
+                value: assignment.child_by_field_name("right"),
+            })
+        })
+        .collect();
+    let written: Vec<Node<'t>> = targets.iter().map(|w| w.name).collect();
+    let reads = nodes
+        .iter()
+        .copied()
+        .filter(|n| n.kind() == "identifier" && is_read(*n));
+    let mut held = HostNames::new(source, nodes.len(), targets, reads);
+    let mut scopes: HashMap<usize, HashMap<String, usize>> = HashMap::new();
+    let mut again: HashSet<NameId> = HashSet::new();
+    for name in written {
+        let Some(id) = held.written(name) else {
+            continue;
+        };
+        let wanted = text(name, source);
+        let writes = match enclosing::<Python>(name) {
+            None => names.writes_of(wanted),
+            Some(scope) => *scopes
+                .entry(scope.id())
+                .or_insert_with(|| {
+                    held.step(scope.descendant_count());
+                    let mut writes = HashMap::new();
+                    if let Some(body) = scope.child_by_field_name("body") {
+                        record_writes(body, source, &mut writes);
+                    }
+                    writes.into_iter().map(|(n, w)| (n, w.len())).collect()
+                })
+                .get(wanted)
+                .unwrap_or(&0),
+        };
+        if writes > 1 {
+            again.insert(id);
+        }
+    }
+    held.mark_rewritten(|id| again.contains(&id));
+    held
+}
+
+/// A value a host is in, on the way to a call.
+struct Step<'t, 'r> {
+    node: Node<'t>,
+    hops: usize,
+    unsettled: Option<Unsettled<'r>>,
 }
 
 struct Reader<'r, 't> {
@@ -107,6 +232,7 @@ struct Reader<'r, 't> {
     imports: &'r Imports,
     names: &'r Names<'t>,
     nodes: &'r [Node<'t>],
+    held: HostNames<'r, 't, Python>,
     /// The names (or `self.x` attributes) that hold an HTTP client instance, with its library.
     clients: HashMap<String, &'static str>,
 }
@@ -127,8 +253,22 @@ impl<'r, 't> Reader<'r, 't> {
             let Some(host) = self.host_of(literal) else {
                 continue;
             };
-            let mut uses = Vec::new();
-            let replaceable = self.uses_of(literal, 0, None, &mut uses);
+            let Some(Followed {
+                mut uses,
+                replaceable,
+            }) = self.uses_of(literal)
+            else {
+                let (provider, operation, model) = http::not_followed(&host);
+                out.push(values::recognized(
+                    literal,
+                    self.source,
+                    PLAIN_HTTP,
+                    provider,
+                    operation,
+                    model,
+                ));
+                continue;
+            };
             uses.retain(|u| !(u.kind == Kind::Unread && http::is_sink(&self.callee(u.call))));
             if uses.is_empty() {
                 let hosts = std::slice::from_ref(&host);
@@ -163,7 +303,9 @@ impl<'r, 't> Reader<'r, 't> {
                 if matches!(kind, Kind::Request { .. }) {
                     entry.kind = kind;
                 }
-                entry.hosts.push(host.clone());
+                if entry.hosts.last() != Some(&host) {
+                    entry.hosts.push(host.clone());
+                }
                 entry.unsettled = entry.unsettled.or(unsettled);
             }
         }
@@ -202,191 +344,121 @@ impl<'r, 't> Reader<'r, 't> {
             .collect()
     }
 
-    /// Whether `name` at `at` is the name the assignment `bound` writes: `at` is inside the
-    /// function or class that holds the assignment (or it is at module level), and no function
-    /// between them binds the name itself (a parameter, or a write not declared `global`).
-    fn resolves_to(&self, at: Node<'_>, bound: Node<'_>, name: &str) -> bool {
-        let home = enclosing_scope(bound);
-        let mut node = at.parent();
-        while let Some(current) = node {
-            if home.is_some_and(|h| h.id() == current.id()) {
-                return true;
+    /// The calls a literal reaches, through what builds a URL from it and the names that hold it.
+    /// `None` when the file's steps are used up ([`super::http_names`]).
+    fn uses_of(&self, literal: Node<'t>) -> Option<Followed<'t, 'r, Kind>> {
+        let mut uses = Vec::new();
+        let mut any_replaceable = false;
+        let mut seen = Seen::default();
+        let mut steps = VecDeque::from([Step {
+            node: literal,
+            hops: 0,
+            unsettled: None,
+        }]);
+        while let Some(Step {
+            node,
+            hops,
+            unsettled,
+        }) = steps.pop_front()
+        {
+            self.held.step(1);
+            if self.held.over_budget() {
+                return None;
             }
-            let shadows = matches!(current.kind(), "function_definition" | "lambda")
-                && binds_name(current, name, self.source)
-                && !current.child_by_field_name("body").is_some_and(|body| {
-                    declared_global(body, self.source).iter().any(|g| g == name)
-                });
-            if shadows {
-                return false;
+            if !seen.is_new(Place::Value(node.id()), None, unsettled.is_some()) {
+                continue;
             }
-            node = current.parent();
-        }
-        home.is_none()
-    }
-
-    /// Whether the scope that holds the assignment `bound` writes `name` more than once.
-    fn rewritten(&self, bound: Node<'_>, name: &str) -> bool {
-        match enclosing_scope(bound) {
-            None => self.names.writes_of(name) > 1,
-            Some(scope) => scope.child_by_field_name("body").is_some_and(|body| {
-                let mut writes = HashMap::new();
-                record_writes(body, self.source, &mut writes);
-                writes.get(name).is_some_and(|w| w.len() > 1)
-            }),
-        }
-    }
-
-    /// The calls a value reaches, through what builds a URL from it and the names that hold it.
-    /// Says whether another value can take its place on the way.
-    fn uses_of(
-        &self,
-        value: Node<'t>,
-        hops: usize,
-        unsettled: Option<Unsettled<'r>>,
-        out: &mut Vec<Use<'t, 'r, Kind>>,
-    ) -> bool {
-        let top = climb(value, self.source);
-        let mut replaceable = self.replaceable(value, top);
-        let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
-        let Some(parent) = top.parent() else {
-            return replaceable;
-        };
-        match parent.kind() {
-            "argument_list" => {
-                if let Some(call) = parent.parent() {
-                    let index = named_children(parent)
-                        .into_iter()
-                        .filter(|a| {
-                            !matches!(
-                                a.kind(),
-                                "keyword_argument" | "list_splat" | "dictionary_splat"
-                            )
-                        })
-                        .position(|a| a.id() == top.id())
-                        .unwrap_or(usize::MAX);
-                    out.push(Use {
-                        call,
-                        kind: self.classify(call, Position::Arg(index)),
-                        unsettled,
-                    });
+            let top = climb(node, self.source);
+            let replaceable = self.replaceable(node, top);
+            any_replaceable |= replaceable;
+            let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
+            let Some(parent) = top.parent() else {
+                continue;
+            };
+            match parent.kind() {
+                "argument_list" => {
+                    if let Some(call) = parent.parent() {
+                        let index = named_children(parent)
+                            .into_iter()
+                            .filter(|a| {
+                                !matches!(
+                                    a.kind(),
+                                    "keyword_argument" | "list_splat" | "dictionary_splat"
+                                )
+                            })
+                            .position(|a| a.id() == top.id())
+                            .unwrap_or(usize::MAX);
+                        uses.push(Use {
+                            call,
+                            kind: self.classify(call, Position::Arg(index)),
+                            unsettled,
+                        });
+                    }
                 }
-            }
-            "keyword_argument" => {
-                let is_value = parent
-                    .child_by_field_name("value")
-                    .is_some_and(|v| v.id() == top.id());
-                let name = parent
-                    .child_by_field_name("name")
-                    .map(|n| text(n, self.source))
-                    .unwrap_or_default();
-                let call = parent.parent().and_then(|list| list.parent());
-                if let Some(call) = call.filter(|c| is_value && c.kind() == "call") {
-                    out.push(Use {
-                        call,
-                        kind: self.classify(call, Position::Keyword(name)),
-                        unsettled,
-                    });
+                "keyword_argument" => {
+                    let is_value = parent
+                        .child_by_field_name("value")
+                        .is_some_and(|v| v.id() == top.id());
+                    let name = parent
+                        .child_by_field_name("name")
+                        .map(|n| text(n, self.source))
+                        .unwrap_or_default();
+                    let call = parent.parent().and_then(|list| list.parent());
+                    if let Some(call) = call.filter(|c| is_value && c.kind() == "call") {
+                        uses.push(Use {
+                            call,
+                            kind: self.classify(call, Position::Keyword(name)),
+                            unsettled,
+                        });
+                    }
                 }
-            }
-            "assignment" => {
-                let holds = parent
-                    .child_by_field_name("right")
-                    .is_some_and(|r| r.id() == top.id());
-                let Some(name) = parent
-                    .child_by_field_name("left")
-                    .filter(|l| holds && l.kind() == "identifier" && hops < MAX_CONSTANT_HOPS)
-                else {
-                    return replaceable;
-                };
-                let wanted = text(name, self.source);
-                let unsettled = unsettled.or(self
-                    .rewritten(parent, wanted)
-                    .then_some(Unsettled::Rewritten(wanted)));
-                for reference in self.nodes.iter().copied().filter(|n| {
-                    n.kind() == "identifier"
-                        && n.id() != name.id()
-                        && text(*n, self.source) == wanted
-                        && is_read(*n)
-                        && self.resolves_to(*n, parent, wanted)
-                }) {
-                    replaceable |= self.uses_of(reference, hops + 1, unsettled, out);
+                "assignment" if hops < MAX_CONSTANT_HOPS => {
+                    let holds = parent
+                        .child_by_field_name("right")
+                        .is_some_and(|r| r.id() == top.id());
+                    let Some((name, id)) = parent
+                        .child_by_field_name("left")
+                        .filter(|l| holds && l.kind() == "identifier")
+                        .and_then(|l| Some((l, self.held.written(l)?)))
+                    else {
+                        continue;
+                    };
+                    let unsettled = unsettled.or(self.held.rewritten(id, name));
+                    if !seen.is_new(Place::Name(id), None, unsettled.is_some()) {
+                        continue;
+                    }
+                    for read in self.held.reads(id).iter().copied() {
+                        self.held.step(1);
+                        steps.push_back(Step {
+                            node: read,
+                            hops: hops + 1,
+                            unsettled,
+                        });
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
-        replaceable
+        Some(Followed {
+            uses,
+            replaceable: any_replaceable,
+        })
     }
 
     /// Whether another value can take the place of `from` on the way up to `top`: an `or`, an
     /// `and` or a conditional between them has another branch that names no provider host, or
     /// `from` is the default of an environment read.
     fn replaceable(&self, from: Node<'t>, top: Node<'t>) -> bool {
-        let mut node = from;
-        while node.id() != top.id() {
-            let Some(parent) = node.parent() else {
-                return false;
-            };
-            let replaced = match parent.kind() {
+        self.held
+            .replaceable(from, top, |parent, node, names_host| match parent.kind() {
                 "boolean_operator" | "conditional_expression" => branches(parent)
                     .into_iter()
-                    .any(|b| b.id() != node.id() && !self.names_host(b, 0)),
+                    .any(|b| b.id() != node.id() && !names_host(b)),
                 "argument_list" => parent
                     .parent()
                     .is_some_and(|call| environment_default(call, self.source).is_some()),
                 _ => false,
-            };
-            if replaced {
-                return true;
-            }
-            node = parent;
-        }
-        false
-    }
-
-    /// Whether a URL expression names a provider host: itself, through what [`climb`] follows or
-    /// through a name that holds it. A branch of its own that names none is that branch's
-    /// literal to report.
-    fn names_host(&self, node: Node<'t>, hops: usize) -> bool {
-        let any = |nodes: Vec<Node<'t>>| nodes.into_iter().any(|n| self.names_host(n, hops));
-        if provider_host_of(&url_text(node, self.source).0).is_some() {
-            return true;
-        }
-        match node.kind() {
-            "parenthesized_expression"
-            | "concatenated_string"
-            | "await"
-            | "string"
-            | "interpolation" => any(named_children(node)),
-            "binary_operator" | "boolean_operator" | "conditional_expression" => {
-                any(branches(node))
-            }
-            "call" => {
-                let format_target = node
-                    .child_by_field_name("function")
-                    .and_then(|f| f.child_by_field_name("object"));
-                builds_url(node, self.source)
-                    && any(node
-                        .child_by_field_name("arguments")
-                        .map(named_children)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .chain(format_target)
-                        .collect())
-            }
-            "identifier" if hops < MAX_CONSTANT_HOPS => {
-                let name = text(node, self.source);
-                self.nodes.iter().any(|a| {
-                    a.kind() == "assignment"
-                        && a.child_by_field_name("left")
-                            .is_some_and(|n| text(n, self.source) == name)
-                        && self.resolves_to(node, *a, name)
-                        && a.child_by_field_name("right")
-                            .is_some_and(|v| self.names_host(v, hops + 1))
-                })
-            }
-            _ => false,
-        }
+            })
     }
 
     /// The dotted path a callee stands for after imports (`requests.post`,
@@ -770,21 +842,6 @@ fn plus_parent<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
         }
         return is_plus(parent, source).then_some(parent);
     }
-}
-
-/// The function, lambda or class whose own scope holds `node`, or `None` at module level.
-fn enclosing_scope(node: Node<'_>) -> Option<Node<'_>> {
-    let mut current = node.parent();
-    while let Some(n) = current {
-        if matches!(
-            n.kind(),
-            "function_definition" | "lambda" | "class_definition"
-        ) {
-            return Some(n);
-        }
-        current = n.parent();
-    }
-    None
 }
 
 /// Whether `call` builds a URL from its arguments: `urljoin(BASE, ...)` or

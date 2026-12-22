@@ -108,6 +108,7 @@ mod ecma_values;
 mod ecma_writes;
 mod http;
 mod http_ecma;
+mod http_names;
 mod http_python;
 mod python;
 mod python_values;

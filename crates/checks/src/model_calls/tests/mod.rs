@@ -11,6 +11,7 @@ mod mutation_kills;
 mod mutation_kills_round2;
 mod other_receivers;
 mod plain_http;
+mod plain_http_bounded;
 mod plain_http_cloud;
 mod plain_http_shapes;
 mod python_sdks;

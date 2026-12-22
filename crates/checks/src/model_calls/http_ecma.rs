@@ -12,16 +12,18 @@
 //! A template's substitutions and the operands of a `+` that are not strings are parts the code
 //! fills in when it runs ([`RUNTIME_PART`]), so a cloud deployment host written with its resource
 //! filled in is read. A name is followed only where it resolves to the `const` or `let` that
-//! holds the literal ([`function_declares`] finds the functions that shadow it).
+//! holds the literal ([`declared_names`] says which functions shadow it), and no place is followed
+//! from twice ([`super::http_names`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost, RUNTIME_PART};
 use tree_sitter::Node;
 
-use super::ecma::{function_declares, required_module, unwrap, Imports};
+use super::ecma::{declared_names, required_module, unwrap, Imports};
 use super::ecma_values::{self as values, Names};
-use super::http::{self, Reached, Unsettled, Use};
+use super::http::{self, Followed, Reached, Unsettled, Use};
+use super::http_names::{HostNames, NameId, Place, Seen, Syntax, Write};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{self, SdkLang};
 use super::{Recognized, PLAIN_HTTP};
@@ -95,8 +97,13 @@ enum Position<'k> {
 
 /// Every plain HTTP call to a model API in one JavaScript or TypeScript file.
 pub(super) fn calls(path: &str, source: &str) -> Result<Vec<Recognized>, Reason> {
+    counted_calls(path, source).map(|(calls, _)| calls)
+}
+
+/// [`calls`], with the number of steps the reader took.
+pub(super) fn counted_calls(path: &str, source: &str) -> Result<(Vec<Recognized>, usize), Reason> {
     if !may_name_provider_host(&source.to_ascii_lowercase()) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let tree = parse_path(path, source).ok_or_else(resolve::too_nested)?;
     let root = tree.root_node();
@@ -109,8 +116,112 @@ pub(super) fn calls(path: &str, source: &str) -> Result<Vec<Recognized>, Reason>
         names: &names,
         consts: top_level_values(root, source),
         nodes: &nodes,
+        held: host_names(&nodes, source),
     };
-    Ok(reader.read())
+    let calls = reader.read();
+    Ok((calls, reader.held.steps()))
+}
+
+/// JavaScript and TypeScript, as [`HostNames`] reads them.
+struct Ecma;
+
+impl Syntax for Ecma {
+    fn is_scope(node: Node<'_>) -> bool {
+        is_function_like(node)
+    }
+
+    fn hides(node: Node<'_>, source: &str) -> HashSet<String> {
+        declared_names(node, source)
+    }
+
+    fn url_text(node: Node<'_>, source: &str) -> (String, bool) {
+        url_text(node, source)
+    }
+
+    /// What [`climb`] follows, and the URL key of an options object.
+    fn parts<'t>(node: Node<'t>, source: &str) -> Vec<Node<'t>> {
+        match node.kind() {
+            "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "await_expression"
+            | "template_string"
+            | "template_substitution" => named_children(node),
+            "binary_expression" | "ternary_expression" => branches(node),
+            "new_expression" => node
+                .child_by_field_name("arguments")
+                .map(named_children)
+                .unwrap_or_default(),
+            "object" => named_children(node)
+                .into_iter()
+                .filter(|pair| {
+                    pair.child_by_field_name("key")
+                        .is_some_and(|k| URL_KEYS.contains(&unquote(text(k, source))))
+                })
+                .filter_map(|pair| pair.child_by_field_name("value"))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The names the file's declarators give a value, with their reads. A name the file assigns
+/// again (`url = next`), or declares again with `var`, is one it writes more than once.
+fn host_names<'r, 't>(nodes: &[Node<'t>], source: &'r str) -> HostNames<'r, 't, Ecma> {
+    let writes = nodes
+        .iter()
+        .filter(|n| n.kind() == "variable_declarator")
+        .filter_map(|declarator| {
+            Some(Write {
+                name: declarator
+                    .child_by_field_name("name")
+                    .filter(|n| n.kind() == "identifier")?,
+                value: declarator.child_by_field_name("value"),
+            })
+        })
+        .collect();
+    let reads = nodes.iter().copied().filter(|n| match n.kind() {
+        "identifier" => !is_binding_position(*n),
+        "shorthand_property_identifier" => true,
+        _ => false,
+    });
+    let mut names = HostNames::new(source, nodes.len(), writes, reads);
+    let again: HashSet<NameId> = nodes
+        .iter()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                "assignment_expression" | "augmented_assignment_expression"
+            )
+        })
+        .filter_map(|n| n.child_by_field_name("left"))
+        .filter(|left| left.kind() == "identifier")
+        .flat_map(|left| names.at(left))
+        .collect();
+    let mut declared: HashMap<NameId, usize> = HashMap::new();
+    for declarator in nodes.iter().filter(|n| {
+        n.kind() == "variable_declarator"
+            && n.parent()
+                .is_some_and(|p| p.kind() == "variable_declaration")
+    }) {
+        let name = declarator.child_by_field_name("name");
+        if let Some(id) = name.and_then(|n| names.written(n)) {
+            *declared.entry(id).or_default() += 1;
+        }
+    }
+    names.mark_rewritten(|id| {
+        again.contains(&id) || declared.get(&id).is_some_and(|times| *times > 1)
+    });
+    names
+}
+
+/// A value a host is in, or an options object that holds it under `key`, on the way to a call.
+struct Step<'t, 'r> {
+    node: Node<'t>,
+    key: Option<&'static str>,
+    hops: usize,
+    unsettled: Option<Unsettled<'r>>,
 }
 
 struct Reader<'r, 't> {
@@ -120,6 +231,7 @@ struct Reader<'r, 't> {
     /// The values of the file's top-level `const` declarations.
     consts: HashMap<String, Node<'t>>,
     nodes: &'r [Node<'t>],
+    held: HostNames<'r, 't, Ecma>,
 }
 
 /// The calls the file's host literals reach, each with the hosts that reach it.
@@ -139,8 +251,22 @@ impl<'r, 't> Reader<'r, 't> {
             let Some(host) = self.host_of(literal) else {
                 continue;
             };
-            let mut uses = Vec::new();
-            let replaceable = self.uses_of(literal, 0, None, &mut uses);
+            let Some(Followed {
+                mut uses,
+                replaceable,
+            }) = self.uses_of(literal)
+            else {
+                let (provider, operation, model) = http::not_followed(&host);
+                out.push(values::recognized(
+                    literal,
+                    self.source,
+                    PLAIN_HTTP,
+                    provider,
+                    operation,
+                    model,
+                ));
+                continue;
+            };
             uses.retain(|u| !(u.kind == Kind::Unread && http::is_sink(&self.callee(u.call))));
             if uses.is_empty() {
                 let (operation, model) = http::not_shown(std::slice::from_ref(&host));
@@ -177,7 +303,9 @@ impl<'r, 't> Reader<'r, 't> {
                 if matches!(kind, Kind::Request { .. }) {
                     entry.kind = kind;
                 }
-                entry.hosts.push(host.clone());
+                if entry.hosts.last() != Some(&host) {
+                    entry.hosts.push(host.clone());
+                }
                 entry.unsettled = entry.unsettled.or(unsettled);
             }
         }
@@ -217,239 +345,139 @@ impl<'r, 't> Reader<'r, 't> {
             .unwrap_or_default()
     }
 
-    /// The calls a value reaches, from where it is written, through what builds a URL from it
-    /// and the constants that hold it. Says whether another value can take its place on the way.
-    fn uses_of(
-        &self,
-        value: Node<'t>,
-        hops: usize,
-        unsettled: Option<Unsettled<'r>>,
-        out: &mut Vec<Use<'t, 'r, Kind>>,
-    ) -> bool {
-        let top = climb(value, self.source);
-        let mut replaceable = self.replaceable(value, top);
-        let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
-        let Some(parent) = top.parent() else {
-            return replaceable;
-        };
-        match parent.kind() {
-            "arguments" => {
-                if let Some(call) = parent.parent() {
-                    let index = position_in(parent, top);
-                    out.push(Use {
-                        call,
-                        kind: self.classify(call, Position::Arg(index)),
-                        unsettled,
-                    });
-                }
+    /// The calls a literal reaches, through what builds a URL from it, the options object that
+    /// holds it and the constants that hold either. `None` when the file's steps are used up
+    /// ([`super::http_names`]).
+    fn uses_of(&self, literal: Node<'t>) -> Option<Followed<'t, 'r, Kind>> {
+        let mut uses = Vec::new();
+        let mut any_replaceable = false;
+        let mut seen = Seen::default();
+        let mut steps = VecDeque::from([Step {
+            node: literal,
+            key: None,
+            hops: 0,
+            unsettled: None,
+        }]);
+        while let Some(Step {
+            node,
+            key,
+            hops,
+            unsettled,
+        }) = steps.pop_front()
+        {
+            self.held.step(1);
+            if self.held.over_budget() {
+                return None;
             }
-            "pair" => {
-                let is_value = parent
-                    .child_by_field_name("value")
-                    .is_some_and(|v| v.id() == top.id());
-                let key = parent
-                    .child_by_field_name("key")
-                    .map(|k| unquote(text(k, self.source)))
-                    .unwrap_or_default();
-                if let (true, Some(key), Some(object)) = (
-                    is_value,
-                    URL_KEYS.iter().find(|k| **k == key),
-                    parent.parent(),
-                ) {
-                    replaceable |= self.object_uses(object, key, hops, unsettled, out);
-                }
+            if !seen.is_new(Place::Value(node.id()), key, unsettled.is_some()) {
+                continue;
             }
-            "variable_declarator" => {
-                let (references, rewritten) = self.references(parent, top, hops);
-                let unsettled = unsettled.or(rewritten.map(Unsettled::Rewritten));
-                for reference in references {
-                    if reference.kind() == "shorthand_property_identifier" {
-                        let name = text(reference, self.source);
-                        if let (Some(key), Some(object)) =
-                            (URL_KEYS.iter().find(|k| **k == name), reference.parent())
-                        {
-                            replaceable |= self.object_uses(object, key, hops + 1, unsettled, out);
-                        }
-                    } else {
-                        replaceable |= self.uses_of(reference, hops + 1, unsettled, out);
+            let top = climb(node, self.source);
+            let replaceable = self.replaceable(node, top);
+            any_replaceable |= replaceable;
+            let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
+            let Some(parent) = top.parent() else {
+                continue;
+            };
+            match parent.kind() {
+                "arguments" => {
+                    if let Some(call) = parent.parent() {
+                        let index = position_in(parent, top);
+                        let position = match key {
+                            None => Position::Arg(index),
+                            Some(key) => Position::Key(index, key),
+                        };
+                        uses.push(Use {
+                            call,
+                            kind: self.classify(call, position),
+                            unsettled,
+                        });
                     }
                 }
+                "pair" if key.is_none() => {
+                    let is_value = parent
+                        .child_by_field_name("value")
+                        .is_some_and(|v| v.id() == top.id());
+                    let name = parent
+                        .child_by_field_name("key")
+                        .map(|k| unquote(text(k, self.source)))
+                        .unwrap_or_default();
+                    if let (true, Some(key), Some(object)) = (
+                        is_value,
+                        URL_KEYS.iter().find(|k| **k == name),
+                        parent.parent(),
+                    ) {
+                        steps.push_back(Step {
+                            node: object,
+                            key: Some(key),
+                            hops,
+                            unsettled,
+                        });
+                    }
+                }
+                "variable_declarator" if hops < MAX_CONSTANT_HOPS => {
+                    let holds = parent
+                        .child_by_field_name("value")
+                        .is_some_and(|v| v.id() == top.id());
+                    let Some((name, id)) = parent
+                        .child_by_field_name("name")
+                        .filter(|n| holds && n.kind() == "identifier")
+                        .and_then(|n| Some((n, self.held.written(n)?)))
+                    else {
+                        continue;
+                    };
+                    let unsettled = unsettled.or(self.held.rewritten(id, name));
+                    if !seen.is_new(Place::Name(id), key, unsettled.is_some()) {
+                        continue;
+                    }
+                    for read in self.held.reads(id).iter().copied() {
+                        self.held.step(1);
+                        // `{ url }`: the object holds the name's value under the name itself.
+                        let next = if read.kind() != "shorthand_property_identifier" {
+                            Some((read, key))
+                        } else if key.is_none() {
+                            let name = text(read, self.source);
+                            URL_KEYS
+                                .iter()
+                                .find(|k| **k == name)
+                                .and_then(|k| Some((read.parent()?, Some(*k))))
+                        } else {
+                            None
+                        };
+                        if let Some((node, key)) = next {
+                            steps.push_back(Step {
+                                node,
+                                key,
+                                hops: hops + 1,
+                                unsettled,
+                            });
+                        }
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
-        replaceable
+        Some(Followed {
+            uses,
+            replaceable: any_replaceable,
+        })
     }
 
     /// Whether another value can take the place of `from` on the way up to `top`: a `??`, a `||`
     /// or a ternary between them has another branch that names no provider host.
     fn replaceable(&self, from: Node<'t>, top: Node<'t>) -> bool {
-        let mut node = from;
-        while node.id() != top.id() {
-            let Some(parent) = node.parent() else {
-                return false;
-            };
-            let chooses = match parent.kind() {
-                "ternary_expression" => true,
-                "binary_expression" => !is_plus(parent, self.source),
-                _ => false,
-            };
-            if chooses
-                && branches(parent)
-                    .into_iter()
-                    .any(|b| b.id() != node.id() && !self.names_host(b, 0))
-            {
-                return true;
-            }
-            node = parent;
-        }
-        false
-    }
-
-    /// Whether a URL expression, or an options object with a URL key, names a provider host:
-    /// itself, through what [`climb`] follows or through a `const` or `let` that holds it. A
-    /// branch of its own that names none is that branch's literal to report.
-    fn names_host(&self, node: Node<'t>, hops: usize) -> bool {
-        let any = |nodes: Vec<Node<'t>>| nodes.into_iter().any(|n| self.names_host(n, hops));
-        if provider_host_of(&url_text(node, self.source).0).is_some() {
-            return true;
-        }
-        match node.kind() {
-            "parenthesized_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "non_null_expression"
-            | "await_expression"
-            | "template_string"
-            | "template_substitution" => any(named_children(node)),
-            "binary_expression" | "ternary_expression" => any(branches(node)),
-            "new_expression" => node
-                .child_by_field_name("arguments")
-                .is_some_and(|a| any(named_children(a))),
-            "object" => any(named_children(node)
-                .into_iter()
-                .filter(|pair| {
-                    pair.child_by_field_name("key")
-                        .is_some_and(|k| URL_KEYS.contains(&unquote(text(k, self.source))))
-                })
-                .filter_map(|pair| pair.child_by_field_name("value"))
-                .collect()),
-            "identifier" if hops < MAX_CONSTANT_HOPS => {
-                let name = text(node, self.source);
-                self.nodes.iter().any(|d| {
-                    d.kind() == "variable_declarator"
-                        && d.child_by_field_name("name")
-                            .is_some_and(|n| text(n, self.source) == name)
-                        && self.resolves_to(node, *d, name)
-                        && d.child_by_field_name("value")
-                            .is_some_and(|v| self.names_host(v, hops + 1))
-                })
-            }
-            _ => false,
-        }
-    }
-
-    /// The calls an options object holding a URL under `key` reaches: the call it is passed to,
-    /// directly or through a constant. Says whether another value can take its place on the way.
-    fn object_uses(
-        &self,
-        object: Node<'t>,
-        key: &'static str,
-        hops: usize,
-        unsettled: Option<Unsettled<'r>>,
-        out: &mut Vec<Use<'t, 'r, Kind>>,
-    ) -> bool {
-        let top = climb(object, self.source);
-        let mut replaceable = self.replaceable(object, top);
-        let unsettled = unsettled.or(replaceable.then_some(Unsettled::Replaceable));
-        let Some(parent) = top.parent() else {
-            return replaceable;
-        };
-        match parent.kind() {
-            "arguments" => {
-                if let Some(call) = parent.parent() {
-                    let index = position_in(parent, top);
-                    out.push(Use {
-                        call,
-                        kind: self.classify(call, Position::Key(index, key)),
-                        unsettled,
-                    });
-                }
-            }
-            "variable_declarator" => {
-                let (references, rewritten) = self.references(parent, top, hops);
-                let unsettled = unsettled.or(rewritten.map(Unsettled::Rewritten));
-                for reference in references {
-                    if reference.kind() == "identifier" {
-                        replaceable |= self.object_uses(reference, key, hops + 1, unsettled, out);
-                    }
-                }
-            }
-            _ => {}
-        }
-        replaceable
-    }
-
-    /// The places in the file that read the name a declarator binds `value` to, within the hop
-    /// limit, and the name when the file writes it again (`url = next`). A name bound by a
-    /// pattern, or a value that is not the declarator's, has none. A read of the same name where
-    /// another binding of it is in scope is not one of them.
-    fn references(
-        &self,
-        declarator: Node<'t>,
-        value: Node<'t>,
-        hops: usize,
-    ) -> (Vec<Node<'t>>, Option<&'r str>) {
-        let holds = declarator
-            .child_by_field_name("value")
-            .is_some_and(|v| v.id() == value.id());
-        let Some(name) = declarator
-            .child_by_field_name("name")
-            .filter(|n| holds && n.kind() == "identifier" && hops < MAX_CONSTANT_HOPS)
-        else {
-            return (Vec::new(), None);
-        };
-        let wanted = text(name, self.source);
-        let reads = self
-            .nodes
-            .iter()
-            .copied()
-            .filter(|n| n.id() != name.id() && text(*n, self.source) == wanted)
-            .filter(|n| match n.kind() {
-                "identifier" => !is_binding_position(*n),
-                "shorthand_property_identifier" => true,
-                _ => false,
+        self.held
+            .replaceable(from, top, |parent, node, names_host| {
+                let chooses = match parent.kind() {
+                    "ternary_expression" => true,
+                    "binary_expression" => !is_plus(parent, self.source),
+                    _ => false,
+                };
+                chooses
+                    && branches(parent)
+                        .into_iter()
+                        .any(|b| b.id() != node.id() && !names_host(b))
             })
-            .filter(|n| self.resolves_to(*n, declarator, wanted))
-            .collect();
-        let rewritten = self.nodes.iter().any(|n| {
-            matches!(
-                n.kind(),
-                "assignment_expression" | "augmented_assignment_expression"
-            ) && n.child_by_field_name("left").is_some_and(|left| {
-                left.kind() == "identifier"
-                    && text(left, self.source) == wanted
-                    && self.resolves_to(left, declarator, wanted)
-            })
-        });
-        (reads, rewritten.then_some(wanted))
-    }
-
-    /// Whether `name` at `at` is the name `declarator` binds: `at` is inside the function that
-    /// holds the declarator (or the declarator is at the top of the file), and no function
-    /// between them declares the name again as a parameter or a local.
-    fn resolves_to(&self, at: Node<'_>, declarator: Node<'_>, name: &str) -> bool {
-        let home = enclosing_function(declarator);
-        let mut node = at.parent();
-        while let Some(current) = node {
-            if home.is_some_and(|h| h.id() == current.id()) {
-                return true;
-            }
-            if is_function_like(current) && function_declares(current, name, self.source) {
-                return false;
-            }
-            node = current.parent();
-        }
-        home.is_none()
     }
 
     /// What a call reached at `position` is.
@@ -595,10 +623,11 @@ impl<'r, 't> Reader<'r, 't> {
     /// The value of the top-level constant `name` reads, when no function between them declares
     /// the name again (a parameter, a local).
     fn constant(&self, name: Node<'t>) -> Option<Node<'t>> {
-        let wanted = text(name, self.source);
-        let value = *self.consts.get(wanted)?;
-        self.resolves_to(name, value.parent()?, wanted)
-            .then(|| unwrap(value))
+        let value = *self.consts.get(text(name, self.source))?;
+        let written = self
+            .held
+            .written(value.parent()?.child_by_field_name("name")?)?;
+        self.held.at(name).contains(&written).then(|| unwrap(value))
     }
 
     /// An options argument as the object literal it is, directly or through a top-level
@@ -828,18 +857,6 @@ fn compact(raw: &str) -> String {
         .chars()
         .take(80)
         .collect()
-}
-
-/// The function, method or arrow that holds `node`, or `None` at the top of the file.
-fn enclosing_function(node: Node<'_>) -> Option<Node<'_>> {
-    let mut current = node.parent();
-    while let Some(n) = current {
-        if is_function_like(n) {
-            return Some(n);
-        }
-        current = n.parent();
-    }
-    None
 }
 
 /// Whether `node` is a `+` expression.
