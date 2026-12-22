@@ -1,0 +1,427 @@
+# Corpus review, Q1 2027, issue #1221. Domain: universal. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 9 rules. CURRENT 4, SHIFTED 5, UNCERTAIN 0.
+#
+# SHIFTED (5):
+# - ARCH-NO-SECRETS-IN-URL-1 [Fact, high, changes what is reported] was UNCERTAIN, source not reached
+#   Accept before the first inspection. Check also whether the write gate blocks such links today.
+# - SEC-NO-UNSAFE-DESERIALIZATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept, together with the gate's list.
+# - SPIRIT-DOC-DECISIONS-1 [Choice, low] was UNCERTAIN, sources disagree
+#   Accept. The other way is to keep it as the house rule that it says it is. Nothing changes for a
+#   client, because the rule is not inspectable.
+# - SEC-NO-END-OF-LIFE-RUNTIME-1 [Wording or source, low] was SHIFTED
+#   Accept.
+# - SEC-NO-KNOWN-VULNERABLE-RUNTIME-1 [Wording or source, low] was SHIFTED
+#   Accept.
+#
+# Where the first verdict or its advice is wrong:
+# - ARCH-NO-SECRETS-IN-URL-1: It advised to confirm the rule as current. It looked only at the RFC
+#   and not at the ban on reset links.
+# - SPIRIT-DOC-DECISIONS-1: It says that the report changes. The rule has inspectable = false.
+#
+# CURRENT: ARCH-OBSERVABILITY-CORRELATION-ID-1, PROC-REGRESSION-TEST-1,
+# SEC-NO-QUERY-GRAMMAR-INJECTION-1, SEC-NO-UNSAFE-HTML-SINK-1.
+
+[[entry]]
+rule = "ARCH-NO-SECRETS-IN-URL-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. RFC 9110 confirms the core: URIs are meant to be shared and logged and forms with sensitive data should use POST. The rule goes further and calls a reset or verification token in an emailed link a fault. OWASP's Forgot Password sheet recommends exactly that: a random token that works once and expires, passed in the query string of a link sent by mail. Almost every app with a password reset would be reported."
+since = "unknown, a missing exception"
+should_say = "In the third option replace \"session, reset or verification tokens are placed in URL query strings\" with \"session tokens, API keys or passwords are placed in URL query strings\". Add to `qualifies`: \"A link sent by mail for a password reset, an email check or a sign-in may carry a random token that works once and expires soon. The page it opens sets a no-referrer policy.\""
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection. Check also whether the write gate blocks such links today."
+
+[[entry.sources]]
+title = "CWE-598: Use of HTTP Request With Sensitive Query String"
+address = "https://cwe.mitre.org/data/definitions/598.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "RFC 9110: HTTP Semantics, section 17.9"
+address = "https://www.rfc-editor.org/rfc/rfc9110.html#section-17.9"
+version = "2022-06"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Forgot Password: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-OBSERVABILITY-CORRELATION-ID-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Trace Context is a W3C Recommendation that the W3C wants widely deployed. Its traceparent header carries one identifier through every service, which is what the rule asks for. OWASP asks for an identifier that links log events."
+
+[[entry.sources]]
+title = "W3C Trace Context"
+address = "https://www.w3.org/TR/trace-context/"
+version = "W3C Recommendation, 2021-11-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Logging: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PROC-REGRESSION-TEST-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. LLVM's policy requires test cases for every bug fixed and says that a fix should include one so that a later regression is noticed. The rule is not inspectable."
+
+[[entry.sources]]
+title = "LLVM Developer Policy: LLVM"
+address = "https://llvm.org/docs/DeveloperPolicy.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SEC-NO-END-OF-LIFE-RUNTIME-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. Confirmed on OWASP's own page: A03:2025 Software Supply Chain Failures covers unsupported components and lists CWE-1104. A06 is now Insecure Design, so the bare number in the text points a reader to the wrong risk. endoflife.date opens."
+since = "OWASP Top 10 2025"
+should_say = "In `why` replace \"components as its own risk category (A06)\" with \"components among its risks (A03:2025 Software Supply Chain Failures)\". Replace the source with https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A06 Vulnerable and Outdated Components"
+address = "https://top10.owasp.org/A06_2021-Vulnerable_and_Outdated_Components/"
+cited = "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Home: endoflife.date"
+address = "https://endoflife.date/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-1104: Use of Unmaintained Third Party Components"
+address = "https://cwe.mitre.org/data/definitions/1104.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2025: A03 Software Supply Chain Failures"
+address = "https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. Confirmed. A03:2025 lists CWE-1395. The NVD page documents the CVE API 2.0 and CISA calls its catalog the authoritative source of vulnerabilities exploited in the wild, which supports the step to critical."
+since = "OWASP Top 10 2025"
+should_say = "Replace the first source with https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/ and its title with \"OWASP Top 10 2025, A03: Software Supply Chain Failures\"."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A06 Vulnerable and Outdated Components"
+address = "https://top10.owasp.org/A06_2021-Vulnerable_and_Outdated_Components/"
+cited = "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "NVD: Vulnerability APIs"
+address = "https://nvd.nist.gov/developers/vulnerabilities"
+version = "API 2.0, 2025-02-25"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Known Exploited Vulnerabilities Catalog: CISA"
+address = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-1395: Dependency on Vulnerable Third-Party Component"
+address = "https://cwe.mitre.org/data/definitions/1395.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2025: A03 Software Supply Chain Failures"
+address = "https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. The PostgREST page shows that commas, dots and parentheses build the filter in or= and that a value with such a reserved character must be wrapped in double quotes. A raw value in that string can therefore change the filter. CWE-943 describes the weakness."
+
+[[entry.sources]]
+title = "CWE-943: Improper Neutralization of Special Elements in Data Query Logic"
+address = "https://cwe.mitre.org/data/definitions/943.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-74: Improper Neutralization of Special Elements in Output Used by a Downstream Component"
+address = "https://cwe.mitre.org/data/definitions/74.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Tables and Views: PostgREST 16 documentation"
+address = "https://docs.postgrest.org/en/stable/references/api/tables_views.html"
+cited = "https://postgrest.org/en/stable/references/api/tables_views.html#operators"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SEC-NO-UNSAFE-DESERIALIZATION-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 1, is SHIFTED here. Confirmed. PyYAML's change log lists the fix for CVE-2020-14343 that moved arbitrary Python tags out of FullLoader, so older versions run code with it. Microsoft says that BinaryFormatter cannot be made secure and throws since .NET 9. The rule calls FullLoader safe without a version and BinaryFormatter merely deprecated."
+since = "PyYAML 5.4 for FullLoader, .NET 9 for BinaryFormatter"
+should_say = "Replace \"yaml.load( without SafeLoader or FullLoader.\" with \"yaml.load( without SafeLoader. FullLoader ran code before PyYAML 5.4 and is not meant for untrusted input.\" and replace \"BinaryFormatter is deprecated in .NET 5+ specifically because of this vulnerability.\" with \"BinaryFormatter cannot be made secure. It throws since .NET 9 and stays dangerous in older versions.\""
+seriousness = "high"
+recommend = "Fact. Accept, together with the gate's list."
+
+[[entry.sources]]
+title = "Deserialization of untrusted data: OWASP Foundation"
+address = "https://community.owasp.org/vulnerabilities/Deserialization_of_untrusted_data"
+cited = "https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Deserialization: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Deserialization risks in use of BinaryFormatter and related types: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/serialization/binaryformatter-security-guide"
+version = "2022-03-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "pyyaml/CHANGES at main: yaml/pyyaml: GitHub"
+address = "https://github.com/yaml/pyyaml/blob/main/CHANGES"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "SEC-NO-UNSAFE-HTML-SINK-1"
+rule_version = 6
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Every one of the 16 cited pages opens and says what the rule says about its raw-output tag: EJS, ERB, Rails, Handlebars, Pug, Jinja, Nunjucks, Flask and React."
+
+[[entry.sources]]
+title = "CWE-79: Improper Neutralization of Input During Web Page Generation"
+address = "https://cwe.mitre.org/data/definitions/79.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Common components (e.g. <div>): React"
+address = "https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Cross Site Scripting Prevention: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "ejs/README.md at main: mde/ejs: GitHub"
+address = "https://github.com/mde/ejs/blob/main/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "ActionView::Helpers::OutputSafetyHelper"
+address = "https://api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "String"
+address = "https://api.rubyonrails.org/classes/String.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Active Support Core Extensions: Ruby on Rails Guides"
+address = "https://guides.rubyonrails.org/active_support_core_extensions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Expressions: Handlebars"
+address = "https://handlebarsjs.com/guide/expressions.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Code: Pug"
+address = "https://pugjs.org/language/code.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Interpolation: Pug"
+address = "https://pugjs.org/language/interpolation.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "API: Jinja Documentation (3.1.x)"
+address = "https://jinja.palletsprojects.com/en/stable/api/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "class ERB: Documentation for Ruby 4.1"
+address = "https://docs.ruby-lang.org/en/master/ERB.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Templates: Flask Documentation (3.1.x)"
+address = "https://flask.palletsprojects.com/en/stable/templating/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "handlebars.js/spec/basic.js at master: handlebars-lang/handlebars.js: GitHub"
+address = "https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Template Designer Documentation: Jinja Documentation (3.1.x)"
+address = "https://jinja.palletsprojects.com/en/stable/templates/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Nunjucks"
+address = "https://mozilla.github.io/nunjucks/templating.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SPIRIT-DOC-DECISIONS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. Nygard keeps records for architecturally significant decisions: those that affect structure, qualities, dependencies, interfaces or construction. Azure's page agrees. The rule asks for every decision, even small ones and calls a later record a fault."
+since = "unknown, the rule goes further than its source"
+should_say = "In the directive replace \"Every decision (architectural, process, convention, even small)\" with \"Every decision that affects structure, interfaces, dependencies or a shared convention\"."
+seriousness = "low"
+recommend = "Choice. Accept. The other way is to keep it as the house rule that it says it is. Nothing changes for a client, because the rule is not inspectable."
+
+[[entry.sources]]
+title = "Documenting Architecture Decisions"
+address = "https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions"
+version = "2011-11-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Maintain an architecture decision record (ADR): Microsoft Azure Well-Architected Framework: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/azure/well-architected/architect-role/architecture-decision-record"
+version = "2026-04-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
