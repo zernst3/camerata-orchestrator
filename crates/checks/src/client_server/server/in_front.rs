@@ -5,14 +5,17 @@ use std::collections::BTreeSet;
 
 use super::next::NextApp;
 use super::pattern::{Dialect, Part, Pattern};
+use super::reply::{made, refuses, Said};
 use super::routers::known_start;
 use super::{OpenReason, Opening};
+use crate::client_server::app::flow::Act;
+use crate::client_server::app::kept::uses_of_name;
 use crate::client_server::app::slot::{slot, Slot};
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
-use crate::client_server::text::{plain, Reader};
+use crate::client_server::text::{plain, Piece, Reader};
 use crate::client_server::Place;
 
 /// Packages whose middleware only checks who is signed in.
@@ -220,16 +223,27 @@ fn of_answer(program: &Program<'_>, function: At, returned: At, does: &mut Does,
                 "function"
             };
             let called = tree.child(node, field).map_or("", |f| tree.text(f));
-            match called {
-                "NextResponse.next" | "NextResponse.redirect" | "Response.redirect" => {}
-                "NextResponse.json" | "Response.json" | "Response" | "NextResponse" => {
-                    if !refuses(module, node) {
-                        answers(module, node, does);
+            match made(program, here(node)) {
+                Some(Said::Nothing | Said::Status(_)) => {}
+                Some(Said::Answer(status, _)) if refuses(program, here(node), status) => {}
+                Some(Said::Redirect(target)) => {
+                    let target = target.filter(|t| is_one_page(program, *t));
+                    match (target, asked_around(module, node)) {
+                        // `if (pathname === "/old") return redirect("/new")`: `/old` works.
+                        (_, Some((patterns, true))) => does.below.extend(patterns),
+                        // To another address of the server, and the code does not show from where.
+                        (Some(target), None) if is_server_address(program, target) => {
+                            answers(module, node, does);
+                        }
+                        // The way to the sign-in or to a page, which gives no data.
+                        (Some(_), _) => {}
+                        (None, _) => answers(module, node, does),
                     }
                 }
-                "NextResponse.rewrite" => answers(module, node, does),
+                Some(_) => answers(module, node, does),
+                None if called == "NextResponse.rewrite" => answers(module, node, does),
                 // A helper of the repository gives the answer.
-                _ => match program.callee(here(node)) {
+                None => match program.callee(here(node)) {
                     Some(helper) => of_function(program, helper, does, left),
                     None => does.anything = true,
                 },
@@ -272,78 +286,190 @@ fn of_answer(program: &Program<'_>, function: At, returned: At, does: &mut Does,
     }
 }
 
-/// Whether an answer only refuses the request.
-fn refuses(module: &Module<'_>, answer: NodeId) -> bool {
-    let tree = &module.tree;
-    module.arguments(answer).get(1).is_some_and(|options| {
-        tree.subtree(*options).any(|n| {
-            tree.is(n, "number")
-                && matches!(
-                    tree.text(n),
-                    "204" | "401" | "403" | "404" | "405" | "429" | "503"
-                )
+/// Whether a redirect leads below `/api`, and not to the sign-in there.
+fn is_server_address(program: &Program<'_>, target: At) -> bool {
+    let Some(module) = program.module(target.file) else {
+        return true;
+    };
+    let texts = module
+        .tree
+        .subtree(target.node)
+        .filter(|n| {
+            matches!(
+                module.tree.kind(*n),
+                "string_fragment" | "string" | "template_string"
+            )
         })
+        .map(|n| plain_key(module.tree.text(n)).to_ascii_lowercase());
+    texts.into_iter().any(|text| {
+        let mut segments = text.split(['/', '?', '#', '`']).filter(|s| !s.is_empty());
+        segments.next() == Some("api")
+            && !segments.any(|s| matches!(s, "auth" | "login" | "signin" | "sign-in" | "logout"))
     })
 }
 
-/// An answer or a rewrite: below the address the branch around it asks for, or everywhere.
+/// Whether a redirect leads to one written page: `new URL("/login", request.url)`, or a copy of
+/// the address asked for whose path is written anew.
+fn is_one_page(program: &Program<'_>, target: At) -> bool {
+    let Some(module) = program.module(target.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let node = module.bare(target.node);
+    let is_written = |at: At| {
+        let texts = Reader::new(program).read(at);
+        texts.iter().all(|text| is_written_page(text))
+    };
+    if tree.is(node, "identifier") {
+        let name = module.key_of(tree.text(node), node);
+        let uses = name.map(|name| uses_of_name(program, target.file, name));
+        let paths: Vec<Option<At>> = uses
+            .iter()
+            .flat_map(|found| &found.uses)
+            .filter(|one| one.path == ["pathname"])
+            .filter_map(|one| match one.act {
+                Act::Written(value) => Some(value),
+                _ => None,
+            })
+            .collect();
+        if !paths.is_empty() {
+            return paths.iter().all(|value| value.is_some_and(is_written));
+        }
+    }
+    // `new URL("/login", request.url)`, by a name too.
+    let made = match program.value(target) {
+        Value::Code(made) if program.kind(made) == "new_expression" => Some(made),
+        _ => None,
+    };
+    let page = made.and_then(|made| {
+        let node = program
+            .module(made.file)?
+            .arguments(made.node)
+            .first()
+            .copied()?;
+        Some(At {
+            file: made.file,
+            node,
+        })
+    });
+    is_written(page.unwrap_or(target))
+}
+
+/// `/login?from=...`, with a setting in front or not: the page is written, whatever stands in
+/// its query.
+fn is_written_page(text: &[Piece<'_>]) -> bool {
+    let rest = match text {
+        [Piece::Setting { .. } | Piece::Origin, rest @ ..] => rest,
+        all => all,
+    };
+    let mut written = String::new();
+    for piece in rest {
+        let Piece::Text(part) = piece else {
+            return false;
+        };
+        written.push_str(part);
+        if written.contains(['?', '#']) {
+            return true;
+        }
+    }
+    !written.is_empty()
+}
+
+/// An answer or a rewrite: below the addresses the branch around it asks for, or everywhere.
 fn answers(module: &Module<'_>, answer: NodeId, does: &mut Does) {
+    match asked_around(module, answer) {
+        Some((patterns, _)) => does.below.extend(patterns),
+        None => does.anything = true,
+    }
+}
+
+/// The addresses the branches around an answer ask for, and whether it is those alone and not
+/// all that start with one.
+fn asked_around(module: &Module<'_>, answer: NodeId) -> Option<(Vec<Pattern>, bool)> {
     let tree = &module.tree;
     let mut node = answer;
     loop {
         let up = tree.parent(node);
         if up == node || is_function(tree.kind(up)) {
-            does.anything = true;
-            return;
+            return None;
         }
         let in_branch =
             tree.is(up, "if_statement") && tree.child(up, "consequence").is_some_and(|c| c == node);
         if in_branch {
-            if let Some(pattern) = tree.child(up, "condition").and_then(|c| asked(module, c)) {
-                does.below.insert(pattern);
-                return;
+            let found = tree
+                .child(up, "condition")
+                .and_then(|condition| asked(module, condition));
+            if found.is_some() {
+                return found;
             }
         }
         node = up;
     }
 }
 
-/// The address in `pathname === "/x"` or `pathname.startsWith("/x")` when that is the whole
-/// condition.
-fn asked(module: &Module<'_>, condition: NodeId) -> Option<Pattern> {
+/// The addresses a condition asks for: `pathname === "/x"`, `pathname.startsWith("/x")` or
+/// `["/x", "/y"].includes(pathname)`, alone or together with other conditions. The second part
+/// says whether it is those alone.
+fn asked(module: &Module<'_>, condition: NodeId) -> Option<(Vec<Pattern>, bool)> {
     let tree = &module.tree;
     let condition = module.bare(condition);
     let is_path = |node: NodeId| {
         let text = tree.text(module.bare(node));
         text == "pathname" || text.ends_with(".pathname")
     };
-    let literal = match tree.kind(condition) {
+    let (literals, exact) = match tree.kind(condition) {
         "binary_expression" => {
             let operator = tree.text(tree.child(condition, "operator")?);
             let (left, right) = (
                 tree.child(condition, "left")?,
                 tree.child(condition, "right")?,
             );
-            (matches!(operator, "===" | "==") && is_path(left)).then_some(right)?
+            if operator == "&&" {
+                return asked(module, left).or_else(|| asked(module, right));
+            }
+            if !matches!(operator, "===" | "==") || !is_path(left) {
+                return None;
+            }
+            (vec![right], true)
         }
         "call_expression" => {
             let function = tree.child(condition, "function")?;
             let member = tree.text(tree.child(function, "property")?);
-            let object = tree.child(function, "object")?;
-            (member == "startsWith" && is_path(object))
-                .then(|| module.arguments(condition).first().copied())??
+            let object = module.bare(tree.child(function, "object")?);
+            let first = module.arguments(condition).first().copied()?;
+            match member {
+                "startsWith" if is_path(object) => (vec![first], false),
+                "includes" if tree.is(object, "array") && is_path(first) => {
+                    (tree.children(object).collect(), true)
+                }
+                _ => return None,
+            }
         }
         _ => return None,
     };
-    if !tree.is(literal, "string") {
+    if literals.is_empty() || !literals.iter().all(|l| tree.is(*l, "string")) {
         return None;
     }
     // `startsWith("/ping")` also takes `/pings`: an address nobody has beside the other one.
-    let segments = plain_key(tree.text(literal)).split('/');
-    Some(Pattern(
-        segments
-            .filter(|s| !s.is_empty())
-            .map(|s| Part::Text(s.to_string()))
-            .collect(),
-    ))
+    // `startsWith("/api/v")` means `/api/v1`, so it opens what is above.
+    let pattern = |literal: &NodeId| {
+        let text = plain_key(tree.text(*literal));
+        let last = text.rsplit('/').next().unwrap_or_default();
+        let is_part = !exact
+            && !last.is_empty()
+            && (last.len() < 3 || !last.ends_with(|c: char| c.is_ascii_alphabetic()));
+        let whole = if is_part {
+            text.strip_suffix(last).unwrap_or(text)
+        } else {
+            text
+        };
+        let segments = whole.split('/');
+        Pattern(
+            segments
+                .filter(|s| !s.is_empty())
+                .map(|s| Part::Text(s.to_string()))
+                .collect(),
+        )
+    };
+    Some((literals.iter().map(pattern).collect(), exact))
 }

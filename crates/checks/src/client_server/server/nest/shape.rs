@@ -7,7 +7,6 @@ use super::settings::{checks, Checks};
 use super::{arguments, callee_of, of_nest};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
-use crate::client_server::server::handler::{self, Answers};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
@@ -244,8 +243,9 @@ pub(super) fn gives(program: &Program<'_>, method: At) -> Fields {
             matches!(name, Some("Res" | "Response"))
         })
     });
+    // The method answers by itself, with whatever its framework takes.
     if takes_response {
-        return handler::fields(program, method, Answers::Express, &[]).1;
+        return Fields::not_shown();
     }
     if let Some(class) = class_of(program, method, "return_type") {
         let mut fields = Fields::none();

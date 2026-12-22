@@ -97,7 +97,7 @@ fn routes_inside_a_function_start_with_its_name() {
             "supabase/functions/shop/index.ts",
             "import express from 'npm:express@4.18.2';\nconst app = express();\napp.post('/shop/orders', (req, res) => { res.json({}); });\napp.use(unknown());\napp.listen(3000);",
         )]),
-        ["POST /shop/orders", "open /shop"],
+        ["? /shop/orders", "open /shop"],
         "what is not read opens this function and no other"
     );
 }

@@ -177,6 +177,9 @@ fn one(program: &Program<'_>, folder: &str, starts: &[At], files: &Files) -> Nes
             }
         }
     }
+    for route in &mut app.routes {
+        settings.changes.apply(route);
+    }
     app
 }
 

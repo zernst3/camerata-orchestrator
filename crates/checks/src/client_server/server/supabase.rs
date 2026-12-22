@@ -8,13 +8,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::handler::{self, Answers};
+use super::handler;
 use super::packages::package_name;
 use super::pattern::{Part, Pattern};
+use super::reply::Style;
 use super::routers::{Key, Routers};
 use super::{guard, Methods, OpenReason, Opening, Route};
 use crate::client_server::app::request::member_call;
-use crate::client_server::app::slot::{slot, Slot};
+use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::{MAX_FOLLOW, MAX_ROUTES};
 use crate::client_server::syntax::module::is_function;
@@ -203,14 +204,14 @@ fn function<'s>(
     }
     let route = match served {
         Some(handler) => {
-            let (needs, gives) = handler::fields(program, handler, Answers::Web, &[]);
+            let (needs, gives) = handler::fields(program, handler, Style::Web, &[]);
             let plain = match program.value(handler) {
                 Value::Code(f) if is_function(program.kind(f)) => Some(f),
                 _ => None,
             };
             Route {
                 pattern: everything(name),
-                methods: match plain.map(|f| guard::methods(program, f)) {
+                methods: match plain.map(|f| guard::methods(program, f, Style::Web)) {
                     // The request a browser sends ahead is always fine.
                     Some(Methods::Of(mut all)) => {
                         all.insert("OPTIONS".to_string());
@@ -267,7 +268,7 @@ fn served(program: &Program<'_>, file: FileId) -> Option<At> {
                 file,
                 node: *second,
             }),
-            None => match slot(program, first, "handler") {
+            None => match setting(program, first, "handler") {
                 Slot::Code(at) => Some(at),
                 _ => None,
             },
@@ -275,7 +276,7 @@ fn served(program: &Program<'_>, file: FileId) -> Option<At> {
     }
     match program.exported(file, "default") {
         Value::Code(object) if program.kind(object) == "object" => {
-            match slot(program, object, "fetch") {
+            match setting(program, object, "fetch") {
                 Slot::Code(at) => Some(at),
                 _ => None,
             }

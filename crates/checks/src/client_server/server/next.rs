@@ -3,9 +3,11 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::handler::{self, Answers};
+use super::handler;
+use super::middleware::known::{is_quiet_plugin, package_behind};
 use super::packages::{below, within, Packages};
 use super::pattern::{Part, Pattern};
+use super::reply::Style;
 use super::routers::{Key, Routers};
 use super::{guard, BasePath, Methods, OpenReason, Opening, Rewrite, Route};
 use crate::client_server::app::slot::{slot, Slot};
@@ -217,11 +219,20 @@ fn route_file<'s>(
         ));
         return;
     }
+    // `module.exports = make()`: the file is a route, and the code does not show its methods.
+    if exported.is_empty() {
+        app.routes.push(Route::unread_handler(
+            pattern,
+            Methods::NotShown,
+            Place::top(program.path(file)),
+        ));
+        return;
+    }
     for method in exported {
         let value = program.exported(file, method);
         let (at, needs, gives) = match value {
             Value::Code(at) => {
-                let (needs, gives) = handler::fields(program, at, Answers::Web, &[]);
+                let (needs, gives) = handler::fields(program, at, Style::Web, &[]);
                 (at, needs, gives)
             }
             _ => (root, Fields::not_shown(), Fields::not_shown()),
@@ -271,13 +282,13 @@ fn api_file(program: &Program<'_>, file: FileId, pattern: Pattern, app: &mut Nex
             return;
         }
     };
-    let (needs, gives) = handler::fields(program, handler, Answers::Express, &[]);
+    let (needs, gives) = handler::fields(program, handler, Style::Express, &[]);
     let is_plain = is_function(program.kind(handler));
     app.routes.push(Route {
         pattern,
         // A wrapper may refuse methods as well.
         methods: if is_plain {
-            guard::methods(program, handler)
+            guard::methods(program, handler, Style::Express)
         } else {
             Methods::NotShown
         },
@@ -339,26 +350,31 @@ fn settings(program: &Program<'_>, folder: &str) -> NextApp {
             Some(Place::top(program.path(file))),
         ));
     }
-    // `...(demo ? { basePath } : {})` beside the other keys never names a rewrite.
-    let named = !matches!(slot(program, config, "rewrites"), Slot::Absent);
-    match program.member_of(Value::Code(config), "rewrites") {
-        _ if !named => {}
-        Value::Code(function) if is_function(program.kind(function)) => {
-            let returns = program.returns(function);
-            let read = !returns.is_empty()
-                && returns
-                    .iter()
-                    .all(|r| rewrites(program, *r, &mut app.rewrites, MAX_FOLLOW));
-            if !read {
-                app.opens.push(everything(OpenReason::Rewrites));
-            }
+    // A redirect makes an address work as a rewrite does: the browser asks for the other one.
+    for key in ["rewrites", "redirects"] {
+        // `...(demo ? { basePath } : {})` beside the other keys never names a rewrite.
+        if matches!(slot(program, config, key), Slot::Absent) {
+            continue;
         }
-        _ => app.opens.push(everything(OpenReason::Rewrites)),
+        let read = match program.member_of(Value::Code(config), key) {
+            Value::Code(function) if is_function(program.kind(function)) => {
+                let returns = program.returns(function);
+                !returns.is_empty()
+                    && returns
+                        .iter()
+                        .all(|r| rewrites(program, *r, &mut app.rewrites, MAX_FOLLOW))
+            }
+            _ => false,
+        };
+        if !read {
+            app.opens.push(everything(OpenReason::Rewrites));
+        }
     }
     app
 }
 
-/// The settings object itself, out of `withPlugin(config)` and `() => config`.
+/// The settings object itself, out of `withPlugin(config)` and `() => config`. A plugin that is
+/// not known may change any of the settings, so what it gives back is not shown.
 fn object_of(program: &Program<'_>, value: Value<'_>, left: usize) -> Option<At> {
     let left = left.checked_sub(1)?;
     let Value::Code(at) = value else {
@@ -368,6 +384,7 @@ fn object_of(program: &Program<'_>, value: Value<'_>, left: usize) -> Option<At>
         "object" => Some(at),
         "call_expression" => {
             let module = program.module(at.file)?;
+            package_behind(program, at).filter(|o| is_quiet_plugin(o.specifier))?;
             module.arguments(at.node).into_iter().find_map(|node| {
                 object_of(
                     program,

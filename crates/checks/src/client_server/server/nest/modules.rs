@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::controllers::{classes, decorators_of};
 use super::{arguments, callee_of, of_nest};
 use crate::client_server::app::request::member_call;
-use crate::client_server::app::slot::{slot, Slot};
+use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::limits::{MAX_FOLLOW, MAX_ROUTES, MAX_VISITS};
 use crate::client_server::server::pattern::{Dialect, Part, Pattern};
 use crate::client_server::server::routers::{paths, Shown};
@@ -71,12 +71,12 @@ pub(super) fn read(program: &Program<'_>, files: &[FileId]) -> Modules {
             let Some(options) = arguments(program, call).first().copied() else {
                 continue;
             };
-            match slot(program, options, "imports") {
+            match setting(program, options, "imports") {
                 Slot::Absent => {}
                 Slot::Code(at) => found.imports(program, at),
                 _ => found.open(options),
             }
-            match slot(program, options, "controllers") {
+            match setting(program, options, "controllers") {
                 Slot::Absent => {}
                 Slot::Code(at) => match list_of_classes(program, at) {
                     Some(all) => {
@@ -261,16 +261,20 @@ impl Modules {
             Adds::NotShown => return self.open(at),
             Adds::Below(standard) => standard,
         };
-        let below =
-            match options.map(|o| (slot(program, o, "path"), slot(program, o, "useFactory"))) {
-                None | Some((Slot::Absent, Slot::Absent)) => {
-                    vec![Shown::Whole(Pattern(vec![Part::Text(
-                        standard.to_string(),
-                    )]))]
-                }
-                Some((Slot::Code(at), _)) => paths(program, at, Dialect::Express),
-                _ => vec![Shown::Start(Pattern::default())],
-            };
+        let below = match options.map(|o| {
+            (
+                setting(program, o, "path"),
+                setting(program, o, "useFactory"),
+            )
+        }) {
+            None | Some((Slot::Absent, Slot::Absent)) => {
+                vec![Shown::Whole(Pattern(vec![Part::Text(
+                    standard.to_string(),
+                )]))]
+            }
+            Some((Slot::Code(at), _)) => paths(program, at, Dialect::Express),
+            _ => vec![Shown::Start(Pattern::default())],
+        };
         for below in below {
             let (Shown::Whole(below) | Shown::Start(below)) = below;
             self.opens.push((below, at));
@@ -305,7 +309,7 @@ impl Modules {
             // `children: [CatsModule]`.
             kind if is_class(kind) => self.place(found, above.clone()),
             "object" => {
-                let own = match slot(program, found, "path") {
+                let own = match setting(program, found, "path") {
                     Slot::Absent => vec![Shown::Whole(Pattern::default())],
                     Slot::Code(at) => paths(program, at, Dialect::Express),
                     _ => vec![Shown::Start(Pattern::default())],
@@ -316,7 +320,7 @@ impl Modules {
                         (Shown::Whole(above), Shown::Start(own)) => Shown::Start(above.join(&own)),
                         (Shown::Start(above), _) => Shown::Start(above.clone()),
                     };
-                    match slot(program, found, "module") {
+                    match setting(program, found, "module") {
                         Slot::Absent => {}
                         Slot::Code(at) => match program.value(at) {
                             Value::Code(class) if is_class(program.kind(class)) => {
@@ -326,7 +330,7 @@ impl Modules {
                         },
                         _ => self.open(found),
                     }
-                    match slot(program, found, "children") {
+                    match setting(program, found, "children") {
                         Slot::Absent => {}
                         Slot::Code(at) => self.routed(program, at, &path, depth + 1),
                         _ => self.open(found),
@@ -361,12 +365,12 @@ impl Modules {
                 continue;
             }
             let at = At { file, node: object };
-            let is_module = matches!(slot(program, at, "module"), Slot::Code(m)
+            let is_module = matches!(setting(program, at, "module"), Slot::Code(m)
                 if matches!(program.value(m), Value::Code(c) if is_class(program.kind(c))));
             if !is_module {
                 continue;
             }
-            match slot(program, at, "imports") {
+            match setting(program, at, "imports") {
                 Slot::Absent => {}
                 Slot::Code(at) => self.imports(program, at),
                 _ => self.open(at),

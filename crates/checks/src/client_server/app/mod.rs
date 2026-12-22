@@ -10,13 +10,17 @@
 //! [`crate::client_server::address::Base::NotShown`], a method with no visible value is `None`
 //! and a field list says whether it may hold more.
 
+mod answer;
 mod clients;
 pub(crate) mod fields;
+pub(crate) mod flow;
 mod hooks;
-mod kept;
+pub(crate) mod kept;
 pub(crate) mod library;
+mod replaced;
 pub(crate) mod request;
 pub(crate) mod slot;
+mod swr;
 pub(crate) mod typed;
 mod written;
 
@@ -26,14 +30,15 @@ mod tests;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use self::clients::ClientSettings;
+use self::flow::{Act, Reach, Start};
 use self::library::Answer;
 use self::request::Request;
 pub use self::typed::Typed;
 pub use self::written::WrittenAddress;
 use super::address::Address;
 use super::fields::Fields;
-use super::limits::{MAX_CALLS, MAX_FIELDS, MAX_WRAPPERS};
-use super::syntax::{in_parallel, At, FileId, Program, Value};
+use super::limits::{MAX_CALLS, MAX_CLIENT_USES, MAX_FIELDS, MAX_WRAPPERS};
+use super::syntax::{in_parallel, At, FileId, Program};
 use super::text::{Piece, Reader, Text};
 use super::Place;
 
@@ -76,17 +81,30 @@ pub struct AppSide {
 struct Caller {
     at: At,
     arguments: Vec<At>,
-    /// The answer comes as `data` of what the caller gets (`useSWR`), not as itself.
-    as_data: bool,
+    gets: Gets,
+}
+
+/// What the caller has of the answer of the function it calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gets {
+    Itself,
+    /// As `data` of an object (`useSWR`). `whole` is false when something else gets it as well.
+    AsData {
+        whole: bool,
+    },
 }
 
 impl Caller {
     /// The fields the caller reads when the function gives it `answer`.
-    fn reads(&self, program: &Program<'_>, answer: Answer) -> fields::Read {
-        match (self.as_data, answer) {
-            (false, answer) => fields::read(program, self.at, answer),
-            (true, Answer::Parsed) => fields::read(program, self.at, Answer::Data),
-            (true, _) => fields::Read::not_shown(),
+    fn reads(&self, program: &Program<'_>, answer: Answer) -> answer::Read {
+        match (self.gets, answer) {
+            (Gets::Itself, answer) => answer::read(program, self.at, answer),
+            (Gets::AsData { whole }, Answer::Parsed) => {
+                let mut read = answer::read(program, self.at, Answer::Data);
+                read.fields.complete &= whole;
+                read
+            }
+            (Gets::AsData { .. }, _) => answer::Read::not_shown(),
         }
     }
 }
@@ -123,7 +141,11 @@ pub(crate) fn read(program: &Program<'_>, own: impl Fn(FileId) -> bool + Sync) -
     let mut callers: HashMap<At, Vec<Caller>> = HashMap::new();
     let mut side = AppSide::default();
     let mut seen: HashSet<At> = HashSet::new();
-    for found in in_parallel(&files, |f| calls_in(program, &settings, *f, own(*f))) {
+    settings.merge(ClientSettings::read_globals(program));
+    let swr_is_known = swr::is_set_up_plainly(program);
+    for found in in_parallel(&files, |f| {
+        calls_in(program, &settings, *f, own(*f), swr_is_known)
+    }) {
         requests.extend(found.requests);
         for (function, caller) in found.callers {
             callers.entry(function).or_default().push(caller);
@@ -138,8 +160,8 @@ pub(crate) fn read(program: &Program<'_>, own: impl Fn(FileId) -> bool + Sync) -
         .rev()
         .map(|request| {
             let read = match request.answer {
-                Some(answer) => fields::read(program, request.at, answer),
-                None => fields::Read::not_shown(),
+                Some(answer) => answer::read(program, request.at, answer),
+                None => answer::Read::not_shown(),
             };
             Open {
                 at: request.at,
@@ -183,6 +205,7 @@ fn calls_in<'s>(
     settings: &ClientSettings,
     file: FileId,
     own: bool,
+    swr_is_known: bool,
 ) -> Calls<'s> {
     let mut found = Calls {
         requests: Vec::new(),
@@ -218,50 +241,40 @@ fn calls_in<'s>(
                 Caller {
                     at,
                     arguments: module.arguments(*node).into_iter().map(here).collect(),
-                    as_data: false,
+                    gets: Gets::Itself,
                 },
             ));
             continue;
         }
-        found.callers.extend(fetched_by_key(program, at));
+        found.callers.extend(swr::caller(program, at, swr_is_known));
     }
     found
 }
 
-/// `useSWR(key, fetcher)` calls the fetcher with the key.
-fn fetched_by_key(program: &Program<'_>, call: At) -> Option<(At, Caller)> {
-    let module = program.module(call.file)?;
-    let function = module.tree.child(call.node, "function")?;
-    let Value::Outside(outside) = program.value(At {
-        file: call.file,
-        node: function,
-    }) else {
-        return None;
-    };
-    let is_swr = match outside.specifier {
-        "swr" | "swr/immutable" => outside.is_main(),
-        "swr/mutation" => outside.is_main(),
-        _ => false,
-    };
-    let arguments = module.arguments(call.node);
-    let (Some(key), Some(fetcher)) = (arguments.first(), arguments.get(1)) else {
-        return None;
-    };
-    let here = |node| At {
-        file: call.file,
-        node,
-    };
-    match program.value(here(*fetcher)) {
-        Value::Code(f) if is_swr && super::syntax::module::is_function(program.kind(f)) => Some((
-            f,
-            Caller {
-                at: call,
-                arguments: vec![here(*key)],
-                as_data: true,
-            },
-        )),
-        _ => None,
-    }
+/// What a walk may take to pass one call of the function it follows.
+const STEPS_A_CALL: usize = 8;
+
+/// Whether every place that has `function` is one of the calls in `callers`. A function that is
+/// handed to code that is not read may be called there too, and its answer read.
+fn is_only_called(program: &Program<'_>, function: At, callers: &[Caller]) -> bool {
+    let found = program.walked_once(function, "()", || {
+        let reach = Reach {
+            everywhere: false,
+            copies: false,
+            steps: MAX_CLIENT_USES + callers.len() * STEPS_A_CALL,
+        };
+        flow::uses(program, &[Start::Made(function)], reach)
+    });
+    let calls: HashSet<At> = callers.iter().map(|c| c.at).collect();
+    found
+        .uses
+        .iter()
+        .all(|one| match (one.path.as_slice(), one.act) {
+            ([], Act::Called(call) | Act::Leaves(Some(call))) => calls.contains(&call),
+            // `load.displayName = "load"`.
+            ([_], Act::Written(_)) => true,
+            _ => false,
+        })
 }
 
 enum Wrapped<'c> {
@@ -296,7 +309,7 @@ fn wrapped<'c, 's>(
         return Wrapped::By {
             function: found.0,
             callers: found.1.iter().collect(),
-            keep: false,
+            keep: !is_only_called(program, found.0, found.1),
         };
     }
     // `/orders/${id}`: a value, unless a caller writes the text of a path there.
@@ -381,19 +394,35 @@ fn called<'s>(
     read.extend(&one.read);
     let mut through = one.through.clone();
     through.push(function);
+    let on_the_way: Vec<_> = request
+        .on_the_way
+        .into_iter()
+        .map(|(key, slot)| (key, slot.filled(program, function, &caller.arguments)))
+        .collect();
+    let changes = on_the_way
+        .iter()
+        .map(|(key, slot)| hooks::by_option(program, request.library, key, slot))
+        .fold(hooks::Changes::default(), hooks::Changes::and);
+    let mut request = Request {
+        address,
+        method,
+        bases: request
+            .bases
+            .into_iter()
+            .map(|(slot, joins)| (fill(slot), joins))
+            .collect(),
+        body: fill(request.body),
+        query: fill(request.query),
+        on_the_way,
+        ..request
+    };
+    let answers = request.answer.is_some();
+    request.change(changes);
+    if answers && request.answer.is_none() {
+        read = Fields::not_shown();
+    }
     Open {
-        request: Request {
-            address,
-            method,
-            bases: request
-                .bases
-                .into_iter()
-                .map(|(slot, joins)| (fill(slot), joins))
-                .collect(),
-            body: fill(request.body),
-            query: fill(request.query),
-            ..request
-        },
+        request,
         at: caller.at,
         read,
         returned,
@@ -413,8 +442,10 @@ fn read_by_callers(
         return read;
     };
     let all = callers.get(&function).map_or(&[][..], Vec::as_slice);
-    // Without a caller in sight the answer goes somewhere the map does not see.
-    read.complete &= !all.is_empty() && all.len() <= MAX_FIELDS;
+    // Without a caller in sight the answer goes somewhere the map does not see, and so it does
+    // when the function is given to anything but its calls.
+    read.complete &=
+        !all.is_empty() && all.len() <= MAX_FIELDS && is_only_called(program, function, all);
     for caller in all.iter().take(MAX_FIELDS) {
         let found = caller.reads(program, answer);
         read.extend(&found.fields);

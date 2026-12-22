@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::settings::Settings;
 use super::{arguments, callee_of, of_nest, shape};
-use crate::client_server::app::slot::{slot, Slot};
+use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::server::pattern::{Dialect, Pattern};
@@ -328,12 +328,12 @@ fn options(program: &Program<'_>, given: At) -> (Vec<Shown>, Option<Version>) {
     if !is_object {
         return (paths(program, given, Dialect::Express), None);
     }
-    let read = match slot(program, given, "path") {
+    let read = match setting(program, given, "path") {
         Slot::Absent => vec![Shown::Whole(Pattern::default())],
         Slot::Code(at) => paths(program, at, Dialect::Express),
         _ => vec![Shown::Start(Pattern::default())],
     };
-    let version = match slot(program, given, "version") {
+    let version = match setting(program, given, "version") {
         Slot::Absent => None,
         Slot::Code(at) => Some(Version::read(program, at)),
         _ => Some(Version::NotShown),

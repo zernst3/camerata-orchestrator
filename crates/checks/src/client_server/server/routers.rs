@@ -8,20 +8,29 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use super::middleware::known_package;
-use super::packages::{package_name, Packages};
+use super::middleware::known::known_package;
+use super::middleware::Changes;
 use super::pattern::{Dialect, Pattern};
-use super::{OpenReason, Opening, Route};
-use crate::client_server::limits::{MAX_FOLLOW, MAX_MOUNTS, MAX_ROUTES, MAX_VISITS};
+use super::{Opening, Route};
+use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::module::is_function;
-use crate::client_server::syntax::{At, FileId, Outside, Program, Value};
+use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::text::{plain, Piece, Reader};
-use crate::client_server::Place;
-use crate::extract::resolver::directory_of;
 
+mod audit;
 mod effects;
+mod forms;
+mod hooks;
+mod join;
+mod listeners;
+mod plugins;
+mod served;
 
 use self::effects::Effect;
+use self::forms::{created, decoration, handed};
+pub(crate) use self::forms::{is_dev_proxy, reads_options};
+use self::listeners::raw_server;
+use self::served::only_serves;
 
 /// The framework of a router.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -106,8 +115,40 @@ pub(crate) struct Server {
     pub(crate) folder: String,
     pub(crate) routes: Vec<Route>,
     pub(crate) opens: Vec<Opening>,
+    /// What stands in front of the addresses below a pattern may change about them.
+    changes: Vec<(Pattern, Changes)>,
     /// Routes past the limit.
     pub(crate) over_limit: usize,
+}
+
+impl Server {
+    fn new(kind: Kind, folder: &str) -> Self {
+        Server {
+            kind,
+            folder: folder.to_string(),
+            routes: Vec::new(),
+            opens: Vec::new(),
+            changes: Vec::new(),
+            over_limit: 0,
+        }
+    }
+
+    /// Say of each route what is no longer shown because of what stands in front of it.
+    fn settle(&mut self) {
+        // Many registrations change the same thing: each pattern is looked at once.
+        let mut changes: HashMap<Pattern, Changes> = HashMap::new();
+        for (below, more) in std::mem::take(&mut self.changes) {
+            let known = changes.entry(below).or_default();
+            *known = known.and(more);
+        }
+        for route in &mut self.routes {
+            for (below, more) in &changes {
+                if route.pattern.may_lie_below(below) {
+                    more.apply(route);
+                }
+            }
+        }
+    }
 }
 
 pub(crate) struct Routers<'p, 's> {
@@ -117,36 +158,47 @@ pub(crate) struct Routers<'p, 's> {
     served: HashSet<Key<'s>>,
     /// Files with a registration on something that is not known to be a router.
     unread: Vec<At>,
+    /// Every call that is read as something done to a router.
+    read: HashSet<At>,
+    /// What the app puts on its server under a name: `fastify.decorate("authorize", check)`.
+    decorations: HashMap<&'s str, Vec<At>>,
+    /// Functions given to `http.createServer`: they get each request first.
+    raw: Vec<At>,
+    /// `express.response.json = ...`: the answers of every app are made from it.
+    changes_express: bool,
+    /// Calls that give such a server a function that is not shown.
+    listened: Vec<At>,
+    /// What is done to a router and is not read, kept because one router may be mounted often.
+    audits: RefCell<HashMap<Key<'s>, Vec<Effect<'s>>>>,
     /// The router behind each call of a chain.
     chains: RefCell<HashMap<At, Option<View<'s>>>>,
 }
 
-const VERBS: [&str; 9] = [
+pub(super) const VERBS: [&str; 9] = [
     "get", "post", "put", "patch", "delete", "del", "head", "options", "all",
 ];
 
-/// Functions that take a router and add no address to it.
-const HARMLESS_TAKERS: [&str; 18] = [
-    // Nest runs on the server it is given.
-    "ExpressAdapter",
-    "createServer",
-    "serve",
-    "handle",
-    "log",
-    "info",
-    "debug",
-    "createAdaptorServer",
-    "setupExpressErrorHandler",
-    "setupFastifyErrorHandler",
-    "serverless",
-    "serverlessExpress",
-    "awsLambdaFastify",
-    "supertest",
-    "request",
-    "Promise.resolve",
-    "resolve",
-    "testClient",
-];
+/// Whether a call of this member gives the router back.
+fn gives_router_back(member: &str) -> bool {
+    VERBS.contains(&member)
+        || matches!(
+            member,
+            "use"
+                | "route"
+                | "on"
+                | "register"
+                | "withTypeProvider"
+                | "onError"
+                | "notFound"
+                | "openapi"
+                | "set"
+                | "enable"
+                | "disable"
+                | "ready"
+                | "after"
+                | "param"
+        )
+}
 
 impl<'p, 's> Routers<'p, 's> {
     pub(crate) fn read(program: &'p Program<'s>) -> Self {
@@ -156,6 +208,12 @@ impl<'p, 's> Routers<'p, 's> {
             calls: HashMap::new(),
             served: HashSet::new(),
             unread: Vec::new(),
+            read: HashSet::new(),
+            raw: Vec::new(),
+            changes_express: false,
+            listened: Vec::new(),
+            decorations: HashMap::new(),
+            audits: RefCell::default(),
             chains: RefCell::default(),
         };
         let files: Vec<_> = program
@@ -193,11 +251,18 @@ impl<'p, 's> Routers<'p, 's> {
             file: call.file,
             node,
         };
+        if let Some((name, value)) = decoration(program, call) {
+            self.decorations.entry(name).or_default().push(value);
+        }
         let arguments = module.arguments(call.node);
         let member = member_of(program, call);
         if let Some((object, name)) = member {
             if let Some(view) = self.view(object, MAX_FOLLOW) {
                 let key = view.key.clone();
+                // What stands around `app.fetch(request)` is looked at on its own.
+                if !matches!(name, "fetch" | "handle") {
+                    self.read.insert(call);
+                }
                 self.calls.entry(key).or_default().push(Registration {
                     view,
                     call,
@@ -209,33 +274,30 @@ impl<'p, 's> Routers<'p, 's> {
                 self.unread.push(call);
             }
         }
+        self.raw.extend(raw_server(program, call));
+        self.read_listener(call);
         let callee = program.callee(call);
         for (index, argument) in arguments.iter().enumerate() {
             for (path, given) in handed(program, here(*argument)) {
                 let Some(view) = self.view(given, MAX_FOLLOW) else {
                     continue;
                 };
+                self.read.insert(call);
                 let what = match callee {
                     Some(function) => What::Hands(Key {
                         at: function,
                         param: Some((index, path)),
                     }),
                     None => {
-                        let written = module
-                            .tree
-                            .child(call.node, "function")
-                            .or_else(|| module.tree.child(call.node, "constructor"))
-                            .map_or("", |f| module.tree.text(f));
-                        let last = written.rsplit('.').next().unwrap_or(written);
                         // `require("@cypress/code-coverage/middleware/express")(app)`.
                         let function = module.tree.child(call.node, "function");
                         let known = function.is_some_and(|f| {
-                            matches!(program.value(here(f)), Value::Outside(o) if known_package(o.specifier))
+                            matches!(program.value(here(f)), Value::Outside(o) if known_package(&o))
                         });
                         if known {
                             continue;
                         }
-                        if HARMLESS_TAKERS.contains(&last) {
+                        if only_serves(program, call) {
                             self.served.insert(view.key);
                             continue;
                         }
@@ -252,7 +314,7 @@ impl<'p, 's> Routers<'p, 's> {
     }
 
     /// A Hono that is exported as the file's default or whose `fetch` is handed on is served.
-    fn read_served(&mut self, file: FileId) {
+    fn read_served(&mut self, file: crate::client_server::syntax::FileId) {
         let Some(module) = self.program.module(file) else {
             return;
         };
@@ -260,6 +322,12 @@ impl<'p, 's> Routers<'p, 's> {
         let mut found = Vec::new();
         for node in tree.subtree(tree.root()) {
             let object = match tree.kind(node) {
+                "assignment_expression" => {
+                    self.changes_express |= tree
+                        .child(node, "left")
+                        .is_some_and(|left| self.is_part_of_express(At { file, node: left }));
+                    None
+                }
                 "member_expression"
                     if tree
                         .child(node, "property")
@@ -275,6 +343,30 @@ impl<'p, 's> Routers<'p, 's> {
             }
         }
         self.served.extend(found);
+    }
+
+    /// `express.response.json` and `express.request`.
+    fn is_part_of_express(&self, written: At) -> bool {
+        let Some(module) = self.program.module(written.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let mut node = module.bare(written.node);
+        let mut of_prototype = false;
+        for _ in 0..MAX_FOLLOW {
+            let Some(object) = tree.child(node, "object") else {
+                break;
+            };
+            let key = tree.child(node, "property").map_or("", |p| tree.text(p));
+            of_prototype = matches!(key, "request" | "response");
+            node = module.bare(object);
+        }
+        let at = At {
+            file: written.file,
+            node,
+        };
+        of_prototype
+            && matches!(self.program.value(at), Value::Outside(o) if o.specifier == "express")
     }
 
     /// The router behind an expression.
@@ -383,9 +475,7 @@ impl<'p, 's> Routers<'p, 's> {
                 view.route = Some(*arguments.first()?);
                 Some(view)
             }
-            "use" | "route" | "on" | "register" | "withTypeProvider" | "onError" | "notFound"
-            | "openapi" | "set" | "enable" | "disable" | "ready" | "after" | "param" => Some(view),
-            m if VERBS.contains(&m) => Some(view),
+            m if gives_router_back(m) => Some(view),
             _ => None,
         }
     }
@@ -447,231 +537,6 @@ impl<'p, 's> Routers<'p, 's> {
             // `use(path, router)` in a loop: what is not shown may be either; it is read as an
             // address when more follows.
             _ => false,
-        }
-    }
-
-    /// The servers, one for each package that has a served app, with those routers left out that
-    /// `used` already serves inside another framework.
-    pub(crate) fn servers(&self, packages: &Packages, used: &HashSet<Key<'s>>) -> Vec<Server> {
-        let mut servers: Vec<Server> = Vec::new();
-        let mut reached: HashSet<Key<'s>> = used.clone();
-        let mut children: HashSet<Key<'s>> = HashSet::new();
-        for calls in self.calls.values() {
-            for call in calls {
-                children.extend(self.children_of(call));
-            }
-        }
-        let mut roots: Vec<(&Key<'s>, &Made)> = self
-            .made
-            .iter()
-            .filter(|(key, made)| {
-                let is_root = made.is_app || self.served.contains(*key);
-                is_root && !children.contains(*key) && !used.contains(*key)
-            })
-            .collect();
-        roots.sort_by_key(|(key, _)| *key);
-        for (key, made) in roots {
-            let folder = packages
-                .folder_of(self.program.path(key.at.file))
-                .to_string();
-            let i = match servers.iter().position(|s| s.folder == folder) {
-                Some(i) => i,
-                None => {
-                    servers.push(Server {
-                        kind: made.kind,
-                        folder,
-                        routes: Vec::new(),
-                        opens: Vec::new(),
-                        over_limit: 0,
-                    });
-                    servers.len() - 1
-                }
-            };
-            self.walk(key, made.kind, &mut servers[i], &mut reached);
-        }
-        // What is registered and reaches no served app belongs to a server all the same.
-        let mut lost: Vec<At> = self.unread.clone();
-        for (key, calls) in &self.calls {
-            let registers = calls.iter().any(|c| self.registers(c));
-            let hinted = match (&key.param, self.made.get(key)) {
-                (None, made) => made.is_some(),
-                (Some(_), _) => self.is_router_parameter(key),
-            };
-            if registers && hinted && !reached.contains(key) {
-                lost.push(calls.first().map_or(key.at, |c| c.call));
-            }
-        }
-        lost.sort();
-        for at in lost {
-            let path = self.program.path(at.file);
-            let folder = packages.folder_of(path);
-            let opening = Opening::new(
-                Pattern::default(),
-                OpenReason::NotRead,
-                Some(Place::of(self.program, at)),
-            );
-            match servers.iter_mut().find(|s| s.folder == folder) {
-                Some(server) => server.opens.push(opening),
-                None => {
-                    // The package names no framework: `cache.get("/x", load)` is no server.
-                    let kind = packages.of(path).and_then(|p| {
-                        [Kind::Express, Kind::Fastify, Kind::Hono]
-                            .into_iter()
-                            .find(|k| p.uses.contains(&k.name().to_lowercase()))
-                    });
-                    let known = self.made.keys().any(|k| k.at.file == at.file);
-                    if let Some(kind) = kind.or(known.then_some(Kind::Express)) {
-                        servers.push(Server {
-                            kind,
-                            folder: folder.to_string(),
-                            routes: Vec::new(),
-                            opens: vec![opening],
-                            over_limit: 0,
-                        });
-                    }
-                }
-            }
-        }
-        servers
-    }
-
-    /// The routes of a Hono app that another server hands its requests to.
-    pub(crate) fn inside(&self, app: At, used: &mut HashSet<Key<'s>>) -> Option<Server> {
-        let view = self.view(app, MAX_FOLLOW)?;
-        let made = self.made.get(&view.key)?;
-        let mut server = Server {
-            kind: made.kind,
-            folder: directory_of(self.program.path(app.file)).to_string(),
-            routes: Vec::new(),
-            opens: Vec::new(),
-            over_limit: 0,
-        };
-        self.walk(&view.key, made.kind, &mut server, used);
-        Some(server)
-    }
-
-    /// The apps made in `file` that listen by themselves, as Express and Fastify do.
-    pub(crate) fn apps_in(&self, file: FileId) -> Vec<At> {
-        let mut apps: Vec<At> = self
-            .made
-            .iter()
-            .filter(|(key, made)| made.is_app && key.at.file == file)
-            .map(|(key, _)| key.at)
-            .collect();
-        apps.sort();
-        apps
-    }
-
-    fn registers(&self, call: &Registration<'s>) -> bool {
-        match call.what {
-            What::Member(name) => {
-                VERBS.contains(&name)
-                    || matches!(
-                        name,
-                        "use" | "route" | "register" | "on" | "openapi" | "mount"
-                    )
-            }
-            What::Hands(_) | What::Lost => false,
-        }
-    }
-
-    /// Whether a parameter is a router by its type or its name.
-    fn is_router_parameter(&self, key: &Key<'s>) -> bool {
-        let Some((index, path)) = &key.param else {
-            return false;
-        };
-        let Some(module) = self.program.module(key.at.file) else {
-            return false;
-        };
-        let tree = &module.tree;
-        let parameter = tree
-            .child(key.at.node, "parameters")
-            .and_then(|list| tree.children(list).nth(*index))
-            .or_else(|| tree.child(key.at.node, "parameter"));
-        let written = parameter.map_or("", |p| tree.text(p));
-        let name = path
-            .last()
-            .copied()
-            .unwrap_or_else(|| written.split([':', '?', ' ', '=']).next().unwrap_or(""));
-        if !path.is_empty() {
-            // The type of the parameter says nothing about one key of it.
-            return matches!(name, "app" | "router" | "server" | "fastify");
-        }
-        matches!(
-            name,
-            "app" | "router" | "server" | "fastify" | "instance" | "api" | "hono"
-        ) || ["Express", "Router", "Fastify", "Hono", "Application"]
-            .iter()
-            .any(|t| {
-                written
-                    .split_once(':')
-                    .is_some_and(|(_, kind)| kind.contains(t))
-            })
-    }
-
-    fn children_of(&self, call: &Registration<'s>) -> Vec<Key<'s>> {
-        let mut found = Vec::new();
-        match &call.what {
-            What::Hands(key) => found.push(key.clone()),
-            What::Member("use" | "route" | "register") => {
-                if let Some(module) = self.program.module(call.call.file) {
-                    for node in module.arguments(call.call.node) {
-                        let at = At {
-                            file: call.call.file,
-                            node,
-                        };
-                        found.extend(self.view(at, MAX_FOLLOW).map(|v| v.key));
-                    }
-                }
-            }
-            _ => {}
-        }
-        found
-    }
-
-    /// Join everything below `root` into `server`.
-    fn walk(
-        &self,
-        root: &Key<'s>,
-        kind: Kind,
-        server: &mut Server,
-        reached: &mut HashSet<Key<'s>>,
-    ) {
-        let mut open = vec![(root.clone(), kind, Pattern::default(), 0usize)];
-        let mut visits = 0;
-        while let Some((key, kind, prefix, depth)) = open.pop() {
-            reached.insert(key.clone());
-            visits += 1;
-            if visits > MAX_VISITS || depth > MAX_MOUNTS {
-                server
-                    .opens
-                    .push(Opening::new(prefix, OpenReason::NotRead, None));
-                continue;
-            }
-            for call in self.calls.get(&key).into_iter().flatten() {
-                let prefix = prefix.join(&call.view.prefix);
-                for effect in self.effects(call, kind) {
-                    match effect {
-                        Effect::Route(mut route) => {
-                            if server.routes.len() >= MAX_ROUTES {
-                                server.over_limit += 1;
-                                continue;
-                            }
-                            route.pattern = prefix.join(&route.pattern);
-                            server.routes.push(route);
-                        }
-                        Effect::Mount { below, child } => {
-                            let kind = self.made.get(&child).map_or(kind, |m| m.kind);
-                            open.push((child, kind, prefix.join(&below), depth + 1));
-                        }
-                        Effect::Open { below, why } => server.opens.push(Opening::new(
-                            prefix.join(&below),
-                            why,
-                            Some(Place::of(self.program, call.call)),
-                        )),
-                    }
-                }
-            }
         }
     }
 }
@@ -740,78 +605,7 @@ pub(crate) fn known_start(text: &[Piece<'_>], dialect: Dialect) -> Pattern {
     Pattern(known)
 }
 
-/// Whether a file is `src/setupProxy.js`, which Create React App reads by its name.
-pub(crate) fn is_dev_proxy(path: &str) -> bool {
-    path == "src/setupProxy.js" || path.ends_with("/src/setupProxy.js")
-}
-
 /// The object and the member of a call `object.member(...)`.
 fn member_of<'s>(program: &Program<'s>, call: At) -> Option<(At, &'s str)> {
     crate::client_server::app::request::member_call(program, call)
-}
-
-/// The routers an argument hands on: itself, or the values of an object written on the spot.
-fn handed<'s>(program: &Program<'s>, argument: At) -> Vec<(Vec<&'s str>, At)> {
-    let mut out = vec![(Vec::new(), argument)];
-    let Some(module) = program.module(argument.file) else {
-        return out;
-    };
-    let tree = &module.tree;
-    if tree.is(argument.node, "object") {
-        for member in tree.children(argument.node).take(MAX_FOLLOW) {
-            let here = |node| At {
-                file: argument.file,
-                node,
-            };
-            match tree.kind(member) {
-                "shorthand_property_identifier" => {
-                    out.push((vec![tree.text(member)], here(member)));
-                }
-                "pair" => {
-                    if let (Some(key), Some(value)) =
-                        (tree.child(member, "key"), tree.child(member, "value"))
-                    {
-                        if tree.is(value, "identifier") {
-                            out.push((
-                                vec![crate::client_server::syntax::plain_key(tree.text(key))],
-                                here(value),
-                            ));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    out
-}
-
-/// The framework of the router a call makes, and whether it is an app of its own.
-fn created(program: &Program<'_>, call: At) -> Option<(Kind, bool)> {
-    let module = program.module(call.file)?;
-    let is_new = match module.tree.kind(call.node) {
-        "call_expression" => false,
-        "new_expression" => true,
-        _ => return None,
-    };
-    let field = if is_new { "constructor" } else { "function" };
-    let made_by = module.tree.child(call.node, field)?;
-    let Value::Outside(Outside { specifier, path }) = program.value(At {
-        file: call.file,
-        node: made_by,
-    }) else {
-        return None;
-    };
-    let path = match path.as_slice() {
-        ["default", rest @ ..] => rest,
-        all => all,
-    };
-    match (&*package_name(specifier), path) {
-        ("express", []) if !is_new => Some((Kind::Express, true)),
-        ("express", ["Router"]) | ("express-promise-router", []) => Some((Kind::Express, false)),
-        ("fastify", [] | ["fastify" | "Fastify"]) if !is_new => Some((Kind::Fastify, true)),
-        ("hono" | "hono/quick" | "hono/tiny", ["Hono"])
-        | ("@hono/zod-openapi", ["OpenAPIHono"]) => Some((Kind::Hono, false)),
-        _ => None,
-    }
 }

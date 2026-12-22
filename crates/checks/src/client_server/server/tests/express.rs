@@ -181,7 +181,8 @@ fn names_a_package_gives_its_own_files_are_followed() {
             ),
             (
                 "src/mw/index.js",
-                "const check = (req, res, next) => { passport.authenticate('jwt')(req, res, next); };
+                "const passport = require('passport');
+                 const check = (req, res, next) => { passport.authenticate('jwt')(req, res, next); };
                  module.exports = { check };",
             ),
             (
@@ -201,7 +202,8 @@ fn a_middleware_that_may_be_one_of_two_is_harmless_only_when_both_are() {
         ))
     };
     assert_eq!(two("express.json()"), ["GET /a"]);
-    assert_eq!(two("load()"), ["GET /a", "open /"]);
+    // What is not read may let a request arrive with another method too.
+    assert_eq!(two("load()"), ["? /a", "open /"]);
 }
 
 #[test]

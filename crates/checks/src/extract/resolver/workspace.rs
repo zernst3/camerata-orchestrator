@@ -175,12 +175,17 @@ impl<'f> NameResolver<'f> {
 
     /// The file `specifier`, written in `importer`, names, or `None`.
     pub(crate) fn resolve(&self, importer: &str, specifier: &str) -> Option<String> {
-        self.as_written(importer, specifier).or_else(|| {
-            let source = [".js", ".jsx", ".mjs", ".cjs"]
-                .iter()
-                .find_map(|ext| specifier.strip_suffix(ext))?;
-            self.as_written(importer, source)
-        })
+        self.as_written(importer, specifier)
+            .or_else(|| {
+                let source = [".js", ".jsx", ".mjs", ".cjs"]
+                    .iter()
+                    .find_map(|ext| specifier.strip_suffix(ext));
+                source.and_then(|source| self.as_written(importer, source))
+            })
+            .or_else(|| {
+                self.workspaces
+                    .resolve_source(importer, specifier, &self.path_set)
+            })
     }
 
     fn as_written(&self, importer: &str, specifier: &str) -> Option<String> {

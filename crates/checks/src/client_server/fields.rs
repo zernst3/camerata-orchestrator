@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 
 use super::limits::MAX_FIELDS;
 
-/// The names of some fields. `complete` is false when the code may hold more than it shows, so
-/// an absent name then proves nothing.
+/// The names of some fields. `complete` is false when the code may hold more or other names than
+/// it shows. Then an absent name proves nothing, and a name is one the code writes and no proof
+/// that it arrives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fields {
     pub names: BTreeSet<String>,

@@ -96,6 +96,15 @@ impl Library {
         }
     }
 
+    /// The member of a client under its own name, when a call of it is a request.
+    pub(crate) fn sends_with(self, member: &str) -> Option<&'static str> {
+        let own = VERBS.iter().map(|(name, _)| *name);
+        let known = own.chain(["request", "postForm", "putForm", "patchForm"]);
+        known
+            .filter(|name| self.form(Some(name)).is_some())
+            .find(|name| *name == member)
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Library::Fetch => "fetch",
@@ -159,6 +168,33 @@ impl Library {
         }
     }
 
+    /// Members that change nothing about a client and nothing about what they get. A member that
+    /// is not known may.
+    pub(crate) fn only_helps(self, member: &str) -> bool {
+        match self {
+            Library::Axios => matches!(
+                member,
+                "getUri"
+                    | "isAxiosError"
+                    | "isCancel"
+                    | "formToJSON"
+                    | "AxiosError"
+                    | "AxiosHeaders"
+                    | "CanceledError"
+                    | "Cancel"
+                    | "CancelToken"
+                    | "HttpStatusCode"
+                    | "VERSION"
+            ),
+            Library::Ky => matches!(
+                member,
+                "stop" | "retry" | "isHTTPError" | "isTimeoutError" | "isKyError"
+            ),
+            Library::Got => matches!(member, "stream" | "paginate"),
+            Library::Ofetch | Library::Fetch | Library::SupabaseFunctions => false,
+        }
+    }
+
     /// The options that hold the base address, and how it joins the address.
     pub(crate) fn bases(self) -> &'static [(&'static str, Joins)] {
         match self {
@@ -177,7 +213,8 @@ impl Library {
     pub(crate) fn body_keys(self) -> &'static [&'static str] {
         match self {
             Library::Axios => &["data"],
-            Library::Ky | Library::Got => &["json", "body"],
+            Library::Ky => &["json", "body"],
+            Library::Got => &["json", "form", "body"],
             _ => &["body"],
         }
     }

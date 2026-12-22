@@ -2,13 +2,17 @@
 //! that registers none, and every shape that is not read must open the server there.
 
 mod bounds;
+mod every_step;
 mod express;
 mod fastapi;
 mod fastify;
 mod fields;
 mod hono;
+mod methods;
 mod nest;
 mod next;
+mod on_the_way;
+mod on_the_way_b;
 mod services;
 mod supabase;
 

@@ -176,7 +176,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 
 **Fields sent.** The keys of the object in the body (`JSON.stringify({...})`, axios `data`, ky `json`), `formData.append("x", ...)`, the keys of `params`, `new URLSearchParams({...})` and the query in the address. A spread or a body from a variable we cannot follow means "may send more".
 
-**Fields read.** Property reads and destructuring of the parsed answer (`await res.json()`, `.then(r => r.json())`, axios `data`, the `data` of `useSWR` and of `functions.invoke`), in the calling function and, for a wrapper that returns the answer, one step into the function that calls it. Reads behind `if (!res.ok)` belong to the error answer and are kept apart.
+**Fields read.** Property reads and destructuring of the parsed answer (`await res.json()`, `.then(r => r.json())`, axios `data`, the `data` of `useSWR` and of `functions.invoke`), in the calling function and, for a wrapper that returns the answer, one step into the function that calls it. Reads behind `if (!res.ok)` belong to the error answer and are left out (2.5).
 
 **Not determined on the app side, with the reason the report counts**
 
@@ -253,6 +253,102 @@ The points this document first listed as not confirmed, read on the publisher's 
 | Create React App: `"proxy"` in `package.json` and `src/setupProxy.js`, for development only | https://create-react-app.dev/docs/proxying-api-requests-in-development/ |
 | Supabase: `entrypoint` in `config.toml` or `config.jsonc`, written from the settings file's folder | https://supabase.com/docs/guides/functions/function-configuration |
 
+Read on 2026-12-22 for the list in 2.5:
+
+| Fact | Address |
+|---|---|
+| axios: `adapter` answers a request itself, `paramsSerializer` has `encode`, `serialize` and `indexes`, instances and `defaults` | https://github.com/axios/axios |
+| `axios-retry` sends the same request again, and its `onRetry` gets the settings of the request | https://github.com/softonic/axios-retry |
+| ky: `parseJson`, `stringifyJson`, `fetch` and `hooks` | https://github.com/sindresorhus/ky |
+| ofetch: `parseResponse`, `onRequest` and `onResponse` | https://github.com/unjs/ofetch |
+| got: `parseJson`, `stringifyJson`, `request`, `handlers` and `hooks` | https://github.com/sindresorhus/got/blob/main/documentation/2-options.md |
+| `fetch-intercept`: `register` changes the page's `fetch` | https://github.com/werk85/fetch-intercept |
+| axios: `transport`, `socketPath`, `env.fetch` and `allowAbsoluteUrls`, `getUri` only builds the address | https://github.com/axios/axios/blob/v1.x/README.md |
+| axios: `toFormData(source, target)` writes into its second argument | https://github.com/axios/axios/blob/v1.x/lib/helpers/toFormData.js |
+| got: `extend` takes several options and instances, a later one is merged over an earlier one | https://github.com/sindresorhus/got/blob/main/source/create.ts |
+| got: `form` is a body | https://github.com/sindresorhus/got/blob/main/documentation/2-options.md |
+| ky: `stop` and `retry` belong to hooks, `create` starts from new defaults, `extend` keeps the old ones | https://github.com/sindresorhus/ky/blob/main/readme.md |
+| supabase-js: `global.fetch` sends every request of the client | https://supabase.com/docs/reference/javascript/initializing |
+| Supabase: a functions client has `invoke` and `setAuth`, and `setAuth` only writes the token | https://github.com/supabase/supabase-js/blob/master/packages/core/functions-js/src/FunctionsClient.ts |
+| React: props are read-only, a state's set function calls a function it gets with the last state | https://react.dev/learn/passing-props-to-a-component and https://react.dev/reference/react/useState |
+| React: `useCallback` returns the function, `useMemo` returns what the function gives | https://react.dev/reference/react/useCallback and https://react.dev/reference/react/useMemo |
+| SWR: `mutate()` without data asks again, with data it writes to the cache. `trigger` gives the data back | https://github.com/vercel/swr-site/blob/main/content/docs/mutation.mdx and https://github.com/vercel/swr/blob/main/src/mutation/index.ts |
+| SWR: `onSuccess`, `use` and `fallbackData` get or replace the data | https://github.com/vercel/swr/blob/main/src/_internal/types.ts |
+| Express: the members of a request, of an answer and of an app. `param` runs its callback before a route, `query parser` takes a function | https://github.com/expressjs/express/tree/master/lib |
+| Fastify: the members of a request and a reply, the options of a server | https://github.com/fastify/fastify/tree/main/docs/Reference |
+| Hono: the members of a request and of the context. `createMiddleware` gives back the function it gets | https://github.com/honojs/hono/tree/main/src |
+| Node: the members of a request and an answer | https://github.com/nodejs/node/blob/main/doc/api/http.md |
+| Next.js: `cookies` and `nextUrl` of a request | https://github.com/vercel/next.js/blob/canary/docs/01-app/03-api-reference/04-functions/next-request.mdx |
+| Passport adds `logIn`, `logOut`, `isAuthenticated` and `isUnauthenticated` to a request | https://github.com/jaredhanson/passport/blob/master/lib/http/request.js |
+| `connect-history-api-fallback` sends every `GET` that takes `*/*` to one page | https://github.com/bripkens/connect-history-api-fallback |
+| `@fastify/under-pressure`: `exposeStatusRoute` adds `/status` | https://github.com/fastify/under-pressure |
+| `i18next-http-middleware`: `handle` only sets the language, `addRoute`, `getResourcesHandler` and `missingKeyHandler` answer | https://github.com/i18next/i18next-http-middleware |
+| `zod-express-middleware`: `validate...` changes nothing, `process...` puts the parsed value in the place of what was sent | https://github.com/Aquila169/zod-express-middleware |
+| Plugins for `next.config` that leave `rewrites`, `redirects` and `basePath` alone, read in their npm packages | https://www.npmjs.com, the list is `is_quiet_plugin` in `server/middleware/known.rs` |
+
+### 2.5 What can change a request between the call and the handler
+
+One rule for both sides: when anything can change the address, the method or the fields on the way, the result is "not determined" with the reason. It is never a problem and it is never left out. A use of a client or an object is harmless only when it is one of the forms the code knows (`app/flow/forms.rs`). Any other use counts as a change, so a form nobody thought of is not read as "unchanged".
+
+**Known only when every step is known.** A client, a status and a list of fields are "known" only when the reader has followed every step from the place that makes it to the place that uses it and recognizes each one. A step it does not recognize makes the result "not determined". So new syntax cannot open a hole: it can only make a result less certain. In the code this means that the default branch of every reader is the uncertain one, and that the harmless forms are lists.
+
+**App side.** Each line has a test of its own in `app/tests/on_the_way.rs`, with a twin that looks the same and changes nothing.
+
+| Way | Read as |
+|---|---|
+| The client comes out of a getter, a promise, a class, an instance, a state, a context of the repository or an element's attribute | Followed there, by `app/flow/holders.rs` and `app/flow/react.rs` |
+| A member of a client the library does not have in its documentation | Everything about its requests is not determined |
+| A setup function of the repository gets the client, in the same file or another one | Followed. Only what it changes is not determined |
+| A package, a list, a context or any other code that is not read gets the client | Everything about its requests is not determined. `axios-retry` without `onRetry` is known to change nothing |
+| `defaults`, assigned, through `Object.assign`, taken out by a pattern or with a computed key | The part it names. A key that is not shown is every part |
+| Interceptors, also taken out by a pattern, in a loop, on an alias, in a class or on a global | The part they write. One that gives another request back changes everything |
+| `adapter`, `paramsSerializer`, `parseJson`, `stringifyJson`, a `fetch` of its own | The part it decides, or everything |
+| An option a caller gives through a wrapper | Looked at for each caller |
+| `window.fetch` or `XMLHttpRequest` is replaced, `fetch-intercept`, a service worker that sends another request | Everything, for the programs the code is part of. A replacement that hands on what it gets and gives back what it got changes nothing |
+| `axios.defaults` in a server package | Holds for the programs that load it and not for the app next door |
+| A `URL` or a settings object that is written to | The address is not determined |
+| A field that a class below or another file writes | The address is not determined |
+| `fetch(new Request(url, a), b)` | `b` wins over `a` |
+| The body is reached through a field, a list, another object or another file and written there | The list may hold more |
+| `JSON.stringify` with a list, a function or a `toJSON` | The list keeps those names, or may hold more |
+| The app writes to the answer before it reads it | Those names are not read from the server |
+| A condition on the answer: `!res.ok`, `res.status >= 400` and their opposites, asked directly, through a name (`const { status } = res`), with `&&`, `||` or `? :` or by a `switch` on the status | Read from the condition. The error side is left out |
+| A field that is read before the code asks whether the answer is good: `const m = data.message \|\| "x"` and then `if (!res.ok) throw new Error(m)` | What counts is where the value goes. Only into the error side: left out. Into the good side: read. Used before the question, or no longer followed: it belongs to either answer, so the name is kept and the list may hold more |
+| Any other code between the call and the read that has something to do with the answer: a loop, a `catch`, a jump to a label, `case` with no number, a flag set later | The names are kept and the list may hold more |
+| The answer, or a function that gives it back, goes to code that is not read, or is exported under a name | The list may hold more |
+| `useSWR` with `onSuccess`, `use`, `fallbackData` or a setting that is not shown, also in `SWRConfig` | The list may hold more |
+
+**Server side.** The same rule: a router, a request and an answer are known only when every step on them is one the reader recognizes. Else the server is open below that place, the method is not shown or the list of fields may hold more. Each line has tests in `server/tests/on_the_way.rs`, `every_step.rs`, `methods.rs` or `fields.rs`, with twins that change nothing.
+
+| What happens on the way | What the map says |
+|---|---|
+| Middleware that proxies, answers some addresses, hands the request or the answer to code that is not read, or calls a method of either that the framework does not have | Open below its path, or everywhere when it has none. The methods and fields behind it are not shown |
+| Middleware that writes `url`, `path` or `nextUrl` | Open as a rewrite |
+| Middleware that writes `method`, or `method-override` | The methods behind it are not shown |
+| Middleware that writes to `body`, `query`, `params` or a header that says how the body is read, or gives one of them to code that is not read | The needed fields behind it may be others |
+| `res.json = ...` and the other methods that give an answer, `app.response.json = ...`, `express.response.json = ...`, `json replacer`, a serializer, `preSerialization`, `onSend` | The answer's fields behind it may be others |
+| `createMiddleware(...)` of Hono, `asyncHandler(...)` and a wrapper of the repository | What they were given decides |
+| A callback of `app.param` | Read like middleware |
+| `query parser`, `querystringParser`, a validator or content parser of its own | The needed fields may be others |
+| `rewriteUrl`, `getPath`, `defaultRoute`, `serverFactory` | Open as a rewrite |
+| A redirect | Open, unless the function hands every other request on, never reads the address asked for and leads to one written page (the sign-in). In front of Next.js one that leads below `/api` opens too, unless it leads to the sign-in there |
+| A router given to a function | Mounted when the function is in the repository. Harmless only for packages that serve, test or list it, known by their package and never by a name such as `serve`. Else open |
+| `app[method](...)`, `app.get(...entry)`, `app.search(...)`, `app.doc(...)` | Open below the path, or everywhere when it is not shown |
+| `server.on("request", handler)` beside a framework | Judged like a function in front of the server |
+| `exposeRoute` of `@fastify/swagger`, `exposeStatusRoute` of `@fastify/under-pressure`, `addRoute` of `i18next-http-middleware`, a fallback for a single page (`connect-history-api-fallback`) | Open |
+| `rewrites()` and `redirects()` of `next.config`, `basePath` | In the map. Not read: open |
+| A plugin around `next.config` that is not on the list | Open, and the base path is not shown |
+| A branch for one method that has a way out other than 405 or 501, or 400 or 404 as its only statement | The method is answered |
+| A field that is asked for under a condition, beside another one, after it may have been filled in or after another way out | Not needed, and the list may hold more |
+| The body or the request goes to code that is not read before the question, in a loop, a list or another name too | The same |
+| A schema with `allOf`, `anyOf`, `oneOf`, `$ref` or `content` | The list may hold more |
+| An answer given by a helper that is not read, with a status that is not one number, or through a name that only looks like `Response` | The list may hold more |
+| A registration under `process.env.NODE_ENV === "development"` and `src/setupProxy.js` | It answers for developers only, so it opens nothing. Under `!== "production"` it counts, since a server may run without the setting |
+
+The files of a host (`vercel.json`, `netlify.toml`, `_redirects`) and nginx are read with the matching (step 4).
+
+Not looked at: a browser extension, a proxy in front of the app (section 3.2), code a package runs by itself when it is only imported, the cache of SWR when another component reads the same key, what a cast (`as const`) hides from the compiler, and a client that is changed in a file the reader does not read (`.vue`, `.svelte`, `.astro`) or that imports it by an alias only the bundler's settings know.
+
 ## 3. The matching rules
 
 A missing address is reported only when **all** of these hold:
@@ -302,7 +398,7 @@ Errs towards: missed. Without a proof there is no missing-address finding. A cal
 | Rewrites of the host | `vercel.json` and `netlify.toml` and `_redirects` the same way | Missed | as above |
 | `basePath` | `fetch` gets no prefix by itself, but reporting it would rest on a page that does not mention `fetch` | Missed | Both forms match. A call without the prefix is counted as "the app runs below a base path" |
 | Middleware and `proxy.ts` | One that only passes on, redirects or refuses (401 or 403) changes nothing. One that calls `NextResponse.rewrite`, answers in another way or comes from a package not on a short known list makes its `matcher` open, or everything when it has none. When the answer stands in a branch for one address (`pathname.startsWith("/ping")`), only that address is open. A matcher that leaves folders out (`/((?!api|_next).*)`) opens everything but those | Missed | Counted as "the app rewrites addresses while it runs" |
-| Middleware in Express, Hono and Fastify | Known helpers (`cors`, `helmet`, `express.json` and the like) and a function that calls `next` or refuses change nothing. Anything else that is mounted and not a router we read makes the server open below its path, or everywhere when it has none | Missed | Counted as "part of the server's addresses could not be read" |
+| Middleware in Express, Hono and Fastify | Known helpers (`cors`, `helmet`, `express.json` and the like) and a function that is shown to call `next` or to refuse, and to do nothing else (2.5), change nothing. Anything else that is mounted and not a router we read makes the server open below its path, or everywhere when it has none | Missed | Counted as "part of the server's addresses could not be read" |
 | Not found handlers | A final `*` or `notFound` handler is not a route | Reported | none. It is recognized only when it answers 404 or passes an error on, else it is a catch-all |
 | Several apps, one server | Each app is compared by its own proof | Missed | none |
 | One app, several servers | The proof picks the server. A call that fits exactly one server by full path and method counts for it | Missed | "the code does not show which server is called" |

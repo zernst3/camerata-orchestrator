@@ -5,6 +5,7 @@
 //! server that is not read makes the service open there, so a missing registration can never look
 //! like a missing address.
 
+pub(crate) mod exits;
 pub(crate) mod fastapi;
 pub(crate) mod guard;
 pub(crate) mod handler;
@@ -16,6 +17,7 @@ pub mod others;
 pub(crate) mod packages;
 pub mod pattern;
 mod ports;
+pub(crate) mod reply;
 pub(crate) mod routers;
 pub(crate) mod supabase;
 
@@ -24,6 +26,7 @@ mod tests;
 
 use std::collections::{BTreeSet, HashSet};
 
+use self::middleware::Changes;
 use self::others::OtherServer;
 use self::packages::Packages;
 use self::pattern::Pattern;
@@ -160,7 +163,7 @@ impl Destination {
     }
 }
 
-/// `{ source, destination }` of the settings.
+/// `{ source, destination }` of the settings: a rewrite or a redirect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rewrite {
     pub source: String,
@@ -281,6 +284,21 @@ pub(crate) fn read(
         service.routes.extend(app.routes);
         service.opens.extend(app.opens);
         service.over_limit += app.over_limit;
+    }
+    // What gets each request before the server does may answer it or send it elsewhere.
+    for function in routers.raw_servers() {
+        let folder = packages.folder_of(program.path(function.file));
+        let Some(service) = side.services.iter_mut().find(|s| s.folder == folder) else {
+            continue;
+        };
+        service.opens.push(Opening::new(
+            Pattern::default(),
+            OpenReason::NotRead,
+            Some(Place::of(program, function)),
+        ));
+        for route in &mut service.routes {
+            Changes::ALL.apply(route);
+        }
     }
     ports::read(program, &packages, &mut side);
     for app in fastapi::read(files, &skipped) {

@@ -308,7 +308,7 @@ fn what_is_set_up_on_the_app_itself_is_read_as_on_express() {
             "app.getHttpAdapter().get('/raw', (req, res) => { res.json({}); });",
             CATS
         ),
-        ["GET /cats", "GET /cats/{value}", "POST /cats/new", "open /"]
+        ["? /cats", "? /cats/new", "? /cats/{value}", "open /"]
     );
     assert_eq!(
         app("", &format!("{CATS} export const consume = {{ configure(consumer) {{ consumer.apply(proxy()).forRoutes('x'); }} }};")),
