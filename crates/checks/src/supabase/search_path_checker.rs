@@ -112,6 +112,27 @@ mod tests {
         assert!(vs.is_empty(), "{vs:#?}");
     }
 
+    /// The form Supabase recommends: an empty path, with every relation written with its schema.
+    #[test]
+    fn definer_with_an_empty_search_path_is_clean() {
+        for clause in [
+            "set search_path = ''",
+            "set search_path to ''",
+            "SET search_path = \"\"",
+        ] {
+            let sql = format!(
+                "create function private.is_member() returns boolean language sql security definer \
+                 {clause} as $$ select exists (select 1 from public.members) $$;"
+            );
+            let f = files(vec![(
+                "supabase/migrations/20240101000000_fn.sql",
+                sql.as_str(),
+            )]);
+            let vs = SupabaseFnSearchPathChecker.check(&view(&f));
+            assert!(vs.is_empty(), "{clause}: {vs:#?}");
+        }
+    }
+
     #[test]
     fn invoker_function_is_never_flagged() {
         let f = files(vec![(

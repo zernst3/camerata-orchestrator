@@ -24,6 +24,14 @@ fn update_checking_only_the_incoming_owner_is_high() {
         "{}",
         f[0].message
     );
+    // One Firebase example prints this form, so the finding says why it is a fault all the same.
+    assert!(
+        f[0].message.contains(
+            "One example in Firebase's guide to insecure rules prints this form. It has the same gap"
+        ),
+        "{}",
+        f[0].message
+    );
     assert!(f[0].message.contains("`request.resource.data.authorId`"));
     assert!(f[0].message.contains("`resource.data.authorId`"));
 }

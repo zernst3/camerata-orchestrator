@@ -56,7 +56,7 @@ pub(crate) fn ownership(sites: &[Site<'_>]) -> Vec<ArchViolation> {
         };
         let path = site.display_path();
         let body = format!(
-            "{} lets a signed-in user update any document under `{path}` by sending `{field}` set to their own id: the rule compares the caller to the INCOMING document (`request.resource.data.{field}`) and never to the stored one (`resource.data.{field}`) (`{}`). Firebase's own update example checks `resource.data`.",
+            "{} lets a signed-in user update any document under `{path}` by sending `{field}` set to their own id: the rule compares the caller to the INCOMING document (`request.resource.data.{field}`) and never to the stored one (`resource.data.{field}`) (`{}`). Firebase's own update example checks `resource.data`. One example in Firebase's guide to insecure rules prints this form. It has the same gap, because the caller chooses every value in the document they send.",
             site.whereabouts(site.allow.line),
             site.allow_text(),
         );

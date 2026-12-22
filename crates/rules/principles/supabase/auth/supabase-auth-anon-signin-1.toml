@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-ANON-SIGNIN-1"
-version = 3
+version = 4
 title = "When anonymous sign-ins are enabled, every policy meant for permanent users must exclude anonymous sessions via is_anonymous"
 domain = "supabase:auth"
 layer = "platform"
@@ -13,11 +13,11 @@ inspectable = true
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a two-part scan: (1) supabase/config.toml's `[auth] enable_anonymous_sign_ins = true` (or the equivalent dashboard-exported setting); when present, (2) scan CREATE POLICY statements granted `to authenticated` for any reference to `is_anonymous` anywhere in the predicate. Conformance holds when every policy that is semantically meant to gate a capability for permanent, identity-verified users (posting content under a real identity, financial actions, anything the product would not want a disposable session to perform) excludes anonymous sessions via `(auth.jwt()->>'is_anonymous')::boolean is false`; it fails when anonymous sign-ins are enabled and no policy in the corpus references is_anonymous at all, since every `to authenticated` policy is then silently also a policy for anonymous users. Partial coverage is routed, not asserted: where SOME but not all plausibly-permanent-user-gating policies reference `is_anonymous`, the un-annotated ones are marked needs_review rather than flagged, because table and column names alone cannot tell a scan which policies need the exclusion."
+qualifies = "Enforced by a two-part scan: (1) the supabase/config.jsonc or supabase/config.toml file's `[auth] enable_anonymous_sign_ins = true` (or the equivalent dashboard-exported setting); when present, (2) scan CREATE POLICY statements granted `to authenticated` for any reference to `is_anonymous` anywhere in the predicate, or a call to a helper function that reads it. Conformance holds when every policy that is semantically meant to gate a capability for permanent, identity-verified users (posting content under a real identity, financial actions, anything the product would not want a disposable session to perform) excludes anonymous sessions via `(auth.jwt()->>'is_anonymous')::boolean is false` or via a helper such as `private.is_permanent_user()` that reads `is_anonymous` from `auth.users` for the caller, which Supabase documents as the way to avoid stale tokens; it fails when anonymous sign-ins are enabled and no policy in the corpus references is_anonymous, directly or through such a helper, since every `to authenticated` policy is then silently also a policy for anonymous users. Partial coverage is routed, not asserted: where SOME but not all plausibly-permanent-user-gating policies reference `is_anonymous`, the un-annotated ones are marked needs_review rather than flagged, because table and column names alone cannot tell a scan which policies need the exclusion."
 
 [[sources]]
-url = "https://supabase.com/docs/guides/auth/auth-anonymous"
-title = "Supabase docs: Anonymous Sign-Ins: 'Anonymous users use the authenticated role. To distinguish between anonymous users and permanent users, your policies need to check the is_anonymous field of the user's JWT.'"
+url = "https://supabase.com/docs/guides/auth/auth-anonymous/access-control"
+title = "Supabase docs: Anonymous users and access control: check the is_anonymous claim, or is_anonymous in auth.users through a security definer function"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/863.html"
@@ -50,23 +50,26 @@ an untouched policy set that predates the feature.
 id = "require-is-anonymous-exclusion-on-permanent-user-policies"
 label = "Policies gating permanent-user capabilities exclude anonymous sessions via the JWT's is_anonymous claim"
 directive = """
-Anonymous sign-ins are assigned the same `authenticated` role a permanent, signed-up account gets, so
-`to authenticated` alone does not distinguish the two. Every capability this product intends for a
-verified permanent identity (posting under a persistent profile, anything financial, anything a
+Anonymous sign-ins are assigned the same `authenticated` role a permanent, signed-up account gets,
+so `to authenticated` alone does not distinguish the two. Every capability this product intends for
+a verified permanent identity (posting under a persistent profile, anything financial, anything a
 disposable session should not be able to do) is gated by a RESTRICTIVE policy checking
-`(select (auth.jwt()->>'is_anonymous')::boolean) is false`. Restrictive, not permissive: permissive
-policies OR together, so a single unscoped permissive policy would still let the session through.
-Capabilities deliberately open to anonymous sessions stay open, that is the point of enabling the
-feature, but the choice is made per capability and visible in the policy, never inherited by default
-from a policy set written before anonymous sign-ins existed.
+`(select (auth.jwt()->>'is_anonymous')::boolean) is false`, or calling a helper such as
+`(select private.is_permanent_user())` that reads `is_anonymous` from `auth.users` for the caller.
+Both forms are correct: the helper also sees a guest who has just become permanent. Restrictive, not
+permissive: permissive policies OR together, so a single unscoped permissive policy would still let
+the session through. Capabilities deliberately open to anonymous sessions stay open, that is the
+point of enabling the feature, but the choice is made per capability and visible in the policy,
+never inherited by default from a policy set written before anonymous sign-ins existed.
 """
 remediation = """
 Add a RESTRICTIVE policy (not permissive) to `<table>` checking
-`(select (auth.jwt()->>'is_anonymous')::boolean) is false` for every capability that should be limited to permanent,
-signed-up users, following Supabase's documented pattern for anonymous-sign-in projects. Review the full existing
-policy set against the question "would I be comfortable with a disposable, never-verified session doing this?" for
-each one. Verify by signing in anonymously and confirming the restricted action is now rejected while it still
-succeeds for a permanent account.
+`(select (auth.jwt()->>'is_anonymous')::boolean) is false` for every capability that should be
+limited to permanent, signed-up users, following Supabase's documented pattern for anonymous-sign-in
+projects. A restrictive policy only narrows access, so the table also needs a permissive policy that
+grants it. Review the full existing policy set against the question "would I be comfortable with a
+disposable, never-verified session doing this?" for each one. Verify by signing in anonymously and
+confirming the restricted action is now rejected while it still succeeds for a permanent account.
 """
 effort = "medium"
 why = "Supabase's own documentation calls this out as the single thing a project must do when turning on anonymous sign-ins; a policy set that predates the feature and was never revisited silently inherits the exposure, which is exactly the kind of enablement-without-review gap this rule exists to surface."
@@ -74,6 +77,6 @@ why = "Supabase's own documentation calls this out as the single thing a project
 [[option]]
 id = "enable-anonymous-signins-without-reviewing-existing-policies"
 violates = true
-label = "Anonymous sign-ins are enabled while no policy granting to the authenticated role checks is_anonymous"
-directive = "`enable_anonymous_sign_ins` is on, and the RLS policies granting to the `authenticated` role are the ones written before the feature existed: none of them reference `is_anonymous`, so every capability they gate is reachable by a disposable session as well as a permanent account."
+label = "Anonymous sign-ins are enabled while no policy granting to the authenticated role checks is_anonymous, directly or through a helper function"
+directive = "`enable_anonymous_sign_ins` is on, and the RLS policies granting to the `authenticated` role are the ones written before the feature existed: none of them reference `is_anonymous` or call a helper that does, so every capability they gate is reachable by a disposable session as well as a permanent account."
 why = "Rejected: this is precisely the gap Supabase's own documentation warns against. Every policy written before anonymous sign-ins existed was authored under the assumption that `authenticated` meant a real, verified account; turning the feature on without revisiting those policies silently and retroactively extends every one of them to anonymous sessions, with no code change anywhere making that extension visible to a reviewer."

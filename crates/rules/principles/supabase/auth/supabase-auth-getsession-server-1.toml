@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
-version = 3
+version = 4
 title = "Server-side code must not trust getSession() for identity; use getClaims() or getUser() instead"
 domain = "supabase:auth"
 layer = "platform"
@@ -11,7 +11,7 @@ inspectable = true
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a path-scoped regex for `getSession(` inside server-execution-context files: Next.js middleware.*/app/**/route.*/server components, SvelteKit +page.server.*/hooks.server.* and comparable framework server-boundary paths. `getSession()` returns the session object built from the client-supplied cookie without re-validating it, so trusting it for an authorization decision on the server accepts a value the caller controls. Conformance holds when server-boundary code establishes identity via `getClaims()` (local, cryptographic JWT-signature verification, no network round-trip) or `getUser()` (a network call to the Auth server for a fully up-to-date record) rather than `getSession()`. FP carve-out: legitimate CLIENT-side usage of getSession() (browser components, client hooks) is unaffected. The path heuristic scopes this to server-execution files, and ambiguous paths are flagged `needs_review` rather than asserted as a violation."
+qualifies = "Enforced by a path-scoped regex for `getSession(` inside server-execution-context files: Next.js proxy.* (middleware.* before Next.js 16)/app/**/route.*/server components, SvelteKit +page.server.*/hooks.server.* and comparable framework server-boundary paths. `getSession()` returns the session object built from the client-supplied cookie without re-validating it, so trusting it for an authorization decision on the server accepts a value the caller controls. Conformance holds when server-boundary code establishes identity via `getClaims()` (cryptographic JWT-signature verification, local when the project uses asymmetric signing keys and through the Auth server otherwise) or `getUser()` (a network call to the Auth server for a fully up-to-date record) rather than `getSession()`. FP carve-out: legitimate CLIENT-side usage of getSession() (browser components, client hooks) is unaffected. The path heuristic scopes this to server-execution files, and ambiguous paths are flagged `needs_review` rather than asserted as a violation."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/auth/server-side/nextjs"
@@ -33,37 +33,39 @@ cookie is accepted at face value. This is CWE-345 (Insufficient Verification of 
 the server trusts a badge the visitor printed themselves instead of checking it at the desk.
 
 The current Supabase-recommended pattern is layered: `getClaims()` validates the JWT signature
-locally (no network call) and is the default choice for protecting pages/data on every
-request; `getUser()` makes a network round-trip to the Auth server for a fully current record when
-freshness matters more than latency; `getSession()` is fine ONLY when the caller needs the raw
-access/refresh token value itself, never as a proxy for "is this request authenticated." The
-directive therefore flags `getSession(` used for an authorization decision in a server-execution
-path and asks the code to route through `getClaims()` or `getUser()` instead.
+(locally when the project uses asymmetric signing keys, through the Auth server otherwise) and is
+the default choice for protecting pages/data on every request; `getUser()` makes a network
+round-trip to the Auth server for a fully current record when freshness matters more than latency;
+`getSession()` is fine ONLY when the caller needs the raw access/refresh token value itself, never
+as a proxy for "is this request authenticated." The directive therefore flags `getSession(` used for
+an authorization decision in a server-execution path and asks the code to route through
+`getClaims()` or `getUser()` instead.
 
-FP scope: this is a PATH-SCOPED regex (middleware.*, app/**/route.*, +page.server.*, api/ and
-equivalent server-boundary conventions per framework), and client-side getSession() usage (browser
-components reading the current session for UI state) is legitimate and unaffected. Paths that
-don't clearly resolve to server vs. client execution are marked `needs_review` rather than flagged
-outright, since a false "you have a forged-cookie vulnerability" claim would be a worse failure
-than an under-flagged ambiguous case.
+FP scope: this is a PATH-SCOPED regex (proxy.*, middleware.*, app/**/route.*, +page.server.*, api/
+and equivalent server-boundary conventions per framework), and client-side getSession() usage
+(browser components reading the current session for UI state) is legitimate and unaffected. Paths
+that don't clearly resolve to server vs. client execution are marked `needs_review` rather than
+flagged outright, since a false "you have a forged-cookie vulnerability" claim would be a worse
+failure than an under-flagged ambiguous case.
 """
 
 [[option]]
 id = "server-identity-via-getclaims-or-getuser"
 label = "Server-side identity is established with getClaims() or getUser(), never getSession()"
 directive = """
-Every server execution path that establishes who the caller is (middleware, route handlers,
-server actions, server-rendered page loaders, Edge Functions) derives that identity from
-`getClaims()` (verifies the JWT signature locally) or `getUser()` (round-trips to the auth
-server for a fully fresh record, when that freshness matters). `getSession()` is not used for
-any authorization decision on the server: it reads whatever is in the cookie and explicitly
-does not revalidate it, so a forged or expired token is returned as though it were valid.
-Client-side `getSession()` is correct and unaffected: a React component checking whether to
-show a logged-in view crosses no trust boundary.
+Every server execution path that establishes who the caller is (`proxy.ts`, or `middleware.ts`
+before Next.js 16, route handlers, server actions, server-rendered page loaders, Edge Functions)
+derives that identity from `getClaims()` (verifies the JWT signature, locally when the project uses
+asymmetric signing keys and through the Auth server otherwise) or `getUser()` (round-trips to the
+auth server for a fully fresh record, when that freshness matters). `getSession()` is not used for
+any authorization decision on the server: it reads whatever is in the cookie and explicitly does not
+revalidate it, so a forged or expired token is returned as though it were valid. Client-side
+`getSession()` is correct and unaffected: a React component checking whether to show a logged-in
+view crosses no trust boundary.
 """
 remediation = """
 In `<file>`, replace the `getSession()` call used for the identity or authorization check with
-`getClaims()` (local signature verification; the current default recommendation) or `getUser()`
+`getClaims()` (verifies the token's signature; the current default recommendation) or `getUser()`
 (network-verified, when full freshness is required). Verify by confirming a request carrying a
 forged or expired session cookie is now rejected rather than treated as a valid, logged-in user.
 """
@@ -78,7 +80,7 @@ Server execution paths read the caller's identity from `getSession()` and author
 """
 remediation = """
 In `<file>`, replace the `getSession()` call used for the identity or authorization check with
-`getClaims()` (local signature verification; the current default recommendation) or `getUser()`
+`getClaims()` (verifies the token's signature; the current default recommendation) or `getUser()`
 (network-verified, when full freshness is required). Verify by confirming a request carrying a
 forged or expired session cookie is now rejected rather than treated as a valid, logged-in user.
 """
