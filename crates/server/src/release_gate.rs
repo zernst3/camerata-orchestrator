@@ -642,7 +642,7 @@ fn audit_zip_with_home(
         if allow_incomplete {
             Vec::new()
         } else {
-            framework_claims::archive_problems(&entries, pdf_text, &pdf_pages)
+            framework_claims::archive_problems(entries, pdf_text, pdf_pages)
         },
     );
     // The rewrite advisory is never in any zip, internal included, so this check holds both.
@@ -668,12 +668,12 @@ fn audit_zip_with_home(
     report.record(CheckId::FixParity, fix_and_place);
     report.record(
         CheckId::FrameworkReferenceParity,
-        framework_refs_check::archive_problems(&entries),
+        framework_refs_check::archive_problems(entries),
     );
     // #490: the package by framework item, recomputed from the same files.
     report.record(
         CheckId::FrameworkReferenceParity,
-        framework_items_check::archive_problems(&entries, pdf_text, &pdf_pages),
+        framework_items_check::archive_problems(entries, pdf_text, pdf_pages),
     );
     report.record(
         CheckId::Content,
@@ -1082,7 +1082,7 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         // #490: the PDF's framework items paragraph, before the PDF is compiled.
         report.record(
             CheckId::FrameworkReferenceParity,
-            framework_items_check::pdf_data_problems(&entries, &package.data_json),
+            framework_items_check::pdf_data_problems(entries, &package.data_json),
         );
         report.record(
             CheckId::Counts,
