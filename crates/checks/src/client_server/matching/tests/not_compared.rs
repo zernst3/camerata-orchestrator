@@ -119,6 +119,11 @@ fn a_value_in_the_address_fits_what_stands_there() {
             "fetch('/api/orders/open', { method: 'PATCH' });",
             "wrong method",
         ),
+        ("fetch(`/api/orders/${id}`, { method: 'PATCH' });", "fits"),
+        (
+            "fetch(`/api/orders/${id}`, { method: 'DELETE' });",
+            "wrong method",
+        ),
         (
             "fetch(`/api/orders/${tab}`);",
             "fits, several addresses fit",
@@ -138,6 +143,28 @@ fn a_value_in_the_address_fits_what_stands_there() {
     ] {
         assert_eq!(next(page, &more), [expected], "{page}");
     }
+}
+
+#[test]
+fn a_value_in_the_address_is_not_the_word_that_stands_beside_it() {
+    // `/api/users/stripe` answers GET only. `${id}` is not that word.
+    let page = "fetch(`/api/users/${id}`, { method: 'PATCH' }); fetch(`/api/users/${id}`, { method: 'PUT' });";
+    let more = [
+        ("app/api/users/[id]/route.ts", "export function PATCH() {}"),
+        ("app/api/users/stripe/route.ts", "export function GET() {}"),
+    ];
+    assert_eq!(next(page, &more), ["fits", "wrong method"]);
+    // The value may be empty: then `/api/users` answers.
+    let above = [
+        more[0],
+        more[1],
+        ("app/api/users/route.ts", "export function PUT() {}"),
+    ];
+    assert_eq!(next(page, &above), ["fits", "fits, several addresses fit"]);
+    // Express and Fastify look at the method with the address.
+    let routes = "app.get('/api/users/open', f); app.patch('/api/users/:id', f);";
+    let written = "fetch('http://localhost:3001/api/users/open', { method: 'PATCH' });";
+    assert_eq!(beside(written, routes), ["fits"]);
 }
 
 #[test]

@@ -13,7 +13,8 @@ use std::path::Path;
 
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::address::Base;
-use camerata_checks::client_server::{app_calls, server_routes};
+use camerata_checks::client_server::compare;
+use camerata_checks::client_server::matching::Outcome;
 
 /// Files past this size are data or built code, as in the inspection.
 const MAX_BYTES: u64 = 1_000_000;
@@ -32,11 +33,19 @@ fn main() {
         spec: "local/folder",
         files: &files,
     };
-    let map = app_calls(&repo);
-    let servers = server_routes(&repo);
+    let held = compare(&repo, true);
+    let (map, servers) = (&held.app, &held.servers);
     if list {
         for call in &map.side.calls {
             println!("{call:?}");
+        }
+        for result in &held.results {
+            let place = &map.side.calls[result.call].place;
+            let outcome = match &result.outcome {
+                Outcome::NotCompared(why) => format!("not compared: {why}"),
+                outcome => format!("{outcome:?}"),
+            };
+            println!("result {}:{} {outcome}", place.file, place.line);
         }
         for written in &map.side.written {
             println!("{written:?}");
@@ -99,6 +108,25 @@ fn main() {
     }
     let others: Vec<&str> = servers.others.iter().map(|o| o.name).collect();
     println!("servers known and not read: {others:?}");
+    let counts = &held.counts;
+    println!(
+        "found {} = compared {} + not compared {} + outside {} + checked by the compiler {}",
+        counts.found,
+        counts.compared,
+        counts.not_compared.values().sum::<usize>(),
+        counts.outside,
+        counts.typed
+    );
+    println!(
+        "of the compared: missing address {}, wrong method {}",
+        counts.missing, counts.wrong_method
+    );
+    for (why, count) in &counts.not_compared {
+        println!("  not compared, {why}: {count}");
+    }
+    for (why, count) in &counts.address_only {
+        println!("  only the address compared, {why}: {count}");
+    }
 }
 
 fn read_folder(folder: &Path, prefix: &str, files: &mut Vec<(String, String)>) {

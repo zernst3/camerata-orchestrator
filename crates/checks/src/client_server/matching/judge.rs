@@ -23,6 +23,15 @@ struct Judge<'a> {
     whole: bool,
 }
 
+/// The routes an address fits.
+struct Found<'p> {
+    path: &'p [Segment],
+    /// With each value as one segment.
+    routes: BTreeSet<usize>,
+    /// With each value as anything.
+    may_answer: BTreeSet<usize>,
+}
+
 /// One outcome for each call.
 pub(super) fn all(
     program: &Program<'_>,
@@ -216,7 +225,12 @@ impl Judge<'_> {
                     only_address: Some(Reason::SeveralAddresses),
                 };
             }
-            return self.fits(service, &exact, &may_answer, proof, call, || {
+            let found = Found {
+                path,
+                routes: exact,
+                may_answer,
+            };
+            return self.fits(service, &found, proof, call, || {
                 opening.or_else(|| sent().map(|_| Reason::Rewritten))
             });
         }
@@ -263,13 +277,17 @@ impl Judge<'_> {
     fn fits(
         &self,
         service: &Service,
-        found: &BTreeSet<usize>,
-        may_answer: &BTreeSet<usize>,
+        at: &Found<'_>,
         proof: Proof,
         call: &AppCall,
         hidden: impl Fn() -> Option<Reason>,
     ) -> Outcome {
         // What follows the name of a Supabase function is a matter of the function.
+        let Found {
+            path,
+            routes: found,
+            may_answer,
+        } = at;
         let is_functions = service.frameworks.contains(&Framework::Supabase);
         let is_catch_all = |i: &usize| !is_functions && service.routes[*i].pattern.is_catch_all();
         let mut routes: Vec<usize> = found.iter().copied().filter(|i| !is_catch_all(i)).collect();
@@ -282,26 +300,19 @@ impl Judge<'_> {
         if routes.is_empty() {
             return fits(found.iter().copied().collect(), Some(Reason::CatchAll));
         }
-        let patterns: BTreeSet<&Pattern> =
-            routes.iter().map(|i| &service.routes[*i].pattern).collect();
-        if patterns.len() > 1 {
-            // Next.js and Fastify take the address that is written out before one with a value.
-            let written_first = service.frameworks.len() == 1
-                && (service.frameworks.contains(&Framework::NextJs)
-                    || service.frameworks.contains(&Framework::Fastify));
-            let is_text = |p: &Pattern| p.0.iter().all(|part| matches!(part, Part::Text(_)));
-            let texts: Vec<usize> = routes
-                .iter()
-                .copied()
-                .filter(|i| is_text(&service.routes[*i].pattern))
-                .collect();
-            let shown: BTreeSet<&Pattern> =
-                texts.iter().map(|i| &service.routes[*i].pattern).collect();
-            if !written_first || shown.len() != 1 || may_answer.len() != found.len() {
-                return fits(routes, Some(Reason::SeveralAddresses));
+        let pattern = |i: &usize| &service.routes[*i].pattern;
+        // Next.js and Fastify take the address that is written out before one with a value. That
+        // decides only for a call that is written out itself: `/orders/${id}` may be any of them.
+        let is_text = |i: &usize| pattern(i).0.iter().all(|p| matches!(p, Part::Text(_)));
+        let is_written = path.iter().all(|s| matches!(s, Segment::Text(_)));
+        let written_first = |framework: Framework, routes: &mut Vec<usize>| {
+            let only = service.frameworks.len() == 1 && service.frameworks.contains(&framework);
+            if only && is_written && routes.iter().any(is_text) {
+                routes.retain(is_text);
             }
-            routes = texts;
-        }
+        };
+        // Next.js chooses the file first and the method after that.
+        written_first(Framework::NextJs, &mut routes);
         let Some(methods) = &call.methods else {
             return fits(routes, Some(Reason::MethodAtRunTime));
         };
@@ -313,14 +324,15 @@ impl Judge<'_> {
                 .any(|m| names.contains(m) || matches!(m.as_str(), "HEAD" | "OPTIONS")),
             Methods::NotShown => false,
         };
-        let answering: Vec<usize> = routes.iter().copied().filter(answers).collect();
+        let is_not_shown = |i: &usize| service.routes[*i].methods == Methods::NotShown;
+        let mut answering: Vec<usize> = routes.iter().copied().filter(answers).collect();
         if !answering.is_empty() {
-            return fits(answering, None);
+            written_first(Framework::Fastify, &mut answering);
+            let patterns: BTreeSet<&Pattern> = answering.iter().map(pattern).collect();
+            let several = patterns.len() > 1 || routes.iter().any(is_not_shown);
+            return fits(answering, several.then_some(Reason::SeveralAddresses));
         }
-        let not_shown = routes
-            .iter()
-            .any(|i| service.routes[*i].methods == Methods::NotShown);
-        if not_shown {
+        if routes.iter().any(is_not_shown) {
             return fits(routes, Some(Reason::MethodsNotShown));
         }
         // Another part of the server may answer the method.
@@ -330,7 +342,11 @@ impl Judge<'_> {
         if may_answer.iter().any(is_catch_all) {
             return fits(routes, Some(Reason::CatchAll));
         }
-        if may_answer.len() != found.len() {
+        // The value may be empty or hold several segments, and then another address answers.
+        if may_answer
+            .iter()
+            .any(|i| !found.contains(i) && (answers(i) || is_not_shown(i)))
+        {
             return fits(routes, Some(Reason::SeveralAddresses));
         }
         if !self.whole || service.over_limit > 0 {
