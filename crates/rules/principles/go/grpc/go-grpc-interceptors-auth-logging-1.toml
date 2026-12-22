@@ -1,5 +1,5 @@
 id = "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1"
-version = 4
+version = 5
 title = "Authentication, logging, error recovery and other cross-cutting concerns are implemented as interceptors, not duplicated in handler methods"
 domain = "go:grpc"
 layer = "framework"
@@ -16,12 +16,12 @@ title = "grpc-go: UnaryServerInterceptor / StreamServerInterceptor"
 [decision]
 question = "How should authentication, logging, and error recovery be applied across gRPC service methods?"
 default = "interceptors-cross-cutting"
-why = "gRPC provides unary and streaming interceptors as middleware that wraps all RPC calls. An interceptor is the idiomatic way to apply cross-cutting concerns: every call flows through the interceptor chain before reaching the handler. A logging interceptor logs the RPC method, parameters, response and latency for all calls. An auth interceptor extracts and validates credentials from metadata and adds the authenticated principal to the context. An error recovery interceptor catches panics and converts them to proper gRPC errors. Implementing these inside each handler is duplication, error-prone (one handler forgets auth, creating a security gap), and couples business logic to infrastructure. Interceptors are also harder to test. Each test would need to set up auth, logging, panic recovery. A centralized interceptor chain means one place to audit and maintain each concern, and handlers are simple functions that receive authenticated contexts and return domain errors."
+why = "gRPC provides unary and streaming interceptors as middleware that wraps all RPC calls. An interceptor is the idiomatic way to apply cross-cutting concerns: every call flows through the interceptor chain before reaching the handler. A logging interceptor logs the RPC method, parameters, response and latency for all calls. An auth interceptor extracts and validates credentials from metadata and adds the authenticated principal to the context. An error recovery interceptor catches panics and converts them to proper gRPC errors. Implementing these inside each handler is duplication, error-prone (one handler forgets auth, creating a security gap), and couples business logic to infrastructure. Handlers written that way are also harder to test. Each test would need to set up auth, logging, panic recovery. A centralized interceptor chain means one place to audit and maintain each concern, and handlers are simple functions that receive authenticated contexts and return domain errors."
 
 [[option]]
 id = "interceptors-cross-cutting"
 label = "Cross-cutting concerns are implemented as unary/streaming interceptors"
-directive = "Authentication, logging, error recovery, rate limiting, tracing and other concerns that apply across all or many RPCs are implemented as interceptors registered on the gRPC server. Handlers receive already-authenticated contexts (with credentials in ctx.Value), already-logged by the interceptor chain and do not re-implement these concerns. Each interceptor is registered once; all RPCs flow through the chain."
+directive = "Authentication, logging, error recovery, rate limiting and other concerns that apply across all or many RPCs are implemented as interceptors registered on the gRPC server. Tracing may be registered as a stats handler, which is the form OpenTelemetry ships. Turning a domain error into a status code in the handler or in a shared helper is not a fault. Handlers receive already-authenticated contexts (with credentials in ctx.Value), already-logged by the interceptor chain and do not re-implement these concerns. Each interceptor is registered once; all RPCs flow through the chain."
 remediation = """
 Move the authentication, logging or panic-recovery logic duplicated inside the handler into a unary or streaming interceptor registered on the gRPC server and remove the inline copy from the handler. Verify by confirming the handler no longer contains that logic and the concern still applies (auth still rejects invalid credentials, panics are still recovered) after moving it to the interceptor.
 """
@@ -38,5 +38,5 @@ why = "Auth and logging are reimplemented in every handler, so a new handler shi
 id = "hybrid-interceptor-handler"
 violates = true
 label = "Some concerns use interceptors, others are handled in-method"
-directive = "Logging and tracing use interceptors; authentication and error handling are implemented in individual handlers or a shared helper called from each handler."
+directive = "Logging uses an interceptor; authentication or panic recovery is implemented in individual handlers. Turning a domain error into a status code in the handler or in a shared helper is not a fault."
 why = "With some concerns in interceptors and others written inline, nobody reading a handler can tell what has already been applied to the request, so checks get duplicated in some paths and omitted in others. The split exists only as a convention in developers' heads, and nothing fails when a new handler assumes the wrong half."

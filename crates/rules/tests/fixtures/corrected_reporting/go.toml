@@ -64,3 +64,11 @@ correct_text = "An error that only exposes an implementation detail is formatted
 unsafe = "return fmt.Errorf(\"load user %d: %v\", id, err) where the caller has to tell a timeout from a missing user"
 unsafe_text = "When callers may need to tell causes apart, an error from a lower layer is given context with fmt.Errorf and the %w directive:"
 gone = ["has zero cost", "Whenever an error from a lower layer"]
+
+[[case]]
+rule = "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1"
+correct = "grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler())); return nil, toStatus(err)"
+correct_text = "Tracing may be registered as a stats handler, which is the form OpenTelemetry ships. Turning a domain error into a status code in the handler or in a shared helper is not a fault."
+unsafe = "each RPC method reads metadata and checks the token itself"
+unsafe_text = "Authentication, logging, error recovery, rate limiting and other concerns that apply across all or many RPCs are implemented as interceptors"
+gone = ["Interceptors are also harder to test", "authentication and error handling are implemented"]
