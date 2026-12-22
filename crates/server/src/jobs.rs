@@ -165,6 +165,10 @@ pub struct JobState {
     /// library folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_file: Option<crate::RuleFileProblem>,
+    /// The same start, to be asked for again (#575): the job failed before it began because
+    /// Anthropic could not be reached for the key check. `None` for every other failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_again: Option<crate::key_check::StartAgain>,
 }
 
 /// In-memory job store, shared into handlers + the background worker.
@@ -652,6 +656,23 @@ impl JobStore {
         self.with(id, |j| {
             if j.status == "failed" {
                 j.rule_file = refusal.rule_file;
+            }
+        });
+    }
+
+    /// Fail the job because the API key check refused its start (#575), in the check's own words.
+    /// `again` is kept only when the same start may pass a moment later: Anthropic could not be
+    /// reached. A refused key has to be changed first.
+    pub fn fail_on_key_check(
+        &self,
+        id: &str,
+        answer: crate::key_check::KeyCheck,
+        again: Option<crate::key_check::StartAgain>,
+    ) {
+        self.fail(id, answer.start_refusal().unwrap_or_default());
+        self.with(id, |j| {
+            if j.status == "failed" && answer == crate::key_check::KeyCheck::Unreachable {
+                j.start_again = again;
             }
         });
     }

@@ -539,6 +539,13 @@ enum Command {
         action: DiagnoseAction,
     },
 
+    /// The Anthropic API key an inspection uses: the one saved in the app's Settings, with
+    /// `ANTHROPIC_API_KEY` as the fallback. See `camerata::key_cmd`'s module doc comment.
+    Key {
+        #[command(subcommand)]
+        action: KeyAction,
+    },
+
     /// Corpus staleness watermark (see docs/design/2026-10-20_corpus-staleness-check.md).
     Corpus {
         #[command(subcommand)]
@@ -551,6 +558,13 @@ enum Command {
         #[command(subcommand)]
         action: ScheduleAction,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum KeyAction {
+    /// Ask Anthropic, with one free call, whether the key works and print the answer. Exits 0
+    /// only when it works. The key is never printed.
+    Check,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1244,6 +1258,17 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Command::Schedule { action } => run_schedule(action).await,
+        Command::Key {
+            action: KeyAction::Check,
+        } => {
+            let store = camerata_server::credentials::KeyringCredentialStore;
+            let code =
+                camerata::key_cmd::run_key_check(&store, &mut std::io::stdout().lock()).await?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
     }
 }
 

@@ -103,6 +103,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut job_failed_message = use_signal(|| Option::<String>::None);
     // The rule file a refused start names (#816), for the failure banner's Show.
     let job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    // The start the key check refused for want of an answer (#575), for the banner's Try again.
+    let job_failed_start = use_signal(|| Option::<StartAgain>::None);
     // The Rules screen's band for the same file: a later start clears it too.
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
     // The in-flight async job id (app-scope, survives navigation). RESUME: if a job was
@@ -175,6 +177,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         scan_idle_ms,
                         job_failed_message,
                         job_failed_rule_file,
+                        job_failed_start,
                         loading_count,
                     )
                     .await;
@@ -212,6 +215,45 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         scan_idle_ms,
                         job_failed_message,
                         job_failed_rule_file,
+                        job_failed_start,
+                        loading_count,
+                    )
+                    .await;
+                },
+            )
+            .await;
+            if let Err(why) = result {
+                auditing.set(false);
+                job_failed_message.set(Some(why));
+            }
+        });
+    });
+    // Try again (#575): the same request the key check refused, whether a start or a resume.
+    let on_try_again = EventHandler::new(move |start: StartAgain| {
+        // A second click before the button has gone is the same press, not a second paid run.
+        if *auditing.peek() {
+            return;
+        }
+        forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
+        auditing.set(true);
+        spawn(async move {
+            let result = run_what_remains(
+                loading_count,
+                || start_again(start),
+                |jid| async move {
+                    active_audit_job.set(Some(jid.clone()));
+                    poll_job(
+                        jid,
+                        audit,
+                        auditing,
+                        job_progress,
+                        det_progress,
+                        cost_checkpoint,
+                        active_audit_job,
+                        scan_idle_ms,
+                        job_failed_message,
+                        job_failed_rule_file,
+                        job_failed_start,
                         loading_count,
                     )
                     .await;
@@ -238,6 +280,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 scan_idle_ms,
                 job_failed_message,
                 job_failed_rule_file,
+                job_failed_start,
                 loading_count,
             )
             .await;
@@ -1636,6 +1679,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         scan_idle_ms,
                                         job_failed_message,
                                         job_failed_rule_file,
+                                        job_failed_start,
                                         loading_count,
                                     )
                                     .await;
@@ -1835,7 +1879,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
                     on_confirm: Some(on_approve_confirm),
                 }
-                ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
+                ScanJobFailedBanner {
+                    message: job_failed_message(),
+                    rule_file: job_failed_rule_file(),
+                    start_again: job_failed_start(),
+                    on_try_again: Some(on_try_again),
+                }
                 // Live feedback: open this to watch the AI's actual prompt + output for
                 // the audit (so you can trust it's really working, not hung). Shown ONLY for
                 // a current-session audit (running or done THIS mount). The transcript lives

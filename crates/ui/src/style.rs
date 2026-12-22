@@ -6234,6 +6234,16 @@ select:not([multiple]):not([size]):disabled {
   cursor: pointer;
 }
 
+.credentials-key-test {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.credentials-key-works { color: var(--good); }
+.credentials-key-refused { color: var(--danger-color); }
+
 /* ── Bombe animation settings (inside the Settings panel) ── */
 .bombe-settings-section {
   margin-top: 28px;

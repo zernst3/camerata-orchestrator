@@ -75,6 +75,20 @@ paths the operator uses:
    over its environment variable, so remove it there to hand the credential back to the
    environment. A GitHub token saved or removed in Settings is used immediately, with no restart.
 
+   **Test key.** The **Anthropic API Key** row has a **Test key** button. It asks Anthropic once
+   whether the saved key works and shows one of four answers beside the button. The call is free. A
+   key typed in the field has to be saved first.
+
+   | Answer | What to do |
+   |---|---|
+   | "The key works." | Nothing. |
+   | "The key was rejected. Replace it in Settings, Credentials." | Paste the right key and press **Save**. |
+   | "The key is valid but has no permission for this. Check it in the Anthropic console." | Check the key's workspace and permissions there. |
+   | "Could not reach Anthropic. Check your connection and try again." | Check the network, then test again. |
+
+   On the command line `camerata key check` prints the same answer and exits 0 only when the key
+   works. The key itself is never shown.
+
    **macOS Keychain prompt.** The first time Camerata reads a saved credential after the operator launches
    it, macOS may ask whether the app may use the operator's confidential information. Choose **Always
    Allow** so it does not ask again. The app reads the Keychain once per launch and then keeps
@@ -2356,7 +2370,17 @@ Changing a run choice (the checks, the mode, Full inspection, the spend limit or
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
 **Back** closes it without sending anything. The server makes the two spend checks again when a start
 reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
-refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
+refused the same way.
+
+**The key is checked when you press Start.** On the API backend with the AI review on, the app asks
+Anthropic once, for free, whether the saved key works, before the run is saved. Unless it does, the
+screen says "Inspection not started" and, under it, "The inspection did not start." followed by the
+answer **Test key** gives (§0). No run is left behind and nothing of the code was sent. When
+Anthropic could not be reached the banner has **Try again**, which sends the same start again. **Run
+what remains**, **Start again on this build** and **Rescan changes** make the same check, and a refusal
+leaves the saved run as it was. A project on **CLI** and a run with the AI review off do not check the key.
+
+A missing key is different: the server does not refuse a start for it. On the API backend with
 the AI review on and no key saved, a start that does not come through the pre-flight goes ahead with
 the AI review off and shows the "AI review did not run" banner with the reason. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
@@ -4679,6 +4703,12 @@ fitted name with its library rule and the reason. `--json` prints the same list 
 list is saved as `rule-candidates.json` in the run's folder, beside `report.json`, every time the
 report is saved.
 
+**The API key is checked before a run starts.** `camerata inspect` on the API backend, and a `--resume`
+of one, first ask Anthropic once, for free, whether the key works. Unless it does, the command prints
+"The inspection did not start." and the answer (§0), exits 1 and creates no run folder. `camerata key
+check` asks the same question on its own. `--rerun-deterministic` and an inspection through Claude
+Code do not check the key, and `--plan-only` makes no call at all.
+
 ### Seeing what a run would take on (`--plan-only`)
 
 `camerata inspect --plan-only` takes the flags of a real run and prints what it would take on, then stops: per repo the files, lines and bytes admitted and the files left out by reason (the same reasons, in the same order, as the report's Coverage); per piece its files, bytes, context and checklist bytes, first request size and turn limit; the pre-flight cost projection (projected, API prices) and the spend limit it would run under; the full-scan estimate and suggested spend limit `camerata count --estimate` prints for the same repos; every warning. The app's **Pre-flight** panel (§3c step 3a) shows the same plan. It makes no model call and no network call, reads no credential and saves nothing. It exits 0 when a real run would start and non-zero, with the reason, when it would refuse (a spend limit under the projection, a build with uncommitted changes on a client run, an Agent finder run with a current baseline and no `--full`).
@@ -5066,7 +5096,8 @@ scopes.
   by the chat assistant when the **Chat backend** is set to API. Its row, **Anthropic API Key**, is
   always in Settings, in the cross-project section, whatever the Chat backend is: a new project
   runs inspections on the API, so the key is not hidden until the backend is switched. Stored in
-  the system keychain; shown masked. When an inspection needs the key and none is saved, the
+  the system keychain; shown masked. **Test key** in the row says whether the saved key works (§0).
+  When an inspection needs the key and none is saved, the
   pre-flight names it and its **Go to the Anthropic API key** button opens Settings with the row in
   view and the cursor in its field; Start stays off until the key is saved. A key saved or replaced here is used by the very next call, in the app and in the
   `camerata` command line, with no restart. The `ANTHROPIC_API_KEY` environment variable is only a
@@ -5827,6 +5858,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Enter the client name in the inspection setup before exporting..." | The Client name is empty. | Fill the **Client name** field. |
 | "The client name is longer than N characters" / "contains a line break..." / "too long for the workbook footer" | The name does not fit the footer. | Shorten it. |
 | "This package records an inspection that did not run to completion, so it is not for a client" | The release gate refused an incomplete package. | Finish the run, then export again. |
+| "The inspection did not start. The key was rejected. Replace it in Settings, Credentials." (Start, a resume, **Start again on this build**, `camerata inspect`) | Anthropic refused the saved API key. No run was saved. | Save a working key in Settings, press **Test key**, then start again. |
+| "The inspection did not start. The key is valid but has no permission for this. Check it in the Anthropic console." | The key exists but may not make the call. No run was saved. | Check the key's workspace and permissions in the Anthropic console, or save another key. |
+| "The inspection did not start. Could not reach Anthropic. Check your connection and try again." | There was no usable answer within 10 seconds. The start is refused, because a run that cannot reach the model would only fail later. No run was saved. | Check the network, then press **Try again**. |
 | "Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and start again." (Start inspection, the pre-flight, `camerata inspect` and every other start) | A rule file did not load (not valid TOML, a required field missing, not readable) or the rule library folder is missing, empty or not readable. Nothing was sent to a model and no run was saved. | Fix the named file (in the app, **Show** opens the Rules screen at it) or point the library path at the rule library folder, then start again. |
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |

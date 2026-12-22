@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) use camerata_api_types::credentials::{StartAgain, KEY_CHECK_NOT_STARTED};
+
 use camerata_ui_core::order_preset::{order_findings, order_rows, Grouping, OrderPreset};
 use camerata_ui_core::pane_context::{ContextTarget, PaneContext};
 use camerata_ui_core::stack::{is_stackable, rows_of_group, StackOrigin};
@@ -192,6 +194,9 @@ mod rule_hub_tests;
 // #816: a start refused on a short rule library, its Show and the Rules screen it opens.
 #[cfg(test)]
 mod rule_library_refusal_click_tests;
+// #575: a start or a resume the API key check refused, and its Try again.
+#[cfg(test)]
+mod key_check_refusal_tests;
 // #885: a rule index refusal shows its own fix and no backend and models hint.
 #[cfg(test)]
 mod rule_index_refusal_banner_tests;

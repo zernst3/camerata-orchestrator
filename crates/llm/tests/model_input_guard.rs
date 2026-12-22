@@ -95,6 +95,11 @@ const SITES: &[Site] = &[
             ("count_tokens_body", "model_input::guarded("),
         ],
     },
+    // The key check (#575): one token count over a fixed word, built by the guarded builder above.
+    Site {
+        file: "crates/llm/src/llm/key_check.rs",
+        builders: &[("check_within", "count_tokens_body(")],
+    },
     Site {
         file: "crates/llm/src/llm/batch.rs",
         builders: &[
@@ -177,6 +182,16 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "the meter's signals to the app's job; one test serves a local Messages endpoint that the \
          request reaches through the shared client",
         &["reqwest::", "Command::new", ".spawn(", "api.anthropic.com"],
+    ),
+    (
+        "crates/llm/src/llm/key_check_tests.rs",
+        "the key check's tests: a local mock of the token count endpoint",
+        &["reqwest::", "Command::new", ".post(", "api.anthropic.com"],
+    ),
+    (
+        "crates/server/src/key_check_tests.rs",
+        "the app's key check tests: a local fake of the token count endpoint",
+        &["reqwest::", "Command::new", "api.anthropic.com"],
     ),
     (
         "crates/llm/src/llm/model_input_tests.rs",

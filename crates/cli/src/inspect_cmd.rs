@@ -1237,6 +1237,24 @@ async fn run_inspect_pipeline_as(
     // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
     camerata_server::refuse_short_rule_library(&corpus_load_failures)
         .map_err(|refusal| InspectError::Failed(refusal.message))?;
+    // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
+    let backend_resolution = resolve_backend(args.backend, has_api_key || rerun);
+    // The last check of a paid start (#575): the key works, asked once and free, before anything
+    // is saved. A resume makes it too; a run on Claude Code, a rerun and a scripted model do not.
+    if !rerun
+        && seams.llm.is_none()
+        && matches!(
+            backend_resolution,
+            camerata_server::llm::BackendResolution::Api
+        )
+    {
+        if let Some(refusal) = camerata_server::key_check::start_refusal(creds)
+            .await
+            .and_then(camerata_server::key_check::KeyCheck::start_refusal)
+        {
+            return Err(InspectError::Failed(refusal));
+        }
+    }
     // A multi-repo run's one cache and one ledger cover several folders; record which, so that
     // deleting any one of them can find and remove the files (see `project_files_covering`).
     // Written after the rule library check (a refused start saves nothing) and before anything
@@ -1253,8 +1271,6 @@ async fn run_inspect_pipeline_as(
     }
 
     // ── Backend resolution + the process-local usage ledger ────────────────────────────
-    // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
-    let backend_resolution = resolve_backend(args.backend, has_api_key || rerun);
     // The mode: forced by `--batch` / `--realtime`, else the run's default (rank 2: a Message
     // Batch on the API backend). The CLI backend cannot batch; that is said once, here, before
     // any model call.

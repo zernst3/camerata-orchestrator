@@ -22,6 +22,8 @@ pub mod inspect_cmd;
 /// W6 / I2: `camerata integrity-gate` — evaluate a persisted scan ledger and exit non-zero
 /// when anything that should have run did not. See the module doc comment.
 pub mod integrity_gate_cmd;
+/// `camerata key check`: does the saved Anthropic API key work (#575)? One free call.
+pub mod key_cmd;
 pub mod live_demo;
 pub mod maintenance_demo;
 pub mod po_demo;

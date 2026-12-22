@@ -43,6 +43,7 @@ use camerata_server::ai_audit::agent_finder::{
     AgentRun, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room,
 };
 use camerata_server::ai_audit::BatchSeam;
+use camerata_server::key_check::with_key_check_server;
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
 use camerata_server::pinned_tools::fixtures::FakeTools;
@@ -72,16 +73,29 @@ pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
+    key_checks: KeyChecks,
 }
+
+/// Where the API key check asks (#575): a lane's fake Anthropic, by its address. With none set the
+/// check is not made at a start, because the recorded judgments stand in for the provider.
+type KeyChecks = Arc<Mutex<Option<String>>>;
 
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
-    with_agent_factory_override(
+    let key_checks = judgments
+        .key_checks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let served = with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
-    )
-    .await
+    );
+    match key_checks {
+        Some(base) => with_key_check_server(base, served).await,
+        None => served.await,
+    }
 }
 
 /// The proxy every provider client of an in-process server is pointed at. It refuses each
@@ -401,6 +415,9 @@ pub struct AppServer {
     /// What the inspection screen asks for (the Start panel lane).
     #[allow(dead_code)]
     pub screen: ScreenRequests,
+    /// See [`Self::ask_about_the_key_at`].
+    #[allow(dead_code)]
+    key_checks: KeyChecks,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
     /// The refusing proxy's count when this server started, and when its stack had opened.
@@ -462,7 +479,9 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
+        let key_checks = KeyChecks::default();
         let judgments = Judgments {
+            key_checks: key_checks.clone(),
             model: Arc::new(BatchSeam::new(batches.clone())),
             finder: {
                 let shared = finder.clone();
@@ -532,6 +551,7 @@ impl AppServer {
             finder,
             finder_gate,
             screen,
+            key_checks,
             batches,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
@@ -546,6 +566,15 @@ impl AppServer {
 }
 
 impl AppServer {
+    /// From now on the API key check asks the fake Anthropic at `base` (the key check lane).
+    #[allow(dead_code)]
+    pub fn ask_about_the_key_at(&self, base: String) {
+        *self
+            .key_checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(base);
+    }
+
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
     /// seed's. (Saving a provider key in the seed makes the app read that provider's model list.)
     pub fn opened(&self) {

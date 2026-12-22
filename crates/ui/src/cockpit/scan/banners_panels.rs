@@ -18,10 +18,16 @@ use super::*;
 /// A start refused on a rule library that did not load in full (#816) names the rule file it
 /// stopped on in `rule_file`; the banner then offers **Show**, which opens the Rules screen at
 /// that file. A refusal that names only the library folder has no file, so no Show.
+///
+/// A start refused because Anthropic could not be reached for the key check (#575) comes with the
+/// request that asked for it in `start_again`; the banner then offers **Try again**, which hands
+/// it to `on_try_again`.
 #[component]
 pub(in crate::cockpit) fn ScanJobFailedBanner(
     message: Option<String>,
     #[props(default)] rule_file: Option<RuleFileProblemView>,
+    #[props(default)] start_again: Option<StartAgain>,
+    #[props(default)] on_try_again: Option<EventHandler<StartAgain>>,
 ) -> Element {
     let nav = try_consume_context::<Signal<CockpitView>>();
     let focus = try_consume_context::<RuleFileFocus>();
@@ -31,6 +37,10 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
                 let kind = job_failure_kind(&msg);
                 // Only the refusal it came with: a file kept from an earlier failure never shows.
                 let show = rule_file.clone().filter(|_| kind == JobFailureKind::RuleLibrary);
+                let again = start_again
+                    .clone()
+                    .filter(|_| kind == JobFailureKind::KeyCheck)
+                    .zip(on_try_again);
                 rsx! {
                     div {
                         class: "onboard-gate scan-job-failed-banner",
@@ -56,6 +66,14 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
                                         }
                                     },
                                     "Show"
+                                }
+                            }
+                            if let Some((start, on_try_again)) = again {
+                                button {
+                                    id: "{TRY_START_AGAIN_ID}",
+                                    class: "btn-secondary",
+                                    onclick: move |_| on_try_again.call(start.clone()),
+                                    "Try again"
                                 }
                             }
                         }
@@ -113,6 +131,9 @@ pub(in crate::cockpit) const RULE_FILE_SHOW_ID: &str = "job-failed-show-rule-fil
 /// the mark is a dynamic attribute the click tests can find the button by.
 pub(in crate::cockpit) const CTRL_SHOW_RULE_FILE: &str = "show-rule-file";
 
+/// The html id of the failure banner's **Try again** (#575).
+pub(in crate::cockpit) const TRY_START_AGAIN_ID: &str = "job-failed-try-again";
+
 /// What kind of stop a job failure message is, which decides the heading and the hint under it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::cockpit) enum JobFailureKind {
@@ -132,6 +153,9 @@ pub(in crate::cockpit) enum JobFailureKind {
     /// The start was refused because the rule library did not load in full (#816). The
     /// server's sentence names the file or folder and what to do.
     RuleLibrary,
+    /// The start or the resume was refused because the API key check did not pass (#575). The
+    /// server's sentence says what to do.
+    KeyCheck,
     /// Any other refusal or failure: the server's own text, with no guess at the cause.
     Other,
 }
@@ -140,7 +164,7 @@ impl JobFailureKind {
     pub(in crate::cockpit) fn heading(self) -> &'static str {
         match self {
             Self::ClientLock | Self::RuleIndex => "Refused for a client engagement",
-            Self::RuleLibrary => "Inspection not started",
+            Self::RuleLibrary | Self::KeyCheck => "Inspection not started",
             Self::LostContact => "Lost contact with the scan",
             Self::Gone => "Scan no longer running",
             Self::Failed | Self::Other => "Scan failed",
@@ -152,7 +176,12 @@ impl JobFailureKind {
             Self::ClientLock => Some(
                 "Set this project to the Anthropic API with Anthropic models in its settings, then run the scan again.",
             ),
-            Self::LostContact | Self::Gone | Self::RuleLibrary | Self::RuleIndex | Self::Other => None,
+            Self::LostContact
+            | Self::Gone
+            | Self::RuleLibrary
+            | Self::KeyCheck
+            | Self::RuleIndex
+            | Self::Other => None,
             Self::Failed => Some(
                 "The background scan stopped before it could finish. Check your project's backend setup (Claude CLI on PATH, or an Anthropic API key), then retry the scan.",
             ),
@@ -194,6 +223,8 @@ pub(in crate::cockpit) fn job_failure_kind(message: &str) -> JobFailureKind {
         JobFailureKind::ClientLock
     } else if message.starts_with(RULE_LIBRARY_REFUSAL_PREFIX) {
         JobFailureKind::RuleLibrary
+    } else if message.starts_with(KEY_CHECK_NOT_STARTED) {
+        JobFailureKind::KeyCheck
     } else if mentions_backend_setup(message) {
         JobFailureKind::Failed
     } else {
