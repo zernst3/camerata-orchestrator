@@ -3,7 +3,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::fit::{as_pattern, Hole};
+use super::fit::{as_pattern, Hole, Tree};
 use super::groups::fits_well;
 use super::proof::{Goes, Map};
 use super::rewrites::{self, Sent};
@@ -208,7 +208,8 @@ impl Judge<'_> {
                 same_origin.then(|| hosts.sends(&service.folder, path))?
             })
         };
-        let opening = opening(service, path);
+        let opening = || opening(service, path);
+        *steps += service.opens.len() as u64;
         if !may_answer.is_empty() {
             if !below_base {
                 return not(Reason::BasePath);
@@ -231,7 +232,7 @@ impl Judge<'_> {
                 may_answer,
             };
             return self.fits(service, &found, proof, call, || {
-                opening.or_else(|| sent().map(|_| Reason::Rewritten))
+                opening().or_else(|| sent().map(|_| Reason::Rewritten))
             });
         }
         match sent() {
@@ -251,14 +252,14 @@ impl Judge<'_> {
             Ok(found) if !found.is_empty() => return not(Reason::OnlyLetterCase),
             Ok(_) => {}
         }
-        if let Some(why) = opening {
+        if let Some(why) = opening() {
             return not(why);
         }
         if !below_base {
             return not(Reason::BasePath);
         }
         let is_function = matches!(proof, Proof::Functions { .. });
-        if !is_function && !owns_start(service, path) || is_function && !starts_with_text(path) {
+        if !is_function && !owns_start(tree, path) || is_function && !starts_with_text(path) {
             return not(Reason::OtherPart);
         }
         if may_be_a_file(path) {
@@ -474,13 +475,8 @@ fn without_base<'p>(path: &'p [Segment], base: &str) -> Option<&'p [Segment]> {
 }
 
 /// Whether the server has an address with the same first word.
-fn owns_start(service: &Service, path: &[Segment]) -> bool {
-    let Some(Segment::Text(first)) = path.first() else {
-        return false;
-    };
-    service.routes.iter().any(
-        |route| matches!(route.pattern.0.first(), Some(Part::Text(t)) if t.eq_ignore_ascii_case(first)),
-    )
+fn owns_start(tree: &Tree, path: &[Segment]) -> bool {
+    matches!(path.first(), Some(Segment::Text(first)) if tree.starts_with(first))
 }
 
 fn starts_with_text(path: &[Segment]) -> bool {

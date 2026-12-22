@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::client_server::address::Segment;
-use crate::client_server::limits::MAX_FIT_STEPS;
+use crate::client_server::limits::{MAX_FIT_STEPS, MAX_MATCH_STEPS};
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::Route;
 
@@ -84,6 +84,11 @@ impl Tree {
         at
     }
 
+    /// Whether some address starts with this word.
+    pub(super) fn starts_with(&self, word: &str) -> bool {
+        self.nodes[0].texts.contains_key(&word.to_lowercase())
+    }
+
     /// Every route the path fits. `any_case` also takes texts that only differ in case.
     pub(super) fn routes(
         &self,
@@ -102,7 +107,8 @@ impl Tree {
                 continue;
             }
             *steps += 1;
-            if seen.len() > MAX_FIT_STEPS || open.len() > MAX_FIT_STEPS {
+            let is_long = seen.len() > MAX_FIT_STEPS || open.len() > MAX_FIT_STEPS;
+            if is_long || *steps > MAX_MATCH_STEPS {
                 return Err(TooMany);
             }
             let (at, i, inside) = state;

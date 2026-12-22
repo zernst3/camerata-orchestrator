@@ -2,6 +2,7 @@
 //! `next.config`, `vercel.json`, `netlify.toml` and `_redirects`.
 
 use crate::client_server::address::Segment;
+use crate::client_server::limits::MAX_HOST_RULES;
 use crate::client_server::server::{Destination, Rewrite};
 use crate::extract::resolver::directory_of;
 
@@ -37,6 +38,10 @@ impl Hosts {
                 "netlify.toml" => of_netlify(text),
                 "_redirects" => of_lines(text),
                 _ => continue,
+            };
+            let rules = match rules.len() {
+                0..=MAX_HOST_RULES => rules,
+                _ => vec![unknown()],
             };
             // `public/_redirects` belongs to the package around it.
             let folder = directory_of(path);

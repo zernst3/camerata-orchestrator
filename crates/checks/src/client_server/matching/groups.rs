@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::fit::{Hole, Tree};
 use crate::client_server::address::Segment;
-use crate::client_server::limits::MAX_PREFIXES;
+use crate::client_server::limits::{MAX_MATCH_STEPS, MAX_PREFIXES};
 use crate::client_server::server::pattern::Part;
 use crate::client_server::server::{Framework, Service};
 
@@ -69,6 +69,10 @@ pub(super) fn prove(
         if let Some(best) = best {
             found.insert(key.clone(), best);
         }
+    }
+    // A count that stopped halfway proves nothing.
+    if *steps > MAX_MATCH_STEPS {
+        found.clear();
     }
     found
 }

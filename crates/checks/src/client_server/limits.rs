@@ -38,6 +38,11 @@ pub const MAX_FIELDS: usize = 40;
 
 /// Steps taken to find the addresses one call fits. Past it the call is not compared.
 pub(crate) const MAX_FIT_STEPS: usize = 1_000;
+/// Steps of the matching of one repository. Past it no more calls are compared and no base address
+/// is proven.
+pub(crate) const MAX_MATCH_STEPS: u64 = 5_000_000;
+/// Rules read of one file of a host. A longer list is taken as one that is not read.
+pub(crate) const MAX_HOST_RULES: usize = 1_000;
 /// Prefixes tried for a base address that is not shown.
 pub(crate) const MAX_PREFIXES: usize = 20;
 
