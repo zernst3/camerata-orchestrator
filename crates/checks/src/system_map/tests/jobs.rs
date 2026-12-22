@@ -178,3 +178,34 @@ fn a_worker_runs_its_scheduled_function_and_two_timers_of_one_time_are_two() {
         ["caller_not_shown calls outside_service - @ mail/src/index.ts:6 x1"]
     );
 }
+
+#[test]
+fn what_a_job_does_is_not_done_by_the_address_that_registers_it() {
+    let route = "import cron from 'node-cron';\nexport async function GET() {\n  \
+                 cron.schedule('0 3 * * *', () => fetch('https://job.example/x'));\n  \
+                 return fetch('https://own.example/y');\n}";
+    let map = map_of(&[
+        (
+            "package.json",
+            r#"{ "dependencies": { "next": "15", "node-cron": "3" } }"#,
+        ),
+        ("app/api/a/route.ts", route),
+    ]);
+    assert_eq!(
+        linked(&map),
+        [
+            "0 3 * * * calls job.example @ app/api/a/route.ts:3 exact",
+            "GET /api/a calls own.example @ app/api/a/route.ts:4 exact",
+        ]
+    );
+}
+
+#[test]
+fn what_a_workflow_runs_is_said_to_be_not_shown() {
+    let flow = "name: Nightly\non:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  a:\n    steps:\n      - run: ./sweep.sh\n";
+    let map = map_of(&[(".github/workflows/nightly.yml", flow)]);
+    assert_eq!(
+        open_ends(&map),
+        ["action_not_shown calls - - @ .github/workflows/nightly.yml:4 x1"]
+    );
+}
