@@ -26,7 +26,8 @@
 //! keyword argument's or an attribute's. A name the file writes more than once keeps its entries,
 //! with the provider not determined, and so does a host another value can replace: a fallback or
 //! a conditional with a branch that names no provider host, or the default of an environment
-//! read ([`Unsettled`]).
+//! read ([`Unsettled`]). A file that uses its hosts in more places than the reader follows keeps
+//! an entry at each host it did not follow ([`not_followed`], [`super::http_names`]).
 //!
 //! Recall first: a host the reader cannot follow to a request is never dropped. The kind of call
 //! is not determined on any plain HTTP entry: no reviewed table maps a provider's URL paths to
@@ -55,6 +56,12 @@ pub(super) enum Unsettled<'n> {
     /// Another value can take its place: a fallback or a conditional on the way has a branch
     /// that names no provider host (`process.env.LLM_URL ?? "https://api.openai.com/v1"`).
     Replaceable,
+}
+
+/// The calls a host literal reaches, and whether another value can take its place on the way.
+pub(super) struct Followed<'t, 'n, K> {
+    pub(super) uses: Vec<Use<'t, 'n, K>>,
+    pub(super) replaceable: bool,
 }
 
 /// A call a host literal reaches, with what it is and why the host is not settled there, if it
@@ -171,6 +178,24 @@ pub(super) fn unfollowed(
     (
         Fact::not_determined(resolve::because(format!(
             "{why}, so the kind of call is not determined"
+        ))),
+        resolve::not_determined(format!("{why}, so the model id is not determined")),
+    )
+}
+
+/// The provider, kind and model of a host in a file that uses its hosts in more places than the
+/// reader follows ([`super::http_names`]).
+pub(super) fn not_followed(host: &ProviderHost) -> (Fact<String>, Fact<Operation>, ModelId) {
+    let why = format!(
+        "the file uses the model API host {} in more places than this extractor follows",
+        shown(std::slice::from_ref(host))
+    );
+    (
+        resolve::provider_not_determined(format!(
+            "{why}, so the provider at its requests is not determined"
+        )),
+        Fact::not_determined(resolve::because(format!(
+            "{why}, so it is listed at the host and its kind is not determined"
         ))),
         resolve::not_determined(format!("{why}, so the model id is not determined")),
     )

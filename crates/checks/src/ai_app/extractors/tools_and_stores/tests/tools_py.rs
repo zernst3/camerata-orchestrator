@@ -332,15 +332,15 @@ def answer(messages):
     }
 }
 
-/// The same shape in Python, with `*`.
+/// The same shape in Python, with `+`.
 #[test]
 fn a_list_put_together_from_too_many_values_is_not_enumerated_py() {
     let mut source = String::from(
         "from openai import OpenAI\n\nclient = OpenAI()\n\ndef answer():\n    t0 = [{\"type\": \"function\", \"function\": {\"name\": \"search_orders\"}}]\n",
     );
     for i in 1..8 {
-        let spread = vec![format!("*t{}", i - 1); 10].join(", ");
-        source.push_str(&format!("    t{i} = [{spread}]\n"));
+        let sum = vec![format!("t{}", i - 1); 8].join(" + ");
+        source.push_str(&format!("    t{i} = {sum}\n"));
     }
     source.push_str(
         "    return client.chat.completions.create(model=\"acme-chat-4\", messages=[], tools=t7)\n",

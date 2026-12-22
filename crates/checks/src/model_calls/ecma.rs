@@ -5,7 +5,7 @@
 //! matches it against the table ([`super::table`]). The model id is then resolved by
 //! [`super::ecma_values`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -980,22 +980,34 @@ fn listed_rows(module: &str) -> Vec<&'static Sdk> {
         .collect()
 }
 
-/// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const`,
-/// `var`, loop variable, `catch` parameter, function or class in its body, outside the functions
-/// nested in it. A name a pattern binds (`{ payload }`) counts.
+/// Whether `function` declares the variable `name` itself ([`declared_names`]).
 pub(super) fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
-    if name.contains('.') {
-        return false;
-    }
-    fn walk(node: Node<'_>, name: &str, source: &str) -> bool {
+    !name.contains('.') && each_declared(function, source, &mut |declared| declared == name)
+}
+
+/// The variables `function` declares itself: its parameters, and each `let`, `const`, `var`, loop
+/// variable, `catch` parameter, function and class in its body, outside the functions nested in
+/// it. A name a pattern binds (`{ payload }`) counts.
+pub(super) fn declared_names(function: Node<'_>, source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    each_declared(function, source, &mut |declared| {
+        names.insert(declared.to_string());
+        false
+    });
+    names
+}
+
+/// Hand each variable `function` declares itself to `found`, until it says to stop.
+fn each_declared(function: Node<'_>, source: &str, found: &mut dyn FnMut(&str) -> bool) -> bool {
+    fn walk(node: Node<'_>, source: &str, found: &mut dyn FnMut(&str) -> bool) -> bool {
         named_children(node).into_iter().any(|child| {
             if crate::extract::ecma_walk::is_function_like(child) {
                 return child.kind().ends_with("function_declaration")
                     && child
                         .child_by_field_name("name")
-                        .is_some_and(|n| text(n, source) == name);
+                        .is_some_and(|n| found(text(n, source)));
             }
-            declares(child, name, source) || walk(child, name, source)
+            (declares(child) && found(text(child, source))) || walk(child, source, found)
         })
     }
     let params = function
@@ -1004,17 +1016,17 @@ pub(super) fn function_declares(function: Node<'_>, name: &str, source: &str) ->
     let in_params = params.is_some_and(|p| {
         descendants(p)
             .into_iter()
-            .any(|n| declares(n, name, source) || (n.id() == p.id() && text(n, source) == name))
+            .any(|n| (declares(n) || n.id() == p.id()) && found(text(n, source)))
     });
     in_params
         || function
             .child_by_field_name("body")
-            .is_some_and(|body| walk(body, name, source))
+            .is_some_and(|body| walk(body, source, found))
 }
 
-/// Whether `node` is the name `name` where it is bound: in a declarator, a parameter, a pattern,
-/// a `catch` or the head of a `for (const name of ..)` loop.
-fn declares(node: Node<'_>, name: &str, source: &str) -> bool {
+/// Whether `node` is a name where it is bound: in a declarator, a parameter, a pattern, a
+/// `catch` or the head of a `for (const name of ..)` loop.
+fn declares(node: Node<'_>) -> bool {
     let loop_variable = || {
         node.parent().is_some_and(|p| {
             p.kind() == "for_in_statement"
@@ -1026,8 +1038,7 @@ fn declares(node: Node<'_>, name: &str, source: &str) -> bool {
     matches!(
         node.kind(),
         "identifier" | "shorthand_property_identifier_pattern"
-    ) && text(node, source) == name
-        && (crate::extract::ecma_walk::is_binding_position(node) || loop_variable())
+    ) && (crate::extract::ecma_walk::is_binding_position(node) || loop_variable())
 }
 
 impl Imports {
