@@ -155,6 +155,21 @@ const FIXES: &[Fix] = &[
             "The key is to do the patching in the right namespace. patch where",
         ],
     },
+    Fix {
+        rule: "PYTHON-TESTING-NO-FLAKY-1",
+        silent: &[
+            "A file under `tmp_path` and a database that a fixture creates and resets are controlled already",
+            "An integration test may talk to a real service that its own setup starts",
+        ],
+        reported: &[
+            "whose value can change the outcome of an assertion",
+            "Tests must not depend on execution order",
+        ],
+        gone: &[
+            "mocks or overrides all sources of non-determinism (datetime.now, random, uuid4, network, filesystem) before acting",
+            "pytest documentation recommends running the suite with pytest-randomly",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
