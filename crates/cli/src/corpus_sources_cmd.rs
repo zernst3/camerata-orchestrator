@@ -10,14 +10,14 @@
 //!
 //! The logic lives in `camerata-source-check`; this module is the thin operator surface.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use camerata_rules::{corpus_path, load_corpus_lenient};
+use camerata_rules::{corpus_path, load_corpus_lenient, DEFAULT_CORPUS_PATH};
 use camerata_source_check::{
     render_json, render_text, run_check, sidecar_path, AcceptSpec, AcceptTarget, AcceptedChange,
-    CheckConfig, HttpFetcher, SidecarLock, SourceHashes,
+    CheckConfig, HttpFetcher, SidecarLock, SourceCheckReport, SourceHashes,
 };
 
 /// Seconds a single request may take before the URL counts as unreachable.
@@ -44,6 +44,8 @@ pub struct CheckSourcesArgs {
     pub sidecar: Option<PathBuf>,
     /// Do not write the sidecar back (a dry run that records nothing).
     pub no_save: bool,
+    /// Fail after the report when any cited source did not check out.
+    pub strict: bool,
     /// Pause between two requests to the same host, in milliseconds.
     pub delay_ms: u64,
     /// Cited URLs (anchor included) whose changed section was reviewed and is accepted.
@@ -88,6 +90,21 @@ enum SaveDecision {
     /// Some rule files did not load, so their URLs would look "no longer cited" and the save
     /// would erase their baselines and unreviewed changes. Nothing is written.
     RefuseCorpusErrors(usize),
+}
+
+/// `--strict`: an error naming what is unresolved, unless every cited source checked out. Without
+/// the flag the findings are in the report only.
+fn strict_verdict(report: &SourceCheckReport, load_errors: usize, strict: bool) -> Result<()> {
+    let mut unresolved = report.unresolved();
+    if load_errors > 0 {
+        unresolved.push(format!(
+            "{load_errors} corpus file(s) that did not load, so their links went unchecked"
+        ));
+    }
+    if strict && !unresolved.is_empty() {
+        anyhow::bail!("not every cited source works: {}", unresolved.join(", "));
+    }
+    Ok(())
 }
 
 /// Decide whether the run may save the sidecar. A corpus that loaded with errors never may.
@@ -192,7 +209,7 @@ pub async fn run_corpus_check_sources(args: CheckSourcesArgs) -> Result<()> {
             );
         }
     }
-    Ok(())
+    strict_verdict(&report, errors.len(), args.strict)
 }
 
 /// The run settings, with today's UTC date (the one clock read).
@@ -201,6 +218,9 @@ fn check_config(delay_ms: u64) -> CheckConfig {
         today: chrono::Utc::now().format("%Y-%m-%d").to_string(),
         delay: Duration::from_millis(delay_ms),
         max_parallel_hosts: PARALLEL_HOSTS,
+        // <root>/crates/rules/principles. Rules cite this repository's own documents, so an
+        // overridden corpus path does not move the root.
+        repo_root: Path::new(DEFAULT_CORPUS_PATH).join("../../.."),
     }
 }
 
@@ -331,5 +351,40 @@ mod tests {
             "{}",
             cfg.today
         );
+    }
+
+    // ── --strict ────────────────────────────────────────────────────────────
+
+    fn report_with(dead: usize, unreachable: usize) -> camerata_source_check::SourceCheckReport {
+        let mut report = camerata_source_check::SourceCheckReport::default();
+        report.counts.dead = dead;
+        report.counts.unreachable = unreachable;
+        report
+    }
+
+    #[test]
+    fn strict_fails_and_names_what_is_unresolved() {
+        let err = strict_verdict(&report_with(2, 5), 0, true).expect_err("two dead links");
+        let text = err.to_string();
+        assert!(text.contains("2 dead links"), "{text}");
+        assert!(text.contains("5 links with no verdict"), "{text}");
+    }
+
+    #[test]
+    fn strict_passes_a_clean_report_and_a_plain_run_never_fails_on_findings() {
+        assert!(strict_verdict(&report_with(0, 0), 0, true).is_ok());
+        assert!(strict_verdict(&report_with(2, 5), 0, false).is_ok());
+    }
+
+    #[test]
+    fn strict_fails_when_a_rule_file_did_not_load_because_its_links_went_unchecked() {
+        let err = strict_verdict(&report_with(0, 0), 1, true).expect_err("a rule file is missing");
+        assert!(err.to_string().contains("1 corpus file(s)"), "{err}");
+        assert!(strict_verdict(&report_with(0, 0), 1, false).is_ok());
+    }
+
+    #[test]
+    fn repository_documents_are_looked_up_from_the_repository_root() {
+        assert!(check_config(0).repo_root.join("AGENTS.md").is_file());
     }
 }
