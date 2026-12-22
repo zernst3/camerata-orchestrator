@@ -21,6 +21,7 @@ use camerata_api_types::rewrite_advisory::terms_in;
 
 use super::archive::{read_zip_entries, xlsx_cells, xlsx_strings};
 use super::report::Problem;
+use super::sweeps::{Member, Sweep, Sweeps};
 use super::text_style::PdfText;
 
 /// The problems for the terms found in `text`, one per term.
@@ -45,7 +46,7 @@ pub fn text_problems(file: &str, location: &str, text: &str) -> Vec<Problem> {
 /// footers), then its cells and shared strings for any term no part showed whole: a rich-text
 /// string can split a phrase across runs in the XML, and the cell text joins them. A term is
 /// reported once per place it is found.
-fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
+pub(super) fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
     let mut problems = Vec::new();
     match read_zip_entries(bytes) {
         Ok(parts) => {
@@ -98,7 +99,7 @@ fn xlsx_problems(file: &str, bytes: &[u8]) -> Vec<Problem> {
 
 /// A PDF member, from its text: the caller's extraction when it has one, else the pages read
 /// once for the archive pass.
-fn pdf_problems(file: &str, bytes: &[u8], read: Option<&PdfText>) -> Vec<Problem> {
+pub(super) fn pdf_problems(file: &str, bytes: &[u8], read: Option<&PdfText>) -> Vec<Problem> {
     match read {
         Some(PdfText::Pages(pages)) => pages
             .iter()
@@ -121,31 +122,42 @@ fn pdf_problems(file: &str, bytes: &[u8], read: Option<&PdfText>) -> Vec<Problem
     }
 }
 
-/// Every member of the archive. `pdf_text` is the caller's own extraction of the PDF's text (the
+/// Every member of the archive, each read once per package ([`super::sweeps`]). `pdf_text` is the caller's own extraction of the PDF's text (the
 /// CLI's `release-gate`); `pdf_pages` is the archive pass's own reading of each PDF member, by
 /// name, when the caller has none.
-pub fn archive_problems(
-    entries: &BTreeMap<String, Vec<u8>>,
+pub(super) fn archive_problems(
+    members: &[Member<'_>],
+    pdf_text: Option<&str>,
+    pdf_pages: &BTreeMap<String, PdfText>,
+    sweeps: &Sweeps,
+) -> Vec<Problem> {
+    members
+        .iter()
+        .flat_map(|member| {
+            sweeps.of(Sweep::OperatorOnly, member, "", || {
+                member_problems(member.name, member.bytes, pdf_text, pdf_pages)
+            })
+        })
+        .collect()
+}
+
+/// One member, by kind, and its name.
+fn member_problems(
+    name: &str,
+    bytes: &[u8],
     pdf_text: Option<&str>,
     pdf_pages: &BTreeMap<String, PdfText>,
 ) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    for (name, bytes) in entries {
-        problems.extend(text_problems("(archive member name)", "file name", name));
-        if name.ends_with(".xlsx") {
-            problems.extend(xlsx_problems(name, bytes));
-        } else if name.ends_with(".pdf") {
-            match pdf_text {
-                Some(text) => problems.extend(text_problems(name, "PDF text", text)),
-                None => problems.extend(pdf_problems(name, bytes, pdf_pages.get(name))),
-            }
-        } else {
-            problems.extend(text_problems(
-                name,
-                "file text",
-                &String::from_utf8_lossy(bytes),
-            ));
+    let mut problems = text_problems("(archive member name)", "file name", name);
+    problems.extend(if name.ends_with(".xlsx") {
+        xlsx_problems(name, bytes)
+    } else if name.ends_with(".pdf") {
+        match pdf_text {
+            Some(text) => text_problems(name, "PDF text", text),
+            None => pdf_problems(name, bytes, pdf_pages.get(name)),
         }
-    }
+    } else {
+        text_problems(name, "file text", &String::from_utf8_lossy(bytes))
+    });
     problems
 }

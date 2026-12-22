@@ -36,6 +36,27 @@ pub fn dataset_30k() -> ReviewDataSet {
     build(&Params::scale_30k(SEED))
 }
 
+/// Read the first page of every sub-group, the way the live lane does (three at a time through
+/// its feed), until nothing is left in line. A sub-group `state` already holds is left as it is.
+pub fn read_first_pages(
+    ds: &ReviewDataSet,
+    index: &crate::tree::state::TreeIndex,
+    state: &mut crate::tree::state::TreeState,
+) {
+    loop {
+        let batch = crate::tree::table::first_pages_to_read(index, state);
+        if batch.is_empty() {
+            break;
+        }
+        for r in batch {
+            state.feed.finished(&r.node);
+            if let Some(page) = ds.sites_page(&r.node, r.cursor.as_deref(), r.limit) {
+                state.apply_page(&page);
+            }
+        }
+    }
+}
+
 /// A view that may still be loading or may have failed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Loaded<T> {

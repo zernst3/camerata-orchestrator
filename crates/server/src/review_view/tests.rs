@@ -1976,12 +1976,12 @@ fn the_cache_key_changes_with_the_engine_version_the_corpus_free_inputs_and_the_
 }
 
 /// The speed budget of the first review shell with the Fix counts on 30,000 sites, in reference
-/// units of the work meter (`work_meter.rs`). Quiet, the first shell costs about 10,300 units on
-/// a 4 core Linux machine (about 27 s of wall time in a debug build); the budget keeps the old
-/// 60 s bound's headroom over that (2.2 times). Measured against work the same machine does over
+/// units of the work meter (`work_meter.rs`). The first shell costs about 4,600 to 5,300 units on
+/// a 4 core Linux machine (about 18 s of wall time in a debug build); the budget is 2.2 times that,
+/// the headroom it always had. Before #683 it cost about 10,300 and the budget was 23,000. Measured against work the same machine does over
 /// the same window, it does not move with the machine's load the way wall time does (#629: the
 /// 60 s bound failed at 60.85 s on a busy CI runner).
-const FIX_SHELL_BUDGET_UNITS: u64 = 23_000;
+const FIX_SHELL_BUDGET_UNITS: u64 = 11_700;
 
 #[test]
 fn the_fix_counts_of_a_thirty_thousand_site_review_shell_are_worked_out_once() {

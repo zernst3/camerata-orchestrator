@@ -170,12 +170,18 @@ fn save_the_inspection(project: &SeededProject) {
 }
 
 /// Open the saved inspection's Queue.
-fn open_saved_queue() -> Stack {
+pub(super) fn open_saved_queue() -> Stack {
     open_queue_of(Stack::open_app(QUEUE_CONTROLS))
 }
 
 /// Open the Queue of the saved inspection in `stack`, from the Projects home.
 fn open_queue_of(stack: Stack) -> Stack {
+    reach_saved_queue(&stack);
+    stack
+}
+
+/// From the Projects home (the first load, or a reload), open the saved inspection's Queue.
+pub(super) fn reach_saved_queue(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
@@ -185,7 +191,6 @@ fn open_queue_of(stack: Stack) -> Stack {
         "the deviation rule's header",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
     );
-    stack
 }
 
 #[test]

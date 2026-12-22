@@ -18,9 +18,11 @@ use std::collections::{BTreeMap, HashSet};
 
 use camerata_secrets::KeyValueSet;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::archive::{xlsx_cells, xlsx_extra_texts, xlsx_header_footers, xlsx_strings};
 use super::report::Problem;
+use super::sweeps::{Member, Sweep, Sweeps};
 use super::text_style::{self, PdfText};
 use crate::key_values::{hit_message, KeyValueRecord};
 
@@ -236,8 +238,75 @@ fn pdf_file(fp: &mut FileProblems<'_>, read: &PdfText) {
     }
 }
 
-/// Every problem of the package: its members (by kind) and their names, and the PDF's data.
+/// Every problem of the package: its members (by kind) and their names, and the PDF's data, each
+/// read once per package for one record ([`super::sweeps`]). `pdf_pages` is the pass's own reading
+/// of each PDF member; one it does not hold is read here.
 pub(super) fn package_problems(
+    record: &KeyValueRecord,
+    members: &[Member<'_>],
+    pdf_pages: &BTreeMap<String, PdfText>,
+    data: &Member<'_>,
+    sweeps: &Sweeps,
+) -> Vec<Problem> {
+    let set = match record.for_export() {
+        Ok(None) => return Vec::new(),
+        Ok(Some(set)) => set,
+        Err(why) => return vec![Problem::new("(package)", "key values", why, None)],
+    };
+    // The values an answer was held against are part of its question: another record has none.
+    let against = match serde_json::to_vec(record) {
+        Ok(saved) => format!("{:x?}", Sha256::digest(&saved)),
+        Err(e) => {
+            let why = format!("the key values recorded with this inspection cannot be read: {e}");
+            return vec![Problem::new("(package)", "key values", why, None)];
+        }
+    };
+    let mut problems = sweeps.of(Sweep::KeyValues, data, &against, || {
+        let mut fp = FileProblems::new(set, data.name);
+        json_file(&mut fp, data.bytes);
+        fp.problems
+    });
+    for member in members {
+        problems.extend(sweeps.of(Sweep::KeyValues, member, &against, || {
+            member_problems(set, member.name, member.bytes, pdf_pages)
+        }));
+    }
+    problems
+}
+
+/// One member, by kind, and its name.
+fn member_problems(
+    set: &KeyValueSet,
+    name: &str,
+    bytes: &[u8],
+    pdf_pages: &BTreeMap<String, PdfText>,
+) -> Vec<Problem> {
+    let mut names = FileProblems::new(set, "(archive member name)");
+    names.read("the name of a member", name);
+    let mut fp = FileProblems::new(set, &names.label(name));
+    if name.ends_with(".xlsx") {
+        xlsx_file(&mut fp, bytes);
+    } else if name.ends_with(".json") {
+        json_file(&mut fp, bytes);
+    } else if name.ends_with(".csv") {
+        csv_file(&mut fp, bytes);
+    } else if name.ends_with(".pdf") {
+        match pdf_pages.get(name) {
+            Some(read) => pdf_file(&mut fp, read),
+            None => pdf_file(&mut fp, &text_style::pdf_text(bytes)),
+        }
+    } else {
+        fp.read("", &String::from_utf8_lossy(bytes));
+    }
+    let mut problems = names.problems;
+    problems.extend(fp.problems);
+    problems
+}
+
+/// The sweep as it was before #1715, every file read on every pass: the judge
+/// `sweeps_tests` holds [`package_problems`] to.
+#[cfg(test)]
+pub(super) fn package_problems_reading_every_file(
     record: &KeyValueRecord,
     entries: &BTreeMap<String, Vec<u8>>,
     data_json: &str,
