@@ -73,7 +73,7 @@ the texts as they were found. This table says what the rules say now.
 
 | No. | Now | Condition that was added to the recommendation |
 |---|---|---|
-| A2 | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 reports only across a boundary that the app has | The check in code measures the two thirds as well, by the database calls. It stays silent where it can read none. |
+| A2 | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 reports only across a boundary that the app has | The check in code measures the two thirds as well, by the database calls. Seeds, scripts, migrations and tests do not count. It stays silent where it can read none. |
 | A10 | ARCH-EXACT-DECIMALS-1 reports computing with a fraction, not reading it | Turning a price into cents is fine where the column has as many decimals as the currency. Text from a driver may be shown and saved. Comparing two values as they were read is fine too. |
 | A13 | UI-STATE-SHAPE-1 excepts a local time | The check in code of UI-UTC-DATES-1 stays silent for the same shape. |
 | A14 | ARCH-MIDDLEWARE-FIRST-1 reports a gap, not a repetition | ARCH-STRUCTURED-ERRORS-1 asks for one shape, not for one place. A missing access check stays with the authorization rule. |
@@ -81,7 +81,7 @@ the texts as they were found. This table says what the rules say now.
 | A18 | ARCH-API-DTOS-1 and ARCH-REPO-RETURNS-DOMAIN-1 say that the answer names its fields | The request takes only the fields that the caller may set. |
 | A21 | ARCH-OBSERVABILITY-SILENT-FAILURE-1 and JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 accept an error that the person sees | A comment is never enough for a write. The server also logs an unexpected failure. |
 | A25 | SQL-DB-INDEX-1 accepts a missing index on a short fixed list | SQL-DB-INDEX-2 never reports an index on a foreign key. |
-| B2 | ARCH-BOUNDED-LIST-READS-1 accepts the children of a limited page | Only where one parent has few by its nature. |
+| B2 | ARCH-BOUNDED-LIST-READS-1 accepts the children of a limited page | Only where one parent has few by its nature, and only while a page of them stays far below the cap on rows of the platform (1,000 on Supabase). |
 | B10 | The fix of ARCH-NO-LEAKY-ERROR-DETAILS-1 logs named fields | No `detail` or `details`, and no message that can repeat a customer's value. |
 
 Each number has a folder in `crates/rules/tests/fixtures/rule_pairs` with made-up apps: correct ones that stay silent and an

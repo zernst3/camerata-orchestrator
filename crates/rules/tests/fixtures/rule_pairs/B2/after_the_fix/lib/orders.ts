@@ -1,6 +1,6 @@
 import { supabaseServer } from "./supabase-server";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
 
 /** One page of the signed in customer's orders, newest first, each with its items. */
 export async function ordersPage(customerId: string, page: number) {
