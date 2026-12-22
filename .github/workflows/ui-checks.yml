@@ -73,6 +73,10 @@ name: UI checks (Linux)
 # Every merge into the integration branch and main still runs all of it, so a change that breaks a
 # screen from somewhere else is found right after it lands, and before any release. A landing batch
 # touches these paths in practice and is checked whole.
+# The whole server and the command line tool are on the list because the click-throughs run against
+# the one and start the other: one wrong number in any of its files shows on a screen. Not on it:
+# documents, rule texts and the crates the server is built from (checks, llm, rules), which the run
+# after the merge covers. scripts/test-ui-checks-workflow.sh holds the list to this.
 on:
   pull_request:
     branches: [main, feat/audit-report-export]
@@ -83,16 +87,16 @@ on:
       - "crates/app-core/**"
       - "crates/worktracker/**"
       - "crates/test-env/**"
-      - "crates/server/src/lib.rs"
-      - "crates/server/src/seed.rs"
-      - "crates/server/src/review_tree/**"
-      - "crates/server/src/review_tree.rs"
-      - "crates/server/src/kept_review/**"
-      - "crates/server/src/kept_review.rs"
-      - "crates/server/src/draft.rs"
+      - "crates/server/src/**"
+      - "crates/server/Cargo.toml"
+      - "crates/server/build.rs"
+      - "crates/cli/**"
       - "ci/test-image/**"
       - "scripts/in-test-image.sh"
       - "scripts/ui-shard.sh"
+      - "scripts/ui-build-artifact.sh"
+      - "scripts/ci-gate.sh"
+      - "scripts/ci-free-disk.sh"
       - "scripts/ci-visual-linux.sh"
       - "Cargo.toml"
       - "Cargo.lock"
