@@ -546,6 +546,7 @@ fn the_merge_picker_lists_the_possible_duplicate_first_and_marks_the_pick() {
         rule_id: other.rule_id.clone(),
         path: other.path.clone(),
         line: other.line,
+        group_id: String::new(),
     });
     let draft = MergeDraft {
         query: String::new(),
@@ -1438,6 +1439,7 @@ fn thrown_out_row() -> SiteRow {
         path: "src/other.rs".to_string(),
         line: 9,
         hint: "same line".to_string(),
+        group_id: String::new(),
     });
     row
 }

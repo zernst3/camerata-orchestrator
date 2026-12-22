@@ -1106,13 +1106,35 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
     }
 }
 
-/// Persist the current onboarding draft (best-effort; failure is non-fatal).
-pub(in crate::cockpit) async fn save_onboarding_draft(draft: &OnboardingDraft) {
-    let _ = reqwest::Client::new()
+/// The sentence in a refused save's reply (`{"ok": false, "message": "..."}`), or a plain line
+/// naming the status when the reply has none.
+pub(in crate::cockpit) fn refusal_message(status: u16, body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("message")
+                .and_then(|m| m.as_str().map(str::to_string))
+        })
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| format!("The draft was not saved (the server answered {status})."))
+}
+
+/// Persist the current onboarding draft. A network failure stays quiet (the next save tries
+/// again); a reply that refuses the draft (too large, unreadable) comes back as its sentence, so
+/// the reviewer is told that "Continue where you left off" will not have this draft (#1137).
+pub(in crate::cockpit) async fn save_onboarding_draft(draft: &OnboardingDraft) -> Option<String> {
+    let reply = reqwest::Client::new()
         .post(format!("{}/api/onboard/draft", crate::bff_base()))
         .json(draft)
         .send()
-        .await;
+        .await
+        .ok()?;
+    if reply.status().is_success() {
+        return None;
+    }
+    let status = reply.status().as_u16();
+    let body = reply.text().await.unwrap_or_default();
+    Some(refusal_message(status, &body))
 }
 
 /// Save the draft through `queue` so saves cannot cross: the server replaces the whole blob on
@@ -1126,11 +1148,14 @@ pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     >,
     draft: OnboardingDraft,
     mut after_each: impl FnMut(),
-) {
+) -> Option<String> {
     let first = queue.borrow_mut().submit(draft);
-    let Some(mut next) = first else { return };
+    let mut refused = None;
+    let Some(mut next) = first else {
+        return refused;
+    };
     loop {
-        save_onboarding_draft(&next).await;
+        refused = save_onboarding_draft(&next).await;
         after_each();
         let following = queue.borrow_mut().complete();
         match following {
@@ -1138,6 +1163,7 @@ pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
             None => break,
         }
     }
+    refused
 }
 
 /// Drop the saved draft (a fresh scan starts a new session; clearing avoids re-seeding the

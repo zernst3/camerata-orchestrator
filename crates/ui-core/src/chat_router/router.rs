@@ -265,6 +265,29 @@ pub struct Assembled {
     pub dropped: Vec<String>,
 }
 
+/// The most bytes of piece ids the "not included" note names; the rest are counted. The note
+/// is written after the budget check, so it must fit the reserve however many pieces were dropped.
+const NOTE_NAMES_BYTES: usize = 200;
+
+/// The ids joined by commas while they fit `limit` bytes, then "and N more".
+fn named_within(ids: &[String], limit: usize) -> String {
+    let mut out = String::new();
+    for (n, id) in ids.iter().enumerate() {
+        if n > 0 && out.len() + id.len() + 2 > limit {
+            out.push_str(&format!(" and {} more", ids.len() - n));
+            return out;
+        }
+        if n > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(id);
+    }
+    out
+}
+
+/// Written after a piece that was cut to fit.
+const CUT_MARKER: &str = "[cut here: too long for the budget]";
+
 /// Build the system prompt from the fixed instructions, the directory and fetched pieces, never
 /// over `budget` estimated tokens. A piece that does not fit is dropped and named; a first piece
 /// that alone is too large is cut to fit.
@@ -281,9 +304,11 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             included.push(p.id().to_string());
             continue;
         }
+        // The cut marker is part of what is written, so its tokens come out of the room: without
+        // that the cut piece overran the budget by the marker's size.
         let room = budget
             .saturating_sub(NOTE_RESERVE_TOKENS)
-            .saturating_sub(used + estimate_tokens(&head));
+            .saturating_sub(used + estimate_tokens(&head) + estimate_tokens(CUT_MARKER) + 1);
         if included.is_empty() && room > 200 {
             let max_bytes = usize::try_from(room * 4)
                 .unwrap_or(usize::MAX)
@@ -292,10 +317,7 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             while !p.text().is_char_boundary(cut) {
                 cut -= 1;
             }
-            system.push_str(&format!(
-                "{head}{}\n[cut here: too long for the budget]\n",
-                &p.text()[..cut]
-            ));
+            system.push_str(&format!("{head}{}\n{CUT_MARKER}\n", &p.text()[..cut]));
             included.push(p.id().to_string());
         } else {
             dropped.push(p.id().to_string());
@@ -305,7 +327,7 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
         system.push_str(&format!(
             "NOTE: these pieces were not included because the chat context budget is full: {}. \
              Say so if the answer needs them.\n",
-            dropped.join(", ")
+            named_within(&dropped, NOTE_NAMES_BYTES)
         ));
     }
     Assembled {

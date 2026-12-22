@@ -417,15 +417,15 @@ fn QueueTable(
         table { class: "site-table queue-table",
             colgroup {
                 col { style: "width: 40px" }
-                col { style: "width: 18%" }
-                col { style: "width: 9%" }
-                col { style: "width: 15%" }
-                col { style: "width: 16%" }
-                col { style: "width: 11%" }
+                col { style: "width: 14%" }
+                col { style: "width: 10%" }
+                col { style: "width: 10%" }
                 col { style: "width: 12%" }
-                col { style: "width: 11%" }
+                col { style: "width: 9%" }
+                col { style: "width: 13%" }
+                col { style: "width: 10%" }
                 col { style: "width: 64px" }
-                col { style: "width: 56px" }
+                col { style: "width: 64px" }
             }
             thead {
                 tr {
@@ -578,7 +578,10 @@ fn QueueRowView(
                     "{node_cell(&row)}"
                 }
             }
-            td { class: "col-loc", title: "{site.repo}", "{file_line(site)}" }
+            td { class: "col-loc", title: "{site.repo}",
+                // Cut from the left like the Tree's: the file name and the line always show.
+                span { class: "site-loc", "{file_line(site)}" }
+            }
             td { class: "col-s1", title: "{site.stage1.reason}", "{stage1_cell(site)}" }
             td { class: "col-why", title: "{why}", "{why}" }
             td { class: "col-dec",
@@ -1144,9 +1147,9 @@ pub(crate) fn QueueHost(
                     .chain(&v.below)
                     .map(|r| {
                         let node = r.node_path.last().map(|c| c.id.clone()).unwrap_or_default();
-                        (node, r.site.clone())
+                        (node, std::sync::Arc::new(r.site.clone()))
                     })
-                    .collect::<Vec<(String, SiteRow)>>()
+                    .collect::<Vec<(String, std::sync::Arc<SiteRow>)>>()
             })
             .unwrap_or_default()
     });

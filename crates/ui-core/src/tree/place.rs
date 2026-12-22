@@ -157,6 +157,7 @@ pub fn place_plan(
         ruling_scope: None,
         decided_alone: Vec::new(),
         by_name: None,
+        hidden_by_view: 0,
         head_by_name: None,
         seen: if carrier.place_members.is_empty() {
             std::iter::once(carrier.site_key.clone())
