@@ -122,6 +122,8 @@ mod tests_judge;
 #[cfg(test)]
 mod tests_key;
 #[cfg(test)]
+mod tests_pair;
+#[cfg(test)]
 mod tests_proof;
 #[cfg(test)]
 mod tests_report;

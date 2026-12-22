@@ -45,6 +45,7 @@ fn a_row_reads_with_its_counted_rule_first_and_its_other_places() {
             rules: vec!["ARCH-EXAMPLE-1".into(), "ARCH-EXAMPLE-2".into()],
             severity: "high".into(),
             kind: "defect".into(),
+            reason: String::new(),
             also: vec![AlsoAt {
                 repo: "acme/acme-x".into(),
                 path: "app/route.ts".into(),

@@ -227,15 +227,53 @@ pub fn write_notes(path: &Path, notes: &Value) -> Result<(), ProofError> {
 /// reviewer decision on the command line, so the release gate usually holds the run and writes
 /// no package; the saved run in `run/state` is what the compare reads either way.
 pub fn inspect_command(key: &ResolvedKey, built: &Path, run: &str) -> String {
+    project_command(&[&key.app, &key.twin], built, run)
+}
+
+/// One client inspection of `repos` as one project, with its data and state folders and its
+/// package under `folder`.
+fn project_command(repos: &[&str], built: &Path, folder: &str) -> String {
+    let repos: Vec<String> = repos
+        .iter()
+        .map(|r| format!("--repo {} --repo-name {OWNER}/{r}", built.join(r).display()))
+        .collect();
     format!(
-        "CAMERATA_DATA_DIR={run}/data CAMERATA_STATE_DIR={run}/state camerata inspect \
-         --repo {app_dir} --repo-name {OWNER}/{app} --repo {twin_dir} --repo-name {OWNER}/{twin} \
-         --client \"Acme Proof\" --export {run}/inspection.zip",
-        app_dir = built.join(&key.app).display(),
-        twin_dir = built.join(&key.twin).display(),
-        app = key.app,
-        twin = key.twin,
+        "CAMERATA_DATA_DIR={folder}/data CAMERATA_STATE_DIR={folder}/state camerata inspect \
+         {} --client \"Acme Proof\" --export {folder}/inspection.zip",
+        repos.join(" ")
     )
+}
+
+/// The inspections of one run of `key`. A key of one app: [`inspect_command`]. A key of an app
+/// and its server: two projects, as a client has them, the app with its server under `run/app`
+/// and the twins under `run/twin`; one project of all four would leave the app two servers to
+/// choose from.
+pub fn inspect_commands(key: &ResolvedKey, built: &Path, run: &str) -> Vec<String> {
+    match &key.with {
+        None => vec![inspect_command(key, built, run)],
+        Some(pair) => vec![
+            project_command(&[&key.app, &pair.app], built, &format!("{run}/app")),
+            project_command(&[&key.twin, &pair.twin], built, &format!("{run}/twin")),
+        ],
+    }
+}
+
+/// The compare line for runs of `key` started with [`inspect_commands`]: the state folder of
+/// each run, or the two of a run of an app and its server joined by `+` into one run.
+pub fn compare_command_of(key: &ResolvedKey, runs: &[&str], notes: &str) -> String {
+    match &key.with {
+        None => compare_command(runs, notes),
+        Some(_) => {
+            let states: Vec<String> = runs
+                .iter()
+                .map(|r| format!("{r}/app/state+{r}/twin/state"))
+                .collect();
+            format!(
+                "camerata arch-proof compare {} --json {notes}",
+                states.join(" ")
+            )
+        }
+    }
 }
 
 /// The `camerata arch-proof compare` command for runs started with [`inspect_command`]: each
@@ -271,16 +309,24 @@ pub async fn run(command: ArchProofCommand) -> i32 {
                             .map(|n| format!("<runs>/{}-{n}", key.app))
                             .collect();
                         println!();
-                        println!(
-                            "{} and {}: {DEFAULT_BAR} runs, each in its own new empty folder (make it first):",
-                            key.app, key.twin
-                        );
+                        match &key.with {
+                            None => println!(
+                                "{} and {}: {DEFAULT_BAR} runs, each in its own new empty folder (make it first):",
+                                key.app, key.twin
+                            ),
+                            Some(pair) => println!(
+                                "{} with {}, and their twins: {DEFAULT_BAR} runs of two inspections, each inspection in its own new empty folder (make them first):",
+                                key.app, pair.app
+                            ),
+                        }
                         for run in &runs {
-                            println!("{}", inspect_command(key, &into, run));
+                            for line in inspect_commands(key, &into, run) {
+                                println!("{line}");
+                            }
                         }
                         let names: Vec<&str> = runs.iter().map(String::as_str).collect();
                         let notes = format!("<private notes>/{}.json", key.app);
-                        println!("{}", compare_command(&names, &notes));
+                        println!("{}", compare_command_of(key, &names, &notes));
                     }
                     EXIT_PASS
                 }

@@ -576,3 +576,109 @@ fn an_empty_result_or_a_run_of_another_app_does_not_pass() {
     assert!(!done.all_pass, "{}", done.text);
     assert!(done.text.contains("missed:"), "{}", done.text);
 }
+
+// ── A run of two inspections (an app and its server, their twins) ───────────────────────────────
+
+fn joined(parts: &[&Path]) -> Result<super::rows::RunInput, ProofError> {
+    let whole: Vec<String> = parts.iter().map(|p| p.display().to_string()).collect();
+    super::rows::run_from_path(Path::new(&whole.join("+")))
+}
+
+fn checked(runs: Vec<super::rows::RunInput>) -> Result<Vec<String>, ProofError> {
+    let named: Vec<(String, super::rows::RunInput)> = runs
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| (format!("run-{}", i + 1), r))
+        .collect();
+    super::proof::check_runs(&named, &current(), None)
+}
+
+#[test]
+fn three_runs_of_different_inspections_each_joined_from_two_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders: Vec<PathBuf> = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let id: &'static str = Box::leak(format!("run-{n}").into_boxed_str());
+            let at: &'static str = Box::leak(format!("2026-12-20T1{i}:00:00Z").into_boxed_str());
+            run_folder(dir.path(), n, &saved(id, at))
+        })
+        .collect();
+    let runs: Vec<_> = folders
+        .chunks(2)
+        .map(|p| joined(&[&p[0], &p[1]]).unwrap())
+        .collect();
+    assert_eq!(runs[0].proof.run_id.as_deref(), Some("run-a+run-b"));
+    checked(runs).unwrap();
+}
+
+#[test]
+fn two_runs_that_share_an_inspection_are_one_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = run_folder(dir.path(), "a", &saved("run-a", "2026-12-20T10:00:00Z"));
+    let b = run_folder(dir.path(), "b", &saved("run-b", "2026-12-20T11:00:00Z"));
+    let c = run_folder(dir.path(), "c", &saved("run-c", "2026-12-20T12:00:00Z"));
+    let err = checked(vec![joined(&[&a, &b]).unwrap(), joined(&[&a, &c]).unwrap()])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("run-2 is run-1 again (the same run id run-a)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_run_joined_from_one_inspection_twice_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = run_folder(dir.path(), "a", &saved("run-a", "2026-12-20T10:00:00Z"));
+    let err = joined(&[&a, &a]).unwrap_err().to_string();
+    assert!(
+        err.contains("two of its parts are one inspection (the same run id run-a)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_joined_run_is_as_finished_as_its_least_finished_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = run_folder(dir.path(), "a", &saved("run-a", "2026-12-20T10:00:00Z"));
+    let mut half = saved("run-b", "2026-12-20T11:00:00Z");
+    half.status = "incomplete";
+    let b = run_folder(dir.path(), "b", &half);
+    let err = checked(vec![joined(&[&a, &b]).unwrap()])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("cannot be counted: it did not finish: the finder of acme-x-right failed"),
+        "{err}"
+    );
+    // A part held only for the reviewer's decisions finished.
+    let mut held = saved("run-c", "2026-12-20T12:00:00Z");
+    held.status = "incomplete";
+    held.held = true;
+    let c = run_folder(dir.path(), "c", &held);
+    checked(vec![joined(&[&a, &c]).unwrap()]).unwrap();
+}
+
+#[test]
+fn a_joined_run_whose_parts_differ_in_rule_library_or_commit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = run_folder(dir.path(), "a", &saved("run-a", "2026-12-20T10:00:00Z"));
+    let mut older = saved("run-b", "2026-12-20T11:00:00Z");
+    older.corpus = Some("0".repeat(16));
+    let b = run_folder(dir.path(), "b", &older);
+    let err = joined(&[&a, &b]).unwrap_err().to_string();
+    assert!(
+        err.contains("its parts were inspected with different rule libraries"),
+        "{err}"
+    );
+    let mut moved = saved("run-c", "2026-12-20T12:00:00Z");
+    moved.commit = "decade";
+    let c = run_folder(dir.path(), "c", &moved);
+    let err = joined(&[&a, &c]).unwrap_err().to_string();
+    assert!(
+        err.contains("its parts read acme-x at c0ffee and at decade"),
+        "{err}"
+    );
+}
