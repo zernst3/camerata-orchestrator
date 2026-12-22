@@ -19,6 +19,8 @@
 //!     the PRODUCTION checker falls back to its name-heuristic tier — same `needs-review`
 //!     grade the deleted interim lexical checker emitted, proving the supersession is
 //!     behavior-preserving for an unconfigured repo)
+//!   - `src/repositories/orgs.rs` (the layer the handler above goes around: two of the three
+//!     database calls go through it, which is what makes the third one a finding)
 
 use std::path::Path;
 

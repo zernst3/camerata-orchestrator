@@ -10,6 +10,12 @@
 //! table adds `toLocaleTimeString(` to the same family). A call to any of these in feature
 //! code should instead go through the project's single centralized date-rendering helper.
 //!
+//! Three shapes are NOT reported, because none renders a date in an unstated zone:
+//! - `toLocaleString(` with a number-only option such as `style` or `maximumFractionDigits`: it
+//!   formats a number;
+//! - any of the four calls with a `timeZone` option;
+//! - `Intl.DateTimeFormat().resolvedOptions()`, which only reads the viewer's own zone.
+//!
 //! # Why every finding here is `needs-review`, not a hard verdict
 //!
 //! The production design (`.camerata/architecture.toml`'s `[helpers].date_helper`, §3 of the
@@ -28,6 +34,23 @@ use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, 
 pub const RULE_UI_UTC_DATES: &str = "UI-UTC-DATES-1";
 
 const RULE_IDS: &[&str] = &[RULE_UI_UTC_DATES];
+
+/// Options only NUMBER formatting takes. `Number.prototype.toLocaleString` shares its name with
+/// the date method, so a call that passes one of these formats a number, not a date.
+const NUMBER_OPTIONS: &[&str] = &[
+    "style",
+    "currency",
+    "minimumFractionDigits",
+    "maximumFractionDigits",
+    "minimumIntegerDigits",
+    "minimumSignificantDigits",
+    "maximumSignificantDigits",
+    "useGrouping",
+    "notation",
+];
+
+/// How many lines a call's argument list may span before it is treated as unreadable.
+const MAX_CALL_LINES: usize = 20;
 
 const INTEREST_GLOBS: &[&str] = &["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx"];
 
@@ -76,15 +99,22 @@ impl ArchChecker for UtcDatesChecker {
 fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     let mut violations = Vec::new();
     let mut in_block_comment = false;
-
-    for (idx, raw_line) in content.lines().enumerate() {
-        let line_no = idx + 1;
+    let mut lines: Vec<String> = Vec::new();
+    for raw_line in content.lines() {
         let (code, next_in_block) = strip_comments(raw_line, in_block_comment);
         in_block_comment = next_in_block;
+        lines.push(code);
+    }
+
+    for (idx, code) in lines.iter().enumerate() {
+        let line_no = idx + 1;
 
         for call in FORBIDDEN_CALLS {
-            if let Some(rel) = code.find(call) {
-                let col_context = &code[rel..];
+            let reported = code.match_indices(call).any(|(at, _)| {
+                let after_open = &code[at + call.len()..];
+                !renders_no_unstated_zone(call, after_open, &lines[idx + 1..])
+            });
+            if reported {
                 violations.push(ArchViolation {
                     grade: ViolationGrade::Defect,
                     rule_id: RULE_UI_UTC_DATES.to_string(),
@@ -104,13 +134,76 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
                         call.trim_end_matches('(')
                     ),
                 });
-                let _ = col_context; // reserved: column-level detail not surfaced today
                 break; // one violation per line is enough to flag it
             }
         }
     }
 
     violations
+}
+
+/// True when this one call cannot render a date in an unstated time zone (the three shapes in the
+/// module doc). `after_open` is the rest of the line after the call's `(`, `following` the lines
+/// below it. An argument list that cannot be read to its end is never exempt.
+fn renders_no_unstated_zone(call: &str, after_open: &str, following: &[String]) -> bool {
+    let Some((args, rest)) = call_arguments(after_open, following) else {
+        return false;
+    };
+    if names_option(&args, "timeZone") {
+        return true;
+    }
+    match call {
+        "toLocaleString(" => NUMBER_OPTIONS.iter().any(|o| names_option(&args, o)),
+        "Intl.DateTimeFormat(" => rest.trim_start().starts_with(".resolvedOptions("),
+        _ => false,
+    }
+}
+
+/// The text between a call's parentheses and what follows its `)` on that line. String contents
+/// are dropped, so a bracket or an option name inside a string counts for nothing. `None` when the
+/// call does not close within [`MAX_CALL_LINES`].
+fn call_arguments(after_open: &str, following: &[String]) -> Option<(String, String)> {
+    let mut args = String::new();
+    let mut depth = 1usize;
+    let mut quote: Option<char> = None;
+    let lines = std::iter::once(after_open).chain(following.iter().map(String::as_str));
+    for line in lines.take(MAX_CALL_LINES) {
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            match (quote, c) {
+                (Some(_), '\\') => {
+                    chars.next();
+                }
+                (Some(q), _) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '\'' | '"' | '`') => quote = Some(c),
+                (None, '(') => {
+                    depth += 1;
+                    args.push(c);
+                }
+                (None, ')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((args, chars.collect()));
+                    }
+                    args.push(c);
+                }
+                (None, _) => args.push(c),
+            }
+        }
+        args.push('\n');
+    }
+    None
+}
+
+/// Whether `args` holds the option `name` as an object key: `name:`, or the shorthand `name` that
+/// ends at `,` or `}`. A longer name (`timeZoneName`) and a property read (`x.style`) do not count.
+fn names_option(args: &str, name: &str) -> bool {
+    args.match_indices(name).any(|(at, _)| {
+        let before = args[..at].trim_end().chars().next_back();
+        let after = args[at + name.len()..].trim_start().chars().next();
+        matches!(before, Some('{' | ',')) && matches!(after, Some(':' | ',' | '}'))
+    })
 }
 
 /// Strip a trailing `//` line comment and any `/* ... */` block-comment span from `line`,
@@ -258,6 +351,82 @@ mod tests {
             ("apps/ui/.next/static/chunk.js", "x.toLocaleString();\n"),
         ]);
         assert!(UtcDatesChecker.check(&view(&f)).is_empty());
+    }
+
+    /// Every line here formats a number, or only reads the viewer's time zone, or names the zone
+    /// itself: none of them renders a date in an unstated zone.
+    #[test]
+    fn number_formatting_and_an_explicit_time_zone_are_not_reported() {
+        for line in [
+            "const price = total.toLocaleString('en-US', { style: 'currency', currency: 'USD' });",
+            "const rate = ratio.toLocaleString(undefined, { maximumFractionDigits: 2 });",
+            "const price = total.toLocaleString('de-DE', {\n  style: 'currency',\n  currency: 'EUR',\n});",
+            "const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;",
+            "const f = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: zone });",
+            "const f = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone });",
+            "const d = new Date(x).toLocaleString('en-US', { timeZone: 'UTC' });",
+            "const d = new Date(x).toLocaleDateString('en-US', { timeZone: zone, dateStyle: 'medium' });",
+            "const d = new Date(x).toLocaleTimeString('en-US', { timeZone });",
+        ] {
+            let f = files(vec![("src/Total.tsx", line)]);
+            let vs = UtcDatesChecker.check(&view(&f));
+            assert!(vs.is_empty(), "{line}: {vs:#?}");
+        }
+    }
+
+    /// The near neighbors of the lines above, which must stay reported.
+    #[test]
+    fn a_date_in_an_unstated_zone_is_still_reported() {
+        for (line, at) in [
+            (
+                "const d = order.createdAt.toLocaleString('en-US', { dateStyle: 'medium' });",
+                1,
+            ),
+            (
+                "const d = order.createdAt.toLocaleString('en-US', options);",
+                1,
+            ),
+            (
+                "const f = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' });",
+                1,
+            ),
+            (
+                "const f = new Intl.DateTimeFormat('en-US', {\n  dateStyle: 'medium',\n});",
+                1,
+            ),
+            (
+                "const d = new Date(x).toLocaleDateString('en-US', { timeZoneName: 'short' });",
+                1,
+            ),
+            (
+                "const d = new Date(x).toLocaleTimeString('en-US', { style: 'short' });",
+                1,
+            ),
+            // A number on the same line does not hide the date next to it.
+            (
+                "const s = n.toLocaleString('en', { style: 'percent' }) + d.toLocaleString();",
+                1,
+            ),
+            // Styling around the call is not an option of the call.
+            (
+                "const c = <p style={{ color }}>{d.toLocaleString()}</p>;",
+                1,
+            ),
+            // An option of the NEXT call says nothing about this one.
+            (
+                "d.toLocaleString();\nn.toLocaleString('en', { style: 'percent' });",
+                1,
+            ),
+            // A parenthesis inside a string does not end or extend the call.
+            ("log('(', d.toLocaleString(')'), { style: 'x' });", 1),
+            // An unfinished call is reported, not guessed at.
+            ("d.toLocaleString('en', { style: 'percent'", 1),
+        ] {
+            let f = files(vec![("src/Row.tsx", line)]);
+            let vs = UtcDatesChecker.check(&view(&f));
+            assert_eq!(vs.len(), 1, "{line}: {vs:#?}");
+            assert_eq!(vs[0].line, at, "{line}");
+        }
     }
 
     #[test]

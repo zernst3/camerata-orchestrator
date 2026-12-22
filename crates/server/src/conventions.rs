@@ -62,7 +62,7 @@ pub fn cites_rule(f: &Finding, rule: &str) -> bool {
 }
 
 /// The lines a finder row covers: its line to its end line.
-fn row_range(f: &Finding) -> (usize, usize) {
+pub(crate) fn row_range(f: &Finding) -> (usize, usize) {
     let end = f
         .captures
         .get(FINDER_END_LINE_CAPTURE)

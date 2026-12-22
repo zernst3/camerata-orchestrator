@@ -56,6 +56,16 @@
 //! `ARCH-API-DTOS-1` coarsening is (config-PRESENCE, not per-finding, gates the LLM-prompt
 //! exclusion).
 //!
+//! # An app with no layer for its database is no finding (owner's ruling, 2026-12-22, #1221)
+//!
+//! An app that calls its database from its handlers everywhere has no layer to go around, so the
+//! heuristic tiers stay silent on it. "Has a layer" is measured as conventions are: at least two
+//! thirds of the database calls outside tests sit in files named like a data layer
+//! ([`DATA_LAYER_WORDS`]) and not inside a request handler. A repo whose
+//! `.camerata/architecture.toml` declares `[layers]` has said itself that it has one, so nothing
+//! is measured there. A layer under a name this checker does not know counts as none: the rule
+//! then stays with the reviewer that reads the code.
+//!
 //! # False-negative safeguards
 //!
 //! A file matching no declared layer (or a `LayerConflict`) never gets a config-confirmed
@@ -70,6 +80,7 @@ use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
 use crate::architecture_config::{architecture_config_from_files, ArchitectureConfig};
+use crate::extract::paths::is_test_path;
 use crate::extract::{self, FunctionSpan, MethodCall};
 
 pub const RULE_HANDLER_NO_DB: &str = "ARCH-HANDLER-NO-DB-1";
@@ -112,6 +123,28 @@ const ROUTE_VERB_TOKENS: &[&str] = &[
     "get", "post", "put", "delete", "patch", "route", "options", "head",
 ];
 
+/// Words that name a data layer as a whole word of a file name or of the folder it sits in
+/// (`orders_repo.rs`, `src/repositories/orders.ts`, `lib/db.ts`, `orderService.js`). Folders
+/// further up do not count: `services/billing/src/routes.ts` is a deployable, not a layer.
+const DATA_LAYER_WORDS: &[&str] = &[
+    "repository",
+    "repositories",
+    "repo",
+    "repos",
+    "dal",
+    "dao",
+    "daos",
+    "data",
+    "database",
+    "db",
+    "persistence",
+    "queries",
+    "model",
+    "models",
+    "service",
+    "services",
+];
+
 pub struct HandlerNoDbChecker;
 
 impl ArchChecker for HandlerNoDbChecker {
@@ -127,6 +160,7 @@ impl ArchChecker for HandlerNoDbChecker {
         let cfg = architecture_config_from_files(repo.files).ok().flatten();
         let db_markers = db_handle_markers(cfg.as_ref());
 
+        let layer = database_layer(cfg.as_ref(), repo.files, &db_markers);
         let mut out = Vec::new();
         for (path, content) in repo.files {
             let Some(lang) = extract::lang_for_path(path) else {
@@ -155,7 +189,13 @@ impl ArchChecker for HandlerNoDbChecker {
                 let Some(marker) = matching_db_marker(&call.receiver, &db_markers) else {
                     continue;
                 };
-                out.push(build_violation(path, call, func, verdict, &marker));
+                // Only a repo that has a layer for its database can be gone around.
+                if matches!(layer, DatabaseLayer::None)
+                    && !matches!(verdict, Verdict::Deterministic)
+                {
+                    continue;
+                }
+                out.push(build_violation(path, call, func, verdict, &marker, &layer));
             }
         }
         out
@@ -174,6 +214,95 @@ impl ArchChecker for HandlerNoDbChecker {
         let has_db_handles = cfg.db.as_ref().is_some_and(|db| !db.handles.is_empty());
         !(has_handlers_layer && has_db_handles)
     }
+}
+
+// ─── does the repo have a layer for its database ────────────────────────────────────────────
+
+/// Whether the repo has a layer for its database.
+enum DatabaseLayer {
+    /// `.camerata/architecture.toml` declares `[layers]`.
+    Declared,
+    /// At least two thirds of the database calls found sit in files named like a data layer,
+    /// outside request handlers.
+    Measured { through: usize, total: usize },
+    /// Neither: its handlers have nothing to go around.
+    None,
+}
+
+impl DatabaseLayer {
+    /// The first half of a finding's message: what the handler goes around.
+    fn sentence(&self) -> String {
+        match self {
+            Self::Measured { through, total } => format!(
+                "{through} of the {total} database calls found in this repo go through a \
+                 separate layer, and this one goes around it"
+            ),
+            Self::Declared | Self::None => {
+                "Handlers must delegate to a service/repository".to_string()
+            }
+        }
+    }
+}
+
+fn database_layer(
+    cfg: Option<&ArchitectureConfig>,
+    files: &[(String, String)],
+    db_markers: &[String],
+) -> DatabaseLayer {
+    if cfg.is_some_and(|c| !c.layers.is_empty()) {
+        return DatabaseLayer::Declared;
+    }
+    let (mut through, mut total) = (0usize, 0usize);
+    for (path, content) in files {
+        let Some(lang) = extract::lang_for_path(path) else {
+            continue;
+        };
+        if is_test_path(path) {
+            continue;
+        }
+        let functions = extract::functions(lang, content);
+        let in_layer_file = names_data_layer(path);
+        for call in extract::method_calls(lang, content) {
+            if matching_db_marker(&call.receiver, db_markers).is_none() {
+                continue;
+            }
+            total += 1;
+            // A handler is no layer, whatever its file is called.
+            let in_handler = innermost_containing(&functions, call.line)
+                .is_some_and(|f| classify_function(f, &FileLayerFact::NoConfig).is_some());
+            if in_layer_file && !in_handler {
+                through += 1;
+            }
+        }
+    }
+    if through > 0 && through * 3 >= total * 2 {
+        DatabaseLayer::Measured { through, total }
+    } else {
+        DatabaseLayer::None
+    }
+}
+
+/// Whether the file name of `path` or the folder it sits in holds one of [`DATA_LAYER_WORDS`] as
+/// a whole word. Words end at anything that is not a letter or digit and where a capital follows
+/// a small letter.
+fn names_data_layer(path: &str) -> bool {
+    let mut spaced = String::with_capacity(path.len() + 8);
+    let mut after_small = false;
+    let own = path.rsplitn(3, '/').take(2);
+    for c in own.flat_map(|segment| segment.chars().chain(std::iter::once(' '))) {
+        if c.is_ascii_uppercase() && after_small {
+            spaced.push(' ');
+        }
+        after_small = c.is_ascii_lowercase();
+        spaced.push(if c.is_ascii_alphanumeric() {
+            c.to_ascii_lowercase()
+        } else {
+            ' '
+        });
+    }
+    spaced
+        .split_whitespace()
+        .any(|word| DATA_LAYER_WORDS.contains(&word))
 }
 
 // ─── per-file layer classification ──────────────────────────────────────────────────────────
@@ -321,7 +450,9 @@ fn build_violation(
     func: &FunctionSpan,
     verdict: Verdict,
     marker: &str,
+    layer: &DatabaseLayer,
 ) -> ArchViolation {
+    let around = layer.sentence();
     let object = Some(func.name.clone());
     match verdict {
         Verdict::Deterministic => ArchViolation {
@@ -333,7 +464,7 @@ fn build_violation(
             severity: SEVERITY_HIGH,
             message: format!(
                 "handler `{}` (file classified in the \"handlers\" layer by .camerata/architecture.toml) \
-                 calls `{}.{}(...)` directly — a `[db].handles` marker (\"{marker}\") — handlers must \
+                 calls `{}.{}(...)` directly, a `[db].handles` marker (\"{marker}\"). Handlers must \
                  delegate to a service or repository, never hold a database handle themselves \
                  (ARCH-HANDLER-NO-DB-1)",
                 func.name, call.receiver, call.method
@@ -347,10 +478,10 @@ fn build_violation(
             object,
             severity: SEVERITY_MEDIUM,
             message: format!(
-                "function `{}` carries a route marker (`{attr}`) and calls `{}.{}(...)` directly — a possible \
-                 database-handle call by name (\"{marker}\") — handlers must delegate to a service/repository \
+                "function `{}` carries a route marker (`{attr}`) and calls `{}.{}(...)` directly, a possible \
+                 database-handle call by name (\"{marker}\"). {around} \
                  (ARCH-HANDLER-NO-DB-1) [needs review: classified by a route attribute/decorator/registration \
-                 marker, not by a configured .camerata/architecture.toml `[layers]` \"handlers\" entry — \
+                 marker, not by a configured .camerata/architecture.toml `[layers]` \"handlers\" entry; \
                  confirm `{}` is really a request handler and the receiver is really a database handle before \
                  treating this as a violation]",
                 func.name, call.receiver, call.method, func.name
@@ -364,11 +495,11 @@ fn build_violation(
             object,
             severity: SEVERITY_MEDIUM,
             message: format!(
-                "function `{}` is named like a handler and calls `{}.{}(...)` directly — a possible \
-                 database-handle call by name (\"{marker}\") — handlers must delegate to a service/repository \
+                "function `{}` is named like a handler and calls `{}.{}(...)` directly, a possible \
+                 database-handle call by name (\"{marker}\"). {around} \
                  (ARCH-HANDLER-NO-DB-1) [needs review: name-heuristic classification (function/DB-handle \
                  identified by name, not by type, route attribute, or a configured \
-                 .camerata/architecture.toml `[layers]` \"handlers\" entry) — confirm `{}` is really a \
+                 .camerata/architecture.toml `[layers]` \"handlers\" entry); confirm `{}` is really a \
                  request handler and the receiver is really a database handle before treating this as a \
                  violation]",
                 func.name, call.receiver, call.method, func.name
@@ -395,6 +526,17 @@ mod tests {
             .map(|(p, c)| (p.to_string(), c.to_string()))
             .collect()
     }
+
+    /// A repo with no config whose other database calls all go through one repository file, so
+    /// the handler under test goes around a layer.
+    fn with_layer(mut extra: Vec<(&str, &str)>) -> Vec<(String, String)> {
+        extra.push(("src/repositories/orgs.ts", ORGS_REPOSITORY));
+        files(extra)
+    }
+
+    const ORGS_REPOSITORY: &str = "export const byId = (id) => db.query('select 1', [id]);\n\
+        export const all = () => db.query('select 2');\n\
+        export const remove = (id) => db.query('delete 3', [id]);\n";
 
     const LAYERED_CONFIG: &str = r#"
 version = 1
@@ -480,7 +622,7 @@ allowed_in = ["repositories"]
 
     #[test]
     fn rust_attribute_marked_handler_without_config_is_needs_review() {
-        let f = files(vec![(
+        let f = with_layer(vec![(
             "src/web.rs",
             "#[get(\"/orgs\")]\nasync fn list_orgs(db: &Db) -> Result<Vec<Org>> {\n    db.query(\"select 1\").await\n}\n",
         )]);
@@ -493,7 +635,7 @@ allowed_in = ["repositories"]
 
     #[test]
     fn python_decorator_marked_handler_without_config_is_needs_review() {
-        let f = files(vec![(
+        let f = with_layer(vec![(
             "app/web.py",
             "class Orgs:\n    @app.route('/orgs')\n    def list_orgs(self):\n        self.db.query('select 1')\n",
         )]);
@@ -505,7 +647,7 @@ allowed_in = ["repositories"]
 
     #[test]
     fn express_registration_marked_handler_without_config_is_needs_review() {
-        let f = files(vec![(
+        let f = with_layer(vec![(
             "src/web.ts",
             "router.get('/orgs', (req, res) => {\n  db.query('select 1');\n});\n",
         )]);
@@ -519,7 +661,7 @@ allowed_in = ["repositories"]
 
     #[test]
     fn name_only_fallback_matches_the_deleted_lexical_checkers_behavior() {
-        let f = files(vec![(
+        let f = with_layer(vec![(
             "src/handler.rs",
             "async fn list_orgs_handler(db: &Db) -> Result<Vec<Org>> {\n    let rows = db.query(\"select * from orgs\").await?;\n    Ok(rows)\n}\n",
         )]);
@@ -557,6 +699,116 @@ allowed_in = ["repositories"]
         assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
     }
 
+    // ── an app without a layer is no finding (owner's ruling, 2026-12-22, #1221) ─────
+
+    const ORDERS_ROUTES: &str = "router.get('/orders', (req, res) => {\n  \
+        res.json(db.query('select * from orders where owner = $1', [req.user.id]));\n});\n\
+        router.delete('/orders/:id', (req, res) => {\n  \
+        db.query('delete from orders where id = $1 and owner = $2', [req.params.id, req.user.id]);\n});\n";
+
+    const ORGS_ROUTES_THROUGH_LAYER: &str =
+        "router.get('/orgs', (req, res) => {\n  res.json(orgs.all());\n});\n";
+
+    #[test]
+    fn small_app_that_calls_its_database_everywhere_is_silent() {
+        let f = files(vec![
+            ("src/routes/orders.ts", ORDERS_ROUTES),
+            (
+                "src/routes/users.ts",
+                "router.get('/me', (req, res) => {\n  db.query('select 1');\n});\n",
+            ),
+        ]);
+        assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
+    }
+
+    #[test]
+    fn small_app_that_keeps_to_its_layer_is_silent() {
+        let f = with_layer(vec![("src/routes/orgs.ts", ORGS_ROUTES_THROUGH_LAYER)]);
+        assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
+    }
+
+    #[test]
+    fn small_app_that_goes_around_its_layer_is_reported_at_that_place_only() {
+        let f = with_layer(vec![
+            ("src/routes/orgs.ts", ORGS_ROUTES_THROUGH_LAYER),
+            (
+                "src/routes/reports.ts",
+                "router.get('/reports', (req, res) => {\n  db.query('select 1');\n});\n",
+            ),
+        ]);
+        let vs = HandlerNoDbChecker.check(&view(&f));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(
+            (vs[0].file.as_str(), vs[0].line),
+            ("src/routes/reports.ts", 2)
+        );
+        assert!(
+            vs[0].message.contains("3 of the 4 database calls found"),
+            "{}",
+            vs[0].message
+        );
+    }
+
+    #[test]
+    fn a_layer_starts_at_exactly_two_thirds_of_the_calls() {
+        let one = (
+            "src/a.ts",
+            "router.get('/a', () => {\n  db.query('1');\n});\n",
+        );
+        let two = (
+            "src/b.ts",
+            "router.get('/b', () => {\n  db.query('2');\n});\n",
+        );
+        let repo_two =
+            "export const a = () => db.query('1');\nexport const b = () => db.query('2');\n";
+        // Two of three: a layer.
+        let f = files(vec![one, ("src/orgRepository.ts", repo_two)]);
+        assert_eq!(HandlerNoDbChecker.check(&view(&f)).len(), 1);
+        // Two of four: none.
+        let f = files(vec![one, two, ("src/orgRepository.ts", repo_two)]);
+        assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
+    }
+
+    #[test]
+    fn database_calls_of_tests_do_not_count_toward_a_layer() {
+        let f = files(vec![
+            ("src/routes/orders.ts", ORDERS_ROUTES),
+            ("tests/repositories/orgs.ts", ORGS_REPOSITORY),
+            ("src/repositories/orgs.test.ts", ORGS_REPOSITORY),
+        ]);
+        assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
+    }
+
+    #[test]
+    fn handlers_in_a_folder_named_like_a_layer_are_no_layer() {
+        let f = files(vec![
+            ("services/orders.ts", ORDERS_ROUTES),
+            ("data/orders.ts", ORDERS_ROUTES),
+        ]);
+        assert!(HandlerNoDbChecker.check(&view(&f)).is_empty());
+    }
+
+    #[test]
+    fn a_layer_word_is_matched_as_a_whole_word_of_the_path() {
+        for path in [
+            "src/orders_repo.rs",
+            "src/repositories/orders.ts",
+            "lib/db.ts",
+            "src/OrderService.cs",
+            "src/orderDao.java",
+        ] {
+            assert!(names_data_layer(path), "{path}");
+        }
+        for path in [
+            "src/report.ts",
+            "src/metadata.ts",
+            "src/routes/orders.ts",
+            "services/billing/src/routes.ts",
+        ] {
+            assert!(!names_data_layer(path), "{path}");
+        }
+    }
+
     // ── proven strictly better than the deleted lexical checker ──────────────────
     //
     // The lexical checker's own doc admitted this exact limitation: "does not resolve types,
@@ -584,7 +836,7 @@ allowed_in = ["repositories"]
 
     #[test]
     fn python_name_only_fallback_fires() {
-        let f = files(vec![(
+        let f = with_layer(vec![(
             "app/handlers.py",
             "def list_orgs_handler(db):\n    return db.query('select 1')\n",
         )]);

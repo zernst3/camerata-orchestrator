@@ -125,6 +125,7 @@ mod native_units;
 pub mod network_wait;
 pub mod notify;
 pub mod onboard;
+mod one_speaker;
 pub mod operator_stop;
 /// `POST /api/orchestrator/message` — the architect-orchestrator's first
 /// functional turn (real LLM + real governed execution seam). See the module doc.

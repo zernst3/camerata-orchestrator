@@ -1132,3 +1132,48 @@ fn a_refused_file_names_every_missing_field_and_every_bad_entry() {
         "{reason}"
     );
 }
+
+/// Rules that report the same place have a fixed speaker (#1221, 2026-12-22): the finding of one
+/// problem cited to several of them stands under it, whatever the model cited first.
+#[test]
+fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() {
+    let plain = |id: &str| bounded_rule(id, None, None);
+    let cases: [(&[&str], &str); 3] = [
+        (
+            &[
+                "ARCH-HANDLER-NO-DB-1",
+                "ARCH-SERVICE-DI-1",
+                "ARCH-STRICT-LAYERING-1",
+            ],
+            "ARCH-STRICT-LAYERING-1",
+        ),
+        (
+            &[
+                "ARCH-TOKEN-REFRESH-ROTATION-1",
+                "SUPABASE-AUTH-SESSION-LIFETIME-1",
+            ],
+            "SUPABASE-AUTH-SESSION-LIFETIME-1",
+        ),
+        // The Supabase rule is not selected: the general one speaks.
+        (
+            &["ARCH-TOKEN-REFRESH-ROTATION-1"],
+            "ARCH-TOKEN-REFRESH-ROTATION-1",
+        ),
+    ];
+    for (rules, speaks) in cases {
+        let checklist = super::checklist::Checklist {
+            rules: rules.iter().map(|r| plain(r)).collect(),
+            rule_index: false,
+        };
+        let adopted: HashSet<String> = rules.iter().map(|r| r.to_string()).collect();
+        let forward: Vec<_> = rules.iter().map(|r| cite(1, r)).collect();
+        let backward: Vec<_> = rules.iter().rev().map(|r| cite(1, r)).collect();
+        for cites in [forward, backward] {
+            let map = citation_map(&checklist, &cites);
+            let (findings, _) =
+                to_findings("acme/app", "k", &[problem_for(1, "x y")], &map, &adopted);
+            assert_eq!(findings[0].rule_id, speaks);
+            assert_eq!(findings[0].also_matches.len(), rules.len() - 1);
+        }
+    }
+}
