@@ -115,6 +115,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | c7-2 | C7/own_rows | SUPABASE-RLS-PERMISSIVE-TRUE-1<br>SUPABASE-RLS-INITPLAN-1 |  |
 | c8-1 | C8/safe_message_without_an_id | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-CORRELATION-ID-1 |  |
 | c8-2 | C8/text_of_the_database |  | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/teams/route.ts:10` |
+| c9-1 | C9/button_hidden_by_permission | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1<br>PROC-HIDE-DEAD-END-1 |  |
+| c9-2 | C9/page_protected_in_the_component |  | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 at `src/app/billing/billing.page.ts:10` |
 | m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
 | m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |

@@ -1,0 +1,20 @@
+entry = "C9"
+
+[[says]]
+rule = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
+in = "finder"
+silent = ["Showing, hiding or disabling a button by permission in a component is fine"]
+reported = ["A component does not protect a page this way"]
+gone = ["Components do not check authorization in ngOnInit or component methods."]
+
+[[app]]
+folder = "button_hidden_by_permission"
+silent_for = ["JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1", "PROC-HIDE-DEAD-END-1"]
+
+[[app]]
+folder = "page_protected_in_the_component"
+
+[[app.report]]
+rule = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
+file = "src/app/billing/billing.page.ts"
+at = "ngOnInit()"

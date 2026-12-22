@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
-version = 4
+version = 5
 title = "Protected routes are guarded by canActivate guards, not checked in component ngOnInit"
 domain = "javascript:angular"
 layer = "framework"
@@ -25,7 +25,7 @@ why = "A canActivate route guard is evaluated before the route activates, making
 [[option]]
 id = "protected-routes-are-guarded-by-canactivate-guards"
 label = "Protected routes are guarded by canActivate guards, not checked in component ngOnInit"
-directive = "All routes that require authentication or authorization are protected by a canActivate guard attached to the route configuration in the routing module. The guard checks permissions and returns true (allow navigation) or false / UrlTree (deny and redirect). Components do not check authorization in ngOnInit or component methods. The guard only controls navigation in the browser and is never the sole access control: the server authorizes every request behind the route. A component loaded via a route without a guard cannot assume the user is authenticated or has permission to view it."
+directive = "All routes that require authentication or authorization are protected by a canActivate guard attached to the route configuration in the routing module. The guard checks permissions and returns true (allow navigation) or false / UrlTree (deny and redirect). A component does not protect a page this way, in ngOnInit or in another method. Showing, hiding or disabling a button by permission in a component is fine. The guard only controls navigation in the browser and is never the sole access control: the server authorizes every request behind the route. A component loaded via a route without a guard cannot assume the user is authenticated or has permission to view it."
 remediation = """
 Move the authorization check out of the component's ngOnInit (or other lifecycle hook) and into a canActivate guard attached to the route configuration. Verify by navigating directly to the route's URL as an unauthorized user and confirming navigation is blocked or redirected before the component ever initializes. Then send the requests behind the route to the server as that user and confirm the server refuses them, because a guard in the browser can be bypassed.
 """
