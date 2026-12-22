@@ -94,6 +94,21 @@ the texts as they were found. This table says what the rules say now.
 | B4 | ARCH-NAMING-ONE-CONCEPT-1 moves all callers in the same change | A package with outside callers may keep the old name, marked as deprecated. |
 | B5 | The fixes of ARCH-SINGLE-SOURCE-LOGIC-1 and ARCH-SHARED-CONSTANT-1 use the public entry of a module | None |
 | B6 | SQL-DB-INDEX-1 accepts a second migration in the same change for a table in use | An index in a later change stays reported. |
+| A21, B10 | The Product Owner's ruling of 07:50: a whole database error in the log is one low finding for the app, with its places | The whole error of a request library after a call with a key stays serious. Browser code, `fetch`, chosen fields and a logger that removes the fields are silent. |
+| B11 | The Flask, C# and Python rules on errors say the same as B10 | New number: these three asked for the full exception in the log. |
+| A26 | SUPABASE-RLS-VIEW-INVOKER-1 has no exception for `auth.users` | A view with `security_invoker` stays right. |
+| B8 | ARCH-EXPLICIT-TX-1 says that short transactions are for writes that don't belong together | The Supabase client uses one database function. |
+| M3 | The fix of SQL-PRIVILEGED-WRITE-AUDIT-1 names that function and who may call it | From the independent check, missed 3. |
+| M6 | ARCH-BOUNDARY-VALIDATION-1: a limit in the database or on a bucket isn't a repeated check | Missed 6. |
+| M7 | The fix of SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1: a table of its own, then a payload from the server, a column privilege last | The Product Owner's order. |
+| C1 to C9 | Section C, but the line on JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 (C4), which is held | C3 changes the default way of ARCH-TRUNK-SYNC-1. |
+| D1 | ARCH-MIDDLEWARE-FIRST-1 and ARCH-FETCH-THEN-AUTHORIZE-1 accept a plain check and a query limited to the caller | Middleware is never the only check. |
+| D8 | ARCH-HOT-READ-CACHE-1: no cache is fine, permissions are not cached | The marks of its options change with step 2 of #1666. |
+| D9 | SEC-NO-SECRET-FILE-1 accepts a `.pem` with only certificates, in the text and in the check | A key anywhere in the file, an encrypted key and an unreadable file are reported. |
+| D12 | The shape and the names of tests are our recommendation, low at most | A test in several steps is fine when the order is what it proves. |
+
+B1 and the other lines of section D are in the pull requests 1733, 1732 and 1721. Section E is not built: it extends the
+way in which PR 1732 joins the rows of one place, so it comes after that one. The lines of section F stand in their issues.
 
 Each number has a folder in `crates/rules/tests/fixtures/rule_pairs` with made-up apps: correct ones that stay silent and an
 unsafe neighbor that is reported. Its README says how they are tested. What a rule that a model judges really reports is
