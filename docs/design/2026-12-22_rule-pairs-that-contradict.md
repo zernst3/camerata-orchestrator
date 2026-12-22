@@ -66,6 +66,28 @@ could judge it either way.
 | B9 | Record ids in a page | ARCH-SERVER-CLIENT-PROJECTION-1 | JAVASCRIPT-REACT-KEYED-LISTS-1 | likely | choice |
 | B10 | Logging the whole error | ARCH-NO-LEAKY-ERROR-DETAILS-1 | SEC-NO-SENSITIVE-DATA-IN-LOGS-1 | likely | choice |
 
+## What is built
+
+The Product Owner ruled on 2026-12-22 (PR 1708), and an independent check added conditions. The entries below still describe
+the texts as they were found. This table says what the rules say now.
+
+| No. | Now | Condition that was added to the recommendation |
+|---|---|---|
+| A2 | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 reports only across a boundary that the app has | The check in code measures the two thirds as well, by the database calls. It stays silent where it can read none. |
+| A10 | ARCH-EXACT-DECIMALS-1 reports computing with a fraction, not reading it | Turning a price into cents is fine where the column has as many decimals as the currency. Text from a driver may be shown and saved. Comparing two values as they were read is fine too. |
+| A13 | UI-STATE-SHAPE-1 excepts a local time | The check in code of UI-UTC-DATES-1 stays silent for the same shape. |
+| A14 | ARCH-MIDDLEWARE-FIRST-1 reports a gap, not a repetition | ARCH-STRUCTURED-ERRORS-1 asks for one shape, not for one place. A missing access check stays with the authorization rule. |
+| A17 | ARCH-REPO-PER-AGGREGATE-1 accepts one data file for each feature | None |
+| A18 | ARCH-API-DTOS-1 and ARCH-REPO-RETURNS-DOMAIN-1 say that the answer names its fields | The request takes only the fields that the caller may set. |
+| A21 | ARCH-OBSERVABILITY-SILENT-FAILURE-1 and JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 accept an error that the person sees | A comment is never enough for a write. The server also logs an unexpected failure. |
+| A25 | SQL-DB-INDEX-1 accepts a missing index on a short fixed list | SQL-DB-INDEX-2 never reports an index on a foreign key. |
+| B2 | ARCH-BOUNDED-LIST-READS-1 accepts the children of a limited page | Only where one parent has few by its nature. |
+| B10 | The fix of ARCH-NO-LEAKY-ERROR-DETAILS-1 logs named fields | No `detail` or `details`, and no message that can repeat a customer's value. |
+
+Each number has a folder in `crates/rules/tests/fixtures/rule_pairs` with made-up apps: correct ones that stay silent and an
+unsafe neighbor that is reported. Its README says how they are tested. What a rule that a model judges really reports is
+shown by a run with a model, and none was made yet.
+
 ## A. Correct code that is reported
 
 ### A1. Live table changes on a public channel
@@ -581,7 +603,7 @@ They need the same comparison when their text exists. From their issues, these n
 
 | New work | Compare with | What to watch |
 |---|---|---|
-| #1642, slow work and calls in line | SQL-DB-NPLUSONE-1, ARCH-EXPLICIT-TX-1 | B1: a loop with one query per row must not lead to many queries at once. Calls inside one transaction stay in line. |
+| #1642, slow work and calls in line | SQL-DB-NPLUSONE-1, ARCH-EXPLICIT-TX-1 | B1: a loop with one query per row must not lead to many queries at once. Where a loop calls an outside service for each item, the fix names a limit on how many run at once. Calls inside one transaction stay in line. |
 | #1664, data that belongs together | ARCH-EXPLICIT-TX-1, ARCH-WEBHOOK-EVENT-DEDUP-1, SQL-PRIVILEGED-WRITE-AUDIT-1 | B8, and one finding only when a payment event or an audit entry is the second write. |
 | #1698, access checked only at the front gate | ARCH-SERVER-AUTHZ-1, ARCH-MIDDLEWARE-FIRST-1, SUPABASE-RLS-ENABLED-1 | One finding, from the Next.js rule. A policy that names the caller counts as a check, as in A6. |
 | #1709, a change that throws data away | ARCH-EXPAND-CONTRACT-1, PROC-CI-MIGRATION-HYGIENE-1 | The first accepts a drop in one release as a way of its own. The new rule reports it when data is lost, so that option needs the same limit. |

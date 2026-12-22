@@ -16,7 +16,10 @@ fn read_app(root: &Path, at: &Path, out: &mut Vec<(String, String)>) {
         if path.is_dir() {
             read_app(root, &path, out);
         } else {
-            let name = path.strip_prefix(root).unwrap().to_string_lossy();
+            let name = path
+                .strip_prefix(root)
+                .expect("a file of the app")
+                .to_string_lossy();
             let text = std::fs::read_to_string(&path).expect("a text file");
             out.push((name.replace('\\', "/"), text));
         }
@@ -54,7 +57,7 @@ fn correct_code_is_silent_in_every_check_that_must_be_silent() {
                 if all_rules || silent_for.contains(&v.rule_id.as_str()) {
                     wrong.push(format!(
                         "{}/{folder}/{}:{} {}: {}",
-                        dir.file_name().unwrap().to_string_lossy(),
+                        dir.display(),
                         v.file,
                         v.line,
                         v.rule_id,
