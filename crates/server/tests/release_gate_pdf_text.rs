@@ -135,6 +135,7 @@ fn report_with_one_finding_per_shape() -> SealedReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
     .seal()
 }
