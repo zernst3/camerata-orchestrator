@@ -79,9 +79,18 @@
           "fix_siblings": [],
           "place_id": "place:f7dc04d93bae",
           "place_members": [
-            "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
-            "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
-            "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000"
+            {
+              "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+              "held": false
+            },
+            {
+              "key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
+              "held": false
+            },
+            {
+              "key": "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000",
+              "held": false
+            }
           ],
           "carries": [
             {
@@ -250,9 +259,18 @@
           "fix_siblings": [],
           "place_id": "place:f7dc04d93bae",
           "place_members": [
-            "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
-            "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
-            "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000"
+            {
+              "key": "acme/app\u0000src/a.rs\u0000e821b9585a3c222e\u00000",
+              "held": false
+            },
+            {
+              "key": "acme/app\u0000src/a.rs\u000084671141fd53ac64\u00000",
+              "held": false
+            },
+            {
+              "key": "acme/app\u0000src/a.rs\u00009b51ea811c3ac6b2\u00000",
+              "held": false
+            }
           ],
           "carries": [
             {

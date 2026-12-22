@@ -41,8 +41,12 @@ pub async fn typst_for_report() -> Result<TypstCommand, String> {
 
 /// The pinned Typst in `env`, by absolute path with the child `PATH`, provisioned on first use.
 pub async fn typst_for_report_in(env: &ToolEnv) -> Result<TypstCommand, String> {
-    let program = ensure_typst(env).await.map_err(|e| {
-        format!("the PDF report needs Typst {TYPST_VERSION}, which could not be provisioned: {e}")
+    let program = ensure_typst(env).await.map_err(|e| match e {
+        // The sentence alone: it names typst and the file (#709).
+        ProvisionError::InstallChanged { sentence, .. } => sentence,
+        e => format!(
+            "the PDF report needs Typst {TYPST_VERSION}, which could not be provisioned: {e}"
+        ),
     })?;
     Ok(TypstCommand {
         program: program.into_os_string(),

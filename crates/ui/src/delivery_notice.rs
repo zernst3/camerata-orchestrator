@@ -45,6 +45,18 @@ pub(crate) const CTRL_INTAKE_COMMENT_TEXT: &str = "intake-comment-text";
 pub(crate) const CTRL_INTAKE_POST_COMMENT: &str = "intake-post-comment";
 /// The Ship panel's "Comment link" on the story (#814).
 pub(crate) const CTRL_COMMENT_LINK: &str = "comment-link";
+/// "Assign to me" in the Governed Development header (#1282).
+pub(crate) const CTRL_ASSIGN: &str = "assign-me";
+/// "Set parent" in the work item detail on Issue Management (#1097).
+pub(crate) const CTRL_SET_PARENT: &str = "set-parent";
+/// The parent issue number box beside "Set parent" (#1097).
+pub(crate) const CTRL_SET_PARENT_INPUT: &str = "set-parent-input";
+/// "Create App" on the Projects home (#1097).
+pub(crate) const CTRL_CREATE_APP: &str = "create-app";
+/// "Push to board & link" on the story-authoring panel: publishes a unit of work (#1097).
+pub(crate) const CTRL_PUBLISH_UNIT: &str = "publish-unit";
+/// "Publish all" on a design node's panel: publishes the design tree (#1097).
+pub(crate) const CTRL_PUBLISH_DESIGN: &str = "publish-design";
 
 /// Whether one repository's result in a per-repository answer (Apply, Open governance PR, Emit
 /// rules locally) is a delivery refusal: the server marks it with `refused` (#814).
@@ -122,9 +134,14 @@ pub(crate) fn open_delivery_docs(nav: Option<Signal<CockpitView>>) {
 }
 
 /// The notice and its link button. `control` names the control it sits under (`data-control` on
-/// both elements, so a test finds the one under the control it clicked).
+/// both elements, so a test finds the one under the control it clicked). `on_link` runs on a
+/// press of the link, for a screen outside the cockpit that has its own way to the Docs.
 #[component]
-pub(crate) fn DeliveryNotice(notice: String, control: String) -> Element {
+pub(crate) fn DeliveryNotice(
+    notice: String,
+    control: String,
+    on_link: Option<EventHandler<()>>,
+) -> Element {
     let nav = try_consume_context::<Signal<CockpitView>>();
     rsx! {
         div {
@@ -135,7 +152,12 @@ pub(crate) fn DeliveryNotice(notice: String, control: String) -> Element {
             button {
                 class: "btn-secondary delivery-notice-link",
                 "data-control": "delivery-docs-link:{control}",
-                onclick: move |_| open_delivery_docs(nav),
+                onclick: move |_| {
+                    open_delivery_docs(nav);
+                    if let Some(on_link) = on_link {
+                        on_link.call(());
+                    }
+                },
                 "{DOCS_LINK_LABEL}"
             }
         }

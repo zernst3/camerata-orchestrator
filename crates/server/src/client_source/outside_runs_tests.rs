@@ -75,8 +75,9 @@ async fn a_command_line_run_over_a_folder_in_no_project_is_listed_with_its_backe
     assert!(!got.started.is_empty());
     assert_eq!(got.backend, "cli");
     assert_eq!(got.backend_label, "Claude Code subscription");
-    assert_eq!(got.origin, RunOrigin::Cli);
-    assert_eq!(got.status, InspectionStatus::Complete);
+    assert_eq!(got.origin, Some(RunOrigin::Cli));
+    assert_eq!(got.status, Some(InspectionStatus::Complete));
+    assert_eq!(got.note, None);
     assert_eq!(
         got.session_files,
         SessionFiles::Listed {
@@ -92,9 +93,11 @@ async fn a_command_line_run_over_a_folder_in_no_project_is_listed_with_its_backe
 }
 
 /// Only runs no project shows are listed: not a command line run a project holds every
-/// repository of (it is listed under that project), not a run that records its project, not an
-/// imported run and not an app run. A repeatability pass is listed under no project, so it is
-/// listed here even over a project's repository, with no import (it saved no report).
+/// repository of (it is listed under that project), not a run that records its project and not an
+/// imported run. A repeatability pass is listed under no project, so it is listed here even over a
+/// project's repository, with no import (it saved no report). An app run that records no project
+/// and whose repositories no project holds is listed too, with its note and no import (#997 item
+/// 2, the product owner's ruling; before it, app runs were never listed here).
 #[tokio::test]
 async fn only_runs_no_project_lists_are_listed() {
     let fx = fixture();
@@ -125,9 +128,19 @@ async fn only_runs_no_project_lists_are_listed() {
 
     let runs = list_outside_runs(&fx.state);
 
-    assert_eq!(ids(&runs), vec!["run-bbbbbbbbbbb6", "run-bbbbbbbbbbb5"]);
+    assert_eq!(
+        ids(&runs),
+        vec!["run-bbbbbbbbbbb6", "run-bbbbbbbbbbb5", "run-bbbbbbbbbbb4"]
+    );
+    let app = row(&runs, "run-bbbbbbbbbbb4");
+    assert_eq!(app.origin, Some(RunOrigin::Cockpit));
+    assert_eq!(
+        app.note.as_deref(),
+        Some(super::outside_runs::UNPLACED_NOTE)
+    );
+    assert!(!app.can_import, "no placing action for an app run (#1014)");
     let pass = row(&runs, "run-bbbbbbbbbbb5");
-    assert_eq!(pass.origin, RunOrigin::Repeatability);
+    assert_eq!(pass.origin, Some(RunOrigin::Repeatability));
     assert!(
         !pass.can_import,
         "a repeatability pass has no report to import"
@@ -290,7 +303,7 @@ async fn the_command_line_text_lists_each_run_and_the_commands() {
     let fx = fixture();
     assert_eq!(
         render_text(&list_outside_runs(&fx.state)),
-        "No saved command line run sits outside every project.\n"
+        "No saved run sits outside every project.\n"
     );
     let stray = stray_folder(&fx, "widget");
     let run = put_outside(&fx, "run-ffffffffff01", "acme/widget", &stray, "cli", "cli");
