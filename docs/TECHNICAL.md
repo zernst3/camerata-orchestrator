@@ -1839,6 +1839,8 @@ not escalate. This replaced the old hardcoded option-id string matching.
 - **Deterministic backstop (per-rule, optional).** For a mechanically detectable condition a detector
   may run post-task. Only `AGENTIC-NO-TEST-TAMPER-1` has one today (`crates/server/src/test_tamper.rs`:
   `detect_test_tampering` + `test_tamper_escalation`, which reads the rule's own spec — field-driven).
+  It reports an existing test or fixture that was modified (a binary one too), deleted, or moved or
+  renamed, at its old path.
 
 **Pause = checkpoint + escalation.** On a HARD-PAUSE, `execute_dev_implement_run`
 (`crates/server/src/dev_implement_run.rs`) persists a `Checkpoint` (`crates/server/src/checkpoint.rs`:
@@ -1852,7 +1854,11 @@ human's action: Approve/Amend call `resume_governed_run`, which re-spawns the im
 checkpoint's worktree with the human's translated directive injected into grounding (so the agent
 continues, not restarts), marking the checkpoint resumed once-only; Reject reverts the worktree and
 stops. Both fresh-start and resume go through one shared `spawn_brownfield_dev_run` helper, so they
-cannot drift.
+cannot drift. The resumed run is compared with the checkpoint's `base_commit`, the paused run's first
+base, so work saved in a snapshot before the pause stays in the compared change; a second pause hands on
+the same base (#1628). An Approve of the test-change guard's own pause accepts the test changes as they
+are when the run resumes: the guard stops again only for a test changed after that. An Amend accepts
+none of them.
 
 **Reject reverts COMMITTED snapshots too (LIFECYCLE-12).** The bounce loop makes a `camerata:
 snapshot` COMMIT per iteration, so discarding only uncommitted changes would leave the agent's work on
@@ -13441,7 +13447,8 @@ The reviewer sees ONLY:
 
 1. The story (requirements, contract, integrations, acceptance criteria).
 2. The project's selected rules as prose (the SSOT — from `rules_prose` in `L3ReviewBundle`).
-3. The diff (`git diff HEAD` from the worktree after the dev agent finishes).
+3. The change: everything in the worktree that differs from the commit the run started from,
+   committed or not, new files included (`worktree_diff_from_base`, below).
 
 It is **explicitly blind** to the investigation notes, orchestrator transcripts, and developer
 reasoning. This isolation is enforced at the prompt level (`build_l3_prompt`) and is the core
@@ -13486,7 +13493,7 @@ In `execute_dev_implement_run` (`crates/server/src/dev_implement_run.rs`):
 2. Layer-2 post-task checks run (`CheckRunner`). **If L2 has violations, the iteration bounces
    immediately and L3 does NOT run** — the code must be accepted by L1+L2 first.
 3. **Only on a clean L2 pass**, and if the L3 bundle is present, `run_l3_if_enabled` runs: calls
-   `worktree_diff`, feeds story + rules + diff to `run_l3_review`, and emits a `layer-3` gate event
+   `worktree_diff_from_base`, feeds story + rules + diff to `run_l3_review`, and emits a `layer-3` gate event
    (info/pass/bounce). (Code path: the `Ok(violations) if violations.is_empty()` arm in the bounce
    loop.)
 4. If L3 bounces, the bounce reasons are fed back to the agent on the next iteration (shared
@@ -13508,8 +13515,23 @@ separately.)
 L3 therefore runs **once the change is code-complete and has passed L1+L2** (the reviewer never
 sees code that hasn't cleared the mechanical checks). It can run on more than one iteration only
 because an L3 bounce sends the agent back, after which L1+L2 must pass clean again before L3 re-runs
-— it is never parallel to L2. An empty diff skips the L3 call (logged as "Layer-3 skipped: no diff
-to review").
+and it is never parallel to L2.
+
+**The compared change (#1628).** The agent does not commit; the server commits after the review. So
+`worktree_diff_from_base` compares the run's starting commit with what `commit_all` would leave on the
+branch now: commits, staged and unstaged edits, deletions, renames and new files. A file git ignores is
+not in it, as it is not committed. The review, the test-change guard and the integration gate's model
+read this one comparison.
+
+- It leaves the repository alone: the tree is staged in a copy of the index, with an object folder of
+  its own, and both are deleted.
+- It runs nothing the repository names: no fsmonitor, hook, clean filter, external diff or textconv. A
+  file under a clean filter (Git LFS) that was touched is compared as it is on disk.
+- A comparison that cannot be made is an error, never an empty change, and it stops the run.
+- **A run that changed nothing fails** with "The agent changed nothing", right after the agent's pass
+  and before any check, and again after the commit when git kept nothing. It never reaches
+  `AwaitingQa`. The same holds for the PR feedback run. A review with nothing to look at answers
+  `L3Outcome::NothingToReview`, which is not a pass.
 
 ### `ReviewVerdict`
 

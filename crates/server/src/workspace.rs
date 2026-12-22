@@ -2411,8 +2411,12 @@ pub async fn fetch_all(dir: &Path, repo: &str, token: &str) -> anyhow::Result<St
     anyhow::bail!("git fetch --all: {}", stderr_of(&out));
 }
 
+/// What [`commit_all`] answers when the working tree held nothing to commit.
+pub(crate) const NOTHING_TO_COMMIT: &str = "nothing to commit: working tree clean";
+
 /// Stage all changes with `git add -A` then commit with `message`. Returns the
-/// commit output (or a "nothing to commit" notice if the tree was already clean).
+/// commit output, or [`NOTHING_TO_COMMIT`] if the tree was already clean: a caller that needs
+/// work to have been done must check for it, this is not a failure here.
 pub async fn commit_all(dir: &Path, message: &str) -> anyhow::Result<String> {
     let add = git(Some(dir), &["add", "-A"]).await?;
     if !add.status.success() {
@@ -2426,7 +2430,7 @@ pub async fn commit_all(dir: &Path, message: &str) -> anyhow::Result<String> {
     let err = stderr_of(&commit);
     let stdout = String::from_utf8_lossy(&commit.stdout);
     if err.contains("nothing to commit") || stdout.contains("nothing to commit") {
-        return Ok("nothing to commit — working tree clean".to_string());
+        return Ok(NOTHING_TO_COMMIT.to_string());
     }
     anyhow::bail!("git commit: {err}");
 }
@@ -2486,7 +2490,7 @@ pub async fn set_origin(dir: &Path, repo: &str) -> anyhow::Result<()> {
 pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<String>> {
     let msg = format!("camerata: snapshot {task}");
     match commit_all(dir, &msg).await {
-        Ok(out) if out.contains("nothing to commit") => Ok(None),
+        Ok(out) if out == NOTHING_TO_COMMIT => Ok(None),
         Ok(out) => {
             // Extract the short SHA from the commit output (git prints e.g. "[branch abc1234] ...")
             let sha = out
