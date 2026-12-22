@@ -16,6 +16,8 @@ use crate::extract::ecma::{self, EcmaDialect};
 use crate::extract::paths::is_test_path;
 use crate::extract::{imports, lang_for_path, SourceLang};
 
+use super::policy_use;
+
 /// HTTP request handler or callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HandlerKind {
@@ -441,7 +443,7 @@ fn with_helpers(body: &str, decls: &HashMap<String, Node<'_>>, source: &str) -> 
 
 // ── textual checks on a handler's body ──────────────────────────────────────────────────────
 
-fn is_ident_char(c: char) -> bool {
+pub(super) fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
 }
 
@@ -523,7 +525,15 @@ fn assigned_from_app_check(text: &str, name: &str) -> bool {
         if after.chars().next().is_some_and(is_ident_char) {
             return false;
         }
-        let Some(rest) = after.trim_start().strip_prefix('=') else {
+        // `const name: AppCheck = ...`: the type stands between the name and the `=`.
+        let after = after.trim_start();
+        let after = match after.strip_prefix(':') {
+            Some(typed) => typed.trim_start_matches(|c: char| {
+                is_ident_char(c) || c.is_whitespace() || matches!(c, '.' | '|')
+            }),
+            None => after,
+        };
+        let Some(rest) = after.strip_prefix('=') else {
             return false;
         };
         if rest.starts_with(['=', '>']) {
@@ -640,50 +650,51 @@ fn callback_parts(value: &str) -> Option<(String, String)> {
             .find('(')
             .filter(|&i| rest[..i].chars().all(is_ident_char))?..];
         let (params, after) = balanced(rest, '(', ')')?;
-        let (body, _) = balanced(after.trim_start(), '{', '}')?;
+        let (body, _) = balanced(after_return_type(after), '{', '}')?;
         return Some((params, body));
     }
     // Arrow: `params => body` (params may or may not be parenthesised).
     if let Some((params, body)) = split_arrow(value) {
-        return Some((params.to_string(), body.to_string()));
+        return Some((params, body.to_string()));
     }
     // Method written in place: `(params) { body }`.
     if value.starts_with('(') {
         let (params, after) = balanced(value, '(', ')')?;
-        let (body, _) = balanced(after.trim_start(), '{', '}')?;
+        let (body, _) = balanced(after_return_type(after), '{', '}')?;
         return Some((params, body));
     }
     None
 }
 
-/// Split a value at its top-level `=>`, returning the parameters (outer parens stripped) and the
-/// body, or `None` when there is no arrow outside brackets, strings or template literals.
-fn split_arrow(value: &str) -> Option<(&str, &str)> {
-    let bytes = value.as_bytes();
-    let mut depth = 0i32;
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        match bytes[i] {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            b'=' if bytes[i + 1] == b'>' && depth == 0 => {
-                let params = value[..i].trim();
-                let params = params
-                    .strip_prefix('(')
-                    .and_then(|p| p.strip_suffix(')'))
-                    .unwrap_or(params);
-                return Some((params, value[i + 2..].trim()));
-            }
-            _ => {}
-        }
-        i += 1;
+/// The text behind a parameter list without the return type (`: boolean`), so that it starts at the
+/// body.
+fn after_return_type(after: &str) -> &str {
+    let after = after.trim_start();
+    match after.strip_prefix(':') {
+        Some(typed) => typed.find('{').map_or("", |body| &typed[body..]),
+        None => after,
     }
-    None
+}
+
+/// Split an arrow function (`(a, b): type => body` or `a => body`) into its parameters and its body.
+/// `None` when the value is no arrow function.
+fn split_arrow(value: &str) -> Option<(String, &str)> {
+    if value.starts_with('(') {
+        let (params, after) = balanced(value, '(', ')')?;
+        let (return_type, body) = after.split_once("=>")?;
+        let return_type = return_type.trim();
+        let is_type = return_type.starts_with(':') && !return_type.contains('{');
+        return (return_type.is_empty() || is_type).then(|| (params, body.trim()));
+    }
+    let (param, body) = value.split_once("=>")?;
+    let param = param.trim();
+    (!param.is_empty() && param.chars().all(is_ident_char))
+        .then(|| (param.to_string(), body.trim()))
 }
 
 /// The substring between the first `open` and its matching `close`, and the text after the
 /// `close`. `open` must be the first non-space character.
-fn balanced(text: &str, open: char, close: char) -> Option<(String, &str)> {
+pub(super) fn balanced(text: &str, open: char, close: char) -> Option<(String, &str)> {
     let text = text.trim_start();
     let mut chars = text.char_indices();
     let (start, first) = chars.next()?;
@@ -707,82 +718,32 @@ fn balanced(text: &str, open: char, close: char) -> Option<(String, &str)> {
     None
 }
 
-/// Classify an in-place callback by what its body reads. It decides only when it reads a claim
-/// (`.token`, or a destructured `token` off the first parameter) or compares with the input (its
-/// second parameter). Otherwise it is [`AuthPolicy::SignedIn`] when it looks at its first
-/// parameter and [`AuthPolicy::Open`] when it does not. Never silent about a body it cannot read.
+/// Classify an in-place callback by what its body does. It decides when it reads a claim
+/// (`.token`, or a destructured `token` off the first parameter), when it uses the input (its
+/// second parameter) and when [`policy_use::decides_by`] finds that it decides by the caller: a
+/// comparison with a fixed id, a lookup in a list or a call to another function. A log line is no
+/// decision. Otherwise it is [`AuthPolicy::SignedIn`] when it looks at its first parameter and
+/// [`AuthPolicy::Open`] when it does not.
 fn classify_callback(params: &str, body: &str) -> AuthPolicy {
-    let (first, second) = first_two_params(params);
-    if body.contains(".token") {
+    let mut params = policy_use::split_top(params, ',').into_iter();
+    let first = policy_use::without_type(params.next().unwrap_or_default());
+    let caller = policy_use::bound_names(first);
+    let input = policy_use::bound_names(params.next().unwrap_or_default());
+    let deciding = policy_use::without_logging(body);
+    let is_pattern = first.starts_with(['{', '[']);
+    if deciding.contains(".token")
+        || (is_pattern && contains_word(first, "token"))
+        || input.iter().any(|name| contains_word(&deciding, name))
+        || policy_use::decides_by(&caller, &deciding)
+    {
         return AuthPolicy::Decides;
     }
-    if let Some(first) = &first {
-        if first.destructures("token") {
-            return AuthPolicy::Decides;
-        }
+    // A pattern fails for a caller who is not there, so it lets in signed in users only.
+    if is_pattern || caller.iter().any(|name| contains_word(body, name)) {
+        AuthPolicy::SignedIn
+    } else {
+        AuthPolicy::Open
     }
-    if let Some(second) = &second {
-        if second.referenced_in(body) {
-            return AuthPolicy::Decides;
-        }
-    }
-    match first {
-        Some(first) if first.is_destructuring || first.referenced_in(body) => AuthPolicy::SignedIn,
-        _ => AuthPolicy::Open,
-    }
-}
-
-/// One parameter of a callback: either a plain identifier or a destructuring pattern.
-struct Param {
-    text: String,
-    is_destructuring: bool,
-}
-
-impl Param {
-    /// Whether the body refers to this parameter. A plain identifier is matched as a whole word; a
-    /// destructuring pattern binds names this cannot track, so destructuring is treated as a use of
-    /// the parameter by [`classify_callback`] directly, not here.
-    fn referenced_in(&self, body: &str) -> bool {
-        if self.is_destructuring {
-            return false;
-        }
-        let name = self.text.trim_start_matches('_');
-        !name.is_empty() && contains_word(body, name)
-    }
-
-    /// Whether a destructuring pattern binds `name` (e.g. `{ token }`), so the callback reads it.
-    fn destructures(&self, name: &str) -> bool {
-        self.is_destructuring && contains_word(&self.text, name)
-    }
-}
-
-/// The first two parameters of a parameter list, split at top-level commas.
-fn first_two_params(params: &str) -> (Option<Param>, Option<Param>) {
-    let mut parts = Vec::new();
-    let mut depth = 0i32;
-    let mut start = 0;
-    for (i, c) in params.char_indices() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                parts.push(params[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(params[start..].trim());
-    let make = |s: &str| {
-        (!s.is_empty()).then(|| Param {
-            text: s.to_string(),
-            is_destructuring: s.starts_with('{') || s.starts_with('['),
-        })
-    };
-    (
-        parts.first().and_then(|s| make(s)),
-        parts.get(1).and_then(|s| make(s)),
-    )
 }
 
 /// Whether `word` appears in `text` as a whole identifier (not as part of a longer one).

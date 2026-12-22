@@ -529,6 +529,7 @@ fn app_check_over_two_lines_or_through_a_name_is_recognised() {
         "const t = req.header(\"X-Firebase-AppCheck\"); await getAppCheck()\n    .verifyToken(t);",
         "const ac = getAppCheck(); const t = req.header(\"X-Firebase-AppCheck\"); await ac.verifyToken(t);",
         "const ac = admin.appCheck(); const t = req.header(\"X-Firebase-AppCheck\"); await ac.verifyToken(t);",
+        "const ac: AppCheck = getAppCheck(); const t = req.header(\"X-Firebase-AppCheck\"); await ac.verifyToken(t);",
     ] {
         let src = format!(
             "{HEAD_V2}export const createOrder = onRequest(async (req, res) => {{ {call} await db.collection(\"orders\").add(req.body); res.send(1); }});\n"
@@ -539,6 +540,118 @@ fn app_check_over_two_lines_or_through_a_name_is_recognised() {
         assert!(
             rows[0].message.contains("does not say which user sent it"),
             "{call}: {}",
+            rows[0].message
+        );
+    }
+}
+
+/// Second review of #1221: a policy that really decides was reported with a wrong sentence, because
+/// a type stayed part of the parameter's name and only a claim or the input counted as a decision.
+#[test]
+fn callable_whose_in_place_policy_decides_is_silent() {
+    for policy in [
+        // The owner, in TypeScript.
+        "authPolicy: (auth: AuthData | undefined, data: Input) => auth?.uid === data.uid",
+        "authPolicy: (auth: AuthData | undefined, data: Input): boolean => auth?.uid === data.uid",
+        "authPolicy: async (auth: AuthData, data: Input): Promise<boolean> => auth.uid === data.uid",
+        "authPolicy: async function (auth: AuthData, data: Input) { return auth.uid === data.uid; }",
+        "authPolicy: function (auth: AuthData, data: Input): boolean { return auth.uid === data.uid; }",
+        "authPolicy(auth: AuthData, data: Input): boolean { return auth.uid === data.uid; }",
+        "authPolicy: (auth?: AuthData, data?: Input) => auth?.uid === data?.uid",
+        // The owner, with the input taken apart.
+        "authPolicy: (auth, { uid }) => auth?.uid === uid",
+        "authPolicy: (auth, { uid: owner = \"\" }: Input) => auth?.uid === owner",
+        // A fixed list or a fixed id.
+        "authPolicy: (auth) => ADMINS.includes(auth?.uid)",
+        "authPolicy: (auth: AuthData) => ADMINS.includes(auth!.uid)",
+        "authPolicy: (auth) => ADMINS[auth.uid] === true",
+        "authPolicy: ({ uid }) => ADMINS.has(uid)",
+        "authPolicy: (auth) => { const uid = auth?.uid; return ADMINS.includes(uid); }",
+        "authPolicy: (auth) => auth?.uid === process.env.OWNER_UID",
+        "authPolicy: (auth) => process.env.OWNER_UID === auth?.uid",
+        // Another function or a record decides.
+        "authPolicy: async (auth) => isAdmin(auth)",
+        "authPolicy: async (auth) => isAdmin({ uid: auth.uid })",
+        "authPolicy: async (auth) => (await db.doc(`admins/${auth.uid}`).get()).exists",
+        "authPolicy: async (auth) => (await db.doc(\"admins/\" + auth.uid).get()).exists",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        let all = run_functions(&package(&src));
+        assert!(auth_rows(&all).is_empty(), "{policy}: {all:#?}");
+    }
+}
+
+/// The near neighbors of the policies above: each lets in more than the owner or a role.
+#[test]
+fn callable_whose_typed_policy_decides_nothing_is_reported_with_the_right_sentence() {
+    for (policy, expect) in [
+        (
+            "authPolicy: (auth: AuthData) => !!auth",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth: AuthData | undefined): boolean => auth !== undefined",
+            "any signed in user",
+        ),
+        ("authPolicy: (_auth) => !!_auth", "any signed in user"),
+        ("authPolicy: (auth) => Boolean(auth)", "any signed in user"),
+        (
+            "authPolicy: (auth) => Boolean(auth?.uid)",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => Promise.resolve(auth != null)",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => auth?.uid !== \"\"",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => typeof auth !== \"undefined\"",
+            "any signed in user",
+        ),
+        ("authPolicy: (auth) => null !== auth", "any signed in user"),
+        (
+            "authPolicy: (auth) => { if (auth) { return true; } return false; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth) => { console.log(`caller ${auth.uid}`); return true; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth, data) => { logger.info(\"input\", data); return !!auth; }",
+            "any signed in user",
+        ),
+        (
+            "authPolicy: (auth: AuthData, data: Input) => true",
+            "unauthenticated client can call it",
+        ),
+        (
+            "authPolicy: (auth, { uid }) => true",
+            "unauthenticated client can call it",
+        ),
+        (
+            "authPolicy: function (auth: AuthData): boolean { return true; }",
+            "unauthenticated client can call it",
+        ),
+        (
+            "authPolicy(auth) { return true; }, before: (uid) => ADMINS.includes(uid)",
+            "unauthenticated client can call it",
+        ),
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        let all = run_functions(&package(&src));
+        let rows = auth_rows(&all);
+        assert_eq!(rows.len(), 1, "{policy}: {all:#?}");
+        assert!(
+            rows[0].message.contains(expect),
+            "{policy}: {}",
             rows[0].message
         );
     }
