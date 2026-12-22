@@ -163,9 +163,14 @@ pub struct LoadedSites {
     /// everything under the pointer moved.
     pub refreshing: bool,
     /// A decision changed rows under a closed sub-group after these were read (#1137). The
-    /// table holds the rows of closed groups too, so they are kept; opening the group reads the
-    /// first page again.
+    /// table holds the rows of closed groups too, so they are kept; the lane reads the first page
+    /// again in line. Only a read that starts after the mark clears it (`begin_refresh`): a page
+    /// that was already on its way when the mark came may be from before the decision.
     pub stale: bool,
+    /// A write was answered while a read of this closed group was out, so that read may be from
+    /// before the write. The page it brings adds rows but replaces none, and the group is read
+    /// again. (An open group is read again at once and its old read is told by `epoch`.)
+    pub overtaken: bool,
     /// After a write: how many of the rows held before are still to be read again, so a reload
     /// keeps what was read past the first page (a jump's target, what "Read them" read).
     pub reread_left: usize,
@@ -185,6 +190,7 @@ impl LoadedSites {
         self.load = Load::Loading;
         self.refreshing = true;
         self.stale = false;
+        self.overtaken = false;
         self.reread_left = self.rows.len();
         self.unnamed = self.rows.iter().map(|r| r.site_key.clone()).collect();
         self.epoch += 1;
@@ -559,6 +565,22 @@ impl TreeState {
             }
             return;
         }
+        if entry.overtaken && page.rows.iter().any(|r| at.contains_key(&r.site_key)) {
+            // The first page again, perhaps read before a decision that is saved by now: it would
+            // put a decided row back to undecided. The rows held stay as they are, what is new is
+            // added, and the group is read again. A later page of a long group names no row that
+            // is held: it goes the normal way and starts nothing again.
+            for row in &page.rows {
+                if !at.contains_key(&row.site_key) {
+                    entry.rows.push(std::sync::Arc::new(row.clone()));
+                }
+            }
+            entry.load = Load::Idle;
+            entry.refreshing = false;
+            entry.overtaken = false;
+            entry.stale = true;
+            return;
+        }
         // A page replaces the rows it names and adds the ones it brings; it never drops a row
         // read past it (a late first page must not undo a jump, a reload keeps the rows read
         // past the first page).
@@ -600,7 +622,7 @@ impl TreeState {
         }
         entry.load = Load::Idle;
         entry.refreshing = false;
-        entry.stale = false;
+        entry.overtaken = false;
         entry.first_page_in = true;
         if let Some(TreeRef::Site { node, key }) = &self.cursor {
             if *node == page.node && dropped_keys.contains(key) {
@@ -635,6 +657,7 @@ impl TreeState {
         let entry = self.loaded.entry(node.to_string()).or_default();
         entry.load = Load::Failed(message.to_string());
         entry.refreshing = false;
+        entry.overtaken = false;
         self.settle_group(node);
         if self.enter_when_loaded.as_deref() == Some(node) {
             self.enter_when_loaded = None;
@@ -643,7 +666,8 @@ impl TreeState {
 
     /// A decision changed rows at and under `id`: ask again for each sub-group that is open (the
     /// first page; the later ones follow while `reread_left` says so). Closed sub-groups are
-    /// marked by `mark_changed_stale` once the tree is read again.
+    /// marked by `mark_changed_stale` once the tree is read again; a read of one that is out now
+    /// is marked as overtaken by the write.
     pub fn reload_under(&mut self, index: &TreeIndex, id: &str) -> Vec<SitesRequest> {
         let mut requests = Vec::new();
         for sub in index.subgroups_under(id) {
@@ -659,14 +683,16 @@ impl TreeState {
                     limit: SITES_PAGE_SIZE,
                     epoch: kept.epoch,
                 });
+            } else if kept.load == Load::Loading {
+                kept.overtaken = true;
             }
         }
         requests
     }
 
-    /// Whether some sub-group is still reading the pages it held before a write.
+    /// Whether some sub-group has rows from before a write to read again, or is reading them.
     pub fn rereading(&self) -> bool {
-        self.loaded.values().any(|l| l.rereading())
+        self.loaded.values().any(|l| l.stale || l.rereading())
     }
 
     /// The tree was read again after a write: mark stale each closed sub-group whose node changed

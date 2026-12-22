@@ -808,7 +808,13 @@ struct Proxy {
     /// Requests sent up whose response has not started to come back. Zero means the liveview
     /// build is not waiting on the server for anything.
     inflight: Arc<AtomicUsize>,
+    /// The read whose answer comes late, when a test has asked for one.
+    late: Late,
 }
+
+/// Text in the target of the next read whose ANSWER is held back, and for how long. The server
+/// reads at once, so the answer is as old as the wait when it lands ([`Stack::answer_late`]).
+type Late = Arc<Mutex<Option<(String, Duration)>>>;
 
 /// A read the proxy holds back before it reaches the server (and the log): the path it ends with
 /// how long to hold it, and whether only the first such read is held (the later ones, such as a
@@ -846,6 +852,8 @@ impl Proxy {
         let inflight = Arc::new(AtomicUsize::new(0));
         let inflight_all = inflight.clone();
         let failed_already = Arc::new(AtomicBool::new(false));
+        let late = Late::default();
+        let late_all = late.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -861,11 +869,17 @@ impl Proxy {
                 };
                 let log = log.clone();
                 let hold = hold.clone();
-                let failed_already = failed_already.clone();
                 // One request is in flight per connection at a time (no pipelining): `waiting`
                 // is set when its head goes up and cleared by the first response bytes.
                 let waiting = Arc::new(AtomicBool::new(false));
                 let (waiting_up, inflight_up) = (waiting.clone(), inflight_all.clone());
+                // How long this connection's next answer waits.
+                let answer_wait = Arc::new(Mutex::new(Duration::ZERO));
+                let hooks = Hooks {
+                    failed_already: failed_already.clone(),
+                    late: late_all.clone(),
+                    answer_wait: answer_wait.clone(),
+                };
                 let inflight_down = inflight_all.clone();
                 std::thread::spawn(move || {
                     pump_requests(
@@ -875,7 +889,7 @@ impl Proxy {
                         &hold,
                         &waiting_up,
                         &inflight_up,
-                        &failed_already,
+                        &hooks,
                     );
                 });
                 std::thread::spawn(move || {
@@ -886,6 +900,10 @@ impl Proxy {
                             Ok(0) | Err(_) => break,
                             Ok(n) => n,
                         };
+                        let wait = std::mem::take(
+                            &mut *answer_wait.lock().unwrap_or_else(PoisonError::into_inner),
+                        );
+                        std::thread::sleep(wait);
                         if waiting.swap(false, Ordering::SeqCst) {
                             inflight_down.fetch_sub(1, Ordering::SeqCst);
                         }
@@ -904,6 +922,7 @@ impl Proxy {
             port,
             stop,
             inflight,
+            late,
         }
     }
 }
@@ -916,6 +935,27 @@ impl Drop for Proxy {
     }
 }
 
+/// What one connection shares with the proxy: the read that failed once and the late answer.
+struct Hooks {
+    failed_already: Arc<AtomicBool>,
+    late: Late,
+    /// How long this connection's next answer waits.
+    answer_wait: Arc<Mutex<Duration>>,
+}
+
+impl Hooks {
+    /// A request goes up: when it is the one whose answer comes late, say so to the way down.
+    fn sent(&self, target: &str) {
+        let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, wait)) = late.take_if(|(needle, _)| target.contains(needle.as_str())) {
+            *self
+                .answer_wait
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = wait;
+        }
+    }
+}
+
 /// Copy client bytes to the server, logging each request head as it passes.
 fn pump_requests(
     mut client: TcpStream,
@@ -924,7 +964,7 @@ fn pump_requests(
     hold: &Hold,
     waiting: &AtomicBool,
     inflight: &AtomicUsize,
-    failed_already: &AtomicBool,
+    hooks: &Hooks,
 ) {
     let mut buf: Vec<u8> = Vec::new();
     let mut body_left = 0usize;
@@ -989,7 +1029,7 @@ fn pump_requests(
             if *delay == FAIL_ONCE
                 && heads.len() == 1
                 && heads[0].target.contains(needle.as_str())
-                && !failed_already.swap(true, Ordering::SeqCst)
+                && !hooks.failed_already.swap(true, Ordering::SeqCst)
             {
                 log.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1017,6 +1057,9 @@ fn pump_requests(
             if *delay != FAIL_ONCE && matches && !seen_before {
                 std::thread::sleep(*delay);
             }
+        }
+        for head in &heads {
+            hooks.sent(&head.target);
         }
         // Logged before the bytes go up, so a response can never beat its own log entry.
         log.lock()
@@ -1415,6 +1458,16 @@ impl Stack {
             |_| {},
             Mount::Review,
         )
+    }
+
+    /// Hold back the ANSWER of the next read whose target contains `needle`: the server reads
+    /// now, and what it read lands `delay` later, after whatever was saved meanwhile.
+    pub fn answer_late(&self, needle: &str, delay: Duration) {
+        *self
+            ._proxy
+            .late
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((needle.to_string(), delay));
     }
 
     /// The same as [`Self::open`], for a seed whose Tree reads for a long time (see

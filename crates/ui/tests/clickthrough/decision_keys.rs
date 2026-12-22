@@ -149,6 +149,16 @@ fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, s
     }
 }
 
+fn pick_flat(stack: &Stack) {
+    stack.js(
+        "(() => { const s = document.querySelector('[data-control=review-order]'); s.value = 'flat'; s.dispatchEvent(new Event('change', {bubbles: true})); return 1; })()",
+    );
+    stack.wait_for(
+        "one flat list",
+        "T.count('tr.chorale-group-header') === 0 && T.count('.site-row') > 0",
+    );
+}
+
 fn decide_down_every_tab(order: &str) {
     let stack = Stack::open(Seed::Base);
     for rule in ["SEC-NO-RAW-SQL-CONCAT-1", "SEC-NO-HARDCODED-SECRETS-1"] {
@@ -170,13 +180,7 @@ fn decide_down_every_tab(order: &str) {
         );
     }
     if order != "category-first" {
-        stack.js(&format!(
-            "(() => {{ const s = document.querySelector('[data-control=review-order]'); s.value = '{order}'; s.dispatchEvent(new Event('change', {{bubbles: true}})); return 1; }})()"
-        ));
-        stack.wait_for(
-            "one flat list",
-            "T.count('tr.chorale-group-header') === 0 && T.count('.site-row') > 0",
-        );
+        pick_flat(&stack);
     }
     let places = place_rows(&stack);
     for (tab, first, second) in [
@@ -200,4 +204,106 @@ fn decision_keys_one_after_another_under_every_tab_category_first() {
 #[test]
 fn decision_keys_one_after_another_under_every_tab_in_the_flat_order() {
     decide_down_every_tab("flat");
+}
+
+/// The last review of PR 1683: in the Flat order the groups are closed. The read that follows the
+/// first decision is answered before the second one is saved and lands after it. The second row
+/// must not come back as undecided, and the group must be read once more.
+#[test]
+fn a_page_that_lands_after_the_next_decision_does_not_bring_its_row_back() {
+    let stack = Stack::open(Seed::Base);
+    let places = place_rows(&stack);
+    pick_flat(&stack);
+    stack.click("[data-tab=\"unresolved\"]", "");
+    stack.wait_for(
+        "the unresolved rows",
+        "T.count('.review-tab.active[data-tab=\"unresolved\"]') === 1 && T.count('.site-row') > 1",
+    );
+    // Two plain rows of one group.
+    let list = stack.js_string(
+        "JSON.stringify(T.all('.site-row .site-loc').map(e => [e.dataset.node, e.dataset.site]))",
+    );
+    let shown: Vec<(String, String)> = serde_json::from_str(&list).expect("the rows");
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (node, row) in shown.into_iter().filter(|(_, r)| !places.contains(r)) {
+        groups.entry(node).or_default().push(row);
+    }
+    let (group, rows) = groups
+        .into_iter()
+        .find(|(_, rows)| rows.len() > 1)
+        .expect("a group with two plain rows");
+    let tree = support::get_json(&format!("{}/review/tree", stack.api));
+    let rule = tree["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter_map(|n| n["id"].as_str())
+        .find(|id| token(id) == group)
+        .and_then(|id| id.strip_prefix("sub:"))
+        .and_then(|id| id.split('/').next())
+        .expect("the group's rule")
+        .to_string();
+    let reads = |from: usize| {
+        stack
+            .requests_since(from)
+            .iter()
+            .filter(|r| r.path().ends_with("/review/sites") && r.target.contains(&rule))
+            .count()
+    };
+    let place = |row: &str| format!(".site-row .site-loc[data-site=\"{row}\"]");
+    let gone = |row: &str| format!("T.count({}) === 0", support::js_str(&place(row)));
+    let decide = |row: &str, key: &str| {
+        stack.click(&place(row), "");
+        stack.wait_for(
+            "the cursor on the row and the keys armed",
+            &format!(
+                "T.has('.pane-keys.armed', '') && T.count({}) === 1",
+                support::js_str(&place(row).replace(".site-row", ".site-row.focused"))
+            ),
+        );
+        stack.key(key);
+        wait_saved(&stack, row, key);
+        stack.wait_for("the decided row to leave", &gone(row));
+    };
+
+    let late = Duration::from_secs(8);
+    stack.answer_late(&rule, late);
+    let from = stack.mark();
+    decide(&rows[0], "c");
+    let sent = std::time::Instant::now();
+    while reads(from) == 0 {
+        assert!(sent.elapsed() < Duration::from_secs(20), "no read followed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let read_at = std::time::Instant::now();
+    let second = stack.mark();
+    decide(&rows[1], "t");
+    // The tree read that follows the second save is answered too, still before the late page.
+    let trees = || {
+        stack
+            .requests_since(second)
+            .iter()
+            .filter(|r| r.path().ends_with("/review/tree"))
+            .count()
+    };
+    while trees() == 0 {
+        assert!(read_at.elapsed() < late, "no tree read followed the save");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(reads(from), 1, "one read of the group is out, and no other");
+    assert!(
+        read_at.elapsed() < late,
+        "the late page landed before the second tree read, so this proved nothing"
+    );
+    while read_at.elapsed() < late + Duration::from_secs(4) {
+        assert!(
+            stack.js_bool(&gone(&rows[1])),
+            "the decided row came back as undecided"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(reads(from) > 1, "the group was not read again");
+    assert_eq!(written(&stack, &rows[1]), 1, "one record");
+    stack.assert_no_model_calls();
 }

@@ -209,3 +209,245 @@ fn a_row_being_saved_takes_no_second_decision_until_the_answer() {
     saving.done("a");
     assert_eq!(saving.begin("a", TriageState::TechDebt), Ok(()));
 }
+
+// ── A read that a write overtook (last review of PR 1683) ─────────────────────────────────
+
+/// Every group read and closed, one flat list of what is unresolved, and a group with two rows in it.
+fn flat_and_closed() -> (TreeIndex, TreeState, String, String, String) {
+    let (idx, mut st) = table(StateTab::Unresolved, ReviewOrder::Flat);
+    st.open.clear();
+    let mut by_group: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (node, key) in sites(&idx, &st) {
+        by_group.entry(node).or_default().push(key);
+    }
+    let (group, keys) = by_group
+        .into_iter()
+        .find(|(_, keys)| keys.len() > 1)
+        .expect("a group with two unresolved rows");
+    (idx, st, group, keys[0].clone(), keys[1].clone())
+}
+
+/// The group's page as the server answers it with `decided` saved and nothing after them.
+fn page_with(group: &str, decided: &[&str]) -> camerata_api_types::review_view::SitesPage {
+    let mut page = data().sites_page(group, None, 500).expect("a page");
+    for row in &mut page.rows {
+        if decided.contains(&row.site_key.as_str()) {
+            row.decision = Some(view_of(&saved(&row.site_key, DecisionState::Confirmed)));
+        }
+    }
+    page
+}
+
+/// The tree read after a write that changed `group`: its counts moved, by `by`.
+fn tree_after(group: &str, by: usize) -> TreeIndex {
+    let mut tree = data().tree.clone();
+    let node = tree.nodes.iter_mut().find(|n| n.id == group).unwrap();
+    node.counts.outliers += by;
+    TreeIndex::new(&tree)
+}
+
+/// What the lane does when a save is answered: the row, the open groups, then the tree's marks.
+fn write_answered(st: &mut TreeState, old: &TreeIndex, new: &TreeIndex) {
+    for root in old.roots().map(|n| n.id.clone()).collect::<Vec<_>>() {
+        assert!(st.reload_under(old, &root).is_empty(), "no group is open");
+    }
+    st.mark_changed_stale(old, new);
+}
+
+/// Send every read there is and give back the one of `group`. The others are answered.
+fn read_of(
+    idx: &TreeIndex,
+    st: &mut TreeState,
+    group: &str,
+) -> Option<crate::tree::state::SitesRequest> {
+    let mut mine = None;
+    loop {
+        let sent = crate::tree::table::first_pages_to_read(idx, st);
+        if sent.is_empty() {
+            return mine;
+        }
+        for req in sent {
+            st.feed.finished(&req.node);
+            if req.node == group {
+                assert!(mine.is_none(), "one read of the group at a time");
+                mine = Some(req);
+            } else {
+                st.apply_page_for(&page_with(&req.node, &[]), req.epoch);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_read_before_the_second_decision_does_not_take_it_off_the_screen() {
+    let (idx0, mut st, group, a, b) = flat_and_closed();
+    let (idx1, idx2) = (tree_after(&group, 1), tree_after(&group, 2));
+    st.row_decided(&a, &saved(&a, DecisionState::Confirmed));
+    write_answered(&mut st, &idx0, &idx1);
+    // The server answers this read now, with the first decision only. It lands later.
+    let late = read_of(&idx1, &mut st, &group).expect("the group is read again");
+
+    st.focus_site(&group, &b);
+    st.row_decided(&b, &saved(&b, DecisionState::Confirmed));
+    write_answered(&mut st, &idx1, &idx2);
+    assert_eq!(
+        read_of(&idx2, &mut st, &group),
+        None,
+        "its read is still out"
+    );
+    st.apply_page_for(&page_with(&group, &[&a]), late.epoch);
+
+    let decided = |st: &TreeState, key: &str| st.site(&group, key).unwrap().decision.is_some();
+    assert!(decided(&st, &b), "the row keeps its saved decision");
+    assert!(!sites(&idx2, &st).iter().any(|(_, k)| *k == b), "not back");
+    assert_eq!(press(&st, "t"), Some(TreeCommand::RowLeft));
+    assert!(st.rereading(), "the lane asks for what is still to be read");
+
+    // The group is read once more, and that page is the whole truth.
+    let again = read_of(&idx2, &mut st, &group).expect("the group is read again");
+    assert_eq!(again.cursor, None);
+    st.apply_page_for(&page_with(&group, &[&a, &b]), again.epoch);
+    assert!(decided(&st, &a) && decided(&st, &b));
+    assert_eq!(read_of(&idx2, &mut st, &group), None, "and then no more");
+    assert!(!st.rereading());
+}
+
+/// A decision on a whole closed group, or one made in another window, marks no row here: what
+/// says so is the tree. Its mark must outlive the read that was out when it came.
+#[test]
+fn a_group_the_tree_says_changed_while_its_read_was_out_is_read_again() {
+    for opened in [false, true] {
+        let (idx0, mut st, group, a, b) = flat_and_closed();
+        let (idx1, idx2) = (tree_after(&group, 1), tree_after(&group, 2));
+        st.mark_changed_stale(&idx0, &idx1);
+        let late = read_of(&idx1, &mut st, &group).expect("the group is read again");
+        st.mark_changed_stale(&idx1, &idx2);
+        if opened {
+            assert!(st.open_path(&idx2, &group).is_empty(), "its read is out");
+        }
+        st.apply_page_for(&page_with(&group, &[&a]), late.epoch);
+        assert!(st.rereading(), "the lane asks for what is still to be read");
+        let again = read_of(&idx2, &mut st, &group);
+        let again = again.unwrap_or_else(|| panic!("opened {opened}: never read again"));
+        st.apply_page_for(&page_with(&group, &[&a, &b]), again.epoch);
+        assert!(st.site(&group, &b).unwrap().decision.is_some());
+        assert_eq!(read_of(&idx2, &mut st, &group), None);
+    }
+}
+
+/// The later pages of a long closed group bring rows that are not held yet. A decision elsewhere
+/// must not start them again from the first page, or quick decisions would keep them from ending.
+#[test]
+fn a_decision_elsewhere_does_not_start_a_groups_later_pages_again() {
+    let (idx, mut st, group, _, _) = flat_and_closed();
+    let whole = page_with(&group, &[]);
+    let (mut first, mut second) = (whole.clone(), whole.clone());
+    first.rows.truncate(1);
+    first.next_cursor = Some("c1".into());
+    second.rows.drain(..1);
+    second.offset = 1;
+    let entry = st.loaded.get_mut(&group).unwrap();
+    *entry = crate::tree::state::LoadedSites::default();
+    st.apply_page(&first);
+    st.read_rest = true;
+    let next = read_of(&idx, &mut st, &group).expect("the next page");
+    assert_eq!(next.cursor.as_deref(), Some("c1"));
+
+    write_answered(&mut st, &idx, &idx);
+    st.apply_page_for(&second, next.epoch);
+    assert_eq!(st.loaded[&group].rows.len(), whole.rows.len());
+    assert!(!st.loaded[&group].overtaken, "the mark ends with its read");
+    assert_eq!(
+        read_of(&idx, &mut st, &group),
+        None,
+        "nothing is read twice"
+    );
+}
+
+/// The mark is about one read. When that read fails, the next one is asked for after the write
+/// and is taken as it is.
+#[test]
+fn a_read_that_fails_takes_the_overtaken_mark_with_it() {
+    let (idx, mut st, group, a, _) = flat_and_closed();
+    st.loaded.get_mut(&group).unwrap().stale = true;
+    let out = read_of(&idx, &mut st, &group).expect("a read");
+    write_answered(&mut st, &idx, &idx);
+    assert!(st.loaded[&group].overtaken);
+    st.apply_failure_for(&group, "down", out.epoch);
+    st.apply_page_for(&page_with(&group, &[&a]), out.epoch);
+    assert!(st.site(&group, &a).unwrap().decision.is_some());
+}
+
+/// The group's page with every row decided as `state`, as after a decision on its header.
+fn page_all(group: &str, state: DecisionState) -> camerata_api_types::review_view::SitesPage {
+    let mut page = data().sites_page(group, None, 500).expect("a page");
+    for row in &mut page.rows {
+        row.decision = Some(view_of(&saved(&row.site_key, state.clone())));
+    }
+    page
+}
+
+/// Two decisions on closed group headers shortly after each other, on one group and on two. The
+/// read that follows the first is out when the second is saved.
+#[test]
+fn two_group_decisions_on_closed_headers_end_with_what_the_server_holds() {
+    for order in [ReviewOrder::default(), ReviewOrder::Flat] {
+        let (idx0, mut st) = table(StateTab::Unresolved, order);
+        st.open.clear();
+        let mut groups: Vec<String> = st.loaded.keys().cloned().collect();
+        groups.sort();
+        let (first, second) = (groups[0].clone(), groups[1].clone());
+        // The first header is confirmed; then it is made tech debt and the second is confirmed.
+        let idx1 = tree_after(&first, 1);
+        write_answered(&mut st, &idx0, &idx1);
+        let late = read_of(&idx1, &mut st, &first).expect("the first group is read again");
+        let mut tree = data().tree.clone();
+        for (id, by) in [(&first, 2), (&second, 1)] {
+            let node = tree.nodes.iter_mut().find(|n| n.id == *id).unwrap();
+            node.counts.outliers += by;
+        }
+        let idx2 = TreeIndex::new(&tree);
+        write_answered(&mut st, &idx1, &idx2);
+
+        let held = st.loaded[&first].rows.clone();
+        st.apply_page_for(&page_all(&first, DecisionState::Confirmed), late.epoch);
+        assert!(
+            st.loaded[&first].rows == held,
+            "{order:?}: a read sent before the save changes no row"
+        );
+
+        // What is stale is read again, once, and the server's answer stands.
+        let mut asked: BTreeSet<String> = BTreeSet::new();
+        loop {
+            let sent = crate::tree::table::first_pages_to_read(&idx2, &mut st);
+            if sent.is_empty() {
+                break;
+            }
+            for req in sent {
+                st.feed.finished(&req.node);
+                assert!(asked.insert(req.node.clone()), "{} read twice", req.node);
+                let page = if req.node == first {
+                    page_all(&first, DecisionState::TechDebtLater)
+                } else if req.node == second {
+                    page_all(&second, DecisionState::Confirmed)
+                } else {
+                    page_with(&req.node, &[])
+                };
+                st.apply_page_for(&page, req.epoch);
+            }
+        }
+        for (group, want) in [
+            (&first, DecisionState::TechDebtLater),
+            (&second, DecisionState::Confirmed),
+        ] {
+            assert!(
+                st.loaded[group]
+                    .rows
+                    .iter()
+                    .all(|r| r.decision.as_ref().is_some_and(|d| d.state == want)),
+                "{order:?}: {group} does not show {want:?}"
+            );
+        }
+        assert!(!st.rereading(), "{order:?}: nothing is left to read");
+    }
+}

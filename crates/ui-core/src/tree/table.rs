@@ -56,8 +56,8 @@ pub fn ordered_sites(index: &TreeIndex, state: &TreeState) -> Vec<(String, Arc<S
     out
 }
 
-/// Put in line the first page of every sub-group that has none yet, and the first page of a
-/// closed one a decision made stale, then say which reads to send now: at most `FEED_WIDTH` are
+/// Put in line the first page of every sub-group that has none yet, and the first page of one a
+/// decision made stale, then say which reads to send now: at most `FEED_WIDTH` are
 /// out at once (`Feed`). A first read that failed is put in line again only by `retry_failed`,
 /// asked for by the reviewer, so a down server is not asked 2,300 times by itself.
 pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<SitesRequest> {
@@ -80,14 +80,12 @@ pub fn first_pages_to_read(index: &TreeIndex, state: &mut TreeState) -> Vec<Site
                     );
                     let _ = state.feed.enqueue(request);
                 }
-                // Read before a decision, closed since: read again in line, rows kept. Only when
-                // the feed has no read of the group already: the entry changes for a read that is
-                // coming, and is asked about again on the next call otherwise.
+                // Read before a decision: read again in line, rows kept. (One the reviewer opened
+                // while its read was out can be open by now.) Only when the feed has no read of
+                // the group already: the entry changes for a read that is coming, and is asked
+                // about again on the next call otherwise.
                 Some(entry)
-                    if entry.stale
-                        && entry.load == Load::Idle
-                        && !state.open.contains(&sub)
-                        && !state.feed.holds(&sub) =>
+                    if entry.stale && entry.load == Load::Idle && !state.feed.holds(&sub) =>
                 {
                     entry.begin_refresh();
                     request.epoch = entry.epoch;

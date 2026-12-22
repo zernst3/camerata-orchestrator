@@ -15975,6 +15975,10 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   of every sub-group when the tree loads (`ui-core tree/table.rs::first_pages_to_read`). A write
   marks closed sub-groups `stale` (`LoadedSites::stale`) and opening one reads it again, so a
   decision does not re-read every group.
+  A read of a closed sub-group that is out when a write is answered may be from before that write
+  (`LoadedSites::overtaken`): the page it brings adds rows, replaces none and has the sub-group
+  read again, so a saved decision never goes back to undecided on screen. A `stale` mark is
+  cleared only by a read that starts after it.
 - **Two open sets.** Chorale keeps collapsed groups; the tree keeps `open`. `open_sync` compares the
   tree's, the table's and the set both last agreed on: a click on the table's own chevron is
   followed by the tree, a key or a jump in the tree is followed by the table.
