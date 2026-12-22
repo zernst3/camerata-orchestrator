@@ -467,6 +467,17 @@ const FIXES: &[Fix] = &[
             "llm102025",
         ],
     },
+    Fix {
+        rule: "ORCH-AUTOCALLS-LEDGER-1",
+        silent: &[],
+        reported: &[
+            "Every self-made clear-winner call is logged",
+        ],
+        gone: &[
+            "LLM06:2025",
+            "llm062025",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
