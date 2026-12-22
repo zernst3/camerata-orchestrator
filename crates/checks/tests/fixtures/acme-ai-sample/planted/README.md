@@ -65,3 +65,11 @@ the call that line belongs to. Both use `expect = "entry"`, and the exact facts 
 show (the prompt kind, the template path, the input names, source kinds and hints) are pinned in
 `ai_app/extractors/prompts/tests/sample.rs` and `ai_app/extractors/inputs/tests/sample.rs`, by
 case id, so the key format stays the same for every story.
+
+## Map rule cases (#726, #727)
+
+A rule case of a check over the AI map reads like any rule case. `not determined` on such a case
+means a coverage note on the call site at the line (the map check's "not determined"), never a
+finding; `reason` holds words the note must contain. `ai_app/map_planted_tests.rs` holds each case
+to its key. A case whose fact no extractor fills yet is listed there in `AWAITING_EXTRACTOR` with
+the story that fills it, and must give a coverage note on its call until then.

@@ -47,9 +47,9 @@ pub mod unread;
 #[cfg(test)]
 mod saved_maps_tests;
 #[cfg(test)]
-mod stores_status_tests;
-#[cfg(test)]
 mod schema_v6_tests;
+#[cfg(test)]
+mod stores_status_tests;
 #[cfg(test)]
 mod tests;
 

@@ -27,8 +27,8 @@ mod ai_calibration;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use ai_calibration::run::{
-    cases_outside_the_run, compare_with_pinned, evaluate, gate_view_rows, judge, map_rows,
-    scan_view_rows, views_disagree, Row,
+    cases_outside_the_run, compare_with_pinned, evaluate, evaluate_awaiting, gate_view_rows, judge,
+    map_rows, scan_view_rows, views_disagree, Row, AWAITING_EXTRACTOR,
 };
 use ai_calibration::{
     ai_rules, ai_sample_root, corpus_rules, expected_path, no_ai_sample_root, planted_cases,
@@ -400,4 +400,78 @@ fn the_run_carries_each_rules_failures() {
             "AI-APP-EXAMPLE-1: has no quiet twin in acme-ai-sample".to_string(),
         ]
     );
+}
+
+/// A map check's case whose fact no extractor fills yet waits: a coverage note in its file and no
+/// finding is honest, silence fails, a finding fails and a case that holds its key must leave the
+/// list.
+#[test]
+fn a_case_waiting_for_its_extractor_is_noted_and_never_silent() {
+    let id = "AI-APP-EXAMPLE-1";
+    let mut rule = made_up_rule(id);
+    rule.checker = false;
+    rule.map_check = true;
+    let cases = vec![
+        case("fires", id, "a.ts", 3, Expect::Finding),
+        case("twin", id, "c.ts", 5, Expect::NoFinding),
+    ];
+    let waiting = [("fires", 7), ("twin", 7)];
+    let judged = |rows: &[Row]| evaluate_awaiting(&rule, &cases, rows, &[], &waiting);
+
+    let noted = judged(&[
+        row(id, "a.ts", 8, "not_determined", ""),
+        row(id, "c.ts", 9, "not_determined", ""),
+        row(id, "z.ts", 1, "not_determined", ""),
+    ]);
+    assert!(noted.failures.is_empty(), "{:?}", noted.failures);
+    assert_eq!(
+        noted.awaiting,
+        vec![("fires".to_string(), 7), ("twin".to_string(), 7)]
+    );
+    assert_eq!(noted.other_notes, vec!["a.ts:8", "c.ts:9", "z.ts:1"]);
+
+    let settled = judged(&[row(id, "a.ts", 3, "defect", "high")]).failures;
+    assert_eq!(settled.len(), 2, "{settled:?}");
+    assert!(settled
+        .iter()
+        .all(|f| f.contains("AWAITING_EXTRACTOR (#7)")));
+
+    let elsewhere = judged(&[
+        row(id, "a.ts", 8, "defect", "high"),
+        row(id, "c.ts", 9, "not_determined", ""),
+    ])
+    .failures
+    .join("\n");
+    assert!(elsewhere.contains("silent on fires"), "{elsewhere}");
+    assert!(elsewhere.contains("unplanted row at a.ts:8"), "{elsewhere}");
+}
+
+/// A coverage note where nothing is planted is pinned for a map check only; an undecided row of a
+/// pattern checker there is still a failure.
+#[test]
+fn an_unplanted_coverage_note_is_pinned_for_a_map_check_only() {
+    let id = "AI-APP-EXAMPLE-1";
+    let mut rule = made_up_rule(id);
+    let rows = [row(id, "z.ts", 1, "not_determined", "")];
+    let failures = evaluate(&rule, &[], &rows, &[]).failures.join("\n");
+    assert!(failures.contains("unplanted row at z.ts:1"), "{failures}");
+    rule.map_check = true;
+    let result = evaluate(&rule, &[], &rows, &[]);
+    assert_eq!(result.other_notes, vec!["z.ts:1"]);
+    assert!(!result.failures.join("\n").contains("unplanted"));
+}
+
+/// Every case on the waiting list is a rule case of a map check in the key.
+#[test]
+fn the_waiting_list_names_map_check_cases_of_the_key() {
+    let rules = ai_rules();
+    let cases = planted_cases(&ai_sample_root());
+    for (id, _) in AWAITING_EXTRACTOR {
+        let rule = cases
+            .iter()
+            .find(|c| c.id == *id)
+            .and_then(|c| c.rule_id.as_deref())
+            .unwrap_or_else(|| panic!("{id} is not a rule case of the key"));
+        assert!(rules[rule].map_check, "{id}: {rule} is no map check");
+    }
 }

@@ -1,5 +1,80 @@
 {
   "rules": {
+    "AI-APP-ENDPOINT-CALLER-CHECK-1": {
+      "answered_by": [
+        "map check"
+      ],
+      "awaiting_extractor": [
+        {
+          "case": "caller-check-edge-function",
+          "issue": 786
+        },
+        {
+          "case": "caller-check-verified-user-twin",
+          "issue": 786
+        }
+      ],
+      "fires": [],
+      "not_assessed": [
+        {
+          "case": "caller-check-shared-auth-undetermined",
+          "file": "supabase/functions/ask-shared-auth/index.ts",
+          "grade": "not_determined",
+          "line": 11
+        }
+      ],
+      "other_coverage_notes": [
+        "catalog-desk/app/api/describe/route.ts:10",
+        "clinic-desk/app/api/intake/route.ts:9",
+        "js-service/src/constant.ts:11",
+        "js-service/src/digest-worker.ts:10",
+        "js-service/src/env-default.js:8",
+        "js-service/src/imported-model.ts:10",
+        "js-service/src/literal.js:9",
+        "js-service/src/plain-reply.js:8",
+        "js-service/src/summarize-thread.ts:11",
+        "js-service/src/support-agent.ts:40",
+        "js-service/src/support-reply.js:10",
+        "js-service/src/thumbnail.ts:14",
+        "js-service/src/unresolved.js:9",
+        "next-site/src/components/SiteHelper.tsx:10",
+        "py-service/app/chat_route.py:16",
+        "py-service/app/constant.py:13",
+        "py-service/app/env_default.py:13",
+        "py-service/app/literal.py:10",
+        "py-service/app/plain_http.py:13",
+        "py-service/app/plugin_agent.py:11",
+        "py-service/app/product_blurb.py:13",
+        "py-service/app/routes/help_chat.py:14",
+        "py-service/app/runtime_prompt.py:12",
+        "py-service/app/tasks.py:12",
+        "py-service/app/two_sdks.py:13",
+        "py-service/app/two_sdks.py:18",
+        "py-service/app/unresolved.py:8",
+        "py-service/app/webhook.py:10",
+        "supabase/functions/ask-anyone/index.ts:9",
+        "supabase/functions/ask-member/index.ts:19",
+        "supabase/functions/draft-reply/index.ts:10",
+        "supabase/functions/esm-classify/index.ts:10",
+        "supabase/functions/greeting/index.ts:7",
+        "supabase/functions/jsr-summary/index.ts:10",
+        "supabase/functions/relay/index.ts:11",
+        "support-desk/app/api/support/route.ts:9",
+        "vite-ssr/src/render.ts:9",
+        "web/app/api/assist/route.ts:9",
+        "web/app/api/chat/route.ts:9",
+        "web/pages/api/summary.ts:7",
+        "web/pages/api/tag-ticket.ts:9",
+        "web/src/lib/replyDraft.ts:9",
+        "web/src/lib/threadSummary.ts:9"
+      ],
+      "quiet_twins": [],
+      "sent_to_model": true,
+      "severity_bounds": {
+        "max": "high",
+        "min": "high"
+      }
+    },
     "AI-APP-NO-BROWSER-PROVIDER-CALLS-1": {
       "answered_by": [
         "pattern checker"
@@ -66,6 +141,38 @@
       "severity_bounds": {
         "max": "critical",
         "min": "high"
+      }
+    },
+    "AI-APP-PRIVACY-NOTICE-NAMES-AI-1": {
+      "answered_by": [
+        "map check"
+      ],
+      "awaiting_extractor": [],
+      "fires": [
+        {
+          "case": "privacy-notice-no-ai-mention",
+          "file": "support-desk/legal/privacy.html",
+          "line": 1,
+          "points_to": [],
+          "severity": "medium"
+        }
+      ],
+      "not_assessed": [
+        {
+          "case": "privacy-notice-page-without-text-undetermined",
+          "file": "catalog-desk/app/api/describe/route.ts",
+          "grade": "not_determined",
+          "line": 10
+        }
+      ],
+      "other_coverage_notes": [],
+      "quiet_twins": [
+        "privacy-notice-names-provider-twin"
+      ],
+      "sent_to_model": true,
+      "severity_bounds": {
+        "max": "medium",
+        "min": "medium"
       }
     }
   }

@@ -19,6 +19,18 @@ use serde_json::{json, Value};
 
 use super::{AiRule, Case, Expect};
 
+/// Rule cases of a map check whose fact no extractor fills yet: (case id, the story that fills
+/// it). A map check is built on the map's shape before the extractor of its fact lands (the lane
+/// plan on #369), so such a case cannot hold its key yet. It must still be honest: a coverage
+/// note of its rule in its file and no finding there. A case that holds its key while it is
+/// listed fails, so the list only shrinks. `ai_app/map_planted_tests.rs` holds the same rule on
+/// the crate's own tests.
+pub const AWAITING_EXTRACTOR: &[(&str, u32)] = &[
+    // Endpoints and their caller check: the entrypoints part of #786.
+    ("caller-check-edge-function", 786),
+    ("caller-check-verified-user-twin", 786),
+];
+
 /// One row a rule reported, as the run compares it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Row {
@@ -228,6 +240,11 @@ pub struct RuleResult {
     pub not_assessed: Vec<(String, Row)>,
     /// The twins that stayed quiet.
     pub quiet_twins: Vec<String>,
+    /// The cases that wait for an extractor ([`AWAITING_EXTRACTOR`]), each with its story.
+    pub awaiting: Vec<(String, u32)>,
+    /// A map check's coverage notes where nothing is planted (`file:line`): the calls whose fact
+    /// the map does not settle. Pinned, so one that appears or goes away is a drift.
+    pub other_notes: Vec<String>,
     /// Every way the rule broke its calibration, each naming the rule.
     pub failures: Vec<String>,
 }
@@ -237,7 +254,21 @@ pub struct RuleResult {
 /// twin is quiet, no row lands where nothing is planted, every finding's severity is inside the
 /// rule's corpus bounds, the rule is answered by a deterministic check and it reports nothing on
 /// the no-AI sample.
+///
+/// A map check also reports a coverage note on every call whose fact the map does not settle.
+/// Those are pinned rather than failed ([`RuleResult::other_notes`]).
 pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row]) -> RuleResult {
+    evaluate_awaiting(rule, cases, rows, no_ai_rows, AWAITING_EXTRACTOR)
+}
+
+/// [`evaluate`] with the cases that wait for an extractor given.
+pub fn evaluate_awaiting(
+    rule: &AiRule,
+    cases: &[Case],
+    rows: &[Row],
+    no_ai_rows: &[Row],
+    awaiting: &[(&str, u32)],
+) -> RuleResult {
     let id = rule.id.as_str();
     let mut out = RuleResult::default();
     let rows: Vec<&Row> = rows.iter().filter(|r| r.rule_id == id).collect();
@@ -268,6 +299,33 @@ pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row])
     for case in &cases {
         let in_file: Vec<&&Row> = rows.iter().filter(|r| r.file == case.file).collect();
         let at_line = || in_file.iter().filter(|r| r.line == case.line);
+        if let Some((_, issue)) = awaiting.iter().find(|(id, _)| *id == case.id) {
+            let holds = match case.expect {
+                Expect::Finding => at_line().any(|r| r.grade == "defect"),
+                Expect::NotDetermined => at_line().any(|r| r.is_undecided()),
+                _ => in_file.is_empty(),
+            };
+            if holds {
+                fail(
+                    &mut out,
+                    format!(
+                        "holds its case {} now; remove it from AWAITING_EXTRACTOR (#{issue})",
+                        case.id
+                    ),
+                );
+            } else if !in_file.iter().any(|r| r.grade == "not_determined") {
+                fail(
+                    &mut out,
+                    format!(
+                        "is silent on {} while it waits for #{issue}: no coverage note in {}",
+                        case.id, case.file
+                    ),
+                );
+            } else {
+                out.awaiting.push((case.id.clone(), *issue));
+            }
+            continue;
+        }
         match case.expect {
             Expect::Finding => {
                 let found: Vec<&&&Row> = at_line().filter(|r| r.is_finding()).collect();
@@ -360,7 +418,9 @@ pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row])
                     _ => false,
                 }
         });
-        if !planted {
+        if !planted && rule.map_check && row.grade == "not_determined" {
+            out.other_notes.push(format!("{}:{}", row.file, row.line));
+        } else if !planted {
             fail(
                 &mut out,
                 format!("reported an unplanted row at {}", row.at()),
@@ -448,7 +508,7 @@ pub fn sent_to_model(rule_id: &str) -> bool {
 /// The pinned entry of one rule.
 pub fn snapshot_entry(rule: &AiRule, result: &RuleResult) -> Value {
     let corpus = rule.corpus.as_ref();
-    json!({
+    let mut entry = json!({
         "answered_by": rule.answered_by(),
         "severity_bounds": {
             "min": corpus.and_then(|c| c.min_severity.clone()),
@@ -469,7 +529,17 @@ pub fn snapshot_entry(rule: &AiRule, result: &RuleResult) -> Value {
             "grade": row.grade,
         })).collect::<Vec<_>>(),
         "quiet_twins": result.quiet_twins,
-    })
+    });
+    // Only a map check can wait for an extractor or leave a coverage note on another call.
+    if rule.map_check {
+        entry["awaiting_extractor"] = result
+            .awaiting
+            .iter()
+            .map(|(case, issue)| json!({ "case": case, "issue": issue }))
+            .collect();
+        entry["other_coverage_notes"] = json!(result.other_notes);
+    }
+    entry
 }
 
 /// Compare the run's entries with the pinned ones. Fails closed: an AI rule with no pinned

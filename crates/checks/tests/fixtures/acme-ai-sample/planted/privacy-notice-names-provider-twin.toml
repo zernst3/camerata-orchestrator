@@ -1,0 +1,7 @@
+# The twin: the clinic desk's notice names its model provider (#727).
+id = "privacy-notice-names-provider-twin"
+issue = 727
+rule_id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
+file = "clinic-desk/legal/privacy.html"
+marker = "planted: privacy-notice-names-provider-twin"
+expect = "no finding"
