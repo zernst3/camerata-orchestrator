@@ -96,6 +96,7 @@ pub(super) fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 
