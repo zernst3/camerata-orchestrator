@@ -6,6 +6,7 @@ const RULE: Spec = Spec {
     id: "ARCH-MESSAGE-BOTH-ENDS-1",
     kind: RuleKind::Defect,
     severity: ["low", "medium"],
+    folder: "more_than_one_server",
     samples: "message_ends",
     settled_by: &[
         ("nobody-handles", "a name that is sent and that no inspected code handles"),

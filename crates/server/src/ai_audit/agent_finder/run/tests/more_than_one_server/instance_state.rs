@@ -7,6 +7,7 @@ const RULE: Spec = Spec {
     id: "ARCH-INSTANCE-STATE-1",
     kind: RuleKind::Defect,
     severity: ["medium", "high"],
+    folder: "more_than_one_server",
     samples: "instance_state",
     settled_by: &[
         ("login-in-a-variable", "a session or login"),

@@ -17,21 +17,24 @@ use super::data_kept_together::{
 };
 use super::*;
 
-/// One rule and what its text, its fix and its samples must hold.
-struct Spec {
-    id: &'static str,
-    kind: RuleKind,
-    severity: [&'static str; 2],
+/// One rule and what its text, its fix and its samples must hold. The story after this one
+/// (`outside_services`) uses it too, with its own folder of samples.
+pub(super) struct Spec {
+    pub(super) id: &'static str,
+    pub(super) kind: RuleKind,
+    pub(super) severity: [&'static str; 2],
+    /// The folder of its samples, in `tests/fixtures`.
+    pub(super) folder: &'static str,
     /// The file name of its samples, before `.ts.txt` and `.py.txt`.
-    samples: &'static str,
+    pub(super) samples: &'static str,
     /// Each case and the words of the default option's directive that settle it.
-    settled_by: &'static [(&'static str, &'static str)],
+    pub(super) settled_by: &'static [(&'static str, &'static str)],
     /// Further words the directive must hold.
-    says: &'static [&'static str],
+    pub(super) says: &'static [&'static str],
     /// Words both fixes must hold.
-    fix: &'static [&'static str],
+    pub(super) fix: &'static [&'static str],
     /// Parts of the addresses it cites.
-    sources: &'static [&'static str],
+    pub(super) sources: &'static [&'static str],
 }
 
 fn one_line(text: &str) -> String {
@@ -40,18 +43,19 @@ fn one_line(text: &str) -> String {
 
 impl Spec {
     /// Read at run time, so a sample can change without a new build.
-    fn bundles(&self) -> [String; 2] {
+    pub(super) fn bundles(&self) -> [String; 2] {
         ["ts", "py"].map(|language| {
             let path = format!(
-                "{}/tests/fixtures/more_than_one_server/{}.{language}.txt",
+                "{}/tests/fixtures/{}/{}.{language}.txt",
                 env!("CARGO_MANIFEST_DIR"),
+                self.folder,
                 self.samples
             );
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
         })
     }
 
-    async fn has_its_shape(&self) {
+    pub(super) async fn has_its_shape(&self) {
         let corpus = shipped().await;
         let rule = corpus.get_by_id(self.id).expect("the rule ships");
         assert_eq!(rule.domain, "api-layer");
@@ -87,7 +91,7 @@ impl Spec {
         }
     }
 
-    fn has_a_planted_case_and_a_right_twin_for_every_line(&self) {
+    pub(super) fn has_a_planted_case_and_a_right_twin_for_every_line(&self) {
         let expected: BTreeSet<&str> = self.settled_by.iter().map(|(case, _)| *case).collect();
         assert!(expected.contains("two-right-ways"));
         for bundle in self.bundles() {
@@ -114,7 +118,7 @@ impl Spec {
         }
     }
 
-    async fn is_sent_to_the_finder_by_default(&self) {
+    pub(super) async fn is_sent_to_the_finder_by_default(&self) {
         let corpus = shipped().await;
         for bundle in self.bundles() {
             for (case, sides) in cases(&bundle) {
@@ -128,7 +132,7 @@ impl Spec {
         }
     }
 
-    async fn reports_one_problem_and_nothing_for_the_right_twin(&self) {
+    pub(super) async fn reports_one_problem_and_nothing_for_the_right_twin(&self) {
         let corpus = shipped().await;
         let rules = rules_named(&corpus, &[self.id]);
         for bundle in self.bundles() {
@@ -167,7 +171,7 @@ impl Spec {
 
     /// A right twin is right under every rule that needs no model to be checked. A sample is an
     /// excerpt, so the entry file that the rest of the app would have is added.
-    fn has_right_twins_that_no_checker_reports(&self) {
+    pub(super) fn has_right_twins_that_no_checker_reports(&self) {
         let mut found = Vec::new();
         for bundle in self.bundles() {
             for (case, [_, right]) in cases(&bundle) {
@@ -182,7 +186,12 @@ impl Spec {
     }
 
     /// The code leaves it open, the finder says so, and the row waits for a person.
-    async fn holds_what_the_code_does_not_settle(&self, files: Files, line: usize, why: &str) {
+    pub(super) async fn holds_what_the_code_does_not_settle(
+        &self,
+        files: Files,
+        line: usize,
+        why: &str,
+    ) {
         let corpus = shipped().await;
         let (path, text) = &files[0];
         let code = text.lines().nth(line - 1).unwrap().trim();
@@ -204,7 +213,7 @@ impl Spec {
     }
 
     /// The rule that reports a place cited to both this rule and `other`, in either order.
-    async fn beside(&self, other: &str, path: &str, text: &str, line: usize) -> String {
+    pub(super) async fn beside(&self, other: &str, path: &str, text: &str, line: usize) -> String {
         let corpus = shipped().await;
         let files: Files = vec![(path.to_string(), text.to_string())];
         let code = text.lines().nth(line - 1).unwrap().trim();
@@ -241,7 +250,7 @@ impl Spec {
 
     /// `older` describes a choice and never reports a fault, so the text sends it nothing and a
     /// place cited to this rule is reported here, also with the older rule switched on.
-    async fn reports_beside_a_rule_that_only_describes_a_choice(
+    pub(super) async fn reports_beside_a_rule_that_only_describes_a_choice(
         &self,
         older: &str,
         not_named: &str,
@@ -276,7 +285,7 @@ impl Spec {
     }
 
     /// The text is sent with every part of every repository, so its length is paid for each time.
-    async fn stays_short(&self) {
+    pub(super) async fn stays_short(&self) {
         let corpus = shipped().await;
         let files: Files = vec![("src/a.ts".into(), "export {};\n".into())];
         let list = checklist::build(&rules_named(&corpus, &[self.id]), &corpus, &files, true);

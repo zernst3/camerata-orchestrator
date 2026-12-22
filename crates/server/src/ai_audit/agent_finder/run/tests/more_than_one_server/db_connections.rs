@@ -6,6 +6,7 @@ const RULE: Spec = Spec {
     id: "ARCH-DB-CONNECTION-REUSE-1",
     kind: RuleKind::DefaultWithExceptions,
     severity: ["medium", "high"],
+    folder: "more_than_one_server",
     samples: "db_connections",
     settled_by: &[
         (

@@ -6,6 +6,7 @@ const RULE: Spec = Spec {
     id: "ARCH-JOB-SAFE-RERUN-1",
     kind: RuleKind::Defect,
     severity: ["medium", "high"],
+    folder: "more_than_one_server",
     samples: "job_rerun",
     settled_by: &[
         ("nightly-invoices", "A schedule can fire twice"),
