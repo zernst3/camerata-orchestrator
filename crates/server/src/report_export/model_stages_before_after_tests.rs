@@ -176,6 +176,17 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let before_len = rows.len();
         rows.retain(|r| r[0] != serde_json::json!(["A", MODEL_STAGES]));
         assert_eq!(before_len - rows.len(), 2, "{name}: two Glossary rows");
+        // #464, #465: the Glossary names the AI inventory sheet and its one word, Call site,
+        // once each in the full list. Neither saved run calls a model, so the workbook has no
+        // AI inventory sheet; the Glossary is the same for every export and names it anyway.
+        let ai_terms = [
+            serde_json::json!(["A", crate::xlsx_export::vocabulary::AI_INVENTORY]),
+            serde_json::json!(["A", "Call site"]),
+        ];
+        let before_ai = rows.len();
+        rows.retain(|r| !ai_terms.contains(&r[0]));
+        let ai_rows = before_ai - rows.len();
+        assert_eq!(ai_rows, 2, "{name}: the AI inventory Glossary rows");
         let start = sheets
             .iter_mut()
             .find(|s| s["name"] == START_HERE)
@@ -191,7 +202,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .expect("a count")
             .parse()
             .expect("a number");
-        count[2][1] = Value::String((n - 2 - diagram_rows).to_string());
+        count[2][1] = Value::String((n - 2 - ai_rows - diagram_rows).to_string());
 
         // The workbook's Start here sheet gains the section's rows; every other row and sheet
         // is as it was.

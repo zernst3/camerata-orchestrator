@@ -80,6 +80,18 @@ pub(crate) fn decided(row: &Finding, state: &str) -> HashMap<String, Disposition
     )])
 }
 
+/// Every row of `report` with a reviewer's Confirmed on it: the gate refuses an undecided high or
+/// critical (#1133), so a fixture with one is released the way a real run is.
+pub(crate) fn all_confirmed(
+    report: &crate::onboard::ScanReport,
+) -> HashMap<String, DispositionWire> {
+    report
+        .findings
+        .iter()
+        .flat_map(|row| decided(row, "Confirmed"))
+        .collect()
+}
+
 pub(crate) fn decision_problems(failure: &GateFailure) -> Vec<&Problem> {
     failure
         .report

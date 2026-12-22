@@ -832,13 +832,22 @@ fn an_ai_rule_that_did_not_run_is_named_with_why() {
         s.rules_applied_note,
         "AI rules applied: none ran on this repository."
     );
-    assert_eq!(s.rules_not_run.len(), 1, "{:#?}", s.rules_not_run);
-    assert_eq!(
-        s.rules_not_run[0].why,
-        "deterministic checks were turned off"
-    );
+    // The browser rule says why it did not run; every other AI rule of the library is named too.
+    let of_browser: Vec<_> = s
+        .rules_not_run
+        .iter()
+        .filter(|r| r.rule_id == BROWSER_RULE)
+        .collect();
+    assert_eq!(of_browser.len(), 1, "{:#?}", s.rules_not_run);
+    for other in s.rules_not_run.iter().filter(|r| r.rule_id != BROWSER_RULE) {
+        assert_eq!(
+            other.why, "it was not selected for this inspection",
+            "{other:?}"
+        );
+    }
+    assert_eq!(of_browser[0].why, "deterministic checks were turned off");
     assert!(
-        s.rules_not_run[0]
+        of_browser[0]
             .text
             .ends_with(": not run (deterministic checks were turned off)."),
         "{:#?}",

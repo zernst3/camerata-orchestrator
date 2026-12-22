@@ -1228,6 +1228,10 @@ pub(crate) mod needs_decision_tests;
 mod major_decision_tests;
 
 #[cfg(test)]
+mod ai_inventory_pdf_tests;
+#[cfg(test)]
+mod ai_inventory_sheet_tests;
+#[cfg(test)]
 mod ai_inventory_tests;
 
 #[cfg(test)]

@@ -3,12 +3,13 @@
 //! ([`crate::ai_inventory::section`]), and the gate's checks of them. The run's map is built from
 //! the made-up `acme-ai-sample` files through the inspection's own entry point.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use camerata_api_types::ai_inventory::CALL_SITE_COLUMNS;
 use camerata_api_types::package_paths::{csv_path, json_path, DS_AI_INVENTORY};
 use serde_json::Value;
 
+use super::needs_decision_tests::all_confirmed;
 use super::tests::{client_options, rezip, scan_report};
 use super::*;
 use crate::ai_inventory::tests::{ai_stack, line_of, read, sample_files, AI_REPO, LITERAL_JS};
@@ -39,9 +40,10 @@ fn ai_run() -> ScanReport {
 }
 
 fn package_of(report: ScanReport) -> ProductPackage {
+    let decisions = all_confirmed(&report);
     let sealed = report.seal();
     let options = client_options();
-    let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let reviewed = ReviewedReport::unreviewed(&sealed, &decisions);
     let json = build_report_json(&reviewed, None, &options);
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(

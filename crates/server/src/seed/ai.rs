@@ -18,7 +18,7 @@
 //! Every name is made up. The key is the same on every seed, so two seeds give the same commit id
 //! and the same stores.
 
-use super::{Fixture, SiteSpec};
+use super::{DecisionSpec, DecisionState, Fixture, SiteSpec};
 
 /// The site id of the browser rule's finding inside the literal call's function.
 pub const AI_SITE_ID: &str = "ai-browser-key";
@@ -94,7 +94,8 @@ fn key_line() -> usize {
 }
 
 /// Add the browser rule's finding at the client built with the key: the site the AI lane links
-/// to the literal call.
+/// to the literal call. It is rated high, so it carries the owner's decision (#1133): the seed
+/// is the `clean` project and the gate holds nothing.
 pub(super) fn adopt(fixture: &mut Fixture) {
     let line = key_line();
     let snippet = ASSISTANT_TS
@@ -122,5 +123,15 @@ pub(super) fn adopt(fixture: &mut Fixture) {
         flagged_by: Vec::new(),
         merged_into: None,
         reason: None,
+    });
+    fixture.overlays.decisions.push(DecisionSpec {
+        site: Some(AI_SITE_ID.to_string()),
+        node_of: None,
+        level: None,
+        state: DecisionState::Confirmed,
+        reason: String::new(),
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-11-03T09:30:00Z".to_string(),
+        needed_me: None,
     });
 }

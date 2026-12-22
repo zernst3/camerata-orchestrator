@@ -100,8 +100,7 @@ fn the_summary_counts_the_calls_and_the_not_determined_models() {
     };
     assert_eq!(
         summary_line(&section),
-        "2 call sites, 1 with the model not determined. Same rows as the ai-inventory files in \
-         the client package."
+        "2 call sites, 1 with the model not determined. Same rows as the AI inventory sheet."
     );
     section.call_sites.truncate(1);
     section.model_not_determined = 0;
