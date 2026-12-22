@@ -406,22 +406,29 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     ) {
         return false;
     }
-    let model = code.values(object).into_iter().find_map(|value| {
-        let Value::Code(made) = value else {
-            return None;
-        };
-        match code.kind(made) {
-            "new_expression" => mongo(table_of(code, code.child(made, "constructor")?)),
-            "call_expression" => mongo(table_of(code, first_object(code, made)?)),
-            _ => None,
-        }
-    });
+    // `const [order] = await Order.find()`
+    let list = code.program.list_of(object);
+    let of_list = list.map(|l| code.values(l)).unwrap_or_default();
+    let model = code
+        .values(object)
+        .into_iter()
+        .chain(of_list)
+        .find_map(|value| {
+            let Value::Code(made) = value else {
+                return None;
+            };
+            match code.kind(made) {
+                "new_expression" => mongo(table_of(code, code.child(made, "constructor")?)),
+                "call_expression" => mongo(table_of(code, first_object(code, made)?)),
+                _ => None,
+            }
+        });
     if let Some(name) = model {
         scan.uses(at, LinkKind::Writes, store(name));
         return true;
     }
     // A document whose model is not shown.
-    let is_document = method == "save"
+    let is_document = (method == "save" || list.is_some())
         && scan.known.has_mongoose
         && code.origin(object).is_none()
         && !matches!(

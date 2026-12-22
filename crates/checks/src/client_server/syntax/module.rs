@@ -1,7 +1,8 @@
 //! What one JavaScript or TypeScript file declares, imports and exports, by name and scope.
 
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use super::tree::{NodeId, Syntax};
 use crate::client_server::limits::MAX_SCOPES;
@@ -77,6 +78,8 @@ pub(crate) struct Module<'s> {
     pub(super) given: HashMap<(Scoped<'s>, Option<&'s str>), Vec<NodeId>>,
     /// The same for `this.<name>`.
     pub(super) fields_given: HashMap<&'s str, Vec<NodeId>>,
+    /// The list a name is taken out of: `const [first] = list`, `for (const one of list)`.
+    pub(super) out_of: HashMap<Scoped<'s>, NodeId>,
     /// Names assigned again after their declaration, and how often: their value is not the
     /// declared one.
     written: HashMap<Scoped<'s>, usize>,
@@ -91,6 +94,15 @@ pub(crate) struct Module<'s> {
     uses: HashMap<&'s str, Vec<NodeId>>,
     /// Every call and `new`, in document order.
     pub(crate) calls: Vec<NodeId>,
+    /// Every `this` and `super`, in document order.
+    owns: Vec<NodeId>,
+    /// Every place a member is read or written, by its key: `x.key` and `x["key"]`.
+    members: HashMap<&'s str, Vec<NodeId>>,
+    /// Every place a pattern takes a key out: `{ key }` and `{ key: name }`, the node that
+    /// receives it.
+    taken: HashMap<&'s str, Vec<NodeId>>,
+    /// The places of [`Self::uses`] by what the name stands for there. Built on first use.
+    by_name: OnceLock<HashMap<Option<Scoped<'s>>, Vec<NodeId>>>,
 }
 
 /// A function, method or arrow.
@@ -139,6 +151,7 @@ impl<'s> Module<'s> {
             bindings: HashMap::new(),
             given: HashMap::new(),
             fields_given: HashMap::new(),
+            out_of: HashMap::new(),
             written: HashMap::new(),
             changed: HashMap::new(),
             fields_written: HashMap::new(),
@@ -146,6 +159,10 @@ impl<'s> Module<'s> {
             star_exports: Vec::new(),
             uses: HashMap::new(),
             calls: Vec::new(),
+            owns: Vec::new(),
+            members: HashMap::new(),
+            taken: HashMap::new(),
+            by_name: OnceLock::new(),
         };
         module.declare_all();
         module.read_writes();
@@ -191,6 +208,31 @@ impl<'s> Module<'s> {
                     self.uses.entry(name).or_default().push(id);
                 }
                 "call_expression" | "new_expression" => self.calls.push(id),
+                "this" | "super" => self.owns.push(id),
+                "member_expression" => {
+                    if let Some(key) = self.tree.child(id, "property") {
+                        let key = self.tree.text(key);
+                        self.members.entry(key).or_default().push(id);
+                    }
+                }
+                "subscript_expression" => {
+                    let key = self.tree.child(id, "index");
+                    if let Some(key) = key.filter(|k| self.tree.is(*k, "string")) {
+                        let key = unquote(self.tree.text(key));
+                        self.members.entry(key).or_default().push(id);
+                    }
+                }
+                "shorthand_property_identifier_pattern" => {
+                    let key = self.tree.text(id);
+                    self.taken.entry(key).or_default().push(id);
+                }
+                "pair_pattern" => {
+                    let to = self.tree.child(id, "value");
+                    if let (Some(key), Some(to)) = (self.tree.child(id, "key"), to) {
+                        let key = unquote(self.tree.text(key));
+                        self.taken.entry(key).or_default().push(to);
+                    }
+                }
                 "import_statement" => self.read_import(id),
                 "export_statement" => self.read_export(id),
                 "variable_declarator" => self.read_variable(id),
@@ -214,6 +256,13 @@ impl<'s> Module<'s> {
                 "for_in_statement" => {
                     if let Some(left) = self.tree.child(id, "left") {
                         self.shadow(id, left);
+                        let list = self.tree.child(id, "right");
+                        let is_of = self.tree.child(id, "operator");
+                        if is_of.is_none_or(|o| self.tree.text(o) == "of") {
+                            if let Some(list) = list {
+                                self.take_one(id, left, list);
+                            }
+                        }
                     }
                 }
                 "catch_clause" => {
@@ -420,6 +469,7 @@ impl<'s> Module<'s> {
             self.declare(scope, self.tree.text(name), Binding::Value(value));
             return;
         }
+        self.take_from(scope, name, value);
         for (local, path, _) in self.pattern_names(name) {
             let binding = if path.is_empty() {
                 Binding::Other
@@ -428,6 +478,18 @@ impl<'s> Module<'s> {
             };
             self.declare(scope, local, binding);
         }
+    }
+
+    /// Every module the file names: `import`, `export ... from`, `require` and `import()`.
+    pub(crate) fn specifiers(&self) -> Vec<&'s str> {
+        let tree = &self.tree;
+        let written = tree
+            .children(tree.root())
+            .filter(|n| matches!(tree.kind(*n), "import_statement" | "export_statement"))
+            .filter_map(|n| tree.child(n, "source"))
+            .map(|source| unquote(tree.text(source)));
+        let called = self.calls.iter().filter_map(|call| self.required(*call));
+        written.chain(called).collect()
     }
 
     /// The module of `require("x")`, also inside `await import("x")`.
@@ -444,6 +506,24 @@ impl<'s> Module<'s> {
         self.tree
             .is(first, "string")
             .then(|| unquote(self.tree.text(first)))
+    }
+
+    /// Whether the module a `require` or an `import()` gives is what a declaration names.
+    pub(crate) fn is_declared_module(&self, call: NodeId) -> bool {
+        let mut node = call;
+        for _ in 0..MAX_SCOPES {
+            let up = self.tree.parent(node);
+            match self.tree.kind(up) {
+                "variable_declarator" => return self.tree.child(up, "value") == Some(node),
+                "parenthesized_expression"
+                | "await_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression" => node = up,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// `node` without the wrappers that do not change a value: parentheses, `await`, `as T`,
@@ -821,10 +901,139 @@ impl<'s> Module<'s> {
         }
     }
 
+    /// What `name` is declared as at the top of the file, whatever it is given later.
+    pub(crate) fn binding_of_file(&self, name: &'s str) -> Option<&Binding<'s>> {
+        self.bindings.get(&(self.tree.root(), name))
+    }
+
+    /// What the name with this key is declared as, whatever it is given later.
+    pub(crate) fn binding_at(&self, name: Scoped<'s>) -> Option<&Binding<'s>> {
+        self.bindings.get(&name)
+    }
+
+    /// Every `this` and `super` inside `node`.
+    pub(crate) fn owns_in(&self, node: NodeId) -> impl Iterator<Item = NodeId> + use<'_, 's> {
+        let (start, end) = self.tree.span(node);
+        let from = self.owns.partition_point(|n| self.tree.span(*n).0 < start);
+        self.owns[from..]
+            .iter()
+            .copied()
+            .take_while(move |n| self.tree.span(*n).1 <= end)
+    }
+
     /// Whether `name`, as seen from `at`, is declared at the top of the file.
     pub(crate) fn is_top_level(&self, name: &'s str, at: NodeId) -> bool {
         self.key_of(name, at)
             .is_some_and(|(scope, _)| scope == self.tree.root())
+    }
+
+    /// The names the file declares, each with what it stands for.
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = (Scoped<'s>, &Binding<'s>)> {
+        self.bindings.iter().map(|(key, binding)| (*key, binding))
+    }
+
+    /// The names whose object the file writes to after its declaration, with the key written.
+    pub(crate) fn changed(&self) -> impl Iterator<Item = (Scoped<'s>, Option<&'s str>)> + '_ {
+        self.changed
+            .iter()
+            .flat_map(|(name, keys)| keys.iter().map(|key| (*name, *key)))
+    }
+
+    /// Every place `key` of anything is read or written.
+    pub(crate) fn members_called(&self, key: &str) -> &[NodeId] {
+        self.members.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every key [`Self::members_called`] or [`Self::taken_as`] knows.
+    pub(crate) fn keys_named(&self) -> HashSet<&'s str> {
+        self.members
+            .keys()
+            .chain(self.taken.keys())
+            .copied()
+            .collect()
+    }
+
+    /// Every place a pattern takes `key` out of anything: the node that receives it.
+    pub(crate) fn taken_as(&self, key: &str) -> &[NodeId] {
+        self.taken.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    fn by_name(&self) -> &HashMap<Option<Scoped<'s>>, Vec<NodeId>> {
+        self.by_name.get_or_init(|| {
+            let mut by_name: HashMap<Option<Scoped<'s>>, Vec<NodeId>> = HashMap::new();
+            for (name, places) in &self.uses {
+                for place in places {
+                    let key = self.key_of(name, *place);
+                    by_name.entry(key).or_default().push(*place);
+                }
+            }
+            by_name
+        })
+    }
+
+    /// Every place the name with this key is written, its declaration included.
+    pub(crate) fn places_of(&self, key: Scoped<'s>) -> &[NodeId] {
+        self.by_name().get(&Some(key)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every place `name` is written where the file does not declare it.
+    pub(crate) fn undeclared(&self, name: &str) -> Vec<NodeId> {
+        self.uses
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|at| self.key_of(self.tree.text(*at), *at).is_none())
+            .collect()
+    }
+
+    /// The keys a class declares or writes through `this`.
+    pub(crate) fn keys_of_class(&self, class: NodeId) -> Vec<&'s str> {
+        let tree = &self.tree;
+        let declared = tree
+            .child(class, "body")
+            .into_iter()
+            .flat_map(|body| tree.children(body))
+            .filter_map(|m| tree.child(m, "name").or_else(|| tree.child(m, "property")))
+            .map(|name| tree.text(name))
+            .filter(|name| *name != "constructor");
+        let written = tree
+            .subtree(class)
+            .filter(|n| tree.is(*n, "assignment_expression"))
+            .filter_map(|n| tree.child(n, "left"))
+            .filter(|left| {
+                tree.child(*left, "object")
+                    .is_some_and(|object| tree.is(object, "this"))
+            })
+            .filter_map(|left| tree.child(left, "property"))
+            .map(|name| tree.text(name));
+        declared.chain(written).collect()
+    }
+
+    /// Whether the statement `node` stands in runs whenever the file is loaded: it is in no
+    /// function, branch or loop.
+    pub(crate) fn always_runs(&self, node: NodeId) -> bool {
+        let mut node = node;
+        for _ in 0..MAX_SCOPES {
+            let up = self.tree.parent(node);
+            if up == node || self.tree.is(up, "program") {
+                return true;
+            }
+            if !matches!(
+                self.tree.kind(up),
+                "expression_statement"
+                    | "parenthesized_expression"
+                    | "assignment_expression"
+                    | "call_expression"
+                    | "arguments"
+                    | "object"
+                    | "pair"
+            ) {
+                return false;
+            }
+            node = up;
+        }
+        false
     }
 
     /// Every other place the name declared or used at `at` is used, and whether that is all of

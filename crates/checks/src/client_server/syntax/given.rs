@@ -33,6 +33,24 @@ impl<'s> Module<'s> {
         }
     }
 
+    /// `const [first] = list`
+    pub(super) fn take_from(&mut self, scope: NodeId, pattern: NodeId, list: NodeId) {
+        if self.tree.is(pattern, "array_pattern") {
+            let names: Vec<NodeId> = self.tree.children(pattern).take(MAX_GIVEN).collect();
+            for name in names {
+                self.take_one(scope, name, list);
+            }
+        }
+    }
+
+    /// `for (const one of list)`
+    pub(super) fn take_one(&mut self, scope: NodeId, name: NodeId, list: NodeId) {
+        if self.tree.is(name, "identifier") {
+            let key = (scope, self.tree.text(name));
+            self.out_of.insert(key, list);
+        }
+    }
+
     /// Whether `node` holds something: `null` and its like stand for "not made yet".
     fn is_something(&self, node: NodeId) -> bool {
         !matches!(self.tree.kind(node), "null" | "undefined" | "false")
@@ -87,6 +105,19 @@ impl<'s> Program<'s> {
             }
         }
         None
+    }
+
+    /// The list that the name at `at` is one of: `list` in `for (const one of list)`.
+    pub(crate) fn list_of(&self, at: At) -> Option<At> {
+        let module = self.module(at.file)?;
+        let node = module.bare(at.node);
+        let key = module.key_of(module.tree.text(node), node)?;
+        let is_name = module.tree.is(node, "identifier");
+        let list = module.out_of.get(&key).filter(|_| is_name)?;
+        Some(At {
+            file: at.file,
+            node: *list,
+        })
     }
 
     /// The file whose code declares the name at `at`.

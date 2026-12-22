@@ -52,15 +52,14 @@ impl Pattern {
         Pattern(self.0.iter().chain(&below.0).cloned().collect())
     }
 
-    /// Whether an address of this pattern can lie at or below `start`.
-    pub(crate) fn is_below(&self, start: &Pattern) -> bool {
-        for (i, wanted) in start.0.iter().enumerate() {
-            match (self.0.get(i), wanted) {
-                (None, _) => return false,
-                (Some(Part::Many | Part::ManyOrNone), _) | (_, Part::Many | Part::ManyOrNone) => {
-                    return true;
-                }
-                (Some(Part::Text(own)), Part::Text(wanted)) if own != wanted => return false,
+    /// Whether an address of this pattern may lie at or below `above`.
+    pub(crate) fn may_lie_below(&self, above: &Pattern) -> bool {
+        for (i, part) in above.0.iter().enumerate() {
+            match (part, self.0.get(i)) {
+                (Part::Many | Part::ManyOrNone | Part::Optional, _)
+                | (_, Some(Part::Many | Part::ManyOrNone | Part::Optional)) => return true,
+                (_, None) => return false,
+                (Part::Text(a), Some(Part::Text(b))) if !a.eq_ignore_ascii_case(b) => return false,
                 _ => {}
             }
         }

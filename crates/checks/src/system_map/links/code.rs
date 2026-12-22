@@ -578,11 +578,17 @@ impl<'p, 's> Code<'p, 's> {
                 if self.kind(self.bare(object)) == "this" {
                     let declared = self.field_type(bare, name);
                     out.extend(declared.and_then(|(file, node)| self.class_of_type(file, node)));
+                    let class = self.program.class_of(bare);
+                    let method = class.and_then(|c| self.program.written_method(c, name));
+                    out.extend(method.map(Value::Code));
                     return;
                 }
                 if self.kind(self.bare(object)) == "super" {
                     let base = self.program.class_of(bare).and_then(|c| self.base_of(c));
-                    from.extend(base.map(|b| self.program.value(b)));
+                    from.extend(base.map(|b| match self.program.value(b) {
+                        Value::Code(class) => Value::Instance(class),
+                        value => value,
+                    }));
                 } else {
                     self.values_in(object, left, &mut from);
                 }
@@ -607,7 +613,15 @@ impl<'p, 's> Code<'p, 's> {
         };
         for mut value in from {
             for name in &names {
-                value = self.program.member_of(value, name);
+                let of_class = match &value {
+                    Value::Instance(class) => self.program.written_method(*class, name),
+                    _ => None,
+                };
+                value = match self.program.member_of(value, name) {
+                    // A class below has a method of this name as well.
+                    Value::Unknown => of_class.map_or(Value::Unknown, Value::Code),
+                    value => value,
+                };
             }
             if !matches!(value, Value::Unknown | Value::Absent) {
                 out.push(value);

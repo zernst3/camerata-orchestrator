@@ -26,8 +26,11 @@ pub(crate) const MAX_MOUNTS: usize = 8;
 pub(crate) const MAX_VISITS: usize = 5_000;
 /// Routes kept for one server.
 pub const MAX_ROUTES: usize = 5_000;
-/// Functions looked into to see whether an object handed to them is changed there.
-pub(crate) const MAX_HANDED_ON: usize = 64;
+/// Steps taken to find every use of one request client. Past it the client may be changed in
+/// everything.
+pub(crate) const MAX_CLIENT_USES: usize = 50_000;
+/// Steps taken to find every use of one router. Past it the server is open.
+pub(crate) const MAX_ROUTER_USES: usize = 50_000;
 /// Field names kept in one list. The list then says it may hold more.
 pub const MAX_FIELDS: usize = 40;
 

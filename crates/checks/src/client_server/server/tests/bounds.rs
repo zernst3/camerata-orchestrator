@@ -90,3 +90,30 @@ fn the_work_grows_with_the_length_of_a_chain_and_not_faster() {
     let (short, long) = (steps(30), steps(120));
     assert!(long <= short * 5, "{short} steps for 30, {long} for 120");
 }
+
+#[test]
+fn the_work_of_a_long_handler_and_a_long_middleware_grows_with_their_length() {
+    let steps = |lines: usize| {
+        let mut source = HEAD.to_string();
+        source.push_str("app.use((req, res, next) => {\n");
+        for i in 0..lines {
+            let _ = writeln!(
+                source,
+                "if (is{i}(req.user)) return res.redirect('/login');"
+            );
+        }
+        source.push_str("next(); });\napp.post('/a', (req, res) => {\n");
+        for i in 0..lines {
+            let _ = writeln!(source, "if (!req.body.f{i}) return res.status(400).end();");
+        }
+        source.push_str("res.json({ b: 1 }); });\n");
+        let files = [("a.ts".to_string(), source)];
+        let (program, unread) = Program::read(&files, |_| true);
+        assert!(unread.is_empty(), "{unread:?}");
+        let before = program.work.total();
+        let _ = crate::client_server::server::read(&program, &files, &unread, |_| false);
+        program.work.total() - before
+    };
+    let (short, long) = (steps(20), steps(80));
+    assert!(long <= short * 5, "{short} steps for 20, {long} for 80");
+}

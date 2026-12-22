@@ -1205,6 +1205,33 @@ fn classes_and_events_are_followed_or_said() {
             said: &[],
         },
         App {
+            name: "a method that a class below replaces",
+            files: &[
+                NEXT,
+                (
+                    "lib/mail.ts",
+                    "export class Mail {\n  async run() { await this.send(); }\n  async send() { await fetch('https://base.example/a'); }\n}\n\
+                     export class Fast extends Mail {\n  async send() { await fetch('https://fast.example/a'); }\n}",
+                ),
+                (
+                    "app/api/x/route.ts",
+                    "import { Mail } from '../../../lib/mail';\nexport async function GET() { await new Mail().send(); }",
+                ),
+                (
+                    "app/api/y/route.ts",
+                    "import { Fast } from '../../../lib/mail';\nexport async function GET() { await new Fast().run(); }",
+                ),
+            ],
+            links: &[
+                "GET /api/x calls base.example @ lib/mail.ts:3 derived",
+                "GET /api/y calls base.example @ lib/mail.ts:3 derived",
+            ],
+            said: &[
+                "action_not_shown calls - this.send @ lib/mail.ts:2 x1",
+                "caller_not_shown calls outside_service - @ lib/mail.ts:6 x1",
+            ],
+        },
+        App {
             name: "a client that a getter makes",
             files: &[
                 STRIPE,
@@ -1273,11 +1300,8 @@ fn what_a_package_or_the_language_only_hands_on_is_said() {
                      export async function GET() { await client().post('/charge'); }",
                 ),
             ],
-            links: &[],
-            said: &[
-                "action_not_shown calls - client().post @ app/api/x/route.ts:4 x1",
-                "action_not_shown calls outside_service - @ app/api/x/route.ts:3 x1",
-            ],
+            links: &["GET /api/x calls pay.example @ app/api/x/route.ts:4 exact"],
+            said: &["action_not_shown calls outside_service - @ app/api/x/route.ts:3 x1"],
         },
         App {
             name: "an object in a context",
@@ -1470,4 +1494,52 @@ fn more_functions_in_front_than_one_map_reads_are_said() {
     let said = super::gaps(&map);
     let is_said = |g: &String| g.starts_with("framework_not_read endpoint Express @ server.ts:103");
     assert!(said.iter().any(is_said), "{said:#?}");
+}
+
+#[test]
+fn a_document_out_of_a_list_belongs_to_the_model_of_the_query() {
+    let row = |name, body: &'static str, links: &'static [&'static str], said| {
+        App {
+        name,
+        files: Box::leak(Box::new([
+            MONGOOSE,
+            (
+                "models/order.ts",
+                "import mongoose from 'mongoose';\nexport const Order = mongoose.model('Order', new mongoose.Schema({}));",
+            ),
+            ("app/api/x/route.ts", body),
+        ])),
+        links,
+        said,
+    }
+    };
+    check(&[
+        row(
+            "a list pattern",
+            "import { Order } from '../../../models/order';\nexport async function GET() {\n  \
+             const [o] = await Order.find();\n  await o.deleteOne();\n}",
+            &[
+                "GET /api/x reads Order @ app/api/x/route.ts:3 exact",
+                "GET /api/x writes Order @ app/api/x/route.ts:4 exact",
+            ],
+            &[],
+        ),
+        row(
+            "a loop",
+            "import { Order } from '../../../models/order';\nexport async function GET() {\n  \
+             const list = await Order.find();\n  for (const o of list) await o.deleteOne();\n}",
+            &[
+                "GET /api/x reads Order @ app/api/x/route.ts:3 exact",
+                "GET /api/x writes Order @ app/api/x/route.ts:4 exact",
+            ],
+            &[],
+        ),
+        row(
+            "a list pattern on several queries at once",
+            "import { Order } from '../../../models/order';\nexport async function GET() {\n  \
+             const [o] = await Promise.all([Order.findOne()]);\n  await o.deleteOne();\n}",
+            &["GET /api/x reads Order @ app/api/x/route.ts:3 exact"],
+            &["action_not_shown writes store o.deleteOne @ app/api/x/route.ts:4 x1"],
+        ),
+    ]);
 }

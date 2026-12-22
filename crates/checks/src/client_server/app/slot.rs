@@ -24,12 +24,21 @@ pub(crate) fn slot<'s>(program: &Program<'s>, options: At, key: &'s str) -> Slot
     slot_in(program, options, key, &mut steps)
 }
 
+/// [`slot`] for settings that were handed to the library they are for. What is written on the
+/// spot belongs to it from then on, and no other code has it.
+pub(crate) fn setting<'s>(program: &Program<'s>, options: At, key: &'s str) -> Slot<'s> {
+    let bare = program.module(options.file).map(|m| At {
+        file: options.file,
+        node: m.bare(options.node),
+    });
+    match bare.filter(|at| program.kind(*at) == "object") {
+        Some(object) => in_object(program, object, key, &mut { MAX_VALUE_STEPS }),
+        None => slot(program, options, key),
+    }
+}
+
 fn slot_in<'s>(program: &Program<'s>, options: At, key: &'s str, steps: &mut usize) -> Slot<'s> {
-    let Some(module) = program.module(options.file) else {
-        return Slot::Unknown;
-    };
-    let bare = module.bare(options.node);
-    if module.tree.is(bare, "identifier") && is_changed(program, options, Some(key)) {
+    if is_changed(program, options, Some(key)) {
         return Slot::Unknown;
     }
     match program.value(options) {
@@ -87,7 +96,8 @@ fn in_object<'s>(program: &Program<'s>, object: At, key: &'s str, steps: &mut us
                     .child(member, "name")
                     .is_some_and(|n| tree.text(n) == key) =>
             {
-                return Slot::Unknown;
+                found = Slot::Code(here(member));
+                break;
             }
             "spread_element" => {
                 let Some(from) = tree.children(member).next() else {
@@ -102,7 +112,9 @@ fn in_object<'s>(program: &Program<'s>, object: At, key: &'s str, steps: &mut us
                     }
                 }
             }
-            _ => {}
+            // Another key. A member of a kind that is not known may be this one.
+            "shorthand_property_identifier" | "method_definition" => {}
+            _ => return Slot::Unknown,
         }
     }
     before

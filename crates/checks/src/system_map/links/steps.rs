@@ -227,6 +227,10 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
         code.program.value(function),
         Value::Unknown | Value::Absent | Value::Param(..)
     );
+    // The object may be of a class below, with a method of its own.
+    if is_replaced(code, function) {
+        scan.uses(at, LinkKind::Calls, What::Step(name_of(code, function, 0)));
+    }
     if is_shown || follow(scan, at, function) || code.origin(function).is_some() {
         return;
     }
@@ -243,6 +247,24 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
     if is_said(scan, at, function) {
         scan.uses(at, LinkKind::Calls, What::Step(name_of(code, function, 0)));
     }
+}
+
+/// Whether a class of the app puts another method in the place of the one that is called, and the
+/// code does not show of which class the object is.
+fn is_replaced(code: Code<'_, '_>, function: At) -> bool {
+    let Some((object, method)) = code.member(function) else {
+        return false;
+    };
+    let is_replaced = |class: At| code.program.is_rewritten(class, method);
+    match code.kind(code.bare(object)) {
+        "super" => return false,
+        "this" => return code.program.class_of(function).is_some_and(is_replaced),
+        _ => {}
+    }
+    // `new Repo()` shows it.
+    let is_made = matches!(code.program.value(object), Value::Instance(_));
+    let mut values = code.values(object).into_iter();
+    !is_made && values.any(|v| matches!(v, Value::Instance(class) if is_replaced(class)))
 }
 
 /// Calls on something that a package or the language gives and that still reach the app or the
@@ -403,6 +425,10 @@ fn start_in(code: Code<'_, '_>, at: At, left: &mut usize) -> Start {
                     }
                     // `let query = db.from("orders"); query = query.eq("id", 1);`
                     Some(Binding::Other) => {
+                        if let Some(list) = code.program.list_of(at) {
+                            at = list;
+                            continue;
+                        }
                         let given = code.program.given(at).into_iter();
                         let mut starts = given.map(|value| start_in(code, value, left));
                         return starts

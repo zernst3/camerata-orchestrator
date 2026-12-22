@@ -124,11 +124,12 @@ fn settings_give_the_base_path_and_the_rewrites() {
         PACKAGE,
         (
             "next.config.mjs",
-            "const config = { basePath: '/shop', async rewrites() { return [
+            "import analyzer from '@next/bundle-analyzer';
+             const config = { basePath: '/shop', async rewrites() { return [
                { source: '/old/:path*', destination: '/api/:path*' },
                { source: '/ext/:path*', destination: 'https://other.test/:path*' },
                { source: '/env/:path*', destination: `${process.env.API}/:path*` } ]; } };
-             export default withPlugin(config);",
+             export default analyzer({ enabled: false })(config);",
         ),
     ]);
     let service = &side.services[0];
@@ -208,7 +209,8 @@ fn what_stands_in_front_opens_only_the_addresses_it_answers() {
         read(
             "export async function proxy(request) { const { pathname } = request.nextUrl;
              if (pathname.startsWith('/ping')) { return new Response('pong', { status: 200 }); }
-             let answer = NextResponse.next(); if (x) { answer = NextResponse.redirect(to); }
+             let answer = NextResponse.next(); if (x) {
+             answer = NextResponse.redirect(new URL('/login', request.url)); }
              return answer; }"
         ),
         ["GET /api/a", "open /ping"]

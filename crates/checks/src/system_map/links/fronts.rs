@@ -72,7 +72,7 @@ impl Front {
         let first = pattern.0.first();
         self.matched.iter().any(|(below, except)| {
             let is_left_out = |name: &String| first == Some(&Part::Text(name.clone()));
-            pattern.is_below(below) && !except.iter().any(is_left_out)
+            pattern.may_lie_below(below) && !except.iter().any(is_left_out)
         })
     }
 }

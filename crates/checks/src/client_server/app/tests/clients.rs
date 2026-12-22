@@ -7,7 +7,7 @@ use super::{call, line, lines};
 const AXIOS: &str = "import axios from 'axios';\n";
 
 /// Method, fields sent, query and fields read of the only call.
-fn shown(source: &str) -> String {
+pub(super) fn shown(source: &str) -> String {
     let call = call(source);
     let methods = call
         .methods

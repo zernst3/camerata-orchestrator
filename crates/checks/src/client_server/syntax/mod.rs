@@ -3,14 +3,19 @@
 
 mod given;
 pub(crate) mod module;
+pub(crate) mod programs;
+pub(crate) mod readers;
 pub(crate) mod tree;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use self::module::{is_class, is_function, Binding, Export, Module, Origin, Param, Scoped};
+use self::programs::Programs;
+use self::readers::Readers;
 use self::tree::NodeId;
+use super::app::flow::Found;
 use super::limits::{Work, MAX_FOLLOW, MAX_NODES, MAX_VALUE_STEPS};
 use crate::extract::resolver::NameResolver;
 
@@ -103,8 +108,8 @@ fn fresh<T>(look: impl FnOnce(Left<'_>) -> T) -> T {
     })
 }
 
-/// One key of the object behind a name, or all of it.
-type ObjectKey<'s> = (FileId, Scoped<'s>, Option<&'s str>);
+/// A name of one file.
+pub(crate) type Named<'s> = (FileId, Scoped<'s>);
 
 /// The files a program reads, in the order of the repository.
 pub(crate) struct Program<'s> {
@@ -112,8 +117,22 @@ pub(crate) struct Program<'s> {
     modules: Vec<Option<Module<'s>>>,
     by_path: HashMap<&'s str, FileId>,
     resolver: NameResolver<'s>,
-    /// Whether a name's object is changed, once looked up: many calls share one object.
-    changed: Mutex<HashMap<ObjectKey<'s>, bool>>,
+    /// Keys of an object or a class that code far from it gives another value, `None` for a key
+    /// that is not shown: `config.base = x` in another file, a field a class below declares anew.
+    rewritten: HashSet<(At, Option<&'s str>)>,
+    /// The names that stand for an expression written elsewhere. Built on first use.
+    names: OnceLock<HashMap<At, Vec<Named<'s>>>>,
+    /// What is done with an object, once looked up: many calls share one.
+    walks: Mutex<HashMap<(At, &'s str), Arc<Found<'s>>>>,
+    /// The file each module name leads to, looked up once: a name is followed through many.
+    imports: HashMap<(FileId, &'s str), Option<FileId>>,
+    /// The files that name each key of an object. Built on first use.
+    keys: OnceLock<HashMap<&'s str, Vec<FileId>>>,
+    /// Which files run together. Built on first use.
+    programs: OnceLock<Programs>,
+    /// Who reads what a file gives out. Built on first use.
+    readers: OnceLock<Readers<'s>>,
+    manifests: Vec<(&'s str, &'s str)>,
     pub(crate) work: Work,
 }
 
@@ -142,7 +161,18 @@ impl<'s> Program<'s> {
             modules: Vec::with_capacity(chosen.len()),
             by_path: HashMap::with_capacity(chosen.len()),
             resolver: NameResolver::new(files),
-            changed: Mutex::default(),
+            rewritten: HashSet::new(),
+            names: OnceLock::new(),
+            walks: Mutex::default(),
+            imports: HashMap::new(),
+            keys: OnceLock::new(),
+            programs: OnceLock::new(),
+            readers: OnceLock::new(),
+            manifests: files
+                .iter()
+                .filter(|(path, _)| path.rsplit('/').next() == Some("package.json"))
+                .map(|(path, text)| (path.as_str(), text.as_str()))
+                .collect(),
             work: Work::default(),
         };
         let mut unread = Unread::new();
@@ -168,28 +198,183 @@ impl<'s> Program<'s> {
             program.paths.push(path.as_str());
             program.modules.push(module);
         }
+        let files: Vec<FileId> = program.files().map(|(file, _)| file).collect();
+        let imports = in_parallel(&files, |file| {
+            let named = program.module(*file).map(Module::specifiers);
+            let found = named.into_iter().flatten();
+            found
+                .map(|name| ((*file, name), program.resolve(*file, name)))
+                .collect::<Vec<_>>()
+        });
+        program.imports = imports.into_iter().flatten().collect();
+        program.rewritten = program.find_rewritten();
         (program, unread)
     }
 
-    /// The answer to "is `key` of this name's object changed", worked out once.
-    pub(crate) fn changed_once(&self, name: ObjectKey<'s>, look: impl FnOnce() -> bool) -> bool {
-        // A lock that a panic left behind still holds whole answers.
-        let known = |m: &Self| {
-            m.changed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&name)
-                .copied()
-        };
-        if let Some(found) = known(self) {
-            return found;
+    /// See [`Self::rewritten`].
+    fn find_rewritten(&self) -> HashSet<(At, Option<&'s str>)> {
+        let files: Vec<FileId> = self.files().map(|(file, _)| file).collect();
+        let found = in_parallel(&files, |file| {
+            let mut found = Vec::new();
+            let Some(module) = self.module(*file) else {
+                return found;
+            };
+            for (name, key) in module.changed() {
+                let value = self.named(*file, name);
+                // `config.api.base = x` is kept as a write to `api`: what it holds is changed too.
+                if let Some(key) = key {
+                    if let Value::Code(inner) = self.member_of(value.clone(), key) {
+                        if self.kind(inner) == "object" {
+                            found.push((inner, None));
+                        }
+                    }
+                }
+                match value {
+                    Value::Instance(at) => found.push((at, key)),
+                    Value::Code(at) if self.kind(at) == "object" => found.push((at, key)),
+                    _ => {}
+                }
+            }
+            let tree = &module.tree;
+            for class in tree
+                .subtree(tree.root())
+                .filter(|n| is_class(tree.kind(*n)))
+            {
+                let class = At {
+                    file: *file,
+                    node: class,
+                };
+                let mut above = self.base_class(class);
+                if above.is_none() {
+                    continue;
+                }
+                let own = module.keys_of_class(class.node);
+                for _ in 0..MAX_FOLLOW {
+                    let Some(base) = above.filter(|b| *b != class) else {
+                        break;
+                    };
+                    found.extend(own.iter().map(|key| (base, Some(*key))));
+                    above = self.base_class(base);
+                }
+            }
+            found
+        });
+        found.into_iter().flatten().collect()
+    }
+
+    pub(crate) fn is_rewritten(&self, at: At, key: &'s str) -> bool {
+        self.rewritten.contains(&(at, Some(key))) || self.rewritten.contains(&(at, None))
+    }
+
+    /// The class of the repository a class extends.
+    pub(crate) fn base_class(&self, class: At) -> Option<At> {
+        let base = self.extended(class)?;
+        match self.value(base) {
+            Value::Code(base) if is_class(self.kind(base)) => Some(base),
+            _ => None,
         }
-        let found = look();
-        self.changed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name, found);
-        found
+    }
+
+    /// The expression a class extends.
+    fn extended(&self, class: At) -> Option<At> {
+        let tree = &self.module(class.file)?.tree;
+        let heritage = tree.child_of_kind(class.node, "class_heritage")?;
+        let node = match tree.child_of_kind(heritage, "extends_clause") {
+            Some(clause) => tree.child(clause, "value"),
+            None => tree.children(heritage).next(),
+        }?;
+        Some(At {
+            file: class.file,
+            node,
+        })
+    }
+
+    /// What the name with this key stands for.
+    pub(crate) fn named(&self, file: FileId, name: Scoped<'s>) -> Value<'s> {
+        fresh(|left| self.name_in(At { file, node: name.0 }, name.1, left))
+    }
+
+    /// The names that stand for the expression at `at` and are not declared with it: an import, a
+    /// name taken out of an object, an alias.
+    pub(crate) fn names_of(&self, at: At) -> &[Named<'s>] {
+        let names = self.names.get_or_init(|| {
+            let files: Vec<FileId> = self.files().map(|(file, _)| file).collect();
+            let found = in_parallel(&files, |file| {
+                let mut found = Vec::new();
+                for (name, binding) in self.module(*file).into_iter().flat_map(Module::bindings) {
+                    let written_here = |node: NodeId| {
+                        let kind = self.kind(At { file: *file, node });
+                        is_function(kind)
+                            || is_class(kind)
+                            || matches!(kind, "object" | "array" | "new_expression" | "string")
+                    };
+                    let direct = match binding {
+                        Binding::Value(node) if written_here(*node) => continue,
+                        Binding::Value(node) => Some(At {
+                            file: *file,
+                            node: self.module(*file).map_or(*node, |m| m.bare(*node)),
+                        }),
+                        Binding::Import { .. } | Binding::Taken { .. } => None,
+                        _ => continue,
+                    };
+                    if let Value::Code(target) = self.named(*file, name) {
+                        if Some(target) != direct {
+                            found.push((target, (*file, name)));
+                        }
+                    }
+                }
+                found
+            });
+            let mut names: HashMap<At, Vec<Named<'s>>> = HashMap::new();
+            for (target, name) in found.into_iter().flatten() {
+                names.entry(target).or_default().push(name);
+            }
+            names
+        });
+        names.get(&at).map_or(&[], Vec::as_slice)
+    }
+
+    /// What `look` finds for the value made at `at` or, with a name, for that name in the scope
+    /// `at`, worked out once.
+    pub(crate) fn walked_once(
+        &self,
+        at: At,
+        name: &'s str,
+        look: impl FnOnce() -> Found<'s>,
+    ) -> Arc<Found<'s>> {
+        // A lock that a panic left behind still holds whole answers.
+        let known = || self.walks.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = known().get(&(at, name)).cloned();
+        found.unwrap_or_else(|| {
+            let found = Arc::new(look());
+            known().insert((at, name), Arc::clone(&found));
+            found
+        })
+    }
+
+    /// The files that name `key` as a member, or take it out of an object in a pattern.
+    pub(crate) fn files_with(&self, key: &str) -> &[FileId] {
+        let keys = self.keys.get_or_init(|| {
+            let mut keys: HashMap<&'s str, Vec<FileId>> = HashMap::new();
+            for (file, module) in self.files() {
+                for key in module.keys_named() {
+                    keys.entry(key).or_default().push(file);
+                }
+            }
+            keys
+        });
+        keys.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// Who reads what a file gives out.
+    pub(crate) fn readers(&self) -> &Readers<'s> {
+        self.readers.get_or_init(|| Readers::read(self))
+    }
+
+    /// Which files run in one program.
+    pub(crate) fn programs(&self) -> &Programs {
+        self.programs
+            .get_or_init(|| Programs::read(self, &self.manifests))
     }
 
     pub(crate) fn path(&self, file: FileId) -> &'s str {
@@ -214,6 +399,13 @@ impl<'s> Program<'s> {
 
     /// The file `specifier`, written in `from`, names.
     pub(crate) fn import(&self, from: FileId, specifier: &str) -> Option<FileId> {
+        match self.imports.get(&(from, specifier)) {
+            Some(known) => *known,
+            None => self.resolve(from, specifier),
+        }
+    }
+
+    fn resolve(&self, from: FileId, specifier: &str) -> Option<FileId> {
         let path = self.resolver.resolve(self.path(from), specifier)?;
         self.file_at(&path)
     }
@@ -367,19 +559,26 @@ impl<'s> Program<'s> {
         }
     }
 
-    /// The one module behind `export * from` that has the name. Two that differ show nothing.
     fn star_export(&self, file: FileId, name: &'s str, left: Left<'_>) -> Value<'s> {
+        match self.star_source_in(file, name, left) {
+            Some(only) => self.export(only, name, left),
+            None => Value::Unknown,
+        }
+    }
+
+    pub(crate) fn star_source(&self, file: FileId, name: &str) -> Option<FileId> {
+        fresh(|left| self.star_source_in(file, name, left))
+    }
+
+    /// The one module behind `export * from` that has the name. Two that differ show nothing.
+    fn star_source_in(&self, file: FileId, name: &str, left: Left<'_>) -> Option<FileId> {
         let mut seen: HashSet<FileId> = HashSet::from([file]);
         let mut open = vec![file];
         let mut found: Vec<FileId> = Vec::new();
         while let Some(at) = open.pop() {
-            let Some(module) = self.module(at) else {
-                return Value::Unknown;
-            };
+            let module = self.module(at)?;
             for specifier in &module.star_exports {
-                if left.step().is_none() {
-                    return Value::Unknown;
-                }
+                left.step()?;
                 let Some(next) = self.import(at, specifier).filter(|n| seen.insert(*n)) else {
                     continue;
                 };
@@ -394,8 +593,8 @@ impl<'s> Program<'s> {
             }
         }
         match found.as_slice() {
-            [only] => self.export(*only, name, left),
-            _ => Value::Unknown,
+            [only] => Some(*only),
+            _ => None,
         }
     }
 
@@ -570,6 +769,9 @@ impl<'s> Program<'s> {
         let Some(module) = self.module(object.file) else {
             return Value::Unknown;
         };
+        if self.is_rewritten(object, key) {
+            return Value::Unknown;
+        }
         let tree = &module.tree;
         let here = |node| At {
             file: object.file,
@@ -619,7 +821,8 @@ impl<'s> Program<'s> {
                         _ => return Value::Unknown,
                     }
                 }
-                _ => {}
+                "shorthand_property_identifier" | "method_definition" => {}
+                _ => return Value::Unknown,
             }
         }
         Value::Absent
@@ -647,6 +850,28 @@ impl<'s> Program<'s> {
             })
     }
 
+    /// The method `key` as the class or the nearest class above it writes it, also when a class
+    /// below puts another in its place.
+    pub(crate) fn written_method(&self, class: At, key: &str) -> Option<At> {
+        let mut class = class;
+        for _ in 0..MAX_FOLLOW {
+            let tree = &self.module(class.file)?.tree;
+            let mut members = tree.children(tree.child(class.node, "body")?);
+            let found = members.find(|m| {
+                let name = tree.child(*m, "name");
+                tree.is(*m, "method_definition") && name.is_some_and(|n| tree.text(n) == key)
+            });
+            if let Some(node) = found {
+                return Some(At {
+                    file: class.file,
+                    node,
+                });
+            }
+            class = self.base_class(class)?;
+        }
+        None
+    }
+
     /// A method, a field with its value, or a member of the class it extends.
     fn class_member(&self, class: At, key: &'s str, left: Left<'_>) -> Value<'s> {
         let Some(module) = self.module(class.file) else {
@@ -657,6 +882,9 @@ impl<'s> Program<'s> {
             file: class.file,
             node,
         };
+        if self.is_rewritten(class, key) {
+            return Value::Unknown;
+        }
         let Some(body) = tree.child(class.node, "body") else {
             return Value::Unknown;
         };
@@ -683,16 +911,11 @@ impl<'s> Program<'s> {
                 _ => {}
             }
         }
-        let extended = tree
-            .child_of_kind(class.node, "class_heritage")
-            .and_then(|h| match tree.child_of_kind(h, "extends_clause") {
-                Some(clause) => tree.child(clause, "value"),
-                None => tree.children(h).next(),
-            });
+        let extended = self.extended(class);
         let Some(next) = left.next() else {
             return Value::Unknown;
         };
-        match extended.map(|e| self.value_in(here(e), next)) {
+        match extended.map(|e| self.value_in(e, next)) {
             Some(Value::Code(base)) if is_class(self.kind(base)) => {
                 self.class_member(base, key, next)
             }
