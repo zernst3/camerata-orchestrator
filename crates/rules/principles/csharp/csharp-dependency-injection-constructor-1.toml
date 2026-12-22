@@ -1,5 +1,5 @@
 id = "CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1"
-version = 4
+version = 5
 title = "Dependencies are injected via constructor parameters (including C# 12 primary constructors), not [Inject]/[Service] property injection or a service locator"
 domain = "csharp"
 layer = "language"
@@ -21,16 +21,16 @@ verification = "grounded"
 [decision]
 question = "How are dependencies injected into classes?"
 default = "constructor-injection"
-why = "Constructor injection makes dependencies explicit in the type's public contract (visible in the constructor signature), enforces immutability (fields are private readonly and cannot be reassigned), and makes testing trivial (pass mock objects to the constructor without reflection). Property injection via [Inject] or [Service] attributes hides dependencies (they are invisible until runtime reflection), allows reassignment, and can lead to NullReferenceException if the container fails to inject. Constructor injection also makes circular dependencies obvious at compile time (circular constructor parameters cause compiler errors) rather than hidden at runtime. ASP.NET Core's IServiceProvider uses constructor injection by default and automatically wires all registered dependencies to the single public constructor. C# 12's primary constructor syntax (public class OrderService(IOrderRepository repository, IEmailSender emailSender) : IOrderService { ... }) is an accepted, more concise way to express the same constructor-injection pattern; the captured parameters behave like private readonly fields as long as they are referenced somewhere in the class body. The one documented exception is Blazor: a razor component's constructor runs before the framework has a chance to supply parameters and cascading values the way a normal DI-resolved class does, so Blazor's own component model uses [Inject] property injection ([Inject] public IMyService MyService { get; set; } or the @inject directive) as its idiomatic mechanism, not a deprecated one. That carve-out is scoped to Component/@code blocks, not to ordinary services, handlers, or any other class the DI container constructs directly."
+why = "Constructor injection makes dependencies explicit in the type's public contract (visible in the constructor signature), enforces immutability (fields are private readonly and cannot be reassigned), and makes testing trivial (pass mock objects to the constructor without reflection). Property injection via [Inject] or [Service] attributes hides dependencies (they are invisible until runtime reflection), allows reassignment, and can lead to NullReferenceException if the container fails to inject. A long constructor also shows that a class may have too many responsibilities. ASP.NET Core's IServiceProvider uses constructor injection by default and automatically wires all registered dependencies to the single public constructor. C# 12's primary constructor syntax (public class OrderService(IOrderRepository repository, IEmailSender emailSender) : IOrderService { ... }) is an accepted, more concise way to express the same constructor-injection pattern; the captured parameters can be reassigned inside the class, so assign them to a private readonly field where that matters. Blazor is a documented exception: since .NET 9 a component may take services through its constructor, and it may also use [Inject] property injection ([Inject] public IMyService MyService { get; set; } or the @inject directive) A second exception is code that creates its own scope with IServiceScopeFactory, which has to resolve the scoped services from that scope. The Blazor carve-out is scoped to Component/@code blocks, not to ordinary services, handlers, or any other class the DI container constructs directly."
 
 [[option]]
 id = "constructor-injection"
 label = "inject dependencies via constructor parameters (traditional or C# 12 primary constructor), marked private readonly"
-directive = "All dependencies are declared as constructor parameters: either a traditional constructor assigning to private readonly instance fields, or a C# 12 primary constructor whose captured parameters are used directly in the class body, rather than as settable properties or fields. The constructor (or primary constructor parameter list) is the complete list of what the class requires. For ASP.NET Core, the container automatically wires all registered service dependencies to the constructor. No [Inject] or [Service] attributes on properties or fields, EXCEPT inside a Blazor @code block / component class, where [Inject] property injection is the framework's own idiomatic mechanism and is not a violation of this rule."
+directive = "All dependencies are declared as constructor parameters: either a traditional constructor assigning to private readonly instance fields, or a C# 12 primary constructor whose captured parameters are used directly in the class body, rather than as settable properties or fields. The constructor (or primary constructor parameter list) is the complete list of what the class requires. For ASP.NET Core, the container automatically wires all registered service dependencies to the constructor. No [Inject] or [Service] attributes on properties or fields, EXCEPT inside a Blazor @code block / component class, where Blazor supports [Inject] property injection next to constructor injection. Resolving from IServiceProvider is no violation in Program.cs, in registration factories and in code that creates its own scope with IServiceScopeFactory, in a hosted service or in work that outlives the request."
 remediation = """
 Move the class's dependencies from [Inject]-annotated properties or IServiceProvider resolution into constructor parameters (a traditional constructor or a C# 12 primary constructor), assigned to private readonly fields. Remove the property-injection attributes or service-locator calls once the constructor accepts the dependency directly. Verify by confirming the class can be instantiated in a unit test by passing mocks directly to the constructor, with no container involved.
 """
-why = "Constructor injection (traditional or primary-constructor form) is explicit, immutable, testable and makes circular dependencies obvious; Blazor components are the one place the framework itself requires property injection instead."
+why = "Constructor injection (traditional or primary-constructor form) is explicit, immutable, testable and shows when a class has too many dependencies; Blazor components may use constructor injection or property injection."
 
 [[option]]
 id = "property-injection"
@@ -43,10 +43,18 @@ why = "Outside the Blazor component model, this hides dependencies (invisible un
 id = "service-locator"
 violates = true
 label = "use a service locator or manual resolution from IServiceProvider"
-directive = "Dependencies are resolved on-demand from IServiceProvider.GetRequiredService<T>() within the method or constructor."
+directive = "A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>() in a method or constructor. Not part of this option: Program.cs, registration factories and code that creates its own scope with IServiceScopeFactory."
 why = "Obscures dependencies, makes testing harder (must mock IServiceProvider) and is generally considered an anti-pattern in dependency-injection frameworks."
 
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/guidelines"
 title = "Dependency injection guidelines: .NET | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/blazor/fundamentals/dependency-injection?view=aspnetcore-10.0"
+title = "ASP.NET Core Blazor dependency injection (constructor injection and property injection) | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services?view=aspnetcore-10.0"
+title = "Background tasks with hosted services in ASP.NET Core (a scope with GetRequiredService) | Microsoft Learn"

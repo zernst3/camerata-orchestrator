@@ -1,0 +1,21 @@
+rule = "CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1"
+gone = [
+    "cause compiler errors",
+    "behave like private readonly fields",
+]
+
+[[silent]]
+code = "using var scope = scopeFactory.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AppDbContext>(); // BackgroundService"
+because = "code that creates its own scope with IServiceScopeFactory, in a hosted service"
+
+[[silent]]
+code = "public partial class Orders(IOrderService orders) : ComponentBase"
+because = "Blazor supports [Inject] property injection next to constructor injection"
+
+[[reported]]
+code = "public class OrderService(IServiceProvider sp) { void Pay() => sp.GetRequiredService<IPayments>().Pay(); }"
+because = "A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>()"
+
+[[reported]]
+code = "public class OrderService { [Inject] public IPayments Payments { get; set; } }"
+because = "annotated with [Inject] or [Service] rather than passed via the constructor"
