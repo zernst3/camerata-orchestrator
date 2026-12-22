@@ -209,7 +209,7 @@ replaced; disregard it for current code.
 
 Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is taken off reports, saved drafts and the Rules screen while `governed_development` is off; the library rule with the same id stays. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
 
-In tests: a crate's own unit tests run with every part on, except where a test switches them off; `version_one_path_tests` walks version 1 from a new project to the client package with all of them off. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
+In tests: a crate's own unit tests run with every part on, except where a test switches them off; `version_one_path_tests` walks version 1 from a new project to the client package with all of them off. `crates/ui/tests/clickthrough_version_one.rs` opens every tab of the app in a browser and runs an inspection up to Review the same way; the other whole-app click-throughs run with every part on. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
 
 ## Enforcement model overview
 
