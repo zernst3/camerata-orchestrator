@@ -6490,6 +6490,35 @@ texts a planted case and a right twin, in TypeScript and in Python. The test
 (`agent_finder/run/tests/data_kept_together.rs`) proves what the finder is sent and what becomes of
 its answer. It calls no model, so it says nothing about how well a model judges the samples.
 
+### Four rules for an app that runs on more than one server (#1667)
+
+`ARCH-INSTANCE-STATE-1` (a session, a limit, a lock, progress or an upload kept in one server's
+memory or on its disk), `ARCH-DB-CONNECTION-REUSE-1` (a new database connection for every request),
+`ARCH-JOB-SAFE-RERUN-1` (a job that does its work again when it runs again) and
+`ARCH-MESSAGE-BOTH-ENDS-1` (a message nobody handles or a handler nobody calls) are read by the
+finder and on by default, like the three above.
+
+* **Hosting is never guessed.** The first rule asserts a fault only when the repository's own files
+  show serverless hosting or several instances, and in a repository with several apps that file has
+  to belong to the app that keeps the data. An app on one server is not told that it is broken.
+* **A connection for each request is sometimes right:** through a pooler on serverless or edge
+  hosting (Cloudflare requires it), for a database in a file and in a language whose programs end
+  with each request.
+* **A lock is not a record.** A lock that is held while a job runs stops two runs at the same moment.
+  A run that comes later does the work again, so the period has to be saved together with the work.
+  This was tried on PostgreSQL 16 with two sessions, like the other statements about jobs.
+
+`ARCH-RESOURCE-LIFECYCLE-1`, `CSHARP-EFCORE-DBCONTEXT-SCOPED-1`, `ARCH-WEBHOOK-EVENT-DEDUP-1` and
+`ARCH-IDEMPOTENCY-KEYS-1` have no `max_severity`, so a problem cited to one of them and to a new rule
+is their row. A name written differently on both sides also breaks `ARCH-SHARED-CONSTANT-1`. That one
+has a maximum and no minimum, so the row belongs to `ARCH-MESSAGE-BOTH-ENDS-1`.
+`RUST-SQLX-CONNECTION-POOL-SIZED-1` describes a choice and `INTEGRATION-EVENT-WIRING-1` is the opt-in
+check of governed runs, so the texts send neither of them anything.
+
+The samples are in `crates/server/tests/fixtures/more_than_one_server/`, one test file for each rule
+in `agent_finder/run/tests/more_than_one_server/`. Every right twin is also held against the
+repository's own checkers.
+
 ### The rule index (experimental, off by default, #787)
 
 Rules load the way skills load: the agent sees a short index and opens a rule's full text only when
