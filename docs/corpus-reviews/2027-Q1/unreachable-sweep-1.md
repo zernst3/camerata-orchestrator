@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 156 addresses on 72 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 180 addresses on 76 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -56,6 +56,7 @@ postgrest.org
 pugjs.org
 react.dev
 research.google
+rules.sonarsource.com
 s2.q4cdn.com
 securitylab.github.com
 semgrep.dev
@@ -70,13 +71,16 @@ www.cisecurity.org
 www.cognitect.com
 www.conventionalcommits.org
 www.manning.com
+www.mountaingoatsoftware.com
 www.oreilly.com
 www.pcisecuritystandards.org
 www.postgresql.org
 www.prisma.io
 www.rfc-editor.org
+www.smashingmagazine.com
 www.w3.org
 www.wiley.com
+xunitpatterns.com
 ```
 
 ## Addresses and the rules that cite them
@@ -100,6 +104,7 @@ www.wiley.com
 
 ### cheatsheetseries.owasp.org
 
+- https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html: ARCH-FETCH-THEN-AUTHORIZE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html: CICD-LEAST-PRIVILEGE-TOKEN-1 CICD-PRIVILEGED-DEPLOY-GATE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html: SEC-CSRF-SERVER-RENDERED-FORMS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html: SEC-NO-UNSAFE-HTML-SINK-1
@@ -140,6 +145,8 @@ www.wiley.com
 ### datatracker.ietf.org
 
 - https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/: ARCH-IDEMPOTENCY-KEYS-1
+- https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics: ARCH-TOKEN-REFRESH-ROTATION-1
+- https://datatracker.ietf.org/doc/html/rfc6749#section-10.4: ARCH-TOKEN-REFRESH-ROTATION-1
 
 ### deepmind.google
 
@@ -261,6 +268,7 @@ www.wiley.com
 - https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md: CICD-CODEQL-SECURITY-SCAN-1
 - https://github.com/google/osv-scanner: CICD-DEPENDENCY-AUDIT-1
 - https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js: SEC-NO-UNSAFE-HTML-SINK-1
+- https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/expect-expect.md: TESTING-MEANINGFUL-ASSERTION-1
 - https://github.com/mde/ejs/blob/main/README.md: SEC-NO-UNSAFE-HTML-SINK-1
 - https://github.com/microsoft/api-guidelines/blob/master/Guidelines.md: ARCH-API-VERSIONING-1
 - https://github.com/ossf/scorecard/blob/main/docs/checks.md#token-permissions: CICD-LEAST-PRIVILEGE-TOKEN-1
@@ -291,7 +299,7 @@ www.wiley.com
 
 ### lexi-lambda.github.io
 
-- https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/: ARCH-BOUNDARY-VALIDATION-1
+- https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/: ARCH-BOUNDARY-VALIDATION-1 ARCH-FETCH-THEN-AUTHORIZE-1
 
 ### llvm.org
 
@@ -302,8 +310,13 @@ www.wiley.com
 - https://martinfowler.com/articles/evodb.html: ARCH-EXPAND-CONTRACT-1
 - https://martinfowler.com/articles/feature-toggles.html: PROC-FEATURE-FLAGS-1
 - https://martinfowler.com/articles/injection.html: ARCH-SERVICE-DI-1
+- https://martinfowler.com/articles/practical-test-pyramid.html: TESTING-PYRAMID-1
+- https://martinfowler.com/articles/practical-test-pyramid.html#TheImportanceOfDecoupling: TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1
+- https://martinfowler.com/articles/practical-test-pyramid.html#WriteTests: TESTING-DETERMINISTIC-1 TESTING-FAST-UNIT-TESTS-1 TESTING-ONE-ASSERTION-PER-TEST-1
+- https://martinfowler.com/bliki/GivenWhenThen.html: TESTING-ARRANGE-ACT-ASSERT-1 TESTING-AS-DOCUMENTATION-1
 - https://martinfowler.com/bliki/LocalDTO.html: ARCH-API-DTOS-1
 - https://martinfowler.com/bliki/ParallelChange.html: ARCH-EXPAND-CONTRACT-1
+- https://martinfowler.com/bliki/TestPyramid.html: TESTING-PYRAMID-1
 - https://martinfowler.com/eaaCatalog/: ARCH-STRICT-LAYERING-1
 - https://martinfowler.com/eaaCatalog/dataTransferObject.html: ARCH-API-DTOS-1
 - https://martinfowler.com/eaaCatalog/money.html: ARCH-EXACT-DECIMALS-1
@@ -334,6 +347,7 @@ www.wiley.com
 - https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/: SEC-NO-END-OF-LIFE-RUNTIME-1 SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
 - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data: SEC-NO-UNSAFE-DESERIALIZATION-1
 - https://owasp.org/www-project-api-security/: ARCH-RESPONSE-FIELD-PROJECTION-1
+- https://owasp.org/www-project-application-security-verification-standard/: ARCH-SERVER-AUTHZ-1
 
 ### postgrest.org
 
@@ -351,6 +365,10 @@ www.wiley.com
 ### research.google
 
 - https://research.google/pubs/modern-code-review-a-case-study-at-google/: ORCH-PREREVIEW-1
+
+### rules.sonarsource.com
+
+- https://rules.sonarsource.com/java/RSPEC-2699/: TESTING-MEANINGFUL-ASSERTION-1
 
 ### s2.q4cdn.com
 
@@ -384,6 +402,11 @@ www.wiley.com
 
 ### testing.googleblog.com
 
+- https://testing.googleblog.com/2010/12/test-sizes.html: TESTING-FAST-UNIT-TESTS-1
+- https://testing.googleblog.com/2013/08/testing-on-toilet-test-behavior-not.html: TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1
+- https://testing.googleblog.com/2014/10/testing-on-toilet-writing-descriptive.html: TESTING-AS-DOCUMENTATION-1
+- https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html: TESTING-DETERMINISTIC-1
+- https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html: TESTING-ARRANGE-ACT-ASSERT-1 TESTING-ONE-ASSERTION-PER-TEST-1
 - https://testing.googleblog.com/2020/08/code-coverage-best-practices.html: ORCH-NEW-PATH-TESTS-1
 
 ### trunkbaseddevelopment.com
@@ -413,6 +436,10 @@ www.wiley.com
 ### www.manning.com
 
 - https://www.manning.com/books/dependency-injection-principles-practices-patterns: ARCH-SERVICE-DI-1
+
+### www.mountaingoatsoftware.com
+
+- https://www.mountaingoatsoftware.com/blog/the-forgotten-layer-of-the-test-automation-pyramid: TESTING-PYRAMID-1
 
 ### www.oreilly.com
 
@@ -445,6 +472,10 @@ www.wiley.com
 - https://www.rfc-editor.org/rfc/rfc9110.html#section-17.9: ARCH-NO-SECRETS-IN-URL-1
 - https://www.rfc-editor.org/rfc/rfc9457.html: ARCH-STRUCTURED-ERRORS-1
 
+### www.smashingmagazine.com
+
+- https://www.smashingmagazine.com/2024/05/hidden-vs-disabled-ux/: PROC-HIDE-DEAD-END-1
+
 ### www.w3.org
 
 - https://www.w3.org/TR/trace-context/: ARCH-OBSERVABILITY-CORRELATION-ID-1
@@ -452,3 +483,12 @@ www.wiley.com
 ### www.wiley.com
 
 - https://www.wiley.com/en-us/Pattern+Oriented+Software+Architecture,+Volume+1,+A+System+of+Patterns-p-9780471958697: ARCH-STRICT-LAYERING-1
+
+### xunitpatterns.com
+
+- http://xunitpatterns.com/Erratic%20Test.html: TESTING-DETERMINISTIC-1
+- http://xunitpatterns.com/Four%20Phase%20Test.html: TESTING-ARRANGE-ACT-ASSERT-1
+- http://xunitpatterns.com/Fragile%20Test.html: TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1
+- http://xunitpatterns.com/Goals%20of%20Test%20Automation.html: TESTING-AS-DOCUMENTATION-1
+- http://xunitpatterns.com/Principles%20of%20Test%20Automation.html: TESTING-ONE-ASSERTION-PER-TEST-1
+- http://xunitpatterns.com/Slow%20Tests.html: TESTING-FAST-UNIT-TESTS-1
