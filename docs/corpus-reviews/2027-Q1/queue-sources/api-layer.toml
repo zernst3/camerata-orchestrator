@@ -1,0 +1,582 @@
+# Corpus review, Q1 2027, issue #1221. Domain: api-layer. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 19 rules. CURRENT 6, SHIFTED 7, UNCERTAIN 6.
+#
+# SHIFTED (7):
+# - ARCH-WEBHOOK-EVENT-DEDUP-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept the first part, which is being corrected in #1634. Add the second part there or in a
+#   follow-up.
+# - ARCH-IDEMPOTENCY-KEYS-1 [Fact, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept.
+# - ARCH-STRUCTURED-ERRORS-1 [Fact, low] was UNCERTAIN, source not reached
+#   Accept.
+# - ARCH-BOUNDARY-VALIDATION-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept.
+# - ARCH-EXACT-DECIMALS-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept. A client on Stripe who stores cents as integers does it right.
+# - ARCH-REPO-RETURNS-DOMAIN-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept. Most EF Core projects would be reported otherwise.
+# - ARCH-NO-PAN-STORAGE-1 [Wording or source, medium] was UNCERTAIN, source not reached
+#   Accept the edition and have a person who may accept the licence read requirement 3.3.1 before a
+#   client with card payments gets a report.
+#
+# UNCERTAIN (6):
+# - ARCH-HANDLER-NO-DB-1 [Choice, high, changes what is reported] was UNCERTAIN, sources disagree
+#   Change the kind to default_with_exceptions and report it only in a project that has chosen
+#   layers. This is one of the owner's open questions and the cited page favors that answer.
+# - ARCH-REPO-PER-AGGREGATE-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Take `violates` off the option "No repository abstraction" or limit it to a project that follows
+#   domain-driven design. Drop the shop page as a source.
+# - ARCH-SERVICE-DI-1 [Choice, medium, changes what is reported] was UNCERTAIN, source not reached
+#   Keep the locator as a fault only if Microsoft's guidelines become the cited source. Otherwise
+#   take `violates` off that option.
+# - ARCH-STRICT-LAYERING-1 [Choice, medium, changes what is reported] was UNCERTAIN, sources disagree
+#   Accept a single layer for a small service and drop the words "by lint enforcement" from the
+#   second option.
+# - ARCH-UTC-TIMESTAMPS-1 [Choice, low] was UNCERTAIN, sources disagree
+#   Accept a type with an offset as equal in the default.
+# - ARCH-EXPLICIT-TX-1 [Wording or source, low] was UNCERTAIN, sources disagree
+#   Replace the word forbidden in the default with "not used". The findings stay the same.
+#
+# Where the first verdict or its advice is wrong:
+# - ARCH-API-DTOS-1: It says that no page supports the option without DTOs and asks for a limit. The
+#   LocalDTO article supports it for local use and the limit is in the text already.
+# - ARCH-SERVICE-DI-1: It advised to confirm the rule once the Fowler article opens. That article
+#   contradicts one of the two faults.
+# - ARCH-UTC-TIMESTAMPS-1: It says that the rule rules such types out and that the report changes.
+#   For kind decision only inconsistency is reported.
+#
+# CURRENT: ARCH-API-DTOS-1, ARCH-BOUNDED-LIST-READS-1, ARCH-CURSOR-PAGINATION-1,
+# ARCH-NO-CROSS-BOUNDARY-IMPORTS-1, ARCH-PAYMENT-RECONCILIATION-1, ARCH-SERVER-COMPUTED-AMOUNT-1.
+
+[[entry]]
+rule = "ARCH-API-DTOS-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Fowler introduces the DTO for remote interfaces and warns in the second article that mapping has a real cost and is harmful where nothing is remote. That is the trade the rule describes, with a choice by who consumes the API. The rule's explanation already limits returned domain types to an internal API with one consumer."
+
+[[entry.sources]]
+title = "martinfowler.com: Data Transfer Object"
+address = "https://martinfowler.com/eaaCatalog/dataTransferObject.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "martinfowler.com: LocalDTO"
+address = "https://martinfowler.com/bliki/LocalDTO.html"
+version = "2004-10-21"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
+
+[[entry]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. King supports the rule: checks belong at the edge of the program and a parsed value never needs the same check again. Microsoft's guide adds that a domain object enforces its own invariants, for example a quantity that must be positive. The rule says that services never validate again and marks validation in every layer as a fault, so such objects would be reported."
+since = "unknown, a missing exception"
+should_say = "In the directive replace \"Services and repositories never re-validate; they trust the types they receive.\" with \"Services and repositories do not repeat format checks; they trust the types they receive. A domain type that protects its own rules when it is built or changed is part of the boundary and not a repeated check.\""
+seriousness = "medium"
+recommend = "Choice. Accept."
+
+[[entry.sources]]
+title = "Input Validation: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Parse, don't validate"
+address = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "Designing validations in the domain model layer: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-model-layer-validations"
+version = "2018-10-08"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Prisma documents skip and take for pages and a cursor for large or changing lists. OWASP API4:2023, CWE-770 and Supabase's range page support the bound. The Prisma page now describes version 7 and still names take."
+
+[[entry.sources]]
+title = "API4:2023 Unrestricted Resource Consumption: OWASP API Security Top 10"
+address = "https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/"
+cited = "https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-770: Allocation of Resources Without Limits or Throttling"
+address = "https://cwe.mitre.org/data/definitions/770.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "JavaScript: range: Supabase Docs"
+address = "https://supabase.com/docs/reference/javascript/range"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Pagination (Prisma ORM v7): Prisma Documentation"
+address = "https://www.prisma.io/docs/orm/v7/prisma-client/queries/pagination"
+cited = "https://www.prisma.io/docs/orm/prisma-client/queries/pagination"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ARCH-CURSOR-PAGINATION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Google's AIP-158 asks for pagination from the start with an opaque page token. GitHub offers both shapes. The rule limits lists without pages to those with a hard small bound, which AIP-158 is stricter about."
+
+[[entry.sources]]
+title = "Google AIP-158: Pagination"
+address = "https://google.aip.dev/158"
+version = "2019-02-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Using pagination in the REST API: GitHub Docs"
+address = "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ARCH-EXACT-DECIMALS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. Python's page supports exact decimals. Fowler's page is about lost pennies in rounding and names no storage type. Stripe takes every amount as an integer in the minor unit of the currency. The rule allows that in one option and says in its default that integer cents are not a substitute."
+since = "unknown, a contradiction inside the rule"
+should_say = "In the directive replace \"Strings or integer-cents representations are not substitutes; they remove the ability to do arithmetic at the type level.\" with \"Money may also be held as an integer count of the currency's minor unit. A string is not a substitute.\""
+seriousness = "medium"
+recommend = "Choice. Accept. A client on Stripe who stores cents as integers does it right."
+
+[[entry.sources]]
+title = "decimal: Decimal fixed-point and floating-point arithmetic: Python 3.15.3 documentation"
+address = "https://docs.python.org/3/library/decimal.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "martinfowler.com: Money"
+address = "https://martinfowler.com/eaaCatalog/money.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Supported currencies: Stripe Documentation"
+address = "https://docs.stripe.com/currencies"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-EXPLICIT-TX-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. Fowler's page describes one unit that coordinates all writes and says nothing on how the handle travels. Microsoft calls the automatic transaction per save sufficient for most applications and documents ambient ones. The rule is a decision with four options, but its default says that ambient transactions are forbidden."
+seriousness = "low"
+recommend = "Wording or source. Replace the word forbidden in the default with \"not used\". The findings stay the same."
+
+[[entry.sources]]
+title = "martinfowler.com: Unit of Work"
+address = "https://martinfowler.com/eaaCatalog/unitOfWork.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Transactions: EF Core: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/ef/core/saving/transactions"
+version = "2026-08-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-HANDLER-NO-DB-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. The cited page gives a condition: a service layer pays off when an application has several kinds of interfaces that share complex interactions. It does not forbid a query in a handler. Microsoft allows a single project with all logic for a small application. The rule has kind defect, so it leaves no room for either."
+seriousness = "high"
+recommend = "Choice. Change the kind to default_with_exceptions and report it only in a project that has chosen layers. This is one of the owner's open questions and the cited page favors that answer."
+
+[[entry.sources]]
+title = "martinfowler.com: Service Layer"
+address = "https://martinfowler.com/eaaCatalog/serviceLayer.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Common web application architectures: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2021-12-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-IDEMPOTENCY-KEYS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. Both cited pages contradict one part. The IETF draft is for methods that are not idempotent, such as POST and PATCH and says that PUT and DELETE are idempotent. Stripe says not to send a key with GET or DELETE because it has no effect. The rule asks for a key on PUT and DELETE. The draft is alive and not yet an RFC."
+since = "draft 09, 2026-11-21"
+should_say = "In the first directive replace \"POST, PUT, PATCH and DELETE endpoints that produce external side effects\" with \"POST and PATCH endpoints that produce external side effects (PUT and DELETE only when each repeated call sends another email or starts another job)\". Change the title to \"Non-idempotent writes that trigger external side effects require an idempotency key\"."
+seriousness = "medium"
+recommend = "Fact. Accept."
+
+[[entry.sources]]
+title = "IETF: The Idempotency-Key HTTP Header Field, draft 09"
+address = "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/"
+version = "draft 09, 2026-11-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Idempotent requests: Stripe API Reference"
+address = "https://docs.stripe.com/api/idempotent_requests"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. The article states the rule in one sentence: source code dependencies can only point inwards. Microsoft's guide describes the same direction."
+
+[[entry.sources]]
+title = "Clean Coder Blog"
+address = "https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Common web application architectures: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2021-12-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ARCH-NO-PAN-STORAGE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. The library of the PCI council offers PCI DSS v4.0.1 and a summary of changes from v4.0, so the edition in the rule is no longer the current one. The text of the standard sits behind a licence form that I did not accept, so the number 3.3.1 and its wording are still unchecked."
+since = "PCI DSS v4.0.1"
+should_say = "Change the edition in the source title from v4.0 to v4.0.1 once a person has confirmed requirement 3.3.1 in that document."
+seriousness = "medium"
+recommend = "Wording or source. Accept the edition and have a person who may accept the licence read requirement 3.3.1 before a client with card payments gets a report."
+
+[[entry.sources]]
+title = "PCI Security Standards Council: Document Library"
+address = "https://www.pcisecuritystandards.org/document_library/"
+version = "PCI DSS v4.0.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE-311: Missing Encryption of Sensitive Data"
+address = "https://cwe.mitre.org/data/definitions/311.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "ARCH-PAYMENT-RECONCILIATION-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Stripe says that webhook events are how an application learns of later changes, such as a bank's confirmation, a dispute or a renewed payment. That is the reason the rule gives. The OWASP logging page is a weak source for this, as the rule's note says."
+
+[[entry.sources]]
+title = "Receive Stripe events in your webhook endpoint: Stripe Documentation"
+address = "https://docs.stripe.com/webhooks#best-practices"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Logging: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "ARCH-REPO-PER-AGGREGATE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. Fowler's page gives a condition: the extra layer can be worthwhile with a complex domain model, many classes or heavy querying. The rule calls a project without repositories faulty in general. Amazon's page for the book did not open."
+seriousness = "medium"
+recommend = "Choice. Take `violates` off the option \"No repository abstraction\" or limit it to a project that follows domain-driven design. Drop the shop page as a source."
+
+[[entry.sources]]
+title = "martinfowler.com: Repository"
+address = "https://martinfowler.com/eaaCatalog/repository.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.amazon.com/Implementing-Domain-Driven-Design-Vaughn-Vernon/dp/0321834577"
+why = "HTTP 503 for automated requests and the site is closed to the browser tool"
+
+[[entry]]
+rule = "ARCH-REPO-RETURNS-DOMAIN-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. Fowler confirms that a repository hands out domain objects. Microsoft's guide makes plain classes, which do not depend on the data framework, the domain model and lets EF Core save them directly. The rule calls it a fault when no separate type and no mapping step exists."
+since = "unknown, a missing exception"
+should_say = "Add to the directive: \"A plain class that an ORM saves without a base class or framework type in it counts as a domain type. No second class and no mapping step is needed then.\""
+seriousness = "medium"
+recommend = "Choice. Accept. Most EF Core projects would be reported otherwise."
+
+[[entry.sources]]
+title = "martinfowler.com: Repository"
+address = "https://martinfowler.com/eaaCatalog/repository.html"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Designing a DDD-oriented microservice: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice"
+version = "2021-01-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Stripe's guide builds the session on the server, sets the unit amount there and says not to forward arbitrary parameters from the client. CWE-602 covers the weakness. The guide now starts with Checkout Sessions and not with a PaymentIntent, so the source title is a little dated."
+
+[[entry.sources]]
+title = "Accept a payment: Stripe Documentation"
+address = "https://docs.stripe.com/payments/accept-a-payment?platform=web&ui=elements"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-602: Client-Side Enforcement of Server-Side Security"
+address = "https://cwe.mitre.org/data/definitions/602.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Accept a payment: Stripe Documentation"
+address = "https://docs.stripe.com/payments/accept-a-payment?payment-ui=elements"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ARCH-SERVICE-DI-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. The two sources disagree on the service locator, which the rule marks as a fault. Fowler calls both ways roughly equivalent for application classes and gives the locator a slight edge. Microsoft says to avoid it. Both agree that wiring is kept apart from use, which is the core of the rule."
+seriousness = "medium"
+recommend = "Choice. Keep the locator as a fault only if Microsoft's guidelines become the cited source. Otherwise take `violates` off that option."
+
+[[entry.sources]]
+title = "Martin Fowler: Inversion of Control Containers and the Dependency Injection pattern"
+address = "https://martinfowler.com/articles/injection.html"
+version = "2004-01-23"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.sources]]
+title = "Dependency Injection Principles, Practices and Patterns: Manning"
+address = "https://www.manning.com/books/dependency-injection-principles-practices-patterns"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Dependency injection guidelines: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection/guidelines"
+version = "2026-01-14"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ARCH-STRICT-LAYERING-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. Both cited pages are book pages. One lists layering as a topic and the other shows only the table of the book, so neither says that missing separation is a fault. Microsoft calls one project with everything in it the smallest valid form."
+seriousness = "medium"
+recommend = "Choice. Accept a single layer for a small service and drop the words \"by lint enforcement\" from the second option."
+
+[[entry.sources]]
+title = "martinfowler.com: Catalog of Patterns of Enterprise Application Architecture"
+address = "https://martinfowler.com/eaaCatalog/"
+version = "2003-03-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Pattern-Oriented Software Architecture, Volume 1, A System of Patterns: Wiley"
+address = "https://www.wiley.com/en-us/shop/general-introductory-computer-science/pattern-oriented-software-architecture-volume-1-a-system-of-patterns-p-9780471958697"
+cited = "https://www.wiley.com/en-us/Pattern+Oriented+Software+Architecture,+Volume+1,+A+System+of+Patterns-p-9780471958697"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Common web application architectures: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2021-12-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-STRUCTURED-ERRORS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. The advice holds. One phrase is false: RFC 9457 says that a problem object can have the five members and that a missing type counts as about:blank, so none is required."
+since = "RFC 9457, 2023-07"
+should_say = "In the option on RFC 9457 replace \"alongside the required members\" with \"alongside the standard members\". GO-WEB-STRUCTURED-ERROR-RESPONSES-1 has the same phrase."
+seriousness = "low"
+recommend = "Fact. Accept."
+
+[[entry.sources]]
+title = "RFC 9457: Problem Details for HTTP APIs"
+address = "https://www.rfc-editor.org/rfc/rfc9457.html"
+version = "2023-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ARCH-UTC-TIMESTAMPS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. RFC 3339 and PostgreSQL support UTC as the common clock. Microsoft recommends DateTimeOffset, a type with an offset that still names one moment without doubt. The rule is a decision, so only a mix is reported and never the choice."
+seriousness = "low"
+recommend = "Choice. Accept a type with an offset as equal in the default."
+
+[[entry.sources]]
+title = "RFC 3339: Date and Time on the Internet: Timestamps"
+address = "https://www.rfc-editor.org/rfc/rfc3339.html"
+version = "2002-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PostgreSQL: Documentation: 19: 8.5. Date/Time Types"
+address = "https://www.postgresql.org/docs/current/datatype-datetime.html"
+version = "2026-11-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Compare types related to date and time: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/standard/datetime/choosing-between-datetime"
+version = "2023-04-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-WEBHOOK-EVENT-DEDUP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 1, is SHIFTED here. Confirmed. Microsoft's pattern says to write the marker and the effect in one atomic step, because two steps leave a gap when the process dies in between. Stripe's page adds a point that nobody has raised yet: it sometimes sends two separate events for the same change and says to compare the id of the object together with the event type. A handler that compares only event ids applies such a pair twice."
+since = "unknown, read in the current pages"
+should_say = "In the directive replace \"If the insert succeeds, the handler proceeds to apply the event's side effect.\" with \"The insert and the event's side effect are committed in one database transaction. For an effect outside the database the id is first stored as in progress and marked completed afterwards.\" Add: \"Where the provider can send two events for one change, as Stripe does, the effect is also keyed on the id of the object and the event type.\""
+seriousness = "high"
+recommend = "Fact. Accept the first part, which is being corrected in #1634. Add the second part there or in a follow-up."
+
+[[entry.sources]]
+title = "Receive Stripe events in your webhook endpoint: Stripe Documentation"
+address = "https://docs.stripe.com/webhooks#handle-duplicate-events"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Integrate webhooks: PayPal Developer"
+address = "https://developer.paypal.com/api/rest/webhooks/rest/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Idempotent Consumer Pattern: Azure Architecture Center: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/azure/architecture/patterns/idempotent-consumer"
+version = "2026-08-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
