@@ -1,0 +1,17 @@
+rule = "RUST-DIOXUS-4"
+
+[[silent]]
+code = "static THEME: GlobalSignal<Theme> = Signal::global(|| Theme::Light);"
+because = "A `GlobalSignal` is accepted for state that is truly app-wide"
+
+[[silent]]
+code = "#[derive(Clone, Copy)] struct AppState { user: Signal<User>, cart: Signal<Cart> } use_context_provider(...)"
+because = "A store (0.7) and a struct of separate signals track each field, so they do not have that fault"
+
+[[reported]]
+code = "use_context_provider(|| Signal::new(AppState { user, cart, modal, theme }))"
+because = "A single mega-context behind one signal is forbidden because every reader re-renders on every change"
+
+[[reported]]
+code = "static CART: LazyLock<Mutex<Cart>> = ...; // read in components"
+because = "cross-tree state is held in global statics wrapped in thread-safe primitives"
