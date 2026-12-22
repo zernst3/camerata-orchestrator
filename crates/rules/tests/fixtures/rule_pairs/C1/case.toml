@@ -1,0 +1,20 @@
+entry = "C1"
+
+[[says]]
+rule = "ARCH-EXPAND-CONTRACT-1"
+in = "finder"
+silent = ["A migration may also write rows that the app itself needs, such as roles and their grants, a storage bucket or a lookup table"]
+reported = ["never seed user data in a migration", "Split breaking changes (drop/rename/NOT-NULL) across releases"]
+gone = ["schema-only"]
+
+[[app]]
+folder = "grants_in_the_migration"
+silent_for = ["ARCH-EXPAND-CONTRACT-1", "PROC-MIGRATION-ROLE-GRANTS-1", "PROC-PERMISSION-CONFIG-1"]
+
+[[app]]
+folder = "customers_in_the_migration"
+
+[[app.report]]
+rule = "ARCH-EXPAND-CONTRACT-1"
+file = "supabase/migrations/20260901090000_customers.sql"
+at = "insert into public.customers"
