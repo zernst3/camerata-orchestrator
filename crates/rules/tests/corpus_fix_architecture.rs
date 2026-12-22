@@ -68,6 +68,7 @@ async fn a_put_or_delete_that_repeats_safely_needs_no_idempotency_key() {
         still_a_fault: &[
             "POST and PATCH endpoints that produce external side effects",
             "require an Idempotency-Key header",
+            "such as another charge, email or job",
         ],
         gone: &["POST, PUT, PATCH and DELETE", "Non-GET"],
     }])
@@ -205,7 +206,10 @@ async fn only_no_store_keeps_a_token_out_of_a_cache() {
     check(&[Case {
         rule: "ARCH-NO-STORE-SENSITIVE-RESPONSES-1",
         correct_code: &["sets Cache-Control: no-store explicitly"],
-        still_a_fault: &["private, no-cache or max-age=0 without no-store is not enough"],
+        still_a_fault: &[
+            "private, no-cache or max-age=0 without no-store is not enough",
+            "not merely omitting a caching header",
+        ],
         gone: &["equivalent"],
     }])
     .await;
@@ -226,7 +230,13 @@ async fn full_loader_is_not_called_safe() {
         still_a_fault: &[
             "yaml.load without SafeLoader",
             "PyYAML version older than 5.4",
-            "BinaryFormatter",
+            "FullLoader is not a recommended loader for untrusted input in any version",
+            "yaml.unsafe_load",
+            "pickle/cPickle/_pickle .load/.loads",
+            "PHP unserialize()",
+            "Ruby Marshal.load/restore",
+            "BinaryFormatter/NetDataContractSerializer/LosFormatter/ObjectStateFormatter",
+            "never called on data whose origin is not fully trusted",
         ],
         gone: &["SafeLoader/FullLoader"],
     }])
