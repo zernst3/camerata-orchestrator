@@ -1,0 +1,290 @@
+# Corpus review, Q1 2027, issue #1221. Domain: agentic. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 12 rules. CURRENT 3, SHIFTED 1, UNCERTAIN 8.
+#
+# SHIFTED (1):
+# - ORCH-PRECISION-RECALL-1 [Choice, low] was UNCERTAIN, source not reached
+#   Accept. Nothing changes for a client, because the rule is not inspectable.
+#
+# UNCERTAIN (8):
+# - ORCH-ENV-GATED-QUALITY-1 [Choice, high, changes what is reported] was UNCERTAIN, sources disagree
+#   Limit the automated gate to the stages before production and leave the last step to CICD-
+#   PRIVILEGED-DEPLOY-GATE-1. This is one of the owner's open questions and the rule's own sources
+#   now favor that answer.
+# - ORCH-PREREVIEW-1 [Choice, medium] was UNCERTAIN, sources disagree
+#   Mark "AI review replaces human review" as a fault, as sweep 1 proposed, because the rule's own
+#   explanation calls that option unacceptable.
+# - AGENTIC-NO-TEST-TAMPER-1 [Choice, low] was UNCERTAIN, source not reached
+#   Keep it as a house rule for agents and cite Anthropic's guide next to the article.
+# - ORCH-CONTEXT-OVERRIDE-1 [Choice, low] was UNCERTAIN, source not reached
+#   Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable.
+# - ORCH-OUTPUT-DIGEST-1 [Choice, low] was UNCERTAIN, source not reached
+#   Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable.
+# - ORCH-TIERED-ESCALATION-1 [Choice, low] was UNCERTAIN, source not reached
+#   Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable.
+# - PROC-STORY-DOCS-1 [Choice, low] was UNCERTAIN, source not reached
+#   Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable.
+# - ORCH-CONFORMANCE-1 [Wording or source, low] was UNCERTAIN, source not reached
+#   Replace the O'Reilly address with https://evolutionaryarchitecture.com/. Then the rule is
+#   CURRENT.
+#
+# Where the first verdict or its advice is wrong:
+# - AGENTIC-NO-TEST-TAMPER-1: It says that the report changes. The rule has inspectable = false.
+# - ORCH-PRECISION-RECALL-1: It says that no opened page covers the choice. The cited page covers it
+#   and does not support the word defect.
+#
+# CURRENT: ORCH-NEW-PATH-TESTS-1, ORCH-ONE-WAY-DOOR-1, ORCH-REVIEWER-SPLIT-1.
+
+[[entry]]
+rule = "AGENTIC-NO-TEST-TAMPER-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. The DeepMind article describes how a system meets the letter of a goal and misses its point, which supports the reason. It says nothing on tests or approvals. Anthropic's guide has the line that removing or editing tests is unacceptable. That a human approves each change is this project's own policy."
+seriousness = "low"
+recommend = "Choice. Keep it as a house rule for agents and cite Anthropic's guide next to the article."
+
+[[entry.sources]]
+title = "Specification gaming: the flip side of AI ingenuity: Google DeepMind"
+address = "https://deepmind.google/blog/specification-gaming-the-flip-side-of-ai-ingenuity/"
+cited = "https://deepmind.google/discover/blog/specification-gaming-the-flip-side-of-ai-ingenuity/"
+version = "2020-04-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Prompting best practices: Claude Platform Docs"
+address = "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "ORCH-CONFORMANCE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. O'Reilly refuses the book page from here too. The authors' own site for the book opens and says that fitness functions make explicit what fit means, with as much automation as possible. That is the point the rule takes from the book."
+seriousness = "low"
+recommend = "Wording or source. Replace the O'Reilly address with https://evolutionaryarchitecture.com/. Then the rule is CURRENT."
+
+[[entry.sources]]
+title = "Building Evolutionary Architectures"
+address = "https://evolutionaryarchitecture.com/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/"
+why = "HTTP 403, the site refuses automated and browser requests from here"
+
+[[entry]]
+rule = "ORCH-CONTEXT-OVERRIDE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. Nygard supports half of it: a decision that is reversed stays on record and is marked as superseded and changing one without knowing its reason is risky. He does not ask for a sign-off by a person before an override."
+seriousness = "low"
+recommend = "Choice. Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable."
+
+[[entry.sources]]
+title = "Documenting Architecture Decisions"
+address = "https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions"
+version = "2011-11-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "ORCH-ENV-GATED-QUALITY-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. The two pages now read do not support a ban on manual approval. Continuous Delivery means that a release can be made on demand and DORA separates that from deploying every change by itself. DORA's advice against approval is about boards outside the team and it recommends peer review plus automation. OWASP's CI/CD sheet says to require manual approval before a production deployment."
+seriousness = "high"
+recommend = "Choice. Limit the automated gate to the stages before production and leave the last step to CICD-PRIVILEGED-DEPLOY-GATE-1. This is one of the owner's open questions and the rule's own sources now favor that answer."
+
+[[entry.sources]]
+title = "What is Continuous Delivery?: Continuous Delivery"
+address = "https://continuousdelivery.com/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "DORA: Get Better at Getting Better"
+address = "https://dora.dev/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "DORA: Capabilities: Continuous delivery"
+address = "https://dora.dev/capabilities/continuous-delivery/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "DORA: Capabilities: Streamlining change approval"
+address = "https://dora.dev/capabilities/streamlining-change-approval/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CI CD Security: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ORCH-NEW-PATH-TESTS-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Google's article calls a coverage goal of 99 percent per commit reasonable, with 90 percent as a lower threshold and lists a gate on new code only as one mechanism. It also says that covered lines are not proof of good tests and points to mutation testing, as the rule does."
+
+[[entry.sources]]
+title = "Google Testing Blog: Code Coverage Best Practices"
+address = "https://testing.googleblog.com/2020/08/code-coverage-best-practices.html"
+version = "2020-08-07"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ORCH-ONE-WAY-DOOR-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. The letter draws the same line: decisions that are irreversible or nearly so are made slowly and with consultation, reversible ones quickly by small groups. The step to a human reviewer is this project's use of it for agents. The rule is not inspectable."
+
+[[entry.sources]]
+title = "Amazon: 2015 Letter to Shareholders"
+address = "https://s2.q4cdn.com/299287126/files/doc_financials/annual/2015-Letter-to-Shareholders.PDF"
+version = "2015"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ORCH-OUTPUT-DIGEST-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. The SRE book supports the part on urgent items: every page should be actionable and too many pages wear people out. It does not describe a daily digest."
+seriousness = "low"
+recommend = "Choice. Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable."
+
+[[entry.sources]]
+title = "Google SRE: SRE Responsibilities and Management Frameworks"
+address = "https://sre.google/sre-book/monitoring-distributed-systems/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "ORCH-PRECISION-RECALL-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. Google's course says to use recall when a missed case costs more and precision or the false positive rate when a false alarm costs more. It names no default. The rule has kind defect and calls a default to precision a fault. The SRE book, which two sister rules cite, warns that alerts nobody can act on hide the real ones."
+since = "unknown, the rule goes further than its source"
+should_say = "Change `kind` from \"defect\" to \"default_with_exceptions\" and take `violates` off the option \"default to precision, opt specific signals into broader recall\"."
+seriousness = "low"
+recommend = "Choice. Accept. Nothing changes for a client, because the rule is not inspectable."
+
+[[entry.sources]]
+title = "Classification: Accuracy, recall, precision and related metrics: Machine Learning: Google for Developers"
+address = "https://developers.google.com/machine-learning/crash-course/classification/accuracy-precision-recall"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Google SRE: SRE Responsibilities and Management Frameworks"
+address = "https://sre.google/sre-book/monitoring-distributed-systems/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ORCH-PREREVIEW-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. The cited page is the abstract of a study of human review at Google. It supports review before merge and says nothing about an AI reviewer. The rule's own note says the same. It is a decision, so the option without a human is offered as an equal answer."
+seriousness = "medium"
+recommend = "Choice. Mark \"AI review replaces human review\" as a fault, as sweep 1 proposed, because the rule's own explanation calls that option unacceptable."
+
+[[entry.sources]]
+title = "Modern Code Review: A Case Study at Google"
+address = "https://research.google/pubs/modern-code-review-a-case-study-at-google/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "ORCH-REVIEWER-SPLIT-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. The paper finds that a language model scores its own output higher than people do and that this grows with its ability to recognize it. That supports a separate reviewer. It also suggests that a different model is safer than a different prompt, which the rule leaves open. Hiding the author's reasoning is our own addition."
+
+[[entry.sources]]
+title = "arXiv 2404.13076: LLM Evaluators Recognize and Favor Their Own Generations"
+address = "https://arxiv.org/abs/2404.13076"
+version = "v1, 2024-04-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "ORCH-TIERED-ESCALATION-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. The SRE book supports the levels: tickets, mail and pages, with a page only for what is urgent. The list of areas that always stop the work is this project's own."
+seriousness = "low"
+recommend = "Choice. Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable."
+
+[[entry.sources]]
+title = "Google SRE: SRE Responsibilities and Management Frameworks"
+address = "https://sre.google/sre-book/monitoring-distributed-systems/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "PROC-STORY-DOCS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is UNCERTAIN here. Diataxis sorts documentation by the reader's need into four kinds. It supports the split between developer and user text and says nothing about folders per story, as the rule's own note admits."
+seriousness = "low"
+recommend = "Choice. Keep it as a house rule. Nothing changes for a client, because the rule is not inspectable."
+
+[[entry.sources]]
+title = "Diátaxis"
+address = "https://diataxis.fr/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
