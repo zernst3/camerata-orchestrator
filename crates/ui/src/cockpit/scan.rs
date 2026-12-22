@@ -108,6 +108,7 @@ mod findings_table;
 mod inspection_run;
 mod onboard;
 mod preflight_panel;
+mod propose;
 mod queue_table;
 mod repo_health;
 pub(crate) mod repo_picker;
@@ -159,6 +160,8 @@ mod client_name_setup_follows_the_project;
 #[cfg(test)]
 mod finding_detail_follows_the_finding;
 
+#[cfg(test)]
+mod propose_tests;
 #[cfg(test)]
 mod tests;
 
