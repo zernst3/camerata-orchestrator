@@ -352,6 +352,8 @@ pub const H_SAME_CHANGE_IN: &str = "Same change in";
 /// The Fix plan column that names the other fixes a fix shares a place with.
 pub const H_SHARES_PLACES_WITH: &str = "Shares places with";
 pub const H_SEVERITY_NOTE: &str = "Why the severity changed";
+/// The Dependencies column that says whether a package ships to production.
+pub const H_DEPENDENCY_SCOPE: &str = "Dependency scope";
 pub const H_WHAT_WE_CHECKED: &str = "What we checked";
 pub const H_WHAT_YOUR_CODE_DOES: &str = "What your code does";
 pub const H_HOW_CONSISTENTLY: &str = "How consistently";
@@ -1665,7 +1667,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Why the severity changed",
         "Why the severity is not the one the problem was first rated at.",
-        "All problems",
+        "All problems; Dependencies",
     ),
     e(
         "What we checked",
@@ -1725,6 +1727,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Advisory",
         "The published description of the vulnerability.",
+        "Dependencies",
+    ),
+    e(
+        "Dependency scope",
+        "Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown).",
         "Dependencies",
     ),
     e(

@@ -78,7 +78,8 @@ pub enum Scope {
 }
 
 impl Scope {
-    fn word(self) -> &'static str {
+    /// The scope's word as stored and exported: `production`, `development` or `unknown`.
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Scope::Production => "production",
             Scope::Development => "development",
@@ -104,6 +105,15 @@ impl Scope {
             _ => Scope::Development,
         }
     }
+}
+
+/// The scope stored on `f` as the `dep_scope` capture. A missing, empty or unrecognized value is
+/// `unknown`: the exported column never infers a scope from the detail text.
+pub(crate) fn scope_of_capture(f: &Finding) -> Scope {
+    f.captures
+        .get(SCOPE_CAPTURE)
+        .and_then(|s| Scope::from_word(s))
+        .unwrap_or(Scope::Unknown)
 }
 
 /// What a lockfile and its manifest say about one package.
