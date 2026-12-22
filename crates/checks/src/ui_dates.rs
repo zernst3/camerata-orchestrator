@@ -13,7 +13,7 @@
 //! Three shapes are NOT reported, because none renders a date in an unstated zone:
 //! - `toLocaleString(` with a number-only option such as `style` or `maximumFractionDigits`: it
 //!   formats a number;
-//! - `Intl.DateTimeFormat(` with a `timeZone` option;
+//! - any of the four calls with a `timeZone` option;
 //! - `Intl.DateTimeFormat().resolvedOptions()`, which only reads the viewer's own zone.
 //!
 //! # Why every finding here is `needs-review`, not a hard verdict
@@ -149,11 +149,12 @@ fn renders_no_unstated_zone(call: &str, after_open: &str, following: &[String]) 
     let Some((args, rest)) = call_arguments(after_open, following) else {
         return false;
     };
+    if names_option(&args, "timeZone") {
+        return true;
+    }
     match call {
         "toLocaleString(" => NUMBER_OPTIONS.iter().any(|o| names_option(&args, o)),
-        "Intl.DateTimeFormat(" => {
-            names_option(&args, "timeZone") || rest.trim_start().starts_with(".resolvedOptions(")
-        }
+        "Intl.DateTimeFormat(" => rest.trim_start().starts_with(".resolvedOptions("),
         _ => false,
     }
 }
@@ -362,6 +363,9 @@ mod tests {
             "const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;",
             "const f = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: zone });",
             "const f = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone });",
+            "const d = new Date(x).toLocaleString('en-US', { timeZone: 'UTC' });",
+            "const d = new Date(x).toLocaleDateString('en-US', { timeZone: zone, dateStyle: 'medium' });",
+            "const d = new Date(x).toLocaleTimeString('en-US', { timeZone });",
         ] {
             let f = files(vec![("src/Total.tsx", line)]);
             let vs = UtcDatesChecker.check(&view(&f));
@@ -387,6 +391,14 @@ mod tests {
             ),
             (
                 "const f = new Intl.DateTimeFormat('en-US', {\n  dateStyle: 'medium',\n});",
+                1,
+            ),
+            (
+                "const d = new Date(x).toLocaleDateString('en-US', { timeZoneName: 'short' });",
+                1,
+            ),
+            (
+                "const d = new Date(x).toLocaleTimeString('en-US', { style: 'short' });",
                 1,
             ),
             // A number on the same line does not hide the date next to it.
