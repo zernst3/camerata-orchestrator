@@ -1,0 +1,68 @@
+entry = "A2"
+
+[[says]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+in = "finder"
+silent = [
+    "An app without such a layer, where pages and handlers import the database client directly, has no boundary to cross",
+    "That no import check runs in CI is advice and never a finding of its own",
+]
+reported = [
+    "at least two thirds of the app's database calls go through that layer",
+    "a route handler that imports the database client although a data layer exists",
+    "a lower layer that imports a higher one",
+    "it is named `internal`",
+    "one public entry file that at least two thirds of its importers use",
+]
+gone = ["is enforced in CI so a forbidden import fails the build", "an AST import-graph check parses"]
+
+[[says]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+in = "qualifies"
+silent = ["The absence of an import check in CI is advice and never a finding of its own"]
+reported = ["at least two thirds of the app's database calls go through it"]
+gone = ["it fails when any module can import any other with nothing enforcing the layering"]
+
+[[says]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+in = "fix"
+gone = ["Add or confirm the AST import-graph check runs in CI"]
+
+[[says]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+in = "option:modules-may-import-any-other-module"
+reported = ["modules import freely across a boundary that the project declares or has"]
+gone = ["with no import-boundary check"]
+
+[[app]]
+folder = "no_layer"
+silent_for = ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"]
+
+[[app]]
+folder = "few_calls_in_layer"
+silent_for = ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"]
+
+[[app]]
+folder = "features_not_marked"
+silent_for = ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"]
+
+[[app]]
+folder = "around_the_layer"
+
+[[app.report]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+file = "src/routes/reports.ts"
+at = "import { db } from \"../lib/db\";"
+
+[[app.report]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+file = "src/repositories/tasks.ts"
+at = "import type { Page } from \"../routes/tasks\";"
+
+[[app]]
+folder = "features"
+
+[[app.report]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+file = "src/features/billing/seat-link.ts"
+at = "import { newToken } from \"../invites/internal/token\";"

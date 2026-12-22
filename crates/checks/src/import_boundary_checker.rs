@@ -42,6 +42,12 @@
 //! `ARCH-STRICT-LAYERING-1` (needs `[db].handles`, which could only be inferred by
 //! substring-matching a DB-client keyword list) stay authored-config-only.
 //!
+//! An inferred layer is only a folder name. It counts as a layer of the app when at least two
+//! thirds of the app's database calls go through it (#1707, A2: the measure of conventions, owner
+//! direction on #1221). See `DbCalls`. An app that keeps most of its calls in its handlers and has
+//! one `repositories/` file has no boundary, so nothing is reported. An app whose database calls
+//! this module cannot read is not judged here either: the semantic read still is.
+//!
 //! [`ArchChecker::config_unsatisfied_for`] still answers on the AUTHORED config alone, on
 //! purpose: it feeds the ledger's detector-channel credit, and an inferred verdict must not be
 //! recorded as the config-confirmed deterministic check the rule's enforcement tier promises.
@@ -67,7 +73,7 @@
 //! never flagged — the same contract `resolver` and `layer_for_path` already carry, extended
 //! here rather than re-litigated.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::arch_checker::{
     matches_any_glob, ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH,
@@ -78,7 +84,9 @@ use crate::architecture_config::{
     ArchitectureConfig, DbConfig, ARCHITECTURE_CONFIG_PATH,
 };
 use crate::extract;
+use crate::extract::paths::is_test_path;
 use crate::extract::resolver::{self, ResolvedImport};
+use crate::handler_no_db_checker::DEFAULT_DB_HANDLE_MARKERS;
 
 pub const RULE_NO_CROSS_BOUNDARY_IMPORTS: &str = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1";
 pub const RULE_API_DTOS: &str = "ARCH-API-DTOS-1";
@@ -132,9 +140,14 @@ impl ArchChecker for ImportBoundaryChecker {
 
         let mut out = Vec::new();
         let graph = resolver::build_import_graph(repo.files);
+        let db_calls = if cfg.inferred {
+            DbCalls::count(&cfg, repo.files)
+        } else {
+            DbCalls::default()
+        };
 
         for edge in &graph {
-            check_cross_boundary(&cfg, edge, &mut out);
+            check_cross_boundary(&cfg, edge, &db_calls, &mut out);
             // Both of the other facets are AUTHORED-CONFIG-ONLY by design; see the module
             // doc's "what inference deliberately does not enable".
             if !cfg.inferred {
@@ -160,6 +173,75 @@ impl ArchChecker for ImportBoundaryChecker {
     }
 }
 
+/// Names under which a database client is commonly held, beside
+/// [`DEFAULT_DB_HANDLE_MARKERS`], with the methods that reach the database when not all do. A
+/// receiver matches on a whole dotted segment, never on a part of a word.
+const MORE_DB_HANDLES: &[(&str, &[&str])] = &[
+    ("prisma", &[]),
+    ("knex", &[]),
+    ("supabase", &["from", "rpc"]),
+    (
+        "session",
+        &["query", "execute", "scalar", "scalars", "add", "merge"],
+    ),
+];
+
+fn is_db_call(call: &extract::MethodCall) -> bool {
+    call.receiver.split(['.', ':']).any(|segment| {
+        DEFAULT_DB_HANDLE_MARKERS.contains(&segment)
+            || MORE_DB_HANDLES.iter().any(|(handle, methods)| {
+                *handle == segment
+                    && (methods.is_empty() || methods.contains(&call.method.as_str()))
+            })
+    })
+}
+
+/// Where the app's database calls stand, by inferred layer. Tests are left out, because they
+/// reach past the layers by design.
+#[derive(Default)]
+struct DbCalls {
+    by_rank: BTreeMap<usize, usize>,
+    total: usize,
+}
+
+impl DbCalls {
+    fn count(cfg: &ArchitectureConfig, files: &[(String, String)]) -> Self {
+        let mut calls = Self::default();
+        for (path, content) in files {
+            let Some(lang) = extract::lang_for_path(path) else {
+                continue;
+            };
+            if is_test_path(path) {
+                continue;
+            }
+            let here = extract::method_calls(lang, content)
+                .iter()
+                .filter(|c| is_db_call(c))
+                .count();
+            calls.total += here;
+            if let Ok(Some(rank)) = cfg
+                .layer_for_path(path)
+                .map(|l| l.and_then(inferred_layer_rank))
+            {
+                *calls.by_rank.entry(rank).or_default() += here;
+            }
+        }
+        calls
+    }
+
+    /// The calls that go through the layer at `rank` or a deeper one. The domain makes no database
+    /// calls of its own, so its border is measured by the data layer above it.
+    fn through(&self, rank: usize) -> usize {
+        let data = inferred_layer_rank("repositories").unwrap_or(rank);
+        self.by_rank.range(rank.min(data)..).map(|(_, n)| n).sum()
+    }
+
+    /// Whether the app has the layer at `rank`: at least two thirds of the calls go through it.
+    fn has_layer(&self, rank: usize) -> bool {
+        self.total > 0 && self.through(rank) * 3 >= self.total * 2
+    }
+}
+
 /// `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`: `edge`'s source and target must both classify into a
 /// declared layer (an unclassified endpoint, or a [`crate::architecture_config::LayerConflict`]
 /// on either side, is dropped — never judged), and the target layer must be in the source
@@ -169,12 +251,13 @@ impl ArchChecker for ImportBoundaryChecker {
 /// denies everything, including same-layer imports, unless the project explicitly lists
 /// itself as its own allowed target.
 ///
-/// (A4) Under an INFERRED map the verdict is narrowed to UPWARD edges and softened to
-/// `medium`, and the message says the map was inferred and from what. An authored map keeps
+/// (A4) Under an INFERRED map the verdict is narrowed to UPWARD edges out of a layer the app
+/// really has ([`DbCalls::has_layer`]) and softened to `medium`, and the message says the map was inferred and from what. An authored map keeps
 /// today's behaviour exactly: every edge not in the allow-list, at `high`.
 fn check_cross_boundary(
     cfg: &ArchitectureConfig,
     edge: &ResolvedImport,
+    db_calls: &DbCalls,
     out: &mut Vec<ArchViolation>,
 ) {
     let (Ok(Some(from_layer)), Ok(Some(to_layer))) = (
@@ -202,7 +285,7 @@ fn check_cross_boundary(
         ) else {
             return;
         };
-        if to_rank >= from_rank {
+        if to_rank >= from_rank || !db_calls.has_layer(from_rank) {
             return;
         }
         out.push(ArchViolation {
@@ -218,12 +301,15 @@ fn check_cross_boundary(
                  than \"{from_layer}\", so the lower layer depends on the higher one \
                  (ARCH-NO-CROSS-BOUNDARY-IMPORTS-1). NOTE: this repo has no \
                  `.camerata/architecture.toml`, so the layer map was INFERRED from its own \
-                 directory layout ({}); only unambiguous upward edges are reported, and an \
+                 directory layout ({}), and {} of {} database calls go through that part of the \
+                 app; only unambiguous upward edges are reported, and an \
                  authored map would let Camerata check the project's actual allowed edges.",
                 edge.from_file,
                 edge.to_file,
                 edge.specifier,
-                describe_inferred_layers(cfg)
+                describe_inferred_layers(cfg),
+                db_calls.through(from_rank),
+                db_calls.total
             ),
         });
         return;
@@ -434,7 +520,8 @@ domain       = []
         let f = files(vec![
             (
                 "src/repositories/orders_repo.rs",
-                "use crate::controllers::orders::Ctx;\n\npub struct OrdersRepo;\n",
+                "use crate::controllers::orders::Ctx;\n\npub struct OrdersRepo;\n\n\
+                 pub fn all(db: &Db) {\n    db.query(\"select id from orders limit 50\");\n}\n",
             ),
             ("src/controllers/orders.rs", "pub struct Ctx;\n"),
         ]);
@@ -455,6 +542,98 @@ domain       = []
             "{}",
             hits[0].message
         );
+    }
+
+    /// An app with `in_layer` database calls in its repository, which imports from a controller,
+    /// and `in_controller` calls in that controller.
+    fn app_with_calls(in_layer: usize, in_controller: usize) -> Vec<(String, String)> {
+        let calls = "db.task.count();\n";
+        files(vec![
+            (
+                "src/repositories/tasks.ts",
+                &format!(
+                    "import type {{ Page }} from '../controllers/tasks';\n{}",
+                    calls.repeat(in_layer)
+                ),
+            ),
+            (
+                "src/controllers/tasks.ts",
+                &format!(
+                    "export type Page = {{ limit: number }};\n{}",
+                    calls.repeat(in_controller)
+                ),
+            ),
+        ])
+    }
+
+    /// #1707, A2: a folder is a layer of the app when at least two thirds of the database calls go
+    /// through it.
+    #[test]
+    fn an_inferred_layer_counts_from_two_thirds_of_the_database_calls() {
+        let reported = |in_layer, in_controller| {
+            let f = app_with_calls(in_layer, in_controller);
+            ImportBoundaryChecker.check(&view(&f)).len()
+        };
+        assert_eq!(reported(3, 0), 1);
+        assert_eq!(reported(2, 1), 1, "exactly two thirds");
+        assert_eq!(reported(3, 2), 0, "three of five is less");
+        assert_eq!(reported(1, 3), 0);
+        assert_eq!(reported(0, 0), 0, "nothing to measure by");
+    }
+
+    /// The calls of a test do not count, and the message names the measure.
+    #[test]
+    fn database_calls_in_tests_are_left_out_of_the_measure() {
+        let mut f = app_with_calls(2, 0);
+        f.push(("src/repositories/tasks.test.ts".to_string(), String::new()));
+        f.push((
+            "tests/tasks.test.ts".to_string(),
+            "db.task.count();\n".repeat(9),
+        ));
+        let vs = ImportBoundaryChecker.check(&view(&f));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert!(
+            vs[0].message.contains("2 of 2 database calls"),
+            "{}",
+            vs[0].message
+        );
+    }
+
+    /// A service that imports from a controller is measured by the calls in the services and
+    /// below, the domain by the data layer.
+    #[test]
+    fn a_layer_above_the_data_layer_counts_the_calls_below_it() {
+        let app = |file: &str| {
+            files(vec![
+                (file, "import { Page } from '../controllers/tasks';\n"),
+                ("src/controllers/tasks.ts", "export class Page {}\n"),
+                ("src/repositories/tasks.ts", "prisma.task.count();\n"),
+            ])
+        };
+        for file in ["src/services/tasks.ts", "src/domain/tasks.ts"] {
+            let f = app(file);
+            assert_eq!(ImportBoundaryChecker.check(&view(&f)).len(), 1, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_database_call_is_told_by_a_whole_name() {
+        let call = |receiver: &str, method: &str| {
+            is_db_call(&extract::MethodCall {
+                receiver: receiver.into(),
+                method: method.into(),
+                line: 1,
+            })
+        };
+        assert!(call("db.task", "findMany"));
+        assert!(call("this.prisma.task", "findMany"));
+        assert!(call("self.pool", "acquire"));
+        assert!(call("supabase", "from"));
+        assert!(call("self.session", "execute"));
+        assert!(!call("supabase.auth", "getUser"));
+        assert!(!call("session", "destroy"));
+        assert!(!call("feedback", "from"));
+        assert!(!call("dbConfig", "get"));
     }
 
     /// req_a4: the inferred map is PERMISSIVE downward. A handler importing a repository

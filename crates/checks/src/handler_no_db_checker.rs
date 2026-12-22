@@ -102,7 +102,7 @@ const DEFAULT_HANDLER_NAME_MARKERS: &[&str] =
 /// Fallback DB-handle-name markers, used only when `.camerata/architecture.toml` has no `[db]`
 /// section (or an empty `handles` list) — ported verbatim from the deleted interim lexical
 /// checker's `DEFAULT_DB_HANDLE_MARKERS`.
-const DEFAULT_DB_HANDLE_MARKERS: &[&str] = &["db", "pool", "conn", "tx", "executor"];
+pub(crate) const DEFAULT_DB_HANDLE_MARKERS: &[&str] = &["db", "pool", "conn", "tx", "executor"];
 
 /// Route-verb tokens recognized inside an attribute/decorator's raw text (Rust `#[get(...)]` /
 /// `#[actix_web::get(...)]`, Python `@app.route(...)` / `@app.get(...)`). The synthetic
