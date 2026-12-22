@@ -134,9 +134,14 @@ pub(crate) fn open_delivery_docs(nav: Option<Signal<CockpitView>>) {
 }
 
 /// The notice and its link button. `control` names the control it sits under (`data-control` on
-/// both elements, so a test finds the one under the control it clicked).
+/// both elements, so a test finds the one under the control it clicked). `on_link` runs on a
+/// press of the link, for a screen outside the cockpit that has its own way to the Docs.
 #[component]
-pub(crate) fn DeliveryNotice(notice: String, control: String) -> Element {
+pub(crate) fn DeliveryNotice(
+    notice: String,
+    control: String,
+    on_link: Option<EventHandler<()>>,
+) -> Element {
     let nav = try_consume_context::<Signal<CockpitView>>();
     rsx! {
         div {
@@ -147,7 +152,12 @@ pub(crate) fn DeliveryNotice(notice: String, control: String) -> Element {
             button {
                 class: "btn-secondary delivery-notice-link",
                 "data-control": "delivery-docs-link:{control}",
-                onclick: move |_| open_delivery_docs(nav),
+                onclick: move |_| {
+                    open_delivery_docs(nav);
+                    if let Some(on_link) = on_link {
+                        on_link.call(());
+                    }
+                },
                 "{DOCS_LINK_LABEL}"
             }
         }

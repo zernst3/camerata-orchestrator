@@ -147,9 +147,12 @@ async fn reset_project_onboarding(id: &str) -> bool {
 
 /// Ask the server to create a new app (`POST /api/apps`). A delivery refusal on a client
 /// engagement is `Delivery::Refused` with the owner's notice; a created app or a from-scratch
-/// answer is `Done` (the caller reads `strategy` and `reason` from the value); any other answer
-/// or a network failure is `Failed`.
-async fn create_app_api(name: &str) -> crate::delivery_notice::Delivery<serde_json::Value> {
+/// answer is `Done(Ok(..))` (the caller reads `strategy` and `reason` from the value); any other
+/// answer that says why is `Done(Err(message))` with the server's reason; an answer without one
+/// and a network failure are `Failed`.
+async fn create_app_api(
+    name: &str,
+) -> crate::delivery_notice::Delivery<Result<serde_json::Value, String>> {
     use crate::delivery_notice::Delivery;
     let answer: Option<serde_json::Value> = async {
         reqwest::Client::new()
@@ -168,9 +171,12 @@ async fn create_app_api(name: &str) -> crate::delivery_notice::Delivery<serde_js
     };
     Delivery::from_answer(&v, |v| {
         if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-            Some(v.clone())
+            Some(Ok(v.clone()))
         } else {
-            None
+            v.get("message")
+                .and_then(|m| m.as_str())
+                .filter(|m| !m.trim().is_empty())
+                .map(|m| Err(m.to_string()))
         }
     })
 }
@@ -253,6 +259,7 @@ pub(super) async fn import_project_payload(payload: &str, overwrite: bool) -> Im
 #[component]
 pub(super) fn ProjectGate() -> Element {
     let home_view = use_signal(|| HomeView::Projects);
+    use_context_provider(|| home_view);
     rsx! {
         div { class: "cockpit",
             HomeNav { home_view }
@@ -319,6 +326,11 @@ pub(super) fn ProjectsHome() -> Element {
     let mut new_app_name = use_signal(String::new);
     // The delivery notice under Create App, cleared on the next click (#1097).
     let mut app_notice = use_signal(|| Option::<String>::None);
+    // True while a Create App request is out, so a second press sends nothing.
+    let mut creating_app = use_signal(|| false);
+    // The home's own tab, where the notice's link goes: there is no cockpit view here. `None`
+    // when the list is mounted alone.
+    let home_view = try_consume_context::<Signal<HomeView>>();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // The project id awaiting a delete confirm (two-click, with a warning toast).
     let mut pending_delete = use_signal(|| Option::<String>::None);
@@ -677,13 +689,17 @@ pub(super) fn ProjectsHome() -> Element {
                             button {
                                 class: "btn-run",
                                 "data-control": crate::delivery_notice::CTRL_CREATE_APP,
+                                disabled: creating_app(),
                                 onclick: move |_| {
                                     let name = new_app_name().trim().to_string();
-                                    if name.is_empty() { return; }
+                                    if name.is_empty() || creating_app() { return; }
                                     app_notice.set(None);
+                                    creating_app.set(true);
                                     spawn(async move {
-                                        match create_app_api(&name).await {
-                                            crate::delivery_notice::Delivery::Done(answer) => {
+                                        let answer = create_app_api(&name).await;
+                                        creating_app.set(false);
+                                        match answer {
+                                            crate::delivery_notice::Delivery::Done(Ok(answer)) => {
                                                 // A from-scratch answer created nothing: show the
                                                 // server's reason instead of claiming a creation.
                                                 if answer.get("strategy").and_then(|s| s.as_str()) == Some("from_scratch") {
@@ -705,6 +721,9 @@ pub(super) fn ProjectsHome() -> Element {
                                                     refresh += 1;
                                                 }
                                             }
+                                            crate::delivery_notice::Delivery::Done(Err(reason)) => {
+                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, reason);
+                                            }
                                             crate::delivery_notice::Delivery::Refused(notice) => app_notice.set(Some(notice)),
                                             crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(
                                                 toasts,
@@ -714,10 +733,18 @@ pub(super) fn ProjectsHome() -> Element {
                                         }
                                     });
                                 },
-                                "Create App"
+                                if creating_app() { "Creating…" } else { "Create App" }
                             }
                             if let Some(notice) = app_notice() {
-                                crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_CREATE_APP.to_string() }
+                                crate::delivery_notice::DeliveryNotice {
+                                    notice,
+                                    control: crate::delivery_notice::CTRL_CREATE_APP.to_string(),
+                                    on_link: move |_| {
+                                        if let Some(mut view) = home_view {
+                                            view.set(HomeView::Docs);
+                                        }
+                                    },
+                                }
                             }
                         }
                     }

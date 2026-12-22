@@ -12543,6 +12543,13 @@ left only for other failures and for a Create App `from_scratch` reason (the CI 
 its message line for a filed story and for any other failure). Like Open PR, Comment link stays
 enabled on a client engagement, where no pull request can open, so its click explains itself.
 
+Create App writes its templates only into a folder that does not exist or is empty
+(`create_app::refuse_a_folder_that_holds_files`, before the scaffold), so a second Create App of one
+name cannot write over the first. A scaffold left by an attempt that failed later is refused too.
+The control toasts the server's `message` for a failed answer, is disabled while its request is out
+and, since the Projects home has no cockpit view, hands the notice's link an `on_link` that opens the
+home's own Docs tab.
+
 Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
 listed on an internal project is refused inside one result rather than for the whole request.
 `client_delivery::repo_failure` writes that result: `{ repo, ok: false, message }`, plus

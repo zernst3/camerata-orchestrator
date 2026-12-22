@@ -3470,7 +3470,7 @@ code to the client's repository from any control.
 - **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake
   and in Investigation), assigning it, setting its parent and publishing a unit or a design as
   issues. A clarifying question you post stays in Camerata and is not written back to the tracker.
-- **Create App** on the Projects home when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
+- **Create App** on the Projects home when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have. It writes the app into a folder of its own in your workspace and refuses when that folder already holds files, so earlier work is never written over. After an attempt that failed part way, move the folder away or pick another name. When the server says why it could not create the app, that reason is shown. The button reads **Creating…** and cannot be pressed again until the answer is in.
 
 **It is decided by the repository.** Camerata sends to a repository only when one of your own
 projects lists it and no client engagement lists it. A repository that any client engagement lists
