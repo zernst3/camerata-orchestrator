@@ -1,13 +1,13 @@
 id = "ARCH-EXACT-DECIMALS-1"
-version = 6
-title = "Monetary and quantity values use exact decimal types in code; never floats"
+version = 7
+title = "Amounts of money and exact quantities are computed with exact decimal types or whole minor units, not with floats"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: deciding which type/field/column 'requires exact arithmetic' (money, regulated quantity) is project-specific domain knowledge no generic linter carries. It requires a custom AST/static-analysis CI gate that bans binary floating-point types (f64, double, Number, REAL/DOUBLE columns) on the exactness-sensitive surface the project annotates, paired with a property test asserting a long chain of additions and roundings loses zero precision against an exact-decimal oracle. Conformance holds when the float ban runs in CI over the exactness-sensitive surface and the precision property test passes; it fails when float types reach those values or no precision oracle exists."
+qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: deciding which type/field/column 'requires exact arithmetic' (money, regulated quantity) is project-specific domain knowledge no generic linter carries. It requires a custom AST/static-analysis CI gate that bans binary floating-point types (f64, double, Number, REAL/DOUBLE columns) on the exactness-sensitive surface the project annotates, paired with a property test asserting a long chain of additions and roundings loses zero precision against an exact-decimal oracle. Conformance holds when the float ban runs in CI over the exactness-sensitive surface and the precision property test passes; it fails when code computes an amount in a float type or a column stores one as REAL or DOUBLE. Reading, showing, comparing or saving back a value that a client library hands over with a fraction or as text is no failure. The number of minor units of each currency belongs to ARCH-CURRENCY-CONSISTENCY-1."
 verification = "grounded"
 
 [[sources]]
@@ -29,10 +29,10 @@ why = "Binary floating-point cannot represent most decimal fractions exactly. 0.
 
 [[option]]
 id = "monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats"
-label = "Monetary and quantity values use exact decimal types in code; never floats"
-directive = "Any value that represents money, a counted quantity, a percentage with decimal precision or any other domain where exact arithmetic matters is represented in code by the language's exact-decimal type (BigDecimal, Decimal, rust_decimal, decimal.Decimal, depending on language), never by binary floating-point (f64, double, Number, etc.). The persistence layer uses NUMERIC or DECIMAL columns for these values, not REAL or DOUBLE. Money may also be an integer count of the currency's minor unit (such as cents) in an integer column, because integer arithmetic is exact; this includes a JavaScript Number that only ever holds whole minor units, but not one that holds a fraction such as 19.99. A string is not a substitute: it removes the ability to do arithmetic at the type level."
+label = "Monetary and quantity values are computed with exact decimal types or whole minor units"
+directive = "Any value that represents money, a counted quantity, a percentage with decimal precision or any other domain where exact arithmetic matters is computed in code with the language's exact-decimal type (BigDecimal, Decimal, rust_decimal, decimal.Decimal, depending on language), never by binary floating-point (f64, double, Number, etc.). The persistence layer uses NUMERIC or DECIMAL columns for these values, not REAL or DOUBLE. Money may also be an integer count of the currency's minor unit (such as cents) in an integer column, because integer arithmetic is exact; this includes a JavaScript Number that only ever holds whole minor units. A client library may hand over the value of an exact column as a Number with a fraction or as text. Showing such a value, saving it back unchanged and comparing two of them as they were read are fine, and so is turning it once into whole minor units with rounding (`Math.round(price * 100)`), where the column has as many decimals as the currency and the factor fits it: two decimals and 100 for most currencies, while a column with three decimals times 100 loses a cent. Adding, multiplying or dividing the fraction and using the result as an amount is the fault. A string is not a substitute for a type to compute with: it removes the ability to do arithmetic at the type level."
 remediation = """
-Change the type backing the monetary or quantity value from a binary floating-point type to the language's exact-decimal type (BigDecimal, Decimal, rust_decimal, decimal.Decimal or equivalent) and store it as a matching exact-numeric column in the database rather than REAL/DOUBLE. For money, an integer count of the currency's minor unit in an integer column is equally exact. Update arithmetic on that value to use the decimal type's operations instead of float math. Verify by confirming a calculation that previously produced a rounding artifact (like 0.1 + 0.2) now returns an exact result.
+Change the type the amount is computed with from a binary floating-point type to the language's exact-decimal type (BigDecimal, Decimal, rust_decimal, decimal.Decimal or equivalent) and store it as a matching exact-numeric column in the database rather than REAL/DOUBLE. For money, an integer count of the currency's minor unit in an integer column is equally exact: turn the value into it once, right after reading it, with rounding and with the factor of its currency. Update arithmetic on that value to use the decimal type's operations instead of float math. Verify by confirming a calculation that previously produced a rounding artifact (like 0.1 + 0.2) now returns an exact result.
 """
 effort = "medium"
 why = "Binary floating-point cannot represent most decimal fractions exactly."
@@ -41,7 +41,7 @@ why = "Binary floating-point cannot represent most decimal fractions exactly."
 id = "monetary-and-quantity-values-are-represented-in"
 violates = true
 label = "Use binary floating-point"
-directive = "monetary and quantity values are represented in code as binary floating-point (f64, double, Number) and stored as REAL or DOUBLE in the database"
+directive = "monetary and quantity values are computed in code as binary floating-point (f64, double, Number) or stored as REAL or DOUBLE in the database"
 why = "Using floating-point everywhere silently loses precision: the failure mode is wrong numbers that look right and only surface at reconciliation time, which is far more expensive than catching the type error up front."
 
 [[option]]
