@@ -121,13 +121,19 @@ pub(crate) fn default_effort_for(rule_id: &str) -> &'static str {
 // impure orchestration layer for the one context fact (git history) that genuinely needs
 // git plumbing and therefore can't live here.
 
+/// The floor rule about committed secret-bearing files (`.env.production`, key stores such as a
+/// `.p12`): it flags a file by its name alone, never by a value read from it, so it also runs over
+/// files the run does not read (`audit_unread_paths`). Its rows carry a `secret-kind` like the
+/// other secret-shaped rules, but no key value can come from one.
+pub(crate) const SECRET_FILE_RULE: &str = "SEC-NO-SECRET-FILE-1";
+
 /// The rule ids this enrichment treats as "secret-shaped": the finding IS a literal
 /// credential/secret-bearing artifact, so naming its KIND and `.gitignore` coverage is
 /// meaningful. Structural rules (raw-SQL, disabled TLS, unsafe deserialization,
 /// secrets-in-URL) have no "kind of secret" to name, so they're deliberately excluded —
 /// their authored corpus templates don't reference the tokens this fills.
 pub(crate) const SECRET_SHAPED_RULES: &[&str] = &[
-    "SEC-NO-SECRET-FILE-1",
+    SECRET_FILE_RULE,
     "SEC-NO-VENDOR-TOKEN-1",
     "SEC-NO-PRIVATE-KEY-1",
     "SEC-NO-HARDCODED-SECRETS-1",

@@ -159,6 +159,8 @@ pub struct SecretOnlyResult {
     /// Files met and files searched, per class (the unnamed files past the list limit included
     /// in `files`).
     pub totals: SecretOnlyTotals,
+    /// The paths whose text was searched, in search order: the files a value can have come from.
+    pub searched: Vec<String>,
 }
 
 /// Search `named` (path order) under `root` for secrets: each file is opened one at a time, and
@@ -211,6 +213,7 @@ pub fn search_recording(
         match files::read_for_secret_search(root, &f.path) {
             SecretRead::Text(text) => {
                 slot.searched += 1;
+                out.searched.push(f.path.clone());
                 if let Some(values) = values.as_deref_mut() {
                     values.record_file(&f.path, &text, &format!("{repo}: {}", f.path));
                 }
