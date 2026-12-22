@@ -118,6 +118,15 @@ fn proposed(seed: Seed) -> Stack {
     stack
 }
 
+/// How many inspections the store holds.
+fn inspections(stack: &Stack) -> usize {
+    let saved = stack.store("inspections");
+    saved["entries"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no list of inspections: {saved}"))
+        .len()
+}
+
 /// Move the keyboard to `selector`.
 fn focus(stack: &Stack, selector: &str) {
     stack.wait_for(
@@ -138,6 +147,8 @@ fn focus(stack: &Stack, selector: &str) {
 fn by_keyboard_the_ai_review_is_switched_off_and_the_inspection_runs() {
     let stack = proposed(Seed::Inspect);
     focus(&stack, "#inspection-checks");
+    // "Deterministic checks only" is the third of the three choices.
+    stack.key("ArrowDown");
     stack.key("ArrowDown");
     stack.wait_text("#inspection-estimate", LINE);
     focus(&stack, "[data-tour='run-inspection']");
@@ -197,7 +208,10 @@ fn switching_while_loading_a_bad_limit_and_two_presses_of_start_leave_one_inspec
     stack.type_into(LIMIT, "", "five");
     pick_checks(&stack, "deterministic");
     stack.wait_text("#inspection-estimate", LINE);
-    assert!(!limit_is_off(&stack), "the field stays open to be corrected");
+    assert!(
+        !limit_is_off(&stack),
+        "the field stays open to be corrected"
+    );
     stack.type_into(LIMIT, "", "5");
     stack.wait_for(
         "the field to be off once it reads as a figure",
@@ -205,17 +219,14 @@ fn switching_while_loading_a_bad_limit_and_two_presses_of_start_leave_one_inspec
     );
 
     inspect(&stack);
+    // The seed brings an inspection of its own.
+    let saved_before = inspections(&stack);
     stack.js(
         "(() => { const b = document.querySelector('#preflight-start'); b.click(); b.click(); \
          return true; })()",
     );
     stack.click("#review-open", "Review");
     stack.wait_text(".triage-tab", "Tree");
-    let saved = stack.store("inspections");
-    assert_eq!(
-        saved["entries"].as_array().map(Vec::len),
-        Some(1),
-        "{saved}"
-    );
+    assert_eq!(inspections(&stack), saved_before + 1);
     stack.assert_no_model_calls();
 }

@@ -40,7 +40,7 @@ async fn mount_plan_with_figures(server: &MockServer) {
             },
             "start_refusal": null,
         })))
-        .with_priority(1)
+        .with_priority(2)
         .mount(server)
         .await;
 }
@@ -221,7 +221,7 @@ async fn a_refusal_for_a_missing_limit_says_why_none_is_suggested() {
             "start_refusal": "A client engagement needs a spend limit. Enter one above zero in \
                               US dollars (the pre-flight suggests one), then start again.",
         })))
-        .with_priority(0)
+        .with_priority(1)
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
