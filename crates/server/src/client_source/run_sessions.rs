@@ -100,15 +100,7 @@ pub(crate) fn remove_listed_session_ids(
     }
 }
 
-/// Whether the run folder `dir` keeps a list of Claude Code sessions (a link or a file: whatever
-/// is there is read, and refused with its reason when it cannot be).
-fn keeps_session_list(dir: &std::path::Path) -> bool {
-    std::fs::symlink_metadata(crate::session_lists::run_list_path(dir)).is_ok()
-}
-
-/// The folder of the saved run `run_id` in the first state folder that has it: one with a record,
-/// or one whose record is gone or unreadable but that keeps a list of sessions (#997), so the
-/// sessions of a run the app cannot read can still be deleted.
+/// The folder of the saved run `run_id` in the first state folder that has it.
 fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refusal> {
     let invalid = |_| {
         Refusal::bad_request(
@@ -119,7 +111,7 @@ fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refus
     for dir in state.storage_roots.state_dirs() {
         let candidate =
             crate::run_import::run_dir_in(&dir.join("runs"), run_id).map_err(invalid)?;
-        if candidate.join("run.json").is_file() || keeps_session_list(&candidate) {
+        if candidate.join("run.json").is_file() {
             return Ok(Some(candidate));
         }
     }
@@ -176,20 +168,13 @@ pub async fn delete_run_sessions(
     let dir = find_run_dir(state, run_id)?.ok_or_else(|| {
         Refusal::not_found("unknown_run", format!("No saved run {run_id} was found."))
     })?;
-    // A record that cannot be read does not stop the delete when the run keeps a list of sessions
-    // (#997): the list is what names the files, and the row says the record is unreadable. With
-    // no list there is nothing to delete and no way to tell the run is the caller's to touch.
-    let record = match crate::run_store::read_record_in(&dir) {
-        Ok(record) => Some(record),
-        Err(_) if keeps_session_list(&dir) => None,
-        Err(e) => {
-            return Err(Refusal::conflict(
-                "run_unreadable",
-                format!("Run {run_id} could not be read ({e}), so its sessions were not touched."),
-            ))
-        }
-    };
-    if record.is_some_and(|r| r.project_id.is_some()) {
+    let record = crate::run_store::read_record_in(&dir).map_err(|e| {
+        Refusal::conflict(
+            "run_unreadable",
+            format!("Run {run_id} could not be read ({e}), so its sessions were not touched."),
+        )
+    })?;
+    if record.project_id.is_some() {
         return Err(Refusal::conflict(
             "run_belongs_to_a_project",
             format!(
