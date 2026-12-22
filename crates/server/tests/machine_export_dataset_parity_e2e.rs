@@ -1186,6 +1186,7 @@ fn check_coverage(
             "citation_label",
             "rule_id",
             "result",
+            "not_fully_checked",
         ],
         &[],
     );
@@ -1242,6 +1243,12 @@ fn check_coverage(
             "Found 1 place".to_string()
         } else {
             format!("Found {n} places")
+        };
+        // A rule with something to show and a gap says both.
+        let expected = if n > 0 && r["not_fully_checked"] == true {
+            format!("{expected}\nNot fully checked, see the Not checked sheet")
+        } else {
+            expected
         };
         assert_eq!(line["Result"], expected, "Result of {id}");
     }

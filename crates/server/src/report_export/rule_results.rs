@@ -308,6 +308,23 @@ impl ResultTally {
     }
 }
 
+/// The scorecard cell: how many rules of the area were checked, how many of those are clean and
+/// how many were not checked in full or had nothing to check. A zero is left out, so an area
+/// that was checked in full reads "4 checked · 4 clean".
+pub(crate) fn scorecard_rules_line(checked: usize, clean: usize, tally: ResultTally) -> String {
+    let mut line = format!("{checked} checked · {clean} clean");
+    if tally.with_gap > 0 {
+        line.push_str(&format!(" · {} not fully checked", tally.with_gap));
+    }
+    if tally.nothing_to_check > 0 {
+        line.push_str(&format!(
+            " · {} with nothing to check",
+            tally.nothing_to_check
+        ));
+    }
+    line
+}
+
 /// How much work the outcomes took, for the test that holds an export to one pass.
 #[cfg(test)]
 pub(crate) mod work {
@@ -332,21 +349,4 @@ pub(crate) mod work {
     pub(crate) fn seen() -> (usize, usize, usize) {
         SEEN.with(Cell::get)
     }
-}
-
-/// The scorecard cell: how many rules of the area were checked, how many of those are clean and
-/// how many were not checked in full or had nothing to check. A zero is left out, so an area
-/// that was checked in full reads "4 checked · 4 clean".
-pub(crate) fn scorecard_rules_line(checked: usize, clean: usize, tally: ResultTally) -> String {
-    let mut line = format!("{checked} checked · {clean} clean");
-    if tally.with_gap > 0 {
-        line.push_str(&format!(" · {} not fully checked", tally.with_gap));
-    }
-    if tally.nothing_to_check > 0 {
-        line.push_str(&format!(
-            " · {} with nothing to check",
-            tally.nothing_to_check
-        ));
-    }
-    line
 }

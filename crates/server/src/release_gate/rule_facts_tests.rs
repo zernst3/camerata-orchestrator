@@ -53,13 +53,16 @@ enum Found {
     Nothing,
     Problem,
     ProblemRuledOut,
+    /// A problem the client accepts as a risk: found, and not open.
+    ProblemAccepted,
     Convention,
 }
 
-const FOUND: [Found; 4] = [
+const FOUND: [Found; 5] = [
     Found::Nothing,
     Found::Problem,
     Found::ProblemRuledOut,
+    Found::ProblemAccepted,
     Found::Convention,
 ];
 
@@ -70,7 +73,10 @@ fn expected(facts: &Facts) -> (&'static str, bool) {
     let any = |of: &[Ran]| facts.iter().any(|(ran, _)| of.contains(ran));
     let gap = any(&[Ran::InPart, Ran::NotRun, Ran::NotRecorded]);
     let ran = any(&[Ran::InFull, Ran::InPart, Ran::JudgedHarmless]);
-    let result = if facts.iter().any(|(_, found)| *found == Found::Problem) {
+    let result = if facts
+        .iter()
+        .any(|(_, found)| matches!(found, Found::Problem | Found::ProblemAccepted))
+    {
         "found"
     } else if gap && ran {
         "partly_checked"
@@ -169,11 +175,16 @@ fn reviewed_of(
                         differs_from_default: None,
                     }));
                 }
-                if *found == Found::ProblemRuledOut {
+                let ruling = match found {
+                    Found::ProblemRuledOut => Some("FalsePositive"),
+                    Found::ProblemAccepted => Some("Ignored"),
+                    _ => None,
+                };
+                if let Some(state) = ruling {
                     ruled.insert(
                         finding_key(&f),
                         DispositionWire {
-                            state: "FalsePositive".to_string(),
+                            state: state.to_string(),
                             reason: "the code is never reached".to_string(),
                             ..DispositionWire::default()
                         },
@@ -409,7 +420,7 @@ fn one_repo() -> Vec<(Ran, Found)> {
 #[test]
 fn every_combination_in_one_repo_reads_the_same_on_every_surface() {
     let rules = numbered(one_repo().into_iter().map(|c| vec![c]));
-    assert_eq!(rules.len(), 28);
+    assert_eq!(rules.len(), 35);
     assert_true_everywhere(&[API], &rules, Entries::ByRepo);
 }
 
@@ -420,7 +431,7 @@ fn every_combination_in_two_repos_reads_the_same_on_every_surface() {
             .into_iter()
             .flat_map(|a| one_repo().into_iter().map(move |b| vec![a, b])),
     );
-    assert_eq!(rules.len(), 784);
+    assert_eq!(rules.len(), 1225);
     assert_true_everywhere(&[API, WEB], &rules, Entries::ByRepo);
 }
 
@@ -434,7 +445,7 @@ fn every_combination_of_an_old_ledger_reads_the_same_on_every_surface() {
             .iter()
             .flat_map(move |a| FOUND.iter().map(move |b| vec![(*ran, *a), (*ran, *b)]))
     }));
-    assert_eq!(two.len(), 112);
+    assert_eq!(two.len(), 175);
     assert_true_everywhere(&[API, WEB], &two, Entries::Shared);
 }
 
@@ -458,7 +469,8 @@ fn an_area_reads_clean_only_when_its_one_rule_was_checked_in_full() {
             );
             let row = &json.scorecard.rows[0];
             let want = match expected(&facts) {
-                ("found", _) => "Attention",
+                ("found", _) if facts.iter().any(|(_, f)| *f == Found::Problem) => "Attention",
+                ("found", true) => "Partly checked",
                 ("partly_checked", _) => "Partly checked",
                 ("not_checked", _) => "Not checked",
                 ("nothing_to_check", _) => "Nothing to check",
@@ -474,6 +486,40 @@ fn an_area_reads_clean_only_when_its_one_rule_was_checked_in_full() {
             );
         }
     }
+}
+
+/// A row that absorbed another place of its own rule: ruling the row out answers for both, so the
+/// rule has no place left to report.
+#[test]
+fn a_ruling_answers_for_the_places_of_its_own_rule_merged_into_the_row() {
+    let mut report = scan_report();
+    let f = &mut report.findings[0];
+    let (repo, rule) = (f.repo.clone(), f.rule_id.clone());
+    f.also_locations = vec![crate::onboard::MergedLocation::site(
+        repo.clone(),
+        "src/other.rs".to_string(),
+        3,
+        rule.clone(),
+        "format!(\"select {}\", y)".to_string(),
+        false,
+    )];
+    let ruled = HashMap::from([(
+        finding_key(f),
+        DispositionWire {
+            state: "FalsePositive".to_string(),
+            reason: "the text is fixed".to_string(),
+            ..DispositionWire::default()
+        },
+    )]);
+    record(&mut report, &repo, &rule, Ran::InFull, 2);
+    let package = package_of(&ReviewedReport::unreviewed(&report.seal(), &ruled));
+    let row = &coverage_json(&package)[0];
+    assert_eq!(
+        (&row["result"], &row["findings_count"]),
+        (&"clean".into(), &0.into())
+    );
+    let results = by_rule(&package, v::RULES_CHECKED, v::H_RESULT);
+    assert_eq!(results[0], (rule, "Clean".to_string()));
 }
 
 /// The deterministic checks off, then the model review of the same rules, as a run records them.

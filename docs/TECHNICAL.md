@@ -10072,7 +10072,7 @@ scope" and is not in it either.
 
 The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
 (critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
-problem in it is open; else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
+problem in it is open (an accepted one is not); else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
 check`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
 problem was found, the first sentence of the summary is followed by the number of rules that were not
 fully checked.

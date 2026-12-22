@@ -2566,13 +2566,20 @@ fn coverage_summary_line(
     };
     if tally.found_with_gap > 0 {
         // Those rules are in the first sentence already, so this one never says "a further".
+        let (rules, are) = if tally.with_gap == 1 {
+            ("rule", "is")
+        } else {
+            ("rules", "are")
+        };
+        let them = if tally.with_gap == 1 {
+            "it".to_string()
+        } else {
+            format!("{} of them", tally.found_with_gap)
+        };
         line.push_str(&format!(
-            " {} {} could not be fully checked in this inspection, {} of those that found \
-             something among them, and {} named on the Not checked sheet, with the reason.",
-            tally.with_gap,
-            if tally.with_gap == 1 { "rule" } else { "rules" },
-            tally.found_with_gap,
-            if tally.with_gap == 1 { "is" } else { "are" }
+            " {} {rules} could not be fully checked in this inspection and {are} named on the Not \
+             checked sheet, with the reason; {them} also found something.",
+            tally.with_gap
         ));
     } else if tally.with_gap > 0 {
         line.push_str(&format!(
@@ -7797,9 +7804,14 @@ mod tests {
         assert_eq!(
             coverage_summary_line(&[(RuleResult::Found, true), row(0), gap()], false),
             "We checked 2 rules against this codebase. 1 found something to look at; the other 1 \
-             was checked and found clean. 2 rules could not be fully checked in this inspection, \
-             1 of those that found something among them, and are named on the Not checked sheet, \
-             with the reason."
+             was checked and found clean. 2 rules could not be fully checked in this inspection and \
+             are named on the Not checked sheet, with the reason; 1 of them also found something."
+        );
+        assert_eq!(
+            coverage_summary_line(&[(RuleResult::Found, true), row(0)], false),
+            "We checked 2 rules against this codebase. 1 found something to look at; the other 1 \
+             was checked and found clean. 1 rule could not be fully checked in this inspection and \
+             is named on the Not checked sheet, with the reason; it also found something."
         );
     }
 

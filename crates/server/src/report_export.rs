@@ -1545,6 +1545,9 @@ pub fn build_report_json_with_counts(
         } else if open_lesser {
             // Medium or low: an area with a problem still open is never clean.
             "Attention"
+        } else if tally.with_gap > 0 {
+            // Every problem in it is accepted and there may be more.
+            "Partly checked"
         } else {
             // Every problem in it is accepted.
             "Clean"
