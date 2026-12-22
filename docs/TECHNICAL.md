@@ -2667,9 +2667,19 @@ not call it before they are there.
   one more and take the row out when a reader for it is there. A client of a database, such as
   Prisma, is said only when no file names its tables.
 - **What of a SQL file is run** (`history.rs`): a file in a migrations or schema folder is run whole,
-  but for its half after a down mark. Any other script makes tables and removes none, and what it
-  would remove is said. A file that takes another one back is left out and counted, but never one in
-  `supabase/migrations`, where every file goes forward. The quotes of MySQL and SQL Server are read.
+  but for the half that takes it back. Any other script makes tables and removes none, and what it
+  would remove is said. The quotes of MySQL and SQL Server are read.
+- **The tools of migrations** (`tools.rs`): `TOOLS` has one row for each tool, with how it writes the
+  half that takes back (below a comment, in a file of its own or in code) and how it sorts its files.
+  goose, sqlx and Flyway count (`10_drop.sql` runs after `2_orders.sql`), rambler, bun and Prisma
+  sort by text. The tool only matters when the two orders differ. Then its comments, its package, its
+  crate or its Go module tell it. When nothing does or two tools disagree, the files run by number
+  and the folder is said to be `file_not_read` with its path. The same holds for a folder whose
+  names tell no order. Below a comment that speaks of taking back in a way that is not in the table
+  nothing is removed, and that is said too. Changes written in code are said with the name of the
+  tool. `supabase/migrations` and `prisma/migrations` have no half that takes back, so every line
+  there goes forward. To add a tool, add a row and its test in `tests/tools.rs`: a row without a test
+  fails `every_tool_of_the_table_has_a_test`.
 - **A module of the app is no company.** `import square` is Square only when no file of that name
   stands where the import would find it, or when a package file names the library. When both could be
   meant it says `more_than_one_fits`.

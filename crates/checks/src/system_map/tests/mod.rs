@@ -5,6 +5,7 @@ mod ids;
 mod parts;
 mod services;
 mod silent;
+mod tools;
 mod whole;
 
 use camerata_api_types::system_map::{

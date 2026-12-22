@@ -38,6 +38,7 @@ mod requests;
 mod screens;
 mod services;
 mod sql;
+mod tools;
 mod unread;
 
 #[cfg(test)]
@@ -77,7 +78,8 @@ fn counted(repositories: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault>
         screens::read(files, &of, &mut map);
         let databases = Databases::read(files, &of);
         prisma::read(files, &databases, &mut map);
-        sql::read(repository.spec, files, &databases, &of, &mut map);
+        sql::read(files, &databases, &of, &mut map);
+        tools::code(files, &of, &mut map);
         sql::declared_buckets(files, &of, &databases, &mut map);
         jobs::read(files, &of, &mut map);
         let named = libraries::read(files, &of, &mut map);

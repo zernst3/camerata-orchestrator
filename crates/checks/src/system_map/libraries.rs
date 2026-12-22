@@ -177,6 +177,7 @@ const SETTINGS: &[(&[&str], &str, &str, PartKind)] = &[
         "Liquibase",
         PartKind::Store,
     ),
+    (&[".xml"], "<createTable", "Liquibase", PartKind::Store),
     (&[".pgsql", ".psql", ".ddl"], "", "SQL", PartKind::Store),
 ];
 
@@ -263,9 +264,17 @@ fn settings(path: &str, text: &str, services: &Services, map: &mut Builder) {
             continue;
         }
         let is_comment = |line: &str| line.trim_start().starts_with(['#', '/']);
-        let found = text
-            .lines()
-            .position(|line| line.contains(sign) && !is_comment(line));
+        // `kind: "CronJob"` and `"createTable": {` say the same as without the quotes.
+        let has = |line: &str| {
+            line.contains(sign) || {
+                let bare = line.replace(['"', '\''], "");
+                bare.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains(sign)
+            }
+        };
+        let found = text.lines().position(|line| !is_comment(line) && has(line));
         if let Some(line) = found {
             let line = u32::try_from(line + 1).unwrap_or(u32::MAX);
             say(name, kind, CodeSpot::new(path, line), services, map);

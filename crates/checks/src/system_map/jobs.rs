@@ -37,23 +37,53 @@ fn is_workflow(path: &str) -> bool {
 /// `on: schedule: - cron: "0 3 * * *"` of GitHub Actions. The workflow is the job, whatever the
 /// number of its times.
 fn workflow(path: &str, text: &str, services: &Services, map: &mut Builder) {
-    let code = |line: &&str| !line.trim_start().starts_with('#');
-    let schedule = text.lines().filter(code).any(|l| l.trim() == "schedule:");
-    if !schedule {
+    let lines: Vec<&str> = text.lines().map(without_comment).collect();
+    let is_key = |line: &str, key: &str| {
+        let rest = line.trim_start_matches([' ', '\t', '-', '[', '{', '"', '\'']);
+        let rest = rest
+            .strip_prefix(key)
+            .map(|r| r.trim_start_matches(['"', '\'', ' ']));
+        rest.is_some_and(|r| r.starts_with(':'))
+    };
+    let time = lines.iter().position(|l| is_key(l, "cron"));
+    let time = time.or_else(|| lines.iter().position(|l| l.contains("cron:")));
+    let line = time.map_or(1, |i| u32::try_from(i + 1).unwrap_or(u32::MAX));
+    // `on: { schedule: [{ cron: "0 3 * * *" }] }` stands on one line.
+    let is_schedule =
+        |l: &&str| is_key(l, "schedule") || (is_key(l, "on") && l.contains("schedule"));
+    if !lines.iter().any(is_schedule) {
+        if time.is_some() {
+            map.gap(Gap {
+                service: services.of(path),
+                part_kind: Some(PartKind::Job),
+                at: Some(CodeSpot::new(path, line)),
+                ..Gap::new(NotDeterminedReason::FileNotRead)
+            });
+        }
         return;
     }
-    let named = text.lines().find_map(|l| l.strip_prefix("name:"));
+    let named = lines.iter().find_map(|l| l.strip_prefix("name:"));
     let file = path.rsplit('/').next().unwrap_or(path);
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
     let name = named.map(|n| n.trim().trim_matches(['"', '\'']));
     let name = name.filter(|n| !n.is_empty()).unwrap_or(stem);
-    let is_time = |l: &str| {
-        let line = l.trim_start().trim_start_matches("- ").trim_start();
-        code(&l) && line.starts_with("cron:")
-    };
-    let line = text.lines().position(is_time);
-    let line = line.map_or(1, |i| u32::try_from(i + 1).unwrap_or(u32::MAX));
     job(name, "GitHub Actions", path, line, services, map);
+}
+
+/// A line of YAML up to its comment. A `#` in quotes or inside a word is none.
+fn without_comment(line: &str) -> &str {
+    let mut quote = None;
+    let mut before = ' ';
+    for (at, c) in line.char_indices() {
+        match (quote, c) {
+            (None, '#') if before.is_whitespace() => return &line[..at],
+            (None, '"' | '\'') if !before.is_alphanumeric() => quote = Some(c),
+            (Some(q), _) if q == c => quote = None,
+            _ => {}
+        }
+        before = c;
+    }
+    line
 }
 
 /// `{ "crons": [{ "path": "/api/cron/remind", "schedule": "0 9 * * *" }] }`

@@ -12,10 +12,10 @@ use super::databases::{Database, Databases};
 use super::history::{self, Unclear};
 use super::jobs;
 use super::services::Services;
-use crate::arch_checker::RepoView;
+use super::tools;
 use crate::model_calls::skipped;
 use crate::supabase::splitter::split_statements;
-use crate::supabase::timeline::{build_timeline_from_globs, is_platform_managed_schema};
+use crate::supabase::timeline::{build_timeline_in_order, is_platform_managed_schema};
 
 /// The name the map gives to the hosted Postgres, storage and functions of Supabase.
 pub(super) const SUPABASE: &str = "Supabase";
@@ -24,19 +24,19 @@ pub(super) const SUPABASE: &str = "Supabase";
 const SCHEMA_GLOBS: &[&str] = &["**/supabase/schemas/*.sql"];
 
 pub(super) fn read(
-    repository: &str,
     files: &[(String, String)],
     databases: &Databases<'_>,
     services: &Services,
     map: &mut Builder,
 ) {
     let mut by_database: BTreeMap<Database, Vec<(String, String)>> = BTreeMap::new();
+    let has_refinery = tools::uses_crate(files, "refinery");
     for (path, text) in files {
         map.work.add(1);
         if !path.ends_with(".sql") || skipped(path) {
             continue;
         }
-        if takes_back(path) {
+        if tools::takes_back(path, has_refinery) {
             map.gap(Gap {
                 service: services.of(path),
                 part_kind: Some(PartKind::Store),
@@ -49,15 +49,16 @@ pub(super) fn read(
         let of = by_database.entry(database).or_default();
         of.push((path.clone(), text.clone()));
     }
+    let all = files;
     for (database, mut files) in by_database {
-        files.sort();
+        tools::sort(&mut files, all, services, map);
         let mut unclear = Vec::new();
         for (path, text) in &mut files {
             let found;
             (*text, found) = history::replayed(path, text);
             unclear.extend(found.into_iter().map(|one| (path.clone(), one)));
         }
-        let known = tables(repository, &database, &files, map);
+        let known = tables(&database, &files, map);
         say_unclear(unclear, &known, &database, map);
         let mut jobs = Jobs::default();
         for (path, text) in &files {
@@ -77,34 +78,10 @@ fn names_clickhouse(path: &str, text: &str) -> bool {
         || text.contains("MergeTree")
 }
 
-/// A migration that undoes another one is not part of the history: `0002_orders.down.sql`,
-/// `down.sql`, `rollback_orders.sql`. Supabase has none, so there every file goes forward.
-fn takes_back(path: &str) -> bool {
-    if format!("/{path}").contains("/supabase/migrations/") {
-        return false;
-    }
-    const WORDS: &[&str] = &["down", "rollback", "undo", "revert"];
-    let file = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    let stem = file.strip_suffix(".sql").unwrap_or(&file);
-    let mut parts = stem.split(['.', '_', '-']);
-    let first = parts.next().unwrap_or_default();
-    let last = parts.next_back().unwrap_or_default();
-    WORDS.contains(&first) || WORDS.contains(&last)
-}
-
 /// The tables at the end of the history. Gives the name of each.
-fn tables(
-    repository: &str,
-    database: &Database,
-    files: &[(String, String)],
-    map: &mut Builder,
-) -> BTreeSet<String> {
+fn tables(database: &Database, files: &[(String, String)], map: &mut Builder) -> BTreeSet<String> {
     let mut known = BTreeSet::new();
-    let view = RepoView {
-        spec: repository,
-        files,
-    };
-    let timeline = build_timeline_from_globs(&view, &["**/*.sql"], SCHEMA_GLOBS);
+    let timeline = build_timeline_in_order(files, SCHEMA_GLOBS);
     for table in timeline.tables.values() {
         map.work.add(1);
         if !table.repo_created && is_platform_managed_schema(&table.schema) {
