@@ -35,6 +35,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a2-3 | A2/features_not_marked | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |
 | a2-4 | A2/few_calls_in_layer | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |
 | a2-5 | A2/no_layer | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |
+| a3-1 | A3/a_second_policy_for_the_bucket |  | SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 at `app/api/files/route.ts:11` |
+| a3-2 | A3/policy_for_each_file | SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 |  |
+| a3-3 | A3/the_server_key |  | SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 at `app/api/files/route.ts:12` |
 | a10-1 | A10/computed_with_fractions |  | ARCH-EXACT-DECIMALS-1 at `lib/cart.ts:4`<br>ARCH-EXACT-DECIMALS-1 at `lib/fuels.ts:10` |
 | a10-2 | A10/shown_or_turned_into_cents | ARCH-EXACT-DECIMALS-1 |  |
 | a11-1 | A11/one_currency | ARCH-CURRENCY-CONSISTENCY-1<br>ARCH-EXACT-DECIMALS-1<br>SQL-MONEY-FLOAT-1 |  |
