@@ -1,5 +1,5 @@
 id = "GO-WEB-GRACEFUL-SHUTDOWN-1"
-version = 3
+version = 4
 title = "Server shutdown is graceful: in-flight requests are allowed to complete; new requests are rejected after shutdown is signaled"
 domain = "go:web"
 layer = "framework"
@@ -16,12 +16,12 @@ title = "pkg.go.dev: net/http Server.Shutdown"
 [decision]
 question = "How should the HTTP server handle shutdown when a stop signal (SIGTERM, interrupt) is received?"
 default = "graceful-shutdown-with-timeout"
-why = "A server that stops abruptly mid-request corrupts in-flight transactions, leaves database connections dangling and breaks clients. Go's *http.Server provides Shutdown(ctx) which stops accepting new connections and waits for in-flight requests to complete before closing listeners. A context deadline ensures the wait does not hang forever if a request is stuck. A graceful shutdown (wait for in-flight requests with a timeout, then force-close) gives requests a chance to finish cleanly while ensuring the process eventually terminates. The alternative, immediate termination (os.Exit, return from main), is a deadlock and data-corruption risk."
+why = "A server that stops abruptly mid-request corrupts in-flight transactions, leaves database connections dangling and breaks clients. Go's *http.Server provides Shutdown(ctx) which closes the listeners first and the idle connections next and then waits for the active ones to finish. A context deadline ensures the wait does not hang forever if a request is stuck. A graceful shutdown (wait for in-flight requests with a timeout, then force-close) gives requests a chance to finish cleanly while ensuring the process eventually terminates. The alternative, immediate termination (os.Exit, return from main), is a deadlock and data-corruption risk."
 
 [[option]]
 id = "graceful-shutdown-with-timeout"
 label = "Graceful shutdown: wait for in-flight requests with a deadline, then force-close"
-directive = "The application sets up a signal handler (SIGTERM, SIGINT) that, on receiving the signal, binds both return values of context.WithTimeout before calling Shutdown, since context.WithTimeout(parent, duration) returns (context.Context, context.CancelFunc) and cannot be passed inline as Shutdown's single argument: `ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)`, then `defer cancel()`, then `if err := server.Shutdown(ctx); err != nil { /* handle err */ }`. This stops accepting new connections and waits up to 30 seconds for in-flight requests to complete. If the context deadline is exceeded, Shutdown returns an error and the server is closed forcefully. The main function waits for Shutdown to return before exiting, ensuring all in-flight work is given a chance to complete, and defer cancel() ensures the timer backing the context is released rather than leaked."
+directive = "The application sets up a signal handler (SIGTERM, SIGINT) that, on receiving the signal, binds both return values of context.WithTimeout before calling Shutdown, since context.WithTimeout(parent, duration) returns (context.Context, context.CancelFunc) and cannot be passed inline as Shutdown's single argument: `ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)`, then `defer cancel()`, then `if err := server.Shutdown(ctx); err != nil { server.Close() }`. This stops accepting new connections and waits up to 30 seconds for in-flight requests to complete. If the context deadline is exceeded, Shutdown returns the context's error and leaves the open connections alone, so server.Close() is called to end them. Shutdown does not wait for hijacked connections such as WebSockets. The main function waits for Shutdown to return before exiting, ensuring all in-flight work is given a chance to complete, and defer cancel() ensures the timer backing the context is released rather than leaked."
 remediation = """
 Add a signal handler for SIGTERM/SIGINT that calls the server's Shutdown method with a bounded context timeout, allowing in-flight requests to finish before forcing a close, instead of terminating immediately or waiting indefinitely. Verify by sending a shutdown signal during an in-flight request and confirming it completes before the process exits, while a new request after the signal is rejected.
 """
