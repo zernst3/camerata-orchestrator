@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 93 addresses on 51 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 98 addresses on 56 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -8,7 +8,9 @@ Read on 2026-12-22. 93 addresses on 51 hosts were refused by the network setting
 api.rubyonrails.org
 arxiv.org
 blog.cleancoder.com
+cbea.ms
 cheatsheetseries.owasp.org
+commitlint.js.org
 continuousdelivery.com
 datatracker.ietf.org
 deepmind.google
@@ -16,6 +18,7 @@ developer.mozilla.org
 developer.paypal.com
 developers.google.com
 diataxis.fr
+docs.github.com
 docs.python.org
 docs.rs
 docs.ruby-lang.org
@@ -36,6 +39,7 @@ llvm.org
 martinfowler.com
 mozilla.github.io
 nvd.nist.gov
+nvie.com
 owasp.org
 postgrest.org
 pugjs.org
@@ -48,6 +52,7 @@ testing.googleblog.com
 www.amazon.com
 www.cisa.gov
 www.cognitect.com
+www.conventionalcommits.org
 www.manning.com
 www.oreilly.com
 www.pcisecuritystandards.org
@@ -73,6 +78,10 @@ www.wiley.com
 
 - https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html: ARCH-NO-CROSS-BOUNDARY-IMPORTS-1
 
+### cbea.ms
+
+- https://cbea.ms/git-commit/: PROCESS-COMMIT-DOC-1
+
 ### cheatsheetseries.owasp.org
 
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html: SEC-CSRF-SERVER-RENDERED-FORMS-1
@@ -90,6 +99,10 @@ www.wiley.com
 - https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
+
+### commitlint.js.org
+
+- https://commitlint.js.org/: PROCESS-ADO-LINK-1 PROCESS-COMMIT-DOC-1 PROCESS-CONVENTIONAL-COMMIT-1
 
 ### continuousdelivery.com
 
@@ -119,6 +132,10 @@ www.wiley.com
 ### diataxis.fr
 
 - https://diataxis.fr/: PROC-STORY-DOCS-1
+
+### docs.github.com
+
+- https://docs.github.com/en/actions/learn-github-actions/contexts#github-context: PROCESS-BRANCH-NAMING-1
 
 ### docs.python.org
 
@@ -217,6 +234,10 @@ www.wiley.com
 
 - https://nvd.nist.gov/developers/vulnerabilities: SEC-NO-KNOWN-VULNERABLE-RUNTIME-1
 
+### nvie.com
+
+- https://nvie.com/posts/a-successful-git-branching-model/: PROCESS-BRANCH-NAMING-1
+
 ### owasp.org
 
 - https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/: ARCH-REFUND-AUTHORIZATION-1
@@ -271,6 +292,10 @@ www.wiley.com
 ### www.cognitect.com
 
 - https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions: ORCH-CONTEXT-OVERRIDE-1 SPIRIT-DOC-DECISIONS-1
+
+### www.conventionalcommits.org
+
+- https://www.conventionalcommits.org/: PROCESS-CONVENTIONAL-COMMIT-1
 
 ### www.manning.com
 
