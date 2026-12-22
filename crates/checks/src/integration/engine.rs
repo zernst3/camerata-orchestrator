@@ -388,14 +388,12 @@ fn reconcile_auth_seam(tree: &AssembledTree) -> Vec<Finding> {
 /// emit, and must not send a REQUEST field the producer does not accept.
 ///
 /// Field presence is matched on [`normalize_field`], so `member_id` (producer)
-/// and `memberId` (consumer) are the same field. Status codes agree when every
-/// status the consumer HANDLES is one the producer can RETURN (a consumer that
-/// handles a superset is fine; one expecting a code the producer never returns is
-/// a drift — but only checked when both sides declare codes).
+/// and `memberId` (consumer) are the same field. Status codes are not compared: a
+/// gateway or proxy between the two sides can answer with its own (502, 504), so a
+/// consumer that handles a code the producer never returns is correct.
 fn shapes_agree(producer: &Shape, consumer: &Shape) -> bool {
     field_subset(&consumer.response_fields, &producer.response_fields)
         && field_subset(&consumer.request_fields, &producer.request_fields)
-        && status_subset(consumer, producer)
 }
 
 /// True when every field in `needed` is present (by normalized name) in `have`.
@@ -405,18 +403,6 @@ fn field_subset(needed: &[String], have: &[String]) -> bool {
     needed
         .iter()
         .all(|f| have_norm.contains(&normalize_field(f)))
-}
-
-/// True when the consumer's declared status codes are a subset of the producer's.
-/// Only checked when BOTH declare codes; otherwise trivially satisfied.
-fn status_subset(consumer: &Shape, producer: &Shape) -> bool {
-    if consumer.status_codes.is_empty() || producer.status_codes.is_empty() {
-        return true;
-    }
-    consumer
-        .status_codes
-        .iter()
-        .all(|c| producer.status_codes.contains(c))
 }
 
 /// A human description of exactly how two shapes differ (for the finding detail).
@@ -434,21 +420,6 @@ fn shape_delta(producer: &Shape, consumer: &Shape) -> String {
         parts.push(format!(
             "consumer sends request field(s) the producer does not accept: {}",
             join_refs(&missing_req)
-        ));
-    }
-    if !status_subset(consumer, producer) {
-        let extra: Vec<&u16> = consumer
-            .status_codes
-            .iter()
-            .filter(|c| !producer.status_codes.contains(c))
-            .collect();
-        parts.push(format!(
-            "consumer handles status code(s) the producer never returns: {}",
-            extra
-                .iter()
-                .map(|c| c.to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
         ));
     }
     if parts.is_empty() {
@@ -575,6 +546,37 @@ mod tests {
             "email is not emitted: {}",
             f[0].detail
         );
+    }
+
+    /// A gateway or proxy between the two sides answers 502 and 504 itself
+    /// (<https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502>), so a consumer
+    /// that handles them is correct although the producer never returns them.
+    #[test]
+    fn a_consumer_that_handles_a_status_the_producer_never_returns_is_not_a_drift() {
+        let mut p = produced_ep("api", "GET", "/members/:id");
+        p.shape = Some(Shape {
+            response_fields: vec!["name".into()],
+            status_codes: vec![200, 404],
+            ..Default::default()
+        });
+        let mut c = consumed_ep("ui", "GET", "/members/{id}");
+        c.shape = Some(Shape {
+            response_fields: vec!["name".into()],
+            status_codes: vec![200, 404, 502, 504],
+            ..Default::default()
+        });
+        let f = reconcile(
+            &tree(vec![p.clone()], vec![c.clone()]),
+            SeamRule::ApiContract,
+        );
+        assert!(f.is_empty(), "{f:#?}");
+
+        // The fields still have to match, and the detail names only them.
+        c.shape.as_mut().unwrap().response_fields = vec!["email".into()];
+        let f = reconcile(&tree(vec![p], vec![c]), SeamRule::ApiContract);
+        assert_eq!(f.len(), 1);
+        assert!(f[0].detail.contains("email"), "{}", f[0].detail);
+        assert!(!f[0].detail.contains("status"), "{}", f[0].detail);
     }
 
     #[test]

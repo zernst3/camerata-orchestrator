@@ -431,6 +431,19 @@ const FIXES: &[Fix] = &[
             "outside the main suite rather than fixing them",
         ],
     },
+    Fix {
+        rule: "INTEGRATION-API-CONTRACT-1",
+        silent: &[
+            "A consumer may handle any status code, because a gateway or proxy between the two sides can answer with its own, such as 502 or 504",
+        ],
+        reported: &[
+            "the consumer reads no response field the producer does not emit and sends none it does not accept",
+        ],
+        gone: &[
+            "handles no status code it never returns",
+            "request/response shape, status codes)",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
