@@ -3418,8 +3418,14 @@ impl ScanLedger {
 
     /// The rule as one entry merged over its repos (see [`Self::rules_merged`]), or `None` when
     /// no repo recorded it.
+    ///
+    /// An id from before a merge of rules finds the entry of the rule that covers it now, unless
+    /// this record is from before the merge as well.
     pub fn rule(&self, rule_id: &str) -> Option<&RuleLedgerEntry> {
-        self.merged_rules().get(rule_id)
+        let rules = self.merged_rules();
+        rules
+            .get(rule_id)
+            .or_else(|| rules.get(camerata_rules::merged_ids::current_id(rule_id)))
     }
 
     /// The state of the (rule, repo) cell. A repo with no entry for the rule is
