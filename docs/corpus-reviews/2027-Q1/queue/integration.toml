@@ -1,18 +1,20 @@
 # Corpus review, Q1 2027, issue #1221 part C, third group. Domain: integration.
 # Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
 #
 # Counts: 3 rules. CURRENT 0, SHIFTED 0, UNCERTAIN 3.
 #
-# UNCERTAIN (3), most serious first; the question for the owner is in recommend:
-# - INTEGRATION-API-CONTRACT-1 [medium]
+# UNCERTAIN (3); facts first, then choices, then wording; the question for the owner is in recommend:
+# - INTEGRATION-API-CONTRACT-1 [Choice, medium]
 #   Question: should handling an extra status code be a finding? Suggested: no, delete "and handles no
 #   status code it never returns" from the directive and the same comparison from the check
 #   (`status_subset` in crates/checks/src/integration/engine.rs). Then open the cited page.
-# - INTEGRATION-EVENT-WIRING-1 [medium, changes what is reported]
+# - INTEGRATION-EVENT-WIRING-1 [Choice, medium, changes what is reported]
 #   Question: is an emitted event without a subscriber a failure? Suggested: keep the failure for a
 #   subscription without an emitter and hold the other direction for a person to judge. Cite the
 #   Microsoft guide.
-# - INTEGRATION-AUTH-SEAM-1 [low]
+# - INTEGRATION-AUTH-SEAM-1 [Wording or source, low]
 #   Open the 2025 page, cite it in place of the 2021 one and add CWE-602 and the Authorization Cheat
 #   Sheet as sources. Then CURRENT.
 #
@@ -26,7 +28,7 @@ verdict = "UNCERTAIN"
 cause = "source not reached"
 reason = "Source not reachable from here: the only outside page the rule cites. Apart from that, one demand looks wrong: a consumer may not handle a status code the producer never returns. MDN says a gateway or proxy in between produces 502 and 504 itself, so a careful client that handles them would be called faulty. No extractor collects status codes yet, so the check does not report this today."
 seriousness = "medium"
-recommend = "Question: should handling an extra status code be a finding? Suggested: no, delete \"and handles no status code it never returns\" from the directive and the same comparison from the check (`status_subset` in crates/checks/src/integration/engine.rs). Then open the cited page."
+recommend = "Choice. Question: should handling an extra status code be a finding? Suggested: no, delete \"and handles no status code it never returns\" from the directive and the same comparison from the check (`status_subset` in crates/checks/src/integration/engine.rs). Then open the cited page."
 
 [[entry.sources]]
 title = "MDN: 502 Bad Gateway"
@@ -55,7 +57,7 @@ verdict = "UNCERTAIN"
 cause = "source not reached"
 reason = "Source not reachable from here: owasp.org sends the cited page to top10.owasp.org, which is blocked. Two pages opened today support the rule: the OWASP Authorization Cheat Sheet says never to rely on client-side access checks and CWE-602 describes this weakness. The cited edition is 2021. In the 2025 edition Broken Access Control is still number A01."
 seriousness = "low"
-recommend = "Open the 2025 page, cite it in place of the 2021 one and add CWE-602 and the Authorization Cheat Sheet as sources. Then CURRENT."
+recommend = "Wording or source. Open the 2025 page, cite it in place of the 2021 one and add CWE-602 and the Authorization Cheat Sheet as sources. Then CURRENT."
 
 [[entry.sources]]
 title = "OWASP Cheat Sheet Series: Authorization Cheat Sheet"
@@ -92,7 +94,7 @@ verdict = "UNCERTAIN"
 cause = "no outside source"
 reason = "Changes what is reported. The rule cites only this project's own decisions. A subscription that nothing feeds is a clear mistake. An event without a subscriber is not: Microsoft's guide says a producer does not know which consumers are listening, so an event can be meant for another system or a later consumer. The check fails both the same way."
 seriousness = "medium"
-recommend = "Question: is an emitted event without a subscriber a failure? Suggested: keep the failure for a subscription without an emitter and hold the other direction for a person to judge. Cite the Microsoft guide."
+recommend = "Choice. Question: is an emitted event without a subscriber a failure? Suggested: keep the failure for a subscription without an emitter and hold the other direction for a person to judge. Cite the Microsoft guide."
 
 [[entry.sources]]
 title = "Microsoft Learn: Event-driven architecture style"

@@ -1,10 +1,12 @@
 # Corpus review, Q1 2027, issue #1221 part C, third group. Domain: ai-app.
 # Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
 #
 # Counts: 1 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 0.
 #
-# SHIFTED (1), most serious first; the exact text proposed is in should_say of each entry:
-# - AI-APP-NO-BROWSER-PROVIDER-CALLS-1 [medium, changes what is reported]
+# SHIFTED (1); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - AI-APP-NO-BROWSER-PROVIDER-CALLS-1 [Fact, medium, changes what is reported]
 #   Accept both. The numbers would name the wrong risk in a client's report and a client who followed
 #   Google's own example should not get a defect.
 #
@@ -21,7 +23,7 @@ reason = "Changes what is reported. The core holds: the released OpenAI, Anthrop
 since = "OWASP 2026 edition published 2026-10-27, short-lived tokens: @google/genai 3.12.0 (first version unknown)"
 should_say = "In `why` replace \"LLM02 and LLM10\" with \"LLM02:2026 and LLM06:2026\" and point the two OWASP sources at https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/ and https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/. In `qualifies` replace \"and so is a Gemini client given a short-lived token the app's server minted for the visitor; dismiss the finding with that reason\" with \"dismiss the finding with that reason. A Gemini client whose key is a token and whose httpOptions name the version v1alpha is graded not assessed, because Google documents that form for short-lived tokens\"."
 seriousness = "medium"
-recommend = "Accept both. The numbers would name the wrong risk in a client's report and a client who followed Google's own example should not get a defect."
+recommend = "Fact. Accept both. The numbers would name the wrong risk in a client's report and a client who followed Google's own example should not get a defect."
 
 [[entry.sources]]
 title = "OWASP Top 10 for LLM Applications 2026"

@@ -1,17 +1,19 @@
 # Corpus review, Q1 2027, issue #1221 part C, third group. Domain: fullstack.
 # Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
 #
 # Counts: 3 rules. CURRENT 0, SHIFTED 2, UNCERTAIN 1.
 #
-# SHIFTED (2), most serious first; the exact text proposed is in should_say of each entry:
-# - ARCH-PARALLEL-INDEPENDENT-1 [high, changes what is reported]
+# SHIFTED (2); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - ARCH-PARALLEL-INDEPENDENT-1 [Fact, high, changes what is reported]
 #   Accept before the first inspection: a C# or Python client who follows the finding as written gets
 #   exceptions or damaged data.
-# - ARCH-SERVER-CLIENT-PROJECTION-1 [low]
+# - ARCH-SERVER-CLIENT-PROJECTION-1 [Wording or source, low]
 #   Accept: a one-sentence repair. The findings do not change.
 #
-# UNCERTAIN (1), most serious first; the question for the owner is in recommend:
-# - ARCH-MONOLITH-FIRST-1 [low]
+# UNCERTAIN (1); facts first, then choices, then wording; the question for the owner is in recommend:
+# - ARCH-MONOLITH-FIRST-1 [Wording or source, low]
 #   Open the cited page. Its title argues for one of the three options while the rule says that there is
 #   no presumed winner, so also cite the two Microsoft guides, which weigh all three.
 #
@@ -28,7 +30,7 @@ verdict = "UNCERTAIN"
 cause = "source not reached"
 reason = "Source not reachable from here: the only outside page the rule cites. Two Microsoft guides opened today support the substance: a single unit is the simplest deployment and serves many smaller applications well, while microservices and messaging bring benefits at the price of complexity. Neither page was cited, so neither can replace the missing one."
 seriousness = "low"
-recommend = "Open the cited page. Its title argues for one of the three options while the rule says that there is no presumed winner, so also cite the two Microsoft guides, which weigh all three."
+recommend = "Wording or source. Open the cited page. Its title argues for one of the three options while the rule says that there is no presumed winner, so also cite the two Microsoft guides, which weigh all three."
 
 [[entry.sources]]
 title = "Microsoft Learn: Common web application architectures"
@@ -66,7 +68,7 @@ reason = "Changes what is reported. The default option names \"independent repos
 since = "unknown: not a change in the frameworks but a missing exception (EF Core page of 2026-12-14, SQLAlchemy 2.1.10)"
 should_say = "In the directive of the default option replace \"calls that must be serialized inside the same transaction\" with \"calls that share one database context, session or connection that allows one operation at a time (an EF Core DbContext, a SQLAlchemy AsyncSession), calls inside the same transaction\". In its remediation replace \"Only keep calls sequential when a later call genuinely depends on an earlier call's result.\" with \"Keep calls sequential when a later call depends on an earlier result or when they share one database context or session. Give each parallel call its own context or session if they must run at once.\""
 seriousness = "high"
-recommend = "Accept before the first inspection: a C# or Python client who follows the finding as written gets exceptions or damaged data."
+recommend = "Fact. Accept before the first inspection: a C# or Python client who follows the finding as written gets exceptions or damaged data."
 
 [[entry.sources]]
 title = "MDN: async function"
@@ -100,7 +102,7 @@ reason = "The rule itself is stronger than before: Next.js now says to pass Clie
 since = "unknown (Next.js page updated 2026-11-25)"
 should_say = "In `why` replace \"even though it\nnever appears in the network tab as a traditional XHR\" with \"even though on the first load it is part of the page's HTML and not a separate request\"."
 seriousness = "low"
-recommend = "Accept: a one-sentence repair. The findings do not change."
+recommend = "Wording or source. Accept: a one-sentence repair. The findings do not change."
 
 [[entry.sources]]
 title = "Next.js docs: Server and Client Components"

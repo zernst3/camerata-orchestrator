@@ -1,10 +1,12 @@
 # Corpus review, Q1 2027, issue #1221 part C, third group. Domain: concurrency.
 # Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
 #
 # Counts: 1 rules. CURRENT 0, SHIFTED 0, UNCERTAIN 1.
 #
-# UNCERTAIN (1), most serious first; the question for the owner is in recommend:
-# - PROC-PR-CONCURRENCY-1 [medium, changes what is reported]
+# UNCERTAIN (1); facts first, then choices, then wording; the question for the owner is in recommend:
+# - PROC-PR-CONCURRENCY-1 [Choice, medium, changes what is reported]
 #   Question: may a missing template section be a defect when the rule itself says it is our own policy?
 #   Suggested: no, make the rule a decision, let race detection in CI satisfy it too and in the
 #   remediation replace "cannot be submitted or merged with that section left blank" with "shows the
@@ -17,7 +19,7 @@ verdict = "UNCERTAIN"
 cause = "no outside source"
 reason = "Changes what is reported. GitHub confirms only the mechanism: the template text appears in the body of a new pull request. No page asks for a concurrency section, yet the rule has kind defect, so a client is told that a missing section is a fault. The remediation also asks to confirm that a pull request cannot be merged with the section left blank and the page describes no such block."
 seriousness = "medium"
-recommend = "Question: may a missing template section be a defect when the rule itself says it is our own policy? Suggested: no, make the rule a decision, let race detection in CI satisfy it too and in the remediation replace \"cannot be submitted or merged with that section left blank\" with \"shows the section in its body, where a reviewer checks that it is filled in\"."
+recommend = "Choice. Question: may a missing template section be a defect when the rule itself says it is our own policy? Suggested: no, make the rule a decision, let race detection in CI satisfy it too and in the remediation replace \"cannot be submitted or merged with that section left blank\" with \"shows the section in its body, where a reviewer checks that it is filled in\"."
 
 [[entry.sources]]
 title = "GitHub Docs: Creating a pull request template for your repository"
