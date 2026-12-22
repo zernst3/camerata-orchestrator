@@ -41,7 +41,7 @@ Status: **planned** means designed and approved but not built. **built** means t
 | Screen | Kind | Holds | Today | Status |
 |---|---|---|---|---|
 | Projects | screen | Every project in one table with a count, search and sort. Row actions: Open, Export, Reset onboarding, Remove from list. Menu: New project, Import project, Docs, Settings, Exit. | "Your projects" home (no search box yet) | planned |
-| New project | overlay | Name, then brownfield (existing repo) or greenfield (new repo: name, folder, starter ruleset, scaffold). Create and open. | "Create a project" form; greenfield is inside Inspection | planned (#1180) |
+| New project | overlay | Name, then brownfield (existing repo) or greenfield (new repo: name, folder, starter ruleset, scaffold). Create and open. | "Create a project" form for an existing repo, and "Create an app" on the Projects home for a new one | planned (#1180) |
 | Import project | overlay | Choose a JSON file, with an overwrite check on a name clash. | "Import project (JSON)" | planned |
 | Docs | screen | User guide, Technical guide. | Home nav | planned |
 | Settings | screen | Cross-project settings only. | Home nav | planned |

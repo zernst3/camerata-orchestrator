@@ -304,6 +304,14 @@ mod tests {
         assert_eq!(named(&files, "web/src/a.ts", "src/lib/other"), None);
         assert_eq!(named(&files, "web/src/a.ts", "react"), None);
         assert_eq!(named(&files[1..], "web/src/a.ts", "src/lib/api"), None);
+        // A config that writes no `baseUrl` gives none, although its folder is where `paths` start.
+        let paths_only = r#"{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}"#;
+        let files = [
+            ("web/tsconfig.json", paths_only),
+            ("web/src/a.ts", ""),
+            ("web/src/lib/api.ts", ""),
+        ];
+        assert_eq!(named(&files, "web/src/a.ts", "src/lib/api"), None);
     }
 
     #[test]
