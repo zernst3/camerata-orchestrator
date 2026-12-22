@@ -7,15 +7,15 @@
 
 use super::*;
 
-fn spawn(script: &str) -> tokio::process::Child {
+fn spawn(script: &str) -> camerata_process_tree::TreeChild {
+    use camerata_process_tree::TreeCommand;
     tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)
-        .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .spawn()
+        .spawn_tree()
         .expect("spawn the scripted stand-in for `claude`")
 }
 

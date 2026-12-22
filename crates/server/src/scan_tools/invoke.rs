@@ -331,7 +331,8 @@ pub(super) fn tool_process(dir: &Path, program: &str, args: &[&str]) -> tokio::p
 }
 
 /// [`tool_process`] plus extra environment variables for this one tool (for example
-/// `CARGO_TARGET_DIR` for `cargo clippy` on a mirror).
+/// `CARGO_TARGET_DIR` for `cargo clippy` on a mirror). Its callers start it through the process
+/// tree (#867), so a stopped scan kills the tool and everything it started.
 pub(super) fn tool_process_env(
     dir: &Path,
     program: &str,
@@ -339,7 +340,7 @@ pub(super) fn tool_process_env(
     envs: &[(&str, &Path)],
 ) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args).current_dir(dir).kill_on_drop(true);
+    cmd.args(args).current_dir(dir);
     for (key, value) in envs {
         cmd.env(key, value);
     }
@@ -382,12 +383,15 @@ pub(super) async fn run_capture_status_env(
     envs: &[(&str, &Path)],
     on_progress: Option<&HeartbeatFn>,
 ) -> std::io::Result<(String, std::process::ExitStatus, String)> {
+    use camerata_process_tree::TreeCommand;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
     match on_progress {
         None => {
             // Fast path: no heartbeat needed. Buffer everything.
-            let out = tool_process_env(dir, program, args, envs).output().await?;
+            let out = tool_process_env(dir, program, args, envs)
+                .output_tree()
+                .await?;
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             let stderr =
                 crate::scan_mirror::scrub_mirror_path(&String::from_utf8_lossy(&out.stderr), dir);
@@ -396,33 +400,39 @@ pub(super) async fn run_capture_status_env(
         Some(cb) => {
             // Streaming path: read stdout line-by-line, firing the heartbeat on
             // every line.  Stderr is captured separately (piped, read to the end
-            // AFTER stdout closes) so it doesn't interleave with the JSON stdout
+            // beside stdout) so it doesn't interleave with the JSON stdout
             // the parsers expect but is still available as failure evidence.
             let mut child = tool_process_env(dir, program, args, envs)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .spawn()?;
+                .spawn_tree()?;
 
-            let stdout = child.stdout.take().expect("stdout is piped");
-            let mut err_pipe = child.stderr.take();
+            let stdout = child.take_stdout().expect("stdout is piped");
+            let mut err_pipe = child.take_stderr();
             let mut lines = BufReader::new(stdout).lines();
             let mut accumulated = String::new();
-
-            while let Ok(Some(line)) = lines.next_line().await {
-                cb();
-                accumulated.push_str(&line);
-                accumulated.push('\n');
-            }
+            let read_stdout = async {
+                while let Ok(Some(line)) = lines.next_line().await {
+                    cb();
+                    accumulated.push_str(&line);
+                    accumulated.push('\n');
+                }
+            };
 
             // Read stderr to EOF rather than dropping the pipe. Best-effort: a
             // read failure must never turn a successful tool run into an error,
             // so it degrades to an empty string.
             let mut stderr = String::new();
-            if let Some(pipe) = err_pipe.as_mut() {
-                let _ = pipe.read_to_string(&mut stderr).await;
-            }
+            let read_stderr = async {
+                if let Some(pipe) = err_pipe.as_mut() {
+                    let _ = pipe.read_to_string(&mut stderr).await;
+                }
+            };
 
-            let status = child.wait().await?;
+            // The wait runs beside the reads: when the tool exits, whatever it left running in
+            // its group is killed, so a process holding a pipe open cannot keep the reads going.
+            let ((), (), status) = tokio::join!(read_stdout, read_stderr, child.wait());
+            let status = status?;
             // The message is cut to a short excerpt later, so the private copy's folder is
             // removed from it now, before it can be cut in the middle.
             let stderr = crate::scan_mirror::scrub_mirror_path(&stderr, dir);

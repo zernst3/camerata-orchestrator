@@ -19,6 +19,8 @@ name = "camerata-server"
 path = "src/main.rs"
 
 [dependencies]
+# Every child process starts through the process tree, so a stop reaches what it started (#867).
+camerata-process-tree = { path = "../process-tree" }
 # The pure-serde wire-contract leaf crate (Phase A of the DTO extraction): `llm`,
 # `credentials`, and `model_registry` re-export their relocated DTOs from here so every
 # existing `crate::X` call site keeps resolving unchanged.
