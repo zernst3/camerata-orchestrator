@@ -1,5 +1,5 @@
 id = "RUST-NO-UNWRAP-1"
-version = 4
+version = 5
 title = "unwrap() is forbidden in non-test code; propagate the error instead"
 domain = "rust"
 layer = "language"
@@ -7,7 +7,7 @@ enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Mechanical, enforced by clippy: set `clippy::unwrap_used = \"deny\"` under [workspace.lints.clippy] and run `cargo clippy -D warnings` as a required CI gate. Test code is exempt via `allow-unwrap-in-tests = true` in clippy.toml; integration tests under crates/*/tests/ carry a file-level `#![allow(clippy::unwrap_used)]`. Conformance holds when the clippy gate is green; it fails the moment any non-test `unwrap()` compiles. The strict frontier (`expect_used`, `panic`, slice indexing) is the natural next tier."
+qualifies = "Mechanical, enforced by clippy: set `clippy::unwrap_used = \"deny\"` under [workspace.lints.clippy], set `workspace = true` under [lints] in every member crate and run `CARGO_BUILD_WARNINGS=deny cargo clippy` as a required CI gate (`cargo clippy -- -Dwarnings` before Cargo 1.97). Test code is exempt via `allow-unwrap-in-tests = true` in clippy.toml; integration tests under crates/*/tests/ carry a file-level `#![allow(clippy::unwrap_used)]`. Conformance holds when every member crate inherits the workspace lints and the clippy gate is green; it fails the moment any non-test `unwrap()` compiles. The strict frontier (`expect_used`, `panic`, slice indexing) is the natural next tier."
 verification = "grounded"
 
 [[sources]]
@@ -20,6 +20,10 @@ url = "https://doc.rust-lang.org/clippy/lint_configuration.html"
 title = "Clippy Configuration: allow-unwrap-in-tests"
 
 [[sources]]
+url = "https://doc.rust-lang.org/cargo/reference/workspaces.html#the-lints-table"
+title = "The Cargo Book: Workspaces: the lints table (a member inherits with workspace = true)"
+
+[[sources]]
 url = "https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html"
 title = "The Rust Book: Ch 9.3: To panic! or Not to panic!"
 
@@ -27,17 +31,17 @@ title = "The Rust Book: Ch 9.3: To panic! or Not to panic!"
 question = "How is unwrap() kept out of non-test Rust code?"
 default = "deny-unwrap-used-workspace-wide-via-clippy-lint"
 why = """
-A panic in long-running or server code is a crash and a denial-of-service vector, not a recoverable error, so a stray unwrap() turns an expected failure (a missing row, a parse error, a closed socket) into a process abort under load. Discouraging unwrap() by convention does not survive scale: a single feature branch reintroduces one during a large merge and a human reviewer reading the diff easily skates past it. Denying unwrap_used at the workspace level via clippy converts the convention into a mechanical guarantee checked on every build, so the property holds regardless of who or what wrote the code, and a reintroduced unwrap fails the merge before anyone reads a line. Test code is exempt because a panic in a test IS the assertion. Warning instead of denying surfaces occurrences but lets them accumulate, which defeats the point of a guarantee. Relying on code review alone is the failure mode this rule exists to replace.
+A panic in long-running or server code is a crash and a denial-of-service vector, not a recoverable error, so a stray unwrap() turns an expected failure (a missing row, a parse error, a closed socket) into a lost request or task under load. Discouraging unwrap() by convention does not survive scale: a single feature branch reintroduces one during a large merge and a human reviewer reading the diff easily skates past it. Denying unwrap_used at the workspace level via clippy converts the convention into a mechanical guarantee checked on every build, so the property holds regardless of who or what wrote the code, and a reintroduced unwrap fails the merge before anyone reads a line. Test code is exempt because a panic in a test IS the assertion. Warning instead of denying surfaces occurrences but lets them accumulate, which defeats the point of a guarantee. Relying on code review alone is the failure mode this rule exists to replace.
 """
 
 [[option]]
 id = "deny-unwrap-used-workspace-wide-via-clippy-lint"
 label = "unwrap_used is denied workspace-wide via clippy; non-test code handles the error"
 directive = """
-The clippy lint unwrap_used is set to deny under [workspace.lints.clippy], so any .unwrap() in non-test code fails the build. Test code is exempt via allow-unwrap-in-tests = true in clippy.toml, and integration tests under crates/*/tests/ carry a file-level #![allow(clippy::unwrap_used)]. Non-test code must handle the fallible value explicitly: propagate with ?, map to a structured error or destructure with a fallback. A cargo clippy -D warnings gate enforces it in CI so a feature branch cannot reintroduce an unwrap without failing the merge.
+The clippy lint unwrap_used is set to deny under [workspace.lints.clippy] and every member crate sets `workspace = true` under [lints] or repeats the lint in its own [lints.clippy] table, so any .unwrap() in non-test code fails the build. Test code is exempt via allow-unwrap-in-tests = true in clippy.toml, and integration tests under crates/*/tests/ carry a file-level #![allow(clippy::unwrap_used)]. Non-test code must handle the fallible value explicitly: propagate with ?, map to a structured error or destructure with a fallback. A clippy run enforces it in CI so a feature branch cannot reintroduce an unwrap without failing the merge.
 """
 remediation = """
-Set clippy's unwrap_used lint to deny under [workspace.lints.clippy], and replace the .unwrap() call in non-test code with proper error propagation (the ? operator or an explicit match/if-let). Add allow-unwrap-in-tests = true in clippy.toml so test code is exempt. Verify by running cargo clippy and confirming the build fails if a new .unwrap() appears in non-test code.
+Set clippy's unwrap_used lint to deny under [workspace.lints.clippy], set `workspace = true` under [lints] in every member crate, and replace the .unwrap() call in non-test code with proper error propagation (the ? operator or an explicit match/if-let). Add allow-unwrap-in-tests = true in clippy.toml so test code is exempt. Verify by running cargo clippy and confirming the build fails if a new .unwrap() appears in non-test code.
 """
 effort = "medium"
 why = "Converts a convention into a per-build mechanical guarantee, so a reintroduced unwrap fails the merge before a human reads the diff."
@@ -46,7 +50,7 @@ why = "Converts a convention into a per-build mechanical guarantee, so a reintro
 id = "set-unwrap-used-to-warn-surfacing-without-blocki"
 violates = true
 label = "unwrap_used lint set to warn, not deny"
-directive = "The unwrap_used lint is set to warn rather than deny, so occurrences appear in clippy output but do not fail the build; the team is trusted to clean them up."
+directive = "The unwrap_used lint is set to warn rather than deny and CI does not deny warnings, so occurrences appear in clippy output but do not fail the build; the team is trusted to clean them up."
 why = "Surfaces occurrences but lets them accumulate: warnings are easy to ignore under deadline pressure, so the property the rule is meant to guarantee becomes a goal-post that contributors can move by ignoring the output, defeating the point of a lint entirely."
 
 [[option]]

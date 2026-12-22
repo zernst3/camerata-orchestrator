@@ -1,0 +1,20 @@
+rule = "RUST-NO-UNWRAP-1"
+gone = [
+    "process abort under load",
+]
+
+[[silent]]
+code = "member Cargo.toml: [lints] workspace = true; root: unwrap_used = \"deny\""
+because = "every member crate sets `workspace = true` under [lints]"
+
+[[silent]]
+code = "member Cargo.toml: [lints.clippy] unwrap_used = \"deny\""
+because = "or repeats the lint in its own [lints.clippy] table"
+
+[[reported]]
+code = "root: [workspace.lints.clippy] unwrap_used = \"deny\"; member Cargo.toml without a [lints] table"
+because = "every member crate sets `workspace = true` under [lints]"
+
+[[reported]]
+code = "unwrap_used = \"warn\" and CI runs cargo clippy without denying warnings"
+because = "is set to warn rather than deny and CI does not deny warnings"
