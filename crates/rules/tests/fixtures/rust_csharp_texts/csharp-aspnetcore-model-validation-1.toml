@@ -1,0 +1,20 @@
+rule = "CSHARP-ASPNETCORE-MODEL-VALIDATION-1"
+gone = [
+    "Every controller class carries the [ApiController]",
+]
+
+[[silent]]
+code = "builder.Services.AddValidation(); app.MapPost(\"/orders\", (Order order) => ...);"
+because = "Minimal APIs call AddValidation()"
+
+[[silent]]
+code = "public IActionResult Edit(Form f) { if (!ModelState.IsValid) return View(f); ... }"
+because = "Controllers and Razor Pages that return HTML check ModelState.IsValid themselves"
+
+[[reported]]
+code = "public class OrdersController : ControllerBase { Post(OrderDto d) => _svc.Create(d); } // no attribute"
+because = "API controllers do not carry [ApiController]"
+
+[[reported]]
+code = "app.MapPost(\"/orders\", (Order o) => Save(o)); // no validation"
+because = "ModelState checks, AddValidation() or a validation filter"

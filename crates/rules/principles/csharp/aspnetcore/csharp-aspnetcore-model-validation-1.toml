@@ -1,6 +1,6 @@
 id = "CSHARP-ASPNETCORE-MODEL-VALIDATION-1"
-version = 2
-title = "[ApiController] automatic 400 responses are active; validation errors never reach business logic"
+version = 3
+title = "API requests with invalid data get an automatic 400 through [ApiController] or AddValidation(); validation errors never reach business logic"
 domain = "csharp:aspnetcore"
 layer = "framework"
 enforcement = "prose"
@@ -12,32 +12,40 @@ verification = "grounded"
 [decision]
 question = "How are incoming request model validation errors handled before business logic runs?"
 default = "apicontroller-auto-400"
-why = "ASP.NET Core's [ApiController] attribute connects the model-binding pipeline's ModelState to an automatic 400 Bad Request response: when the model binder populates a request DTO and the validation annotations (Required, Range, MaxLength, etc.) are violated, the framework rejects the request before the action body executes. Without this attribute, the action body runs with an invalid ModelState, and only a manual ModelState.IsValid check prevents malformed data from reaching business logic. The manual guard is a code smell in two directions: it repeats the same pattern in every controller that forgets the attribute, and its absence is invisible (the action simply proceeds with invalid data). [ApiController] makes the guard structural and unconditional: no route handler can receive an invalid model because the framework rejects it at the binding layer. The validation annotations on the DTO serve both as documentation of the expected shape and as the single source of enforcement, at the layer closest to the network boundary."
+why = "ASP.NET Core's [ApiController] attribute connects the model-binding pipeline's ModelState to an automatic 400 Bad Request response: when the model binder populates a request DTO and the validation annotations (Required, Range, MaxLength, etc.) are violated, the framework rejects the request before the action body executes. Minimal APIs get the same behavior from AddValidation() since ASP.NET Core 10. Without either, the action body runs with an invalid ModelState, and only a manual ModelState.IsValid check prevents malformed data from reaching business logic. The manual guard is a code smell in two directions: it repeats the same pattern in every controller that forgets the attribute, and its absence is invisible (the action simply proceeds with invalid data). [ApiController] makes the guard structural and unconditional: no action of such a controller can receive an invalid model because the framework rejects it at the binding layer. The validation annotations on the DTO serve both as documentation of the expected shape and as the single source of enforcement, at the layer closest to the network boundary."
 
 [[option]]
 id = "apicontroller-auto-400"
-label = "[ApiController] on every controller; automatic 400 on invalid ModelState"
-directive = "Every controller class carries the [ApiController] attribute (or inherits from a base class that does). Request DTOs declare Data Annotation or FluentValidation constraints that express the valid input shape. Manual ModelState.IsValid guards inside action methods are forbidden: the attribute makes them redundant and their presence signals that [ApiController] is missing. Validation errors return a RFC 7807 problem-details 400 response automatically without controller code."
+label = "[ApiController] on every API controller or AddValidation() for Minimal APIs; automatic 400 on invalid input"
+directive = "Every API controller carries the [ApiController] attribute (on the class, on a base class or on the assembly). Minimal APIs call AddValidation() (ASP.NET Core 10 and later) or run an endpoint filter that returns 400. Controllers and Razor Pages that return HTML check ModelState.IsValid themselves and show the form again; that is correct and not part of this rule. Request DTOs declare Data Annotation constraints that express the valid input shape; a FluentValidation validator also counts when the app calls it or runs it in a filter. Manual ModelState.IsValid guards inside API action methods are forbidden: the attribute makes them redundant and their presence signals that [ApiController] is missing. Validation errors return a RFC 7807 problem-details 400 response automatically without controller code."
 remediation = """
-Add the [ApiController] attribute to the controller class (or its base class) and add Data Annotation or FluentValidation constraints to the request DTO describing valid input. Remove any manual ModelState.IsValid check from the action body, since the attribute now returns 400 automatically before the action runs. Verify by sending a request with an invalid field and confirming a 400 response is returned without the action method's code executing.
+Add the [ApiController] attribute to the controller class (or its base class) and add Data Annotation constraints to the request DTO describing valid input. For Minimal APIs on ASP.NET Core 10 or later, call builder.Services.AddValidation() instead. Remove any manual ModelState.IsValid check from the API action body, since the attribute now returns 400 automatically before the action runs. Verify by sending a request with an invalid field and confirming a 400 response is returned without the action method's code executing.
 """
-why = "[ApiController] enforces model validity structurally at the framework layer; no action body runs against an invalid model, and no per-action guard is needed."
+why = "[ApiController] enforces model validity structurally at the framework layer; no API action body runs against an invalid model, and no per-action guard is needed."
 
 [[option]]
 id = "manual-modelstate-guards"
 violates = true
 label = "Manual ModelState.IsValid checks in each action method"
-directive = "Controllers do not carry [ApiController]. Each action method that accepts a model parameter checks ModelState.IsValid at the top of its body and returns BadRequest(ModelState) when false, before proceeding to business logic."
+directive = "API controllers do not carry [ApiController] (controllers that return views are not meant here). Each action method that accepts a model parameter checks ModelState.IsValid at the top of its body and returns BadRequest(ModelState) when false, before proceeding to business logic."
 why = "The ModelState check has to be repeated in every action, so an action that omits it processes malformed input as though it had been validated, and the problem surfaces later as bad data or an unexpected exception rather than as a 400. Nothing at build time or startup flags the missing guard, and it is omitted most often in exactly the actions written under time pressure."
 
 [[option]]
 id = "no-model-validation"
 violates = true
 label = "No framework-level validation; services validate inputs themselves"
-directive = "Request parameters are accepted without Data Annotations or ModelState checks. Service methods validate their inputs and throw domain exceptions on invalid data, which the error handler maps to 400 responses."
+directive = "Request parameters are accepted without Data Annotations, ModelState checks, AddValidation() or a validation filter. Service methods validate their inputs and throw domain exceptions on invalid data, which the error handler maps to 400 responses."
 why = "Pushes validation inward, away from the HTTP boundary. The API surface no longer describes its own constraints; tooling cannot generate client-side validators from the schema; and invalid data travels deeper into the stack before rejection."
 
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/aspnet/core/web-api/?view=aspnetcore-10.0"
 title = "Create web APIs with ASP.NET Core: [ApiController] and automatic 400 responses | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/mvc/models/validation?view=aspnetcore-10.0"
+title = "Model validation in ASP.NET Core MVC and Razor Pages | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/release-notes/aspnetcore-10.0?view=aspnetcore-10.0"
+title = "What's new in ASP.NET Core 10: validation support in Minimal APIs | Microsoft Learn"
