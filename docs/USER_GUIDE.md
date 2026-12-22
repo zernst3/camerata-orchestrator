@@ -627,8 +627,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    together, charging every file it opens, and names at most 100,000 files per repository; what
    does not fit is not searched, and Coverage counts it ("N not searched"). Binary files (an image,
    a font, an archive), version control data and a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS`
-   are not opened and are in no Coverage count. A file excluded by agreement is never opened, and
-   an ignored folder that was never committed is never walked. In a folder that is not a git
+   are not opened and are in no Coverage count. A file excluded by agreement is never opened,
+   and an ignored folder that was never committed is never walked. In a folder that is not a git
    checkout the search covers lockfiles and files named as generated, but not `node_modules/`,
    `vendor/` or build folders, because the folder cannot say which of them are committed;
    inspections of clones are git checkouts. When the security floor is off ("AI review only"), or a
@@ -735,11 +735,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      by this mechanism regardless of what text appears in them.
 
    **Scan coverage section.** Below the violations table, a separate **"Scan coverage"** section
-   lists tools that didn't run (missing binary, etc.) and any selected rule that was not checked as informational notes. A rule no scan tool is wired for is still checked when the ledger shows it ran (the AI review judges it, or a secret floor or checker answers it), so it gets no note. A rule that did not run in a repo keeps a note there: `<RULE> was not checked in this inspection: no tool here checks it and the AI review did not run on it.` These
-   are **not violations**; they tell the operator where coverage has a gap, so the operator knows what the scan did
-   and didn't check. Each note names the repo it is about between the tool and the message (for
-   example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`), so a scan of
-   several repos says which one a note means. A note about the whole scan names no repo.
+   lists tools that didn't run (missing binary, etc.) and any selected rule that was not checked
+   as informational notes. A rule no scan tool is wired for is still checked when the ledger
+   shows it ran (the AI review judges it, or a secret floor or checker answers it), so it gets no
+   note. A rule that did not run in a repo keeps a note there: `<RULE> was not checked in this
+   inspection: no tool here checks it and the AI review did not run on it.` These are **not
+   violations**; they tell the operator where coverage has a gap, so the operator knows what the
+   scan did and didn't check. Each note names the repo it is about between the tool and the
+   message (for example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`),
+   so a scan of several repos says which one a note means. A note about the whole scan names no
+   repo.
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
@@ -1338,21 +1343,27 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    review activity for the internal review timer.
 
    **Scan-time deterministic preview.** For each **mechanical** rule the operator selected that maps to a tool
-   Camerata can drive (clippy, ruff, eslint, semgrep), the deterministic scan **runs that tool itself**
-   with a Camerata-supplied config and folds the results into triage as **preview findings**, even if
-   the rule isn't wired into the repo yet. The operator selects it and sees findings. A preview is **indicative,
-   not enforcement**: it uses Camerata's tool version (which may differ from what the repo eventually
-   pins), and the CI story still has to wire the rule for the gate to block on it. Honest stance: a
-   missing tool, an unparseable result or a linter Camerata doesn't drive end-to-end
-   (golangci-lint, rubocop, Checkstyle, Roslyn, …) never reads as a false clean: a rule with no tool
-   that the ledger shows as not run yields a note in the **Scan coverage** section, and one the
-   ledger shows as run (the AI review judged it) yields none. Mechanical rules **stay out of the AI/LLM review**: a deterministic tool
-   runs them instead, which saves tokens. **Architectural rules are never attempted in the preview**;
+   Camerata can drive (clippy, ruff, eslint or semgrep), the deterministic scan **runs that tool
+   itself** with a Camerata-supplied config and folds the results into triage as **preview
+   findings**, even if the rule isn't wired into the repo yet. The operator selects it and sees
+   findings. A preview is **indicative, not enforcement**: it uses Camerata's tool version (which
+   may differ from what the repo eventually pins), and the CI story still has to wire the rule for
+   the gate to block on it. Honest stance: a missing tool, an unparseable result or a linter
+   Camerata doesn't drive end-to-end (golangci-lint, rubocop, Checkstyle, Roslyn, …) never reads as
+   a false clean: a rule with no tool that the ledger shows as not run yields a note in the **Scan
+   coverage** section, and one the ledger shows as run yields none. Every selected rule that
+   applies to a repo and is inspectable reaches the AI review, including a mechanical rule that a
+   tool here runs: the tool checks the rule and the AI review reads the same rule too. Only the
+   tool's preview findings stay out of the AI review. A selected rule with no tool here is still
+   handed to the AI review: it gets no note when the AI review ran on it (the ledger shows it ran),
+   and it keeps the note when the AI review did not run on it, for example on a deterministic-only
+   scan or when the AI review failed. **Architectural rules are never attempted in the preview**;
    they need a bespoke checker and are covered by the AI review instead.
 
    **Excluded from the preview by design:** **CodeQL** and the **paid cloud tiers** (`layer3_only`,
    too heavy a whole-program build to run locally) never preview; they are CI-story-only (step 6).
-   The scan header still shows how many rules were excluded from the AI scan for being mechanical.
+   No rule is excluded from the AI scan for being mechanical: every selected rule is handed to the
+   AI review, so the scan header shows no count of mechanical rules excluded from it.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
    AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the

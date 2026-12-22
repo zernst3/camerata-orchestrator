@@ -361,6 +361,31 @@ pub fn note_finding(repo: &str, tool: &str, message: impl Into<String>) -> Findi
     finding
 }
 
+/// Whether a rule's detector channel runs on every repo in a deterministic inspection and
+/// records itself in the ledger, so the rule needs no unrouted note.
+///
+/// * `arch_checker` runs in the architectural pass, which records the rule as run or queues its
+///   config-gated or incomplete-scan note.
+/// * `clone_advisory` runs in the clone advisory seam, which records the rule as run or queues
+///   its coverage note.
+/// * `gateway_rule_registry` runs only for a rule in [`crate::onboard::AUDIT_RULES`], which the
+///   floor runs on every repo. A gateway arm outside that list does not run in a scan, so its
+///   rule keeps the note.
+/// * `semgrep` is not here: its tool can be missing, so a semgrep rule keeps the note unless the
+///   ledger shows it ran.
+fn detector_runs_in_every_inspection(
+    rule_id: &str,
+    checker_ids: &HashSet<&str>,
+    semgrep_ids: &HashSet<&str>,
+) -> bool {
+    match crate::mechanical_gate::detector_channel(rule_id, checker_ids, semgrep_ids, None) {
+        Some("arch_checker") => true,
+        Some(ch) if ch == crate::mechanical_gate::CLONE_ADVISORY_CHANNEL => true,
+        Some("gateway_rule_registry") => crate::onboard::AUDIT_RULES.contains(&rule_id),
+        _ => false,
+    }
+}
+
 /// Group the SELECTED mechanical rules by the scan tool that would produce their
 /// findings, dropping `layer3_only` rules (CodeQL / paid tiers never preview) and
 /// any rule whose tool we can't derive. Returns `(by_tool, ungrouped)` where
@@ -387,22 +412,19 @@ pub fn group_by_tool<'a, 'r>(
 ) {
     let mut by_tool: BTreeMap<ScanTool, Vec<&SelectedRule>> = BTreeMap::new();
     let mut ungrouped: Vec<&SelectedRule> = Vec::new();
-    // A rule a floor, a gateway arm, a checker or the clone advisory answers is checked even
-    // with no scan tool, so it never gets an unrouted note. No corpus is passed: the preview
-    // linter channel is the routing this function does itself.
+    // A rule a channel that runs on every inspection answers is checked even with no scan
+    // tool, so it never gets an unrouted note. No corpus is passed: the preview linter channel
+    // is the routing this function does itself. A rule outside the corpus always keeps the
+    // note: the corpus is what says its enforcement tier and what the ledger records.
     let checker_ids = camerata_checks::arch_checker::all_checker_rule_ids();
     let semgrep_ids = crate::mechanical_gate::semgrep_covered_rule_ids();
-    let answered = |id: &str| {
-        crate::mechanical_gate::detector_channel(id, &checker_ids, &semgrep_ids, None).is_some()
-    };
+    let answered = |id: &str| detector_runs_in_every_inspection(id, &checker_ids, &semgrep_ids);
 
     for sr in selected {
         let Some(rule) = lookup(&sr.id) else {
-            // Not in the corpus — can't derive a tool; let the caller note it, unless a
-            // detector answers it.
-            if !answered(&sr.id) {
-                ungrouped.push(sr);
-            }
+            // Not in the corpus: no scan tool can derive a route, so the caller emits the
+            // note. The seal drops it only when the ledger shows the rule ran.
+            ungrouped.push(sr);
             continue;
         };
         // Architectural rules have no off-the-shelf linter (they need a custom AST checker),

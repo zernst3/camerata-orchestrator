@@ -3129,7 +3129,7 @@ tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-to
 `DISABLE_SEMGREP_ENV_VAR`). Every item is re-exported from `scan_tools`, so a
 `scan_tools::<item>` path names it wherever it lives.
 
-Mechanical rules stay out of the AI review (above), but Camerata still gives the
+Mechanical rules reach the AI review too (above), and Camerata also gives the
 architect a deterministic read on them at scan time: for EACH selected mechanical
 rule that is scan-runnable (mechanical AND NOT `layer3_only`), `run_scan_tools`
 runs the rule's OWN tool itself with a Camerata-supplied config and folds the
