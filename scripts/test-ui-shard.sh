@@ -188,6 +188,7 @@ scenario="verify: every test ran once is green"
 sh verify "$T/l/all.txt" "$T/l/ignored.txt" 3 "$T/r"
 [ $? -eq 0 ] || fail "a complete split failed the proof"
 grep -q "^OK:" "$T/out" || fail "no OK line"
+if grep -q "unbound" "$T/out"; then fail "verify printed an unbound variable error"; fi
 
 # ---- verify: red ---------------------------------------------------------------------------
 red() { # scenario, expected text, all ignored dir

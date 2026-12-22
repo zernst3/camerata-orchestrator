@@ -176,7 +176,8 @@ cmd_verify() {
   check_shard_args "$shards" 1
   [ -s "$all" ] || die "the full list ${all} is missing or empty"
   [ -f "$ignored" ] || die "the ignored list ${ignored} is missing"
-  local problems=0 k f work
+  local problems=0 k f
+  # global, not local: the exit trap runs after this function has returned
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   : > "${work}/ran-all"

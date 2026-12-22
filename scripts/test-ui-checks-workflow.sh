@@ -51,6 +51,9 @@ grep -q 'needs: \[build, clickthrough, visual\]' "$T/code" || fail "verify does 
 grep -q 'if: \${{ always() }}' "$T/code" || fail "verify does not run when a shard failed or was cancelled"
 grep -q 'ui-shard.sh verify' "$T/code" || fail "verify does not run the proof"
 
+# Runner lanes (#1569): every job has a group, and three UI lanes are enough for the four jobs.
+[ "$(grep -c '^      queue: max$' "$T/code")" = 4 ] || fail "not every job has a lane group with queue: max (scripts/test-workflow-runner-pool.sh reads them)"
+
 # Reuse, not rebuild; no cache entry from the build output.
 if grep -n 'actions/cache/save' "$T/code" > /dev/null; then
   [ "$(grep -c 'actions/cache/save' "$T/code")" = 1 ] || fail "more than one cache save"

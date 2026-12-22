@@ -95,9 +95,11 @@ env:
 
 # The runner pool (#1569): while the repository variable RUNNER_LANES is `on` each job also waits in a
 # lane (the class is `people` for pushes and pull requests, `auto` for dispatches), one run at a time
-# per lane. A run uses four machines at once, so a class has four lane slots: lane-<class>-ui-1 for
-# the build and then the visual check (they never overlap: the visual job needs the build), and
-# lane-<class>-ui-2 to -4 for the three click-through shards. See ci.yml.
+# per lane. A run needs four machines at once, so a class has three UI lanes (six in all; the pool
+# of 20 cannot hold more, see docs/PIPELINE_MODES.md): lane-<class>-ui-1 for the build and then
+# click-through shard 3, lane-<class>-ui-2 for shard 1 and then the visual check, lane-<class>-ui-3
+# for shard 2 and the verify job. With lanes on a run therefore takes about one visual check longer
+# than with four free machines; with lanes off every job has a group of its own. See ci.yml.
 jobs:
   # Job 1: the build, once, and the list of click-through tests.
   build:
@@ -105,7 +107,7 @@ jobs:
     # GitHub's arm64 Linux runner: free on a public repository, 4 CPUs and 16 GB, and the image's
     # own architecture, so nothing runs under emulation.
     runs-on: ubuntu-24.04-arm
-    # The runner pool (#1569): one slot per machine of the lane (see the note above `jobs`).
+    # The runner pool (#1569): lane 1, then shard 3 (see the note above `jobs`).
     concurrency:
       group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-build', github.run_id) || format('lane-{0}-ui-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
       queue: max
@@ -216,9 +218,9 @@ jobs:
     name: Click-throughs (shard ${{ matrix.shard }} of 3)
     needs: build
     runs-on: ubuntu-24.04-arm
-    # The runner pool (#1569): one slot per machine of the lane (see the note above `jobs`).
+    # The runner pool (#1569): lane 1, then shard 3 (see the note above `jobs`).
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-shard-{1}', github.run_id, matrix.shard) || format('lane-{0}-ui-{1}', github.event_name == 'workflow_dispatch' && 'auto' || 'people', matrix.shard == 1 && '2' || matrix.shard == 2 && '3' || '4') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-shard-{1}', github.run_id, matrix.shard) || format('lane-{0}-ui-{1}', github.event_name == 'workflow_dispatch' && 'auto' || 'people', matrix.shard == 1 && '2' || matrix.shard == 2 && '3' || '1') }}
       queue: max
     # One third of the 56 min the biggest binary took, plus the image, the download and the
     # unpack. This only stops a hang.
@@ -312,9 +314,9 @@ jobs:
     name: Visual check (report only)
     needs: build
     runs-on: ubuntu-24.04-arm
-    # The runner pool (#1569): the build's slot, free again once the build is done.
+    # The runner pool (#1569): behind shard 1 in lane 2.
     concurrency:
-      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-visual', github.run_id) || format('lane-{0}-ui-1', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-visual', github.run_id) || format('lane-{0}-ui-2', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
       queue: max
     timeout-minutes: 60
     steps:
@@ -408,6 +410,10 @@ jobs:
     # Always: a shard that failed, was cancelled or never started is exactly what this job reports.
     if: ${{ always() }}
     runs-on: ubuntu-24.04
+    # The runner pool (#1569): lane 3, behind shard 2.
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-ui-verify', github.run_id) || format('lane-{0}-ui-3', github.event_name == 'workflow_dispatch' && 'auto' || 'people') }}
+      queue: max
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

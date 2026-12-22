@@ -50,22 +50,24 @@ well, not to raise them.
 
 Turning lanes on (repository variable `RUNNER_LANES` set to `on`) gives every job of the four check
 workflows a lane: a job-level concurrency group with `queue: max`. A lane runs one job at a time;
-the others wait in order and none is cancelled. There are 17 lanes (the UI checks run on four
-machines since 2026-12-22, so each class has four UI slots: `-ui-1` for the build and then the
-visual check, `-ui-2` to `-ui-4` for the three click-through shards):
+the others wait in order and none is cancelled. There are 15 lanes (the UI checks run on four
+machines since 2026-12-22; the pool of 20 cannot give each of the four its own lane, so a class has
+three UI lanes: `-ui-1` for the build and then click-through shard 3, `-ui-2` for shard 1 and then
+the visual check, `-ui-3` for shard 2 and the verify job):
 
-- `lane-people-ci-1` to `-4` and `lane-people-ui-1` to `-4` for pushes and pull requests;
-- `lane-auto-ci-1` to `-4` and `lane-auto-ui-1` to `-4` for dispatches (agents, the merge gate, hand runs) and
+- `lane-people-ci-1` to `-4` and `lane-people-ui-1` to `-3` for pushes and pull requests;
+- `lane-auto-ci-1` to `-4` and `lane-auto-ui-1` to `-3` for dispatches (agents, the merge gate, hand runs) and
   for CI's run on a push to `feat/gate-*` (the merge gate's own branch);
 - `lane-small`, shared by Script tests and Red first.
 
 With lanes on:
 
-- one CI run holds at most 4 jobs, and one push with its pull request at most 9 (4 CI, 4 UI, 1
-  small): 45% of the pool;
-- the check workflows hold at most 17 jobs at once. With 4 agent builds and the cache warm that is
-  22, which is more than the pool of 20: an open owner decision (2026-12-22), see the UI checks PR. A burst of 14 PR pushes holds at most the 6
-  people lanes, whatever its size;
+- one CI run holds at most 4 jobs, one UI checks run at most 3 (the visual check waits behind a
+  shard, so a run takes about one visual check longer than on four free machines), and one push with
+  its pull request at most 8 (4 CI, 3 UI, 1 small): 40% of the pool;
+- the check workflows hold at most 15 jobs at once, so **at least 5 runners are always left for
+  control jobs and agent builds** (the rule is at most 16 lanes, 4 left). A burst of 14 PR pushes holds at most the 8
+  people lanes (4 CI, 3 UI, small), whatever its size;
 - a burst of pushes does not queue the merge gate's CI or UI checks. The gate pushes `feat/gate-<sha>`
   and dispatches CI, UI checks and Script tests on it. Its dispatches and CI's run for its push take
   the `auto` lanes; the push run counts because it shares the branch's workflow-level group with the
@@ -77,9 +79,9 @@ With lanes on:
 - **CI.** A full CI run keeps each of its 4 lanes busy for about 50 minutes, so the people lanes
   finish about one full run per 50 minutes. A burst of 14 full pushes takes about 12 hours to drain
   there. With all 20 runners it takes about 2.5 hours (14 x 214 job-minutes / 20).
-- **UI checks.** They run one at a time per class, so the 8 UI runs of the 2026-12-20 burst would
-  take about 12 hours instead of about 2.
-- **Overall.** The check workflows averaged 13.8 jobs at once, more than the 11 lanes. So with lanes
+- **UI checks.** They run one at a time per class (three lanes, one run each), so the 8 UI runs of
+  the 2026-12-20 burst would take about 4 hours or more with lanes on instead of about 1.
+- **Overall.** The check workflows averaged 13.8 jobs at once, more than the 15 lanes. So with lanes
   on, the checks fall behind in a busy day.
 
 The cheaper lever is less work per push. For example, the light CI set on every branch push and the
@@ -87,9 +89,9 @@ full suite only at the merge gate and on main would cut a full push from 214 to 
 job-minutes. That is in flight as #1529. The lanes ship off (ruled 2026-12-20): with the load above
 they cost about 5 times the wall time.
 
-The arithmetic takes 4 agent builds, the autopilot's `MAX_BUILDS` default (the test reads it from
-`scripts/agent-autopilot.sh` where the branch has it). A repository variable `AUTOPILOT_MAX_BUILDS`
-above 4 eats into the 4-runner reserve; keep it at 4 or less while the lanes are on.
+The test keeps the lanes at 16 or fewer, which leaves 4 of the 20 for control jobs. The agent builds
+(`MAX_BUILDS`, 4) are counted on top of the lanes by hand: 15 lanes and 4 builds leave 1, so keep
+`AUTOPILOT_MAX_BUILDS` at 4 or less while the lanes are on.
 
 Turning them off again: set `RUNNER_LANES` to any value but `on` (GitHub compares strings in any
 letter case, so `ON` is on too) or delete it. Every job then gets a group of its own (its run, its job
