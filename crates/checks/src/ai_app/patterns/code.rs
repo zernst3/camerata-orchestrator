@@ -208,7 +208,7 @@ impl<'a> CodeView<'a> {
 /// (`GetServerSideProps<{\n  repo: Repo;\n}>`) and arrows (`() => void`); the `=` may open the
 /// next line. `None` when the name is not followed by `=` or `:`, when a `;` comes first, or a
 /// line end outside every bracket ends an annotation (no initializer), or for `==`.
-fn binding_equals(bytes: &[u8], from: usize) -> Option<usize> {
+pub(super) fn binding_equals(bytes: &[u8], from: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut annotated = false;
     let mut i = from;

@@ -17,11 +17,14 @@
 //!   import or a destructuring `require` or `import()` gives them (`{ GoogleGenAI as Gemini }`,
 //!   `{ GoogleGenAI: Gemini }`); or through a namespace, default or whole-module binding of
 //!   either package (`import * as genai`, `import genai from`, `const genai = require(..)`,
-//!   then `new genai.GoogleGenAI(..)`). The `.then` callback of an `import()` binds the same
-//!   way, by its namespace parameter or a destructured one. Code tokens only ([`CodeView`]): a
-//!   comment or a string that mentions the client is never read. In a file that names a Gemini
-//!   package, `new x.GoogleGenAI(..)` through a receiver bound to no import may be a Gemini
-//!   namespace the file does not show, so it is read as options not shown.
+//!   then `new genai.GoogleGenAI(..)`, or `new genai.default.GoogleGenAI(..)` under CommonJS
+//!   interop). A `const`, `let` or `var` that takes the class out of such a name binds it too
+//!   (`const G = genai.GoogleGenAI`, `const { GoogleGenAI: G } = genai`). The `.then` callback
+//!   of an `import()` binds the same way, by its namespace parameter or a destructured one. Code
+//!   tokens only ([`CodeView`]): a comment or a string that mentions the client is never read.
+//!   In a file that names a Gemini package, `new x.GoogleGenAI(..)` through a receiver bound to
+//!   no import may be a Gemini namespace the file does not show, so it is not assessed and the
+//!   row says the namespace is not shown.
 //! - **The key.** `GoogleGenAI` takes an options object: an `apiKey` option (bare, quoted or
 //!   shorthand) in the call or a same-file binding it names, one step, is a key. With no
 //!   `apiKey`, an empty call, an object literal without a spread or a same-file binding to one
@@ -34,15 +37,19 @@
 //!   an import there is options the file does not show, so a chain of bound keyless literals is
 //!   not assessed too. The value must be the whole literal, with plain `key: value` or shorthand
 //!   entries only: a lookup, a member or an operator after it, a getter, a setter, a method or a
-//!   `__proto__` key reads a name the file does not show. `GoogleGenerativeAI` takes the key as
-//!   its first argument, so any argument but an empty string is a key.
+//!   `__proto__` key reads a name the file does not show. So does a bound literal that the next
+//!   line continues (`[mode]`, `.current`, `|| other`). A keyless literal with an `as` or
+//!   `satisfies` cast is not assessed: the cast follows the literal, so it is not read as the
+//!   whole value. `GoogleGenerativeAI` takes the key as its first argument, so any argument but
+//!   an empty string is a key.
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
 //!
 //! - Browser code, a key: a Defect at the constructor's first line. When the key reads a
 //!   public-prefixed variable the finding points to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`
 //!   instead of repeating it, as the switch's finding does.
-//! - Browser code, options the file does not show: `NotAssessed` at the constructor, saying so.
+//! - Browser code, options or a namespace the file does not show: `NotAssessed` at the
+//!   constructor, saying which.
 //! - Server code (an edge function too), or inside a `pages/` file's server data function:
 //!   nothing.
 //! - A file whose runtime is not determined, a key or options not shown: `NotAssessed` at the
@@ -61,7 +68,7 @@ use super::{
     with_bindings, RULE_PUBLIC_ENV_PREFIX,
 };
 use crate::ai_app::inventory::Runtime;
-use crate::ai_app::patterns::code::{word_boundary, CodeView};
+use crate::ai_app::patterns::code::{binding_equals, is_ident_char, word_boundary, CodeView};
 use crate::arch_checker::ArchViolation;
 
 /// The Gemini JavaScript SDK packages: the current `@google/genai` and the older
@@ -93,6 +100,8 @@ enum Key {
     Absent,
     /// The options come from code this file does not show.
     NotShown,
+    /// The class is read through a receiver the file binds to no import.
+    NamespaceNotShown,
 }
 
 /// One Gemini client construction.
@@ -131,10 +140,15 @@ pub(super) fn rows(
                 client.line,
                 options_not_shown_message(client.class),
             ),
+            (Key::NamespaceNotShown, true) => not_assessed(
+                view.path,
+                client.line,
+                namespace_not_shown_message(client.class),
+            ),
             (key, false) => not_assessed(
                 view.path,
                 client.line,
-                undetermined_message(client.class, matches!(key, Key::Shown(_)), reason),
+                undetermined_message(client.class, key, reason),
             ),
             (Key::Absent, true) => continue,
         };
@@ -177,7 +191,7 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         let close = view.closing_paren(open).unwrap_or(code.len() - 1);
         let args = open..close + 1;
         let key = if unbound {
-            Key::NotShown
+            Key::NamespaceNotShown
         } else if class == GENAI_CLIENT {
             options_key(view, args)
         } else {
@@ -201,6 +215,7 @@ fn unbound_receiver_class(
     foreign: &BTreeSet<String>,
 ) -> Option<&'static str> {
     let (receiver, member) = path.split_once('.')?;
+    let member = without_default(member);
     let class = CLIENTS.iter().copied().find(|c| *c == member)?;
     let bound = bindings.namespaces.iter().any(|n| n == receiver) || foreign.contains(receiver);
     (!bound && is_identifier(receiver)).then_some(class)
@@ -266,7 +281,10 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
     });
     let settled = !may_hold_key
         && if single_identifier {
-            binding_is_settled(view, text) && view.initializer_of(text).is_some_and(plain_object)
+            binding_is_settled(view, text)
+                && view
+                    .initializer_of(text)
+                    .is_some_and(|init| !continues_past(view, init.end) && plain_object(init))
         } else {
             plain_object(first)
         };
@@ -275,6 +293,18 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
     } else {
         Key::NotShown
     }
+}
+
+/// Whether the statement goes on past `end`, where the line cut it: the next code is a lookup, a
+/// member, a call or an operator, which JavaScript joins to the line before. `++` and `--` start
+/// a statement of their own.
+fn continues_past(view: &CodeView<'_>, end: usize) -> bool {
+    let rest = view.code[end..].trim_start();
+    !rest.starts_with("++")
+        && !rest.starts_with("--")
+        && rest.starts_with([
+            '[', '(', '.', '?', '|', '&', '+', '-', '*', '/', '%', '^', '=', '<', '>',
+        ])
 }
 
 /// Whether a range is one whole object literal of plain entries: the brace that closes its first
@@ -412,6 +442,7 @@ impl Bindings {
             }),
             Some((namespace, member)) => {
                 let known = self.namespaces.iter().any(|n| n == namespace);
+                let member = without_default(member);
                 CLIENTS.iter().copied().find(|c| known && *c == member)
             }
         }
@@ -489,7 +520,55 @@ fn import_bindings(view: &CodeView<'_>) -> Bindings {
             }
         }
     }
+    read_member_aliases(view, &mut out);
     out
+}
+
+/// The member a `receiver.member` path reads once a CommonJS `default` between them is passed.
+fn without_default(member: &str) -> &str {
+    member.strip_prefix("default.").unwrap_or(member)
+}
+
+/// The names a `const`, `let` or `var` takes out of a bound module name: the class as a member or
+/// through a destructuring.
+fn read_member_aliases(view: &CodeView<'_>, out: &mut Bindings) {
+    let code = view.code.as_str();
+    let declarations = ["const", "let", "var"].into_iter().flat_map(|kw| {
+        view.word_offsets(kw)
+            .into_iter()
+            .map(move |at| at + kw.len())
+    });
+    for at in declarations {
+        let rest = code[at..].trim_start();
+        let start = code.len() - rest.len();
+        if let Some(pattern) = rest.strip_prefix('{') {
+            let Some(close) = pattern.find('}') else {
+                continue;
+            };
+            let module = bound_name(code, start + close + 2);
+            let module = module.map(|m| m.strip_suffix(".default").unwrap_or(m));
+            if module.is_some_and(|m| out.namespaces.iter().any(|n| n == m)) {
+                read_pattern_entries(&pattern[..close], out);
+            }
+        } else {
+            let len = rest.find(|c| !is_ident_char(c)).unwrap_or(rest.len());
+            let member = bound_name(code, start + len).filter(|path| path.contains('.'));
+            if let Some(class) = member.and_then(|path| out.class_of(path)) {
+                out.classes.push((rest[..len].to_string(), class));
+            }
+        }
+    }
+}
+
+/// The dotted name a binding takes, when its value is that name alone (no call, lookup or
+/// optional chain follows it). `from` is where the bound name or pattern ends.
+fn bound_name(code: &str, from: usize) -> Option<&str> {
+    let value = code[binding_equals(code.as_bytes(), from)? + 1..].trim_start();
+    let len = value
+        .find(|c: char| !(is_ident_char(c) || c == '.'))
+        .unwrap_or(value.len());
+    let after = value[len..].trim_start();
+    (len > 0 && !after.starts_with(['(', '[', '?'])).then_some(&value[..len])
 }
 
 /// The names that every import of any other package binds, so a receiver among them is known
@@ -698,17 +777,28 @@ fn options_not_shown_message(class: &str) -> String {
     )
 }
 
-fn undetermined_message(class: &str, key_shown: bool, reason: &str) -> String {
-    let what = if key_shown {
-        "is built with a key"
-    } else {
-        "is built with options that are not shown in this file"
+/// Said of a client whose class comes through a receiver the file binds to no import.
+const NAMESPACE_NOT_SHOWN: &str = "The namespace this client comes from is not shown in this file.";
+
+fn namespace_not_shown_message(class: &str) -> String {
+    format!(
+        "Not assessed: a Gemini SDK client (`{class}`) is built in code that runs in the \
+         browser. {NAMESPACE_NOT_SHOWN} Whether it holds a key that ships to every visitor is \
+         not known. If it does, move the model call behind the app's own server endpoint, rotate \
+         any key that shipped and re-run the inspection."
+    )
+}
+
+fn undetermined_message(class: &str, key: &Key, reason: &str) -> String {
+    let what = match key {
+        Key::Shown(_) => format!("is built with a key, but {reason}"),
+        Key::NamespaceNotShown => format!("is built here. {NAMESPACE_NOT_SHOWN} Also {reason}"),
+        _ => format!("is built with options that are not shown in this file, but {reason}"),
     };
     format!(
-        "Not assessed: a Gemini SDK client (`{class}`) {what}, but {reason}, so whether a key \
-         ships to every visitor is not known. If this file runs in the browser, move the model \
-         call behind the app's own server endpoint, rotate any key that shipped and re-run the \
-         inspection."
+        "Not assessed: a Gemini SDK client (`{class}`) {what}, so whether a key ships to every \
+         visitor is not known. If this file runs in the browser, move the model call behind the \
+         app's own server endpoint, rotate any key that shipped and re-run the inspection."
     )
 }
 
