@@ -93,6 +93,40 @@ Choice 10 is new:
 | 28 | FIREBASE-RULES-OWNERSHIP-1 (check in code, choice 10) | The finding says "Firebase's own update example checks `resource.data`" and does not say that another Firebase example prints the reported form. | The finding and the rule add: "One example in Firebase's guide to insecure rules prints this form. It has the same gap, because the caller chooses every value in the document they send." The severity stays high. | https://firebase.google.com/docs/rules/insecure-rules<br>https://firebase.google.com/docs/rules/basics | 2026-12-22 | 3, nothing changes |
 | 29 | SUPABASE-AUTH-REDIRECT-ALLOWLIST-1 (choice 1, now decided) | A redirect allowlist entry with a `*` or `**` in the host part is reported only for a bare `*` or a whole shared domain; a `*` on a host segment, including the project's own domain, is not. The directive and the fix recommend scoping a wildcard to a domain the project controls. | Any `*` or `**` in the host part is reported, at the rule's own severity. A `*` or `**` in the path is fine. The fix is exact origins for production and a separate Supabase project for previews; the advice to scope a wildcard to a project-owned domain is gone. The reason is only Supabase's public recommendation to set the exact redirect URL for production. | https://supabase.com/docs/guides/auth/redirect-urls | 2026-12-22 | 1 and 2, a project-owned host wildcard is no longer singled out as safe and every host wildcard is now reported |
 
+## The code cases for the run with a real model
+
+Nineteen rules change what is reported. FIREBASE-FUNCTIONS-AUTH-1 and SUPABASE-RLS-ENABLED-1 are
+decided by a check in code, so their planted code stands beside that check
+(`crates/checks/src/firebase/tests/functions.rs`, `crates/checks/src/supabase/rls_checker.rs`). A model
+judges the other 17. Each has one correct and one unsafe piece of code in
+`crates/rules/tests/fixtures/corpus_fix_supabase/`, named `<case>_right` and `<case>_unsafe`. The two
+differ by the fault, and the unsafe one uses the function the rule's text names where it names one.
+A case that ends in `config.jsonc` is a whole `supabase/config.jsonc`. Put `shared.config.toml` beside
+any other case as `supabase/config.toml`: it switches guest sessions on and the check of one function
+off, which two of the rules need to know. Put a case that ends in `sql` in `supabase/migrations/`.
+`crates/rules/tests/supabase_2027_q1_code_cases.rs` holds that every unsafe case has a fault its rule
+names and that its correct twin does not. **No model has judged them yet.**
+
+| Rule | Correct case | Expected | Unsafe case | Expected |
+|---|---|---|---|---|
+| SUPABASE-AUTH-SESSION-LIFETIME-1 | `session_lifetime_right.config.jsonc` | silent | `session_lifetime_unsafe.config.jsonc` | reported: rotation of the refresh token is off |
+| SUPABASE-EXPOSURE-SCHEMAS-1 | `exposed_schemas_right.config.jsonc` | silent | `exposed_schemas_unsafe.config.jsonc` | reported: the schema `billing` is exposed and nothing shows a review |
+| SUPABASE-AUTH-EDGE-JWT-1 | `edge_jwt_right.ts` | silent | `edge_jwt_unsafe.ts` | reported: `withSupabase` with the mode `none`, and the handler checks nothing itself |
+| SUPABASE-AUTH-ANON-SIGNIN-1 | `anon_signin_right.sql` | silent | `anon_signin_unsafe.sql` | reported: no policy looks at `is_anonymous`, and guest sessions are switched on |
+| SUPABASE-AUTH-EMAIL-CONFIRMATION-1 | `email_confirmation_right.config.jsonc` | silent | `email_confirmation_unsafe.config.jsonc` | reported: the settings pushed to production leave confirmation off |
+| SUPABASE-AUTH-PASSWORD-POLICY-1 | `password_policy_right.config.jsonc` | silent | `password_policy_unsafe.config.jsonc` | reported: six characters and no other demand |
+| SUPABASE-EXPOSURE-MATVIEW-1 | `matview_right.sql` | silent | `matview_unsafe.sql` | reported: a `security_invoker` view over a materialized view that signed in users may read |
+| SUPABASE-RLS-DISABLED-NOT-RESTORED-1 | `rls_restored_right.sql` | silent | `rls_restored_unsafe.sql` | reported: the table that is enabled again is another one |
+| SUPABASE-STORAGE-OBJECT-POLICY-1 | `object_policy_right.sql` | silent | `object_policy_unsafe.sql` | reported: `anon` may write to the fixed folder `uploads` |
+| SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1 | `upload_constraints_right.ts` | silent | `upload_constraints_unsafe.ts` | reported: `createBucket` without either limit, checked in the app only |
+| SUPABASE-AUTH-USERS-EXPOSED-1 | `users_exposed_right.sql` | silent | `users_exposed_unsafe.sql` | reported: a view with the rights of its owner lists every account |
+| SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 | `secret_key_right.ts` | silent | `secret_key_unsafe.ts` | reported: a client with a secret key deletes any invoice for anyone |
+| SUPABASE-AUTH-GETSESSION-SERVER-1 | `getsession_proxy_right.ts` | silent | `getsession_proxy_unsafe.ts` | reported: `proxy.ts` lets a caller in on `getSession()` |
+| SUPABASE-STORAGE-PUBLIC-BUCKET-1 | `public_bucket_right.config.jsonc` | silent | `public_bucket_unsafe.config.jsonc` | reported: the bucket with the invoices is public |
+| SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 | `realtime_payload_right.ts` | silent | `realtime_payload_unsafe.ts` | reported: the whole ticket is sent, with the internal note, and the page hides it |
+| SUPABASE-AUTH-MFA-PRIVILEGED-1 | `mfa_level_right.ts` | silent | `mfa_level_unsafe.ts` | reported: the call has no token and `nextLevel` is compared |
+| SUPABASE-AUTH-REDIRECT-ALLOWLIST-1 | `redirect_allowlist_right.config.jsonc` | silent | `redirect_allowlist_unsafe.config.jsonc` | reported: a `*` in the host part |
+
 ## Choices for the owner
 
 Built: 1 (withdrawn as a choice, see row 29), 8, 10 and 12. The others wait.

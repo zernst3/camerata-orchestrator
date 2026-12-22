@@ -1,0 +1,10 @@
+{
+  // Pushed to the production project with `supabase config push`.
+  "project_id": "acme-app",
+  "auth": {
+    "email": {
+      "enable_signup": true,
+      "enable_confirmations": false
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "project_id": "acme-app",
+  "api": {
+    "enabled": true,
+    "schemas": ["public", "storage", "graphql_public", "billing"]
+  }
+}
