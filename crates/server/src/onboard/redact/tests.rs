@@ -615,7 +615,10 @@ fn the_deep_report_export_redacts_the_lens_prose_it_reads_from_the_job_store() {
     for shape in WIRE_SHAPES {
         let p = planted(*shape);
         let markdown = crate::deep_report_markdown(deep_report_carrying(&p), true);
-        assert!(markdown.contains("Deep Compliance"), "it still renders");
+        assert!(
+            markdown.contains("Deep Security Review"),
+            "it still renders"
+        );
         assert!(!leaked(&markdown, &p), "{shape:?} leaked in the export");
         assert!(
             detect_secrets(&markdown).is_empty(),

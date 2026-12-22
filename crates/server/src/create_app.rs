@@ -215,6 +215,20 @@ pub async fn run_create_app(
     transport: &dyn HttpTransport,
     pusher: &dyn RepoPusher,
 ) -> Result<serde_json::Value, String> {
+    run_create_app_error(state, reqs, transport, pusher)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The same flow as [`run_create_app`], keeping the error as an `anyhow::Error` so a delivery
+/// refusal raised later by the pusher stays findable with [`crate::client_delivery::refusal_in`]
+/// and the route can answer its `409` refusal body.
+pub(crate) async fn run_create_app_error(
+    state: &crate::AppState,
+    reqs: camerata_scaffold::AppRequirements,
+    transport: &dyn HttpTransport,
+    pusher: &dyn RepoPusher,
+) -> anyhow::Result<serde_json::Value> {
     match camerata_scaffold::choose_strategy(&reqs) {
         camerata_scaffold::ScaffoldStrategy::FromScratch { reason } => Ok(serde_json::json!({
             "ok": true,
@@ -222,10 +236,48 @@ pub async fn run_create_app(
             "reason": reason,
         })),
         camerata_scaffold::ScaffoldStrategy::Skeleton => {
-            scaffold_and_register(state, reqs, transport, pusher)
-                .await
-                .map_err(|e| e.to_string())
+            scaffold_and_register(state, reqs, transport, pusher).await
         }
+    }
+}
+
+/// The Create App guard (#785): refuses when the active project is a client engagement or when
+/// the project store cannot be read. With no active project and a readable store it passes, so
+/// the app's own internal project can be made.
+pub fn refuse_create_app(state: &crate::AppState) -> Result<(), crate::client_delivery::Refusal> {
+    if state.projects().active().is_some() {
+        crate::client_delivery::refuse_client_delivery(state.projects(), None)
+    } else if state.projects().repo_listing("owner/repo").is_none() {
+        Err(crate::client_delivery::Refusal(
+            crate::governed_push::HoldReason::EngagementUnknown,
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// The scaffold writes its templates over whatever is there, so a folder that holds anything (an
+/// app made earlier under this name, with work not yet committed) is refused before a file is
+/// written. So is a folder that cannot be read: it cannot be said to be empty.
+async fn refuse_a_folder_that_holds_files(
+    target_dir: &std::path::Path,
+    name: &str,
+) -> anyhow::Result<()> {
+    let held = match tokio::fs::read_dir(target_dir).await {
+        Ok(mut entries) => entries.next_entry().await.map(|entry| entry.is_some()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    let folder = target_dir.display();
+    match held {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(anyhow::anyhow!(
+            "the folder for \"{name}\" is not empty: {folder}. Nothing was written. Pick another \
+             name or move that folder away first."
+        )),
+        Err(e) => Err(anyhow::anyhow!(
+            "the folder for \"{name}\" cannot be read: {folder} ({e}). Nothing was written."
+        )),
     }
 }
 
@@ -239,14 +291,7 @@ async fn scaffold_and_register(
     // engagement; the pusher checks again before the push.
     // An unreadable project store refuses too: the new project could not be recorded, and the
     // guard could not tell whose repository this is.
-    if state.projects().active().is_some() {
-        crate::client_delivery::refuse_client_delivery(state.projects(), None)?;
-    } else if state.projects().repo_listing("owner/repo").is_none() {
-        return Err(crate::client_delivery::Refusal(
-            crate::governed_push::HoldReason::EngagementUnknown,
-        )
-        .into());
-    }
+    refuse_create_app(state)?;
     let root = state.settings().workspace_root().ok_or_else(|| {
         anyhow::anyhow!(
             "no workspace folder is set. Pick a workspace folder first (Settings → Workspace), then try again."
@@ -270,6 +315,7 @@ async fn scaffold_and_register(
     let package_name = reqs.package_name();
     let repo_slug = format!("{login}/{package_name}");
     let target_dir = crate::workspace::repo_dir(std::path::Path::new(&root), &repo_slug);
+    refuse_a_folder_that_holds_files(&target_dir, &display_name(&reqs)).await?;
 
     camerata_scaffold::scaffold_skeleton(&reqs, &target_dir)
         .map_err(|e| anyhow::anyhow!("scaffold failed: {e}"))?;
@@ -644,5 +690,85 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| e.kind == "app_scaffolded" && e.run_id == project_id));
+    }
+
+    // ── run_create_app: a folder that already holds something is never written over ───
+
+    /// A state ready for the skeleton flow, over a fresh workspace folder.
+    fn state_over_a_workspace() -> (crate::AppState, tempfile::TempDir) {
+        let state = crate::AppState::seeded();
+        state
+            .credential_store
+            .set(crate::credentials::GITHUB_TOKEN, "ghp_test_token")
+            .expect("set token");
+        let workspace = tempfile::tempdir().expect("tempdir");
+        state
+            .settings()
+            .set_workspace_root(Some(workspace.path().to_string_lossy().into_owned()));
+        (state, workspace)
+    }
+
+    fn trip_planner() -> camerata_scaffold::AppRequirements {
+        camerata_scaffold::AppRequirements {
+            name: "Trip Planner".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_app_folder_that_holds_files_is_refused_and_left_as_it_was() {
+        let (state, workspace) = state_over_a_workspace();
+        let app_dir = workspace.path().join("zernst3").join("trip_planner");
+        std::fs::create_dir_all(app_dir.join("src")).expect("app folder");
+        std::fs::write(app_dir.join("src/app.rs"), "// uncommitted work\n").expect("plant");
+        // The code host would answer that the name is taken, after the files were written.
+        let transport = FakeTransport::new()
+            .on("GET", "api.github.com/user", 200, r#"{"login":"zernst3"}"#)
+            .on("POST", "api.github.com/user/repos", 422, "{}");
+        let pusher = NoopRepoPusher::new();
+        let projects_before = state.projects().list().len();
+
+        let err = run_create_app(&state, trip_planner(), &transport, &pusher)
+            .await
+            .expect_err("a folder that holds files is refused");
+
+        assert_eq!(
+            std::fs::read_to_string(app_dir.join("src/app.rs")).expect("still there"),
+            "// uncommitted work\n",
+            "the operator's file is untouched"
+        );
+        assert!(
+            !app_dir.join("Cargo.toml").exists(),
+            "no template was written"
+        );
+        assert!(err.contains("Trip Planner"), "names the app: {err}");
+        assert!(err.contains("not empty"), "says why: {err}");
+        assert!(
+            transport
+                .recorded_calls()
+                .iter()
+                .all(|(method, _, _)| method != "POST"),
+            "no repository was asked for"
+        );
+        assert!(pusher.calls.lock().unwrap().is_empty());
+        assert_eq!(state.projects().list().len(), projects_before);
+    }
+
+    #[tokio::test]
+    async fn an_empty_app_folder_is_used() {
+        let (state, workspace) = state_over_a_workspace();
+        let app_dir = workspace.path().join("zernst3").join("trip_planner");
+        std::fs::create_dir_all(&app_dir).expect("app folder");
+
+        run_create_app(
+            &state,
+            trip_planner(),
+            &github_transport(),
+            &NoopRepoPusher::new(),
+        )
+        .await
+        .expect("an empty folder holds nothing to lose");
+
+        assert!(app_dir.join("Cargo.toml").is_file());
     }
 }

@@ -169,6 +169,13 @@ impl EslintRunShape {
     }
 }
 
+/// The tool's own fix word recorded on a row: whether the tool offered a fix its auto-fix
+/// applies, except that a linter's security check is never tool-fixable, even when the tool
+/// offered a safe fix.
+fn tool_fixable_word(tool: ScanTool, rule_id: &str, offered: bool) -> Option<bool> {
+    Some(offered && !crate::lint_rule_is_security(tool.name(), rule_id))
+}
+
 /// Parse `eslint --format json` into preview [`Finding`]s.
 ///
 /// # Why the BUILT-IN json formatter and not SARIF (W6 / C11)
@@ -236,7 +243,7 @@ pub fn parse_eslint_json(repo: &str, json: &str) -> anyhow::Result<(Vec<Finding>
                 .unwrap_or("")
                 .to_string();
             let line = msg.get("line").and_then(|l| l.as_u64()).unwrap_or(0) as usize;
-            out.push(preview_finding(
+            let mut finding = preview_finding(
                 repo,
                 ScanTool::Eslint,
                 path,
@@ -244,7 +251,14 @@ pub fn parse_eslint_json(repo: &str, json: &str) -> anyhow::Result<(Vec<Finding>
                 rule_id,
                 severity,
                 &message,
-            ));
+            );
+            // ESLint's own `fix` object is the fix `--fix` applies; a suggestion alone is not.
+            finding.tool_fixable = tool_fixable_word(
+                ScanTool::Eslint,
+                rule_id,
+                msg.get("fix").is_some_and(|f| f.is_object()),
+            );
+            out.push(finding);
         }
         if fatal_here {
             shape.files_unparseable += 1;
@@ -275,17 +289,44 @@ pub fn parse_ruff_json(repo: &str, json: &str) -> anyhow::Result<Vec<Finding>> {
             .unwrap_or(0) as usize;
         // Ruff's `S*` (flake8-bandit) are security; treat as medium by default —
         // the preview is advisory, severity is indicative.
-        out.push(preview_finding(
-            repo,
+        let mut finding =
+            preview_finding(repo, ScanTool::Ruff, path, line, code, "medium", message);
+        // `ruff check --fix` applies only the fixes Ruff marks safe.
+        finding.tool_fixable = tool_fixable_word(
             ScanTool::Ruff,
-            path,
-            line,
             code,
-            "medium",
-            message,
-        ));
+            d.get("fix")
+                .and_then(|fix| fix.get("applicability"))
+                .and_then(|a| a.as_str())
+                .is_some_and(|a| a.eq_ignore_ascii_case("safe")),
+        );
+        out.push(finding);
     }
     Ok(out)
+}
+
+/// Whether a rustc diagnostic message carries a suggestion marked `MachineApplicable` with a
+/// replacement text, in its own spans or in any child diagnostic's spans.
+fn has_machine_applicable_suggestion(msg: &serde_json::Value) -> bool {
+    let span_is_machine_applicable = |span: &serde_json::Value| {
+        span.get("suggestion_applicability")
+            .and_then(|a| a.as_str())
+            == Some("MachineApplicable")
+            && span
+                .get("suggested_replacement")
+                .and_then(|r| r.as_str())
+                .is_some()
+    };
+    if msg
+        .get("spans")
+        .and_then(|s| s.as_array())
+        .is_some_and(|spans| spans.iter().any(span_is_machine_applicable))
+    {
+        return true;
+    }
+    msg.get("children")
+        .and_then(|c| c.as_array())
+        .is_some_and(|children| children.iter().any(has_machine_applicable_suggestion))
 }
 
 /// Parse `cargo clippy --message-format=json` into preview [`Finding`]s. Clippy
@@ -350,15 +391,15 @@ pub fn parse_clippy_json(repo: &str, ndjson: &str) -> anyhow::Result<Vec<Finding
                 (path, line)
             })
             .unwrap_or_else(|| (crate::onboard::placeholder_paths::REPO_PATH.to_string(), 0));
-        out.push(preview_finding(
-            repo,
+        let mut finding =
+            preview_finding(repo, ScanTool::Clippy, &path, line_no, code, level, &text);
+        // `cargo clippy --fix` applies only a suggestion rustc marks machine applicable.
+        finding.tool_fixable = tool_fixable_word(
             ScanTool::Clippy,
-            &path,
-            line_no,
             code,
-            level,
-            &text,
-        ));
+            has_machine_applicable_suggestion(msg),
+        );
+        out.push(finding);
     }
     Ok(out)
 }

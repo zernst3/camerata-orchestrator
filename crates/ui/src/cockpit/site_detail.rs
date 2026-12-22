@@ -335,6 +335,11 @@ pub(crate) fn SiteDetailView(
             if has_form(EditField::Fix) {
                 EditFormFor { field: EditField::Fix, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
+            // #762: the framework references the client reads under this finding, with the
+            // disclaimer. Read only; an unmapped row draws nothing here.
+            if row.framework_references.is_some() {
+                super::framework_refs::FrameworkRefs { shown: super::framework_refs::RefsShown::of(row.framework_references.clone()) }
+            }
             FieldRow { kept: gone.stale_edit(EditField::FixType), state: fix_type, editable: !thrown_out, on_event }
             if has_form(EditField::FixType) {
                 EditFormFor { field: EditField::FixType, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
