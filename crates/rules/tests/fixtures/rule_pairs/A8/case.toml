@@ -1,0 +1,29 @@
+entry = "A8"
+
+[[says]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+in = "finder"
+silent = ["An event whose signature the provider's own library has checked counts as validated", "Metadata that the app's own server set on its own checkout session, for its own order and with its own prices, is no input"]
+reported = ["Its free fields that a customer can fill do not", "the handler looks the record up and compares the amount and the currency"]
+
+[[says]]
+rule = "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"
+in = "finder"
+silent = ["An event whose signature the provider's own library has checked counts as validated", "Metadata that the app's own server set on its own checkout session, for its own order and with its own prices, is no input"]
+reported = ["Its free fields that a customer can fill do not", "the handler looks the record up and compares the amount and the currency"]
+
+[[app]]
+folder = "a_paid_invoice"
+silent_for = ["ARCH-BOUNDARY-VALIDATION-1", "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"]
+
+[[app]]
+folder = "metadata_of_our_own_checkout"
+silent_for = ["ARCH-BOUNDARY-VALIDATION-1", "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"]
+
+[[app]]
+folder = "the_reference_of_a_payment_link"
+
+[[app.report]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+file = "src/hooks.ts"
+at = "await markPaid(session.client_reference_id)"
