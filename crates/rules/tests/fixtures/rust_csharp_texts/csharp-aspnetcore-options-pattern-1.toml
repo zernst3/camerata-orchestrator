@@ -1,0 +1,16 @@
+rule = "CSHARP-ASPNETCORE-OPTIONS-PATTERN-1"
+gone = [
+    "ValidateOnStart() or ValidateDataAnnotations()",
+]
+
+[[silent]]
+code = "var pageSize = builder.Configuration.GetValue<int>(\"PageSize\", 50); // optional, in Program.cs"
+because = "A documented default for an optional setting is fine"
+
+[[reported]]
+code = "service: _config.GetValue(\"Payment:ApiUrl\", \"http://localhost:5000\")"
+because = "with hardcoded fallbacks for settings the service cannot run without"
+
+[[reported]]
+code = "service: _config[\"Smtp:Host\"]"
+because = "outside of Program.cs are forbidden"
