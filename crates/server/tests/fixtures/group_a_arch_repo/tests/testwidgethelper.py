@@ -1,2 +1,2 @@
-def check_widget_helper():
-    return True
+def test_widget_helper():
+    assert True
