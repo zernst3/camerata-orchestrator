@@ -1,5 +1,5 @@
 id = "SEC-NO-VENDOR-TOKEN-1"
-version = 6
+version = 7
 title = "Secret keys and tokens of AWS, GitHub, Slack, Stripe, Google, Anthropic and Supabase are never written into the source code"
 domain = "universal"
 layer = "universal"
@@ -87,7 +87,7 @@ made-up value or a stand-in for the service. Verify by searching the code for th
 using the integration once in a test environment.
 """
 effort = "low"
-finding_headline = "Your `<path>` file contains a <secret-kind>."
+finding_headline = "Your `<path>` file contains <a:secret-kind>."
 finding_detail = """
 Anyone who can read this code, including everyone who has ever cloned the repository, may be able to
 use this key to act as your application at the service it belongs to. The key was found in `<path>`,
