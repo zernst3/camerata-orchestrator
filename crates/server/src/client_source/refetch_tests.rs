@@ -367,7 +367,7 @@ async fn refetch_refuses_without_a_token_a_bad_sha_and_an_unknown_repo() {
         no_token["message"],
         "No GitHub token is set. Add one under Credentials."
     );
-    let (_, probe) = call(&fx, "GET", "remote", None).await;
+    let (_, probe) = call(&fx, "POST", "remote", None).await;
     assert_eq!(probe["code"], "no_token");
 
     let resp = crate::router(fx.state.clone())

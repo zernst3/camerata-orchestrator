@@ -2870,7 +2870,7 @@ not call it before they are there.
 - **What nobody looks for yet is said.** `looked_for()` in `mod.rs` lists the kinds this module
   reads. Add a kind there together with its reader.
 - **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
-  counted in steps, and a test holds the steps for 20,000 files.
+  counted in steps, and a test holds the steps for 20,000 source files.
 - **To name one more outside service**, add a row to `COMPANIES` with its packages and its hosts. A
   library that is not in the table is not named, because the code does not say that it talks to a
   company.
@@ -12537,8 +12537,10 @@ synchronous), so a fixture that passes on a laptop proves nothing about it.
   `test_git.rs`), and never under CI: with the `CI` variable set a missing marker panics. A test
   (`test_git::tests::on_ci_the_probe_finds_a_git_that_runs_fsmonitor_commands`) asserts under CI that
   the probe is true, so it cannot rot into an always-skip. The scan refuses a marked spawn that
-  carries `DETERMINISTIC_GIT` or `core.fsmonitor`. The exemptions are
-  pinned: each of the four listed files (the three tests' files and `test_git.rs`) carries exactly one
+  carries `DETERMINISTIC_GIT` or `core.fsmonitor`. One more spawn is marked
+  `quiet-git-exempt(plain-step)`: the control of `tests/network_steps.rs`, a git without the app's
+  settings that starts the programs the app's own network step must not start. The exemptions are
+  pinned: each of the five listed files (the four tests' files and `test_git.rs`) carries exactly one
   marker and no other file carries any, which the scan's self-test counts, so a second marker, or one
   in another file, fails until `EXEMPT_MARKS` in the scan and this list are changed together.
 - **The scan.** `camerata-test-env/tests/quiet_git_fixtures.rs` fails when a literal git spawn in test

@@ -49,7 +49,7 @@ struct Kept {
 }
 
 pub(super) struct Builder {
-    repository: String,
+    repo: String,
     parts: BTreeMap<PartId, Kept>,
     links: Vec<Link>,
     gaps: BTreeMap<GapKey, NotDetermined>,
@@ -69,9 +69,9 @@ pub(super) struct Collected {
 }
 
 impl Builder {
-    pub(super) fn new(repository: &str) -> Self {
+    pub(super) fn new(repo: &str) -> Self {
         Builder {
-            repository: repository.to_string(),
+            repo: repo.to_string(),
             parts: BTreeMap::new(),
             links: Vec::new(),
             gaps: BTreeMap::new(),
@@ -105,7 +105,7 @@ impl Builder {
         let (whole_name, _) = clean_whole(found.name);
         let id = PartId::derive(&PartKey {
             kind: &found.kind,
-            repository: &self.repository,
+            repository: &self.repo,
             home: found.home,
             system: found.apart,
             name: &whole_name,
@@ -138,7 +138,7 @@ impl Builder {
             id: id.clone(),
             kind: found.kind,
             name,
-            repository: self.repository.clone(),
+            repository: self.repo.clone(),
             service: None,
             system: found.system.map(str::to_string),
             at: found.at.clone(),
@@ -183,7 +183,7 @@ impl Builder {
             part_kind: gap.part_kind,
             subject,
             at: gap.at,
-            ..NotDetermined::new(&self.repository, gap.reason)
+            ..NotDetermined::new(&self.repo, gap.reason)
         };
         self.gaps.insert(key, entry);
     }
@@ -193,7 +193,7 @@ impl Builder {
         if self.over > 0 {
             not_determined.push(NotDetermined {
                 count: self.over,
-                ..NotDetermined::new(&self.repository, NotDeterminedReason::LimitReached)
+                ..NotDetermined::new(&self.repo, NotDeterminedReason::LimitReached)
             });
         }
         let parts = self

@@ -64,6 +64,7 @@ graph TD
     agent --> api_types
     agent --> core
     app_core --> fleet
+    checks --> api_types
     checks --> rules
     cli --> client
     cli --> server
