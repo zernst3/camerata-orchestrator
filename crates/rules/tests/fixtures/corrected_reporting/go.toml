@@ -1,0 +1,8 @@
+[[case]]
+rule = "GO-NO-GOROUTINE-GLOBALS-1"
+correct = "var (service map[string]net.Addr; serviceMu sync.Mutex), with every access between Lock and Unlock"
+correct_text = "guarded by a mutex, atomic operations or channels"
+unsafe = "var service map[string]net.Addr, written by two handlers without a lock"
+unsafe_text = "Mutable state is not stored in package-level variables without synchronization."
+not_a_fault = "sync-globals-minimally"
+gone = ["thread-local", "Mutable state is never stored in package-level variables", "off the package level entirely"]
