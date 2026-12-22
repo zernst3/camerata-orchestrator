@@ -88,3 +88,11 @@ correct_text = "Several assertions on that one outcome are fine."
 unsafe = "service.place(cart); assertThat(orders).hasSize(1); service.cancel(id); assertThat(orders).isEmpty();"
 unsafe_text = "Do not mix multiple Act invocations in one test body."
 gone = ["flags tests with too many assertions, indicating", "should be split. Tests with excessive", "will flag these"]
+
+[[case]]
+rule = "JAVA-TESTING-INTEGRATION-TEST-LOCATION-1"
+correct = "class ReportWriterTest { @TempDir Path dir; @Test void writesFile() { ... } }"
+correct_text = "A test that only writes to a temporary directory, for example with JUnit's @TempDir, is a unit test."
+unsafe = "class OrderRepositoryTest { static PostgreSQLContainer<?> db = ...; } without the suffix and without the tag"
+unsafe_text = "Name integration test classes, those that need a database, an HTTP endpoint or a message broker, with the IT suffix"
+gone = ["tagExpression", "message broker, file system", "to exclude *IT.java files", "without any custom configuration"]
