@@ -4,7 +4,9 @@
 //!
 //! These are guards `G1` (tests, fixtures, mocks, stories, e2e), `G2` (declaration files),
 //! `G3` (root-level, dot-dir and config-shaped files), `G11` (generated markers) and `G12`
-//! (the `keep-file:` marker) of the design spec.
+//! (the `keep-file:` marker) of the design spec, plus what the text of ARCH-DEAD-CODE-1 names as
+//! correct: helpers for tests, components copied in from a library, table definitions a migration
+//! tool reads, and any comment at the top that says how the file is loaded or why it is kept.
 
 use crate::extract::paths::is_test_path;
 
@@ -145,4 +147,168 @@ pub(super) fn has_keep_marker(content: &str) -> bool {
         line.find("keep-file:")
             .is_some_and(|i| !line[i + "keep-file:".len()..].trim().is_empty())
     })
+}
+
+/// Folders and file marks of helpers, mocks and fixtures for tests, beyond [`is_test_file`].
+pub(super) fn is_test_support(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let mut segments: Vec<&str> = lower.split('/').collect();
+    let file = segments.pop().unwrap_or("");
+    segments.iter().any(|s| {
+        matches!(
+            *s,
+            "mocks"
+                | "mock"
+                | "testing"
+                | "test-utils"
+                | "test_utils"
+                | "testutils"
+                | "test-helpers"
+                | "test_helpers"
+                | "test-support"
+                | "test_support"
+        )
+    }) || [".mock.", ".mocks.", ".fixture.", ".fixtures."]
+        .iter()
+        .any(|mark| file.contains(mark))
+}
+
+/// Ready-made components a tool such as shadcn/ui copies into `components/ui`: a set of them is
+/// kept although not every one is used yet.
+pub(super) fn is_copied_component(path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').collect();
+    segments
+        .windows(3)
+        .any(|w| w[0].eq_ignore_ascii_case("components") && w[1].eq_ignore_ascii_case("ui"))
+}
+
+/// Calls and markers that define a database table: Drizzle, TypeORM, SQLAlchemy, Django and
+/// SQLModel. A migration tool reads such a file by its folder, so no import shows it.
+const TABLE_DEFINITIONS: &[&str] = &[
+    "pgTable(",
+    "mysqlTable(",
+    "sqliteTable(",
+    "TableCreator(",
+    "pgEnum(",
+    "pgView(",
+    "@Entity(",
+    "__tablename__",
+    "(models.Model)",
+    "table=True",
+];
+
+pub(super) fn defines_a_database_table(content: &str) -> bool {
+    TABLE_DEFINITIONS.iter().any(|m| content.contains(m))
+}
+
+/// How many leading lines a comment about the file's use is read from.
+const COMMENT_LINES: usize = 20;
+
+/// Phrases (lowercase) of a comment that says how a file is loaded or why it is kept.
+const USE_PHRASES: &[&str] = &[
+    "loaded by",
+    "loaded from",
+    "loaded via",
+    "loaded through",
+    "loads this",
+    "imported by",
+    "used by",
+    "used from",
+    "run by",
+    "run with",
+    "run via",
+    "run from",
+    "runs as",
+    "executed by",
+    "started by",
+    "starts this",
+    "starts it",
+    "invoked by",
+    "called by",
+    "called from",
+    "triggered by",
+    "registered by",
+    "registered in",
+    "registered as",
+    "discovered by",
+    "picked up by",
+    "injected",
+    "referenced by",
+    "referenced from",
+    "required by",
+    "consumed by",
+    "read by",
+    "kept for",
+    "kept as",
+    "kept because",
+    "kept so",
+    "kept until",
+    "keep this file",
+    "do not delete",
+    "don't delete",
+    "do not remove",
+    "don't remove",
+    "entry point",
+    "entrypoint",
+    "usage:",
+];
+
+/// Words (lowercase) that turn such a phrase round: `no longer loaded by`, `not used by`.
+const DISUSE_WORDS: &[&str] = &[
+    "no longer",
+    "not ",
+    "n't ",
+    "never",
+    "nothing",
+    "nobody",
+    "unused",
+];
+
+/// Whether a comment at the top of the file says how it is loaded or why it is kept. Text in the
+/// code itself, and a phrase that says the file is no longer used, do not count.
+pub(super) fn says_how_it_is_used(content: &str) -> bool {
+    head_comment_lines(content).iter().any(|line| {
+        USE_PHRASES.iter().any(|phrase| {
+            line.find(phrase).is_some_and(|at| {
+                phrase.contains("not ")
+                    || phrase.contains("n't ")
+                    || !DISUSE_WORDS.iter().any(|w| line[..at].contains(w))
+            })
+        })
+    })
+}
+
+/// The comment and docstring lines (lowercase) among the first [`COMMENT_LINES`] lines, up to the
+/// first line of code. A directive such as `'use client'` is no code here.
+fn head_comment_lines(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // The text that ends the block comment or docstring the loop is in.
+    let mut until: Option<&str> = None;
+    for line in content.lines().take(COMMENT_LINES) {
+        let trimmed = line.trim();
+        if let Some(end) = until {
+            out.push(trimmed.to_ascii_lowercase());
+            if trimmed.contains(end) {
+                until = None;
+            }
+            continue;
+        }
+        let block = [("/*", "*/"), ("\"\"\"", "\"\"\""), ("'''", "'''")]
+            .into_iter()
+            .find(|(start, _)| trimmed.starts_with(start));
+        if let Some((start, end)) = block {
+            out.push(trimmed.to_ascii_lowercase());
+            if !trimmed[start.len()..].contains(end) {
+                until = Some(end);
+            }
+        } else if trimmed.starts_with("//") || trimmed.starts_with('#') {
+            out.push(trimmed.to_ascii_lowercase());
+        } else if !(trimmed.is_empty()
+            || trimmed.starts_with("'use ")
+            || trimmed.starts_with("\"use "))
+        {
+            break;
+        }
+    }
+    out
 }
