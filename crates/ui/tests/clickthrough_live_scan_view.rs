@@ -229,20 +229,11 @@ fn a_rate_limit_wait_shows_as_a_wait_with_its_retry_time_and_goes_when_the_retry
         .store(RATE_LIMIT_SECS, Ordering::SeqCst);
     server.finder.hiccups_left.store(1, Ordering::SeqCst);
 
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
+    stack.propose_rules();
+    stack.press_inspect_button();
+    stack.wait_for_start_on();
     assert_eq!(stack.js(WATCH_WAIT), json!(true), "the watcher is in place");
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
 
     // The provider asked to wait: the live view says so, and when the retry goes out.
     stack.wait_for(
