@@ -2467,6 +2467,20 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
   folder. A parent folder is made only when the job says the operator accepted it (`create_parent`)
   and is removed again (`remove_dir`, empty folders only) if the clone fails. `CloneError` has one
   fixed sentence per case (`message`) and a stable `code`.
+- `update.rs` (#1197): `fetch_all_branches` brings an existing clone up to date the same way the clone
+  is made: in process, against the plain address, every branch into `refs/remotes/origin/*`, the
+  token answering the credential request from memory. The fetch also reports the branches the
+  remote advertised in this fetch (`fetch_all_branches_reporting`), not the clone's leftover
+  `refs/remotes/origin/*` refs (nothing prunes them). A failure is one of three fixed sentences
+  (token not accepted, no such repository, not reached or not saved here), chosen from
+  `classify_git_failure` of the scrubbed message, so no text of the library reaches the caller (the
+  scrubbed text is logged). Moving a remote branch writes a reflog entry, which needs a committer,
+  so the handle gets gitoxide's generic fallback identity in memory when the machine has none
+  (never written to `.git/config`); `update_tests.rs` opens the clone
+  with no git configuration at all to prove it. After a fetch the clone's `.git` folder (except
+  `objects`) is searched for the token; a clone that already holds it (an old hand-made clone with
+  the token in `.git/config`) is not moved forward and the sentence says `{repo} was not updated`
+  and why.
 - `token_guard.rs`: `Token` (its `Debug` prints `Token([hidden])`, it has no `Display`), `scrub` (masks
   the token raw, percent-encoded and base64 forms, plus `camerata_secrets::redact_str`) and
   `contains_token`.
@@ -2488,8 +2502,32 @@ process (gitoxide, the same `gix` the re-fetch uses) so no `git` program is need
 https (`token_may_travel`) and, in tests, to a loopback remote (the `test-support` feature turns on
 `gix-transport`'s `http-client-insecure-credentials`). Every message passes through `scrub`, a panic or
 join failure message too, and after the clone the `.git` folder (except `objects`) is searched for the
-token: a clone that holds it is discarded. `workspace::clone_or_pull`, the older re-fetch path, still
-puts the token in its request address (#1197); this module does not use it.
+token: a clone that holds it is discarded.
+
+`workspace::clone_or_pull` (the readiness gate's clone, and the one behind Clone / update all repos
+and the apply step) uses this module since #1197: a repository that is not on disk goes through
+`clone_repo`, one that is goes through `workspace::update_existing_clone`, which runs
+`update::fetch_all_branches_reporting` and then `fast_forward_current_branch` (`git merge --ff-only
+refs/remotes/origin/<branch>`, local, given no token). `workspace::refresh_resolved`, which Clone /
+update all repos runs for a repository that is already linked (an override path or the standard
+layout), goes through the same `update_existing_clone`, so that half of the button keeps the token
+off the command line too and says `not updated` and why instead of keeping `clean`. So the token is on no command line, in no environment variable and in no URL on this path. A
+failed update is said in the checkout's status line (`... not updated`) and its line never keeps
+`clean`. The fast-forward follows the checked-out branch's namesake on `origin`; the old command
+followed the remote's default branch. A branch `origin` did not advertise in this fetch is left as
+it is and the status says `not updated: origin has no branch <name>`, even when an old
+`refs/remotes/origin/<name>` ref is still on disk. A detached HEAD says `not updated: HEAD is
+detached`, and a branch git cannot name says `not updated: the checked-out branch could not be
+read`. A refused fast-forward (a diverged branch or a dirty working tree) leaves the folder as it
+is and the status says `not updated: <reason>`: divergence is decided by `git merge-base
+--is-ancestor`, never by searching git's message, which lists the paths it would overwrite (a file
+named `docs/divergence.md` is reported as uncommitted changes). Any other refusal shows git's first
+line after it is scrubbed of the token. The other network steps of
+`workspace.rs` (`pull_branch` behind the git pull route, `fetch_branch`, `fetch_all`, push) still put
+the token in the address of the one `git` command. In a test build `github_remote_url` maps the plain
+address through `workspace::test_seams::rewrite_remote` to a `TestRemote`;
+`test_seams::started_commands` records every command line and environment value `workspace::git`
+set, so a test can search them.
 
 **UI.** `crates/ui/src/cockpit/scan/repo_address.rs` is the address row under the folder picker. It polls
 the job every 300 ms through `crates/ui-core/src/add_by_address.rs` (the readers, the progress line and
@@ -2498,8 +2536,17 @@ workspace setting only when accepted. A clone that ends adds the repository thro
 `/api/repo-path` save as a picked folder, so its notices (inside a repository, a changed shared folder)
 apply unchanged.
 
-**Tests.** `add_by_url/*_tests.rs` (engine, store, routes), the component tests in
-`repo_address_tests.rs`, and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
+**Tests.** `workspace_token_tests.rs` (#1197: the made-up token searched for in every command line
+and environment, in the requests, in the clone's files, in the log and in each failure's text, for the
+clone, the pull, a bad address, refused credentials, an unreachable host, an existing folder, a
+branch with no namesake on origin, a detached HEAD, a branch that cannot be read, a diverged branch,
+uncommitted changes to a file named `docs/divergence.md`, a refused merge that falls back to git's
+first line, each return of `fast_forward_failure_reason`, an old clone whose `.git/config` holds the
+token and a repository the remote answers 404 for; `workspace_refresh_token_tests.rs` searches the same
+places after `refresh_resolved` updates a linked clone, is refused the token and finds the host
+unreachable, with every other https address sent to a closed local port),
+`add_by_url/*_tests.rs` (engine, store, routes), the component tests in
+`repo_address_tests.rs` and the click-through `crates/ui/tests/clickthrough/add_by_url.rs` (a clone from
 a local test remote, then each error, each checked for a left-behind folder and for the made-up token in
 files, page text and request addresses).
 
@@ -11596,9 +11643,11 @@ workspace root. Each repo clones to `<workspace_root>/<owner>/<repo>`. Git is
 driven by shelling out to the system `git` binary (gets the user's credentials
 and SSH config for free).
 
-Token safety: `authed_url` (for transient clone/fetch/push) embeds the
+Token safety: `authed_url` (for transient branch fetch, pull and push) embeds the
 `x-access-token` in the URL but is never written to `.git/config`. `clean_url`
-(the token-free HTTPS remote) is what persists on disk.
+(the token-free HTTPS remote) is what persists on disk. `clone_or_pull` and `refresh_resolved` do not use
+`authed_url`: they clone and fetch in process and hand the token over in memory (#1197, see
+"Adding a repository by GitHub address").
 
 Key functions:
 - `repo_dir(root, repo)` — `root.join(repo)` (so `<root>/owner/repo`).

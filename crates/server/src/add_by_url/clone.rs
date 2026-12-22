@@ -172,7 +172,7 @@ pub(super) fn token_may_travel(url: &str) -> bool {
 }
 
 /// gitoxide's HTTPS client is built without a TLS provider of its own.
-fn ensure_tls_provider() {
+pub(super) fn ensure_tls_provider() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         // Err means another part of the process installed one first, which serves too.
@@ -181,7 +181,7 @@ fn ensure_tls_provider() {
 }
 
 /// Stops the blocking clone when the future that started it is dropped.
-struct StopOnDrop(Arc<AtomicBool>);
+pub(super) struct StopOnDrop(pub(super) Arc<AtomicBool>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -376,7 +376,7 @@ fn text(e: impl std::fmt::Debug) -> Failure {
 /// The credentials GitHub asks for, from memory: the token as the password of
 /// `x-access-token`. Asked to store or erase what it was given, it does nothing, so no helper
 /// and no file ever holds it.
-fn credentials_from(
+pub(super) fn credentials_from(
     token: Option<Token>,
 ) -> impl FnMut(
     gix::credentials::helper::Action,
@@ -469,7 +469,7 @@ fn classify(text: &str, repo: &str, had_token: bool) -> CloneError {
 }
 
 /// The first file under `.git` (not the packed objects) that holds the token, if any.
-fn find_token_in_git_folder(work: &Path, token: &Token) -> Option<PathBuf> {
+pub(super) fn find_token_in_git_folder(work: &Path, token: &Token) -> Option<PathBuf> {
     let mut pending = vec![work.join(".git")];
     while let Some(folder) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else {
