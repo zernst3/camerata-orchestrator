@@ -20,7 +20,7 @@
 "ARCH-BOUNDED-LIST-READS-1" = { version = 5, hash = "sha256:cb42571a6c80720c386bb2cd4e4cb617a7dfc055340a63b7b8d927d8e9e0c0cb" }
 "ARCH-CURRENCY-CONSISTENCY-1" = { version = 5, hash = "sha256:dd8455c4d841d9c34c95a07793e2ce4fd1658d20ca19774db083aae23849338d" }
 "ARCH-CURSOR-PAGINATION-1" = { version = 4, hash = "sha256:2c68af5acce6723c71c27c3f9e1256c46c564736f93beb56d23b1daac30da031" }
-"ARCH-DB-CONNECTION-REUSE-1" = { version = 1, hash = "sha256:2695b6595c0dc4ca600077958502c260a482e79359628146532c683cb439e648" }
+"ARCH-DB-CONNECTION-REUSE-1" = { version = 1, hash = "sha256:9ce46acae1542b9e8a45de1e03d1ecaf8c795e8d9da32ba35c3c5f9fcf295fac" }
 "ARCH-DEAD-CODE-1" = { version = 4, hash = "sha256:89a65dded809b3d2306c5b2614f4eae473b990a015f3dd0e26fcc1d77b86d32d" }
 "ARCH-EXACT-DECIMALS-1" = { version = 5, hash = "sha256:0ad8990ee45ac70a2345d121e00282040cdd13ad58fe5d993d2437d9be62a409" }
 "ARCH-EXPAND-CONTRACT-1" = { version = 3, hash = "sha256:bb6f707d1102ba092836fd268764f8372a99aaebffec416f511bce095a0d9b49" }
@@ -30,9 +30,9 @@
 "ARCH-HOT-READ-CACHE-1" = { version = 4, hash = "sha256:4473e4929cbd385c3eafb7182846fe27fc5088bacde78caff6c12f9b10f97d12" }
 "ARCH-IAC-1" = { version = 5, hash = "sha256:1da15b7d662d56a89ef5625f9a06acdad82c3dca4f82b628c222f4549695c241" }
 "ARCH-IDEMPOTENCY-KEYS-1" = { version = 3, hash = "sha256:056d5da190ca31e57eef8ffe6250e84253045a3e508b0d01fb989f5220b4c821" }
-"ARCH-INSTANCE-STATE-1" = { version = 1, hash = "sha256:a216c41d917de480e678e9b07d8c919ef61429171ab0c81f01d05c65ade61e07" }
-"ARCH-JOB-SAFE-RERUN-1" = { version = 1, hash = "sha256:767e16f441e6650ca17c6215261718da2e53a76a57febeeafd0acbedcf612711" }
-"ARCH-MESSAGE-BOTH-ENDS-1" = { version = 1, hash = "sha256:c22f947fc02f7af3d51064d819889bdc08ec40c2bf1b254199a472c58f017c09" }
+"ARCH-INSTANCE-STATE-1" = { version = 1, hash = "sha256:b410f0eb763a09443c6434c979dfe905b7202f4258cf5ad0c2fd32767cac5e28" }
+"ARCH-JOB-SAFE-RERUN-1" = { version = 1, hash = "sha256:0a8433e902592ed353a1b42d8d2bd0befb582cca295646eee70cdc31703a2abb" }
+"ARCH-MESSAGE-BOTH-ENDS-1" = { version = 1, hash = "sha256:56a16787a1e4f1854b6a028b4f79947b40ec1d810c54e0489da1b47174253322" }
 "ARCH-MIDDLEWARE-FIRST-1" = { version = 5, hash = "sha256:e571ccf4e3da2aa52e5670f833fe099a638473c457d2cdfc916ec96566e314fe" }
 "ARCH-MONOLITH-FIRST-1" = { version = 4, hash = "sha256:220b04ea81ab66ec3c6a1882fef04e4889570efe12a1f1111caa24f75354da80" }
 "ARCH-MULTI-WRITE-ATOMIC-1" = { version = 1, hash = "sha256:87ea42787f0f7cf7d147afbc9f0105cd3aef807cb967b66cc93b508670a89c6f" }

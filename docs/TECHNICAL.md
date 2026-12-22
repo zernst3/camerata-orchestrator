@@ -6501,12 +6501,23 @@ finder and on by default, like the three above.
 * **Hosting is never guessed.** The first rule asserts a fault only when the repository's own files
   show serverless hosting or several instances, and in a repository with several apps that file has
   to belong to the app that keeps the data. An app on one server is not told that it is broken.
+  Its row is a question that says what to check. An edge route counts as a sign of serverless
+  hosting, but not next to a container file or `output: 'standalone'`: with `next start` such a
+  route runs in one process, and a count in a variable is right there (tried with Next.js 16.0.0).
 * **A connection for each request is sometimes right:** through a pooler on serverless or edge
   hosting (Cloudflare requires it), for a database in a file and in a language whose programs end
   with each request.
 * **A lock is not a record.** A lock that is held while a job runs stops two runs at the same moment.
   A run that comes later does the work again, so the period has to be saved together with the work.
   This was tried on PostgreSQL 16 with two sessions, like the other statements about jobs.
+* **A claim ends by itself.** Work outside the database (an email, a charge) can't be saved together
+  with its mark. The fix stores the time of the claim and marks the item as done after the effect,
+  so a later run takes an item whose process was stopped. Tried with a process that was killed
+  between the steps: with a claim that is only given back in a `catch` the email is never sent, with
+  this one it is sent once, or twice when the stop comes right after the email.
+* **A name is compared within one part of a repository.** The joining step gets the cards of the
+  parts and no rules, so across parts a lost name is found only when a reader wrote it on its card,
+  and that row carries a general label and not yet the rule's id.
 
 `ARCH-RESOURCE-LIFECYCLE-1`, `CSHARP-EFCORE-DBCONTEXT-SCOPED-1`, `ARCH-WEBHOOK-EVENT-DEDUP-1` and
 `ARCH-IDEMPOTENCY-KEYS-1` have no `max_severity`, so a problem cited to one of them and to a new rule
