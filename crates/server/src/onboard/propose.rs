@@ -2454,11 +2454,12 @@ mod tests {
         }
     }
 
-    /// #1642: slow work inside a request and calls that wait in line are problems on every stack,
-    /// so both rules are suggested and pre-checked for a server in any language. The parallel rule
-    /// lives in `fullstack` (JavaScript stacks only) and reaches the others through its
-    /// `extra_domains`. On Rails the Rails rule is suggested beside them; the general slow work
-    /// rule is then not sent the Ruby files (`tests/applies_to_corpus.rs`).
+    /// #1642: slow work inside a request is a problem on every stack. Calls that wait in line are
+    /// one where the language has a plain way to run them together: the parallel rule is suggested
+    /// for JavaScript, Python, Go, C# and Rust and not for Ruby, PHP or Java, where its fix would
+    /// not work or would break the app. The rule on a query for each row is suggested wherever the
+    /// parallel rule is, because that one hands such a loop over. On Rails the general slow work
+    /// rule is not sent the Ruby files (`tests/applies_to_corpus.rs`).
     #[tokio::test]
     async fn the_waiting_rules_are_proposed_for_every_server_stack() {
         for (repo, path, manifest, manifest_body) in [
@@ -2492,6 +2493,30 @@ mod tests {
                 "Gemfile",
                 "gem 'rails', '~> 8.0'\n",
             ),
+            (
+                "acme/laravel-app",
+                "app/Http/Controllers/OrderController.php",
+                "composer.json",
+                "{}",
+            ),
+            (
+                "acme/spring-app",
+                "src/main/java/OrderController.java",
+                "pom.xml",
+                "<groupId>org.springframework.boot</groupId>",
+            ),
+            (
+                "acme/dotnet-app",
+                "Controllers/OrderController.cs",
+                "Shop.csproj",
+                "<PackageReference Include=\"Microsoft.AspNetCore.OpenApi\" />",
+            ),
+            (
+                "acme/axum-svc",
+                "src/routes/orders.rs",
+                "Cargo.toml",
+                "[dependencies]\naxum = \"0.8\"\n",
+            ),
         ] {
             let repo_files = files(&[(path, ""), (manifest, manifest_body)]);
             let domains = domains_for_stack(&detect_stack(repo, &repo_files));
@@ -2505,8 +2530,10 @@ mod tests {
                     .iter()
                     .find(|r| r.id == id)
                     .unwrap_or_else(|| panic!("{id} must be proposed for {repo}"));
-                assert!(rule.recommended, "{repo}: {id} is suggested");
-                assert!(rule.is_auto_recommended, "{repo}: {id} is pre-checked");
+                let offered = id != "ARCH-PARALLEL-INDEPENDENT-1"
+                    || !["acme/rails-app", "acme/laravel-app", "acme/spring-app"].contains(&repo);
+                assert_eq!(rule.recommended, offered, "{repo}: {id} is suggested");
+                assert_eq!(rule.is_auto_recommended, offered, "{repo}: {id}");
                 assert_eq!(rule.repos, vec![repo.to_string()], "{id}");
             }
             let rails = proposed

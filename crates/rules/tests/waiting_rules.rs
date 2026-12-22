@@ -180,7 +180,10 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
             "two or more calls over the network or to the database",
             "needs the result of an earlier one",
             "same transaction",
-            "A check of the caller, of their rights or of the input always finishes before the calls it protects",
+            "What has to be true before the next step may run is never run together with that step",
+            "always finishes before the calls it protects",
+            "calls that share one database session or connection",
+            "synchronous calls",
             "several writes that belong together",
             "whose order matters",
             "with a limit on how many run at once",
@@ -196,7 +199,9 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
             &[
                 "set a limit on how many calls run at once",
                 "one query for all rows",
-"Keep a check of the caller or of the input first, and run together only what comes after it.",
+                "Whatever has to be true before the next step runs comes first",
+                "run together only what comes after it",
+                "Never run two queries at once on one shared database session",
             ],
         );
     }
@@ -214,19 +219,35 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
     }
 }
 
-/// The parallel rule leaves a query for each row to `SQL-DB-NPLUSONE-1`, so that one is offered in
-/// every group the parallel rule is offered in.
+/// The parallel rule leaves a query for each row to `SQL-DB-NPLUSONE-1`, so that one is offered to
+/// every server stack: `api-layer` is armed by every language the parallel rule reaches.
 #[tokio::test]
-async fn the_query_for_each_row_rule_is_offered_wherever_the_parallel_rule_is() {
+async fn the_query_for_each_row_rule_is_offered_to_every_server_stack() {
     let set = corpus().await;
-    let groups = |id: &str| -> std::collections::BTreeSet<String> {
-        let r = rule(&set, id);
-        std::iter::once(r.domain.clone())
-            .chain(r.extra_domains.clone())
-            .collect()
-    };
-    assert!(groups("SQL-DB-NPLUSONE-1").is_superset(&groups(PARALLEL)));
-    assert!(groups("SQL-DB-NPLUSONE-1").contains("sql"));
+    let r = rule(&set, "SQL-DB-NPLUSONE-1");
+    assert_eq!(r.domain, "sql");
+    for group in ["api-layer", "fullstack"] {
+        assert!(r.extra_domains.iter().any(|d| d == group), "{group}");
+    }
+}
+
+/// Work that is started and forgotten is part of the problem, not only of the advice.
+#[tokio::test]
+async fn forgotten_work_is_named_by_the_directive_and_by_the_problem() {
+    let set = corpus().await;
+    let r = rule(&set, SLOW);
+    assert_says(
+        SLOW,
+        default_directive(r),
+        &[
+            "started and forgotten",
+            "address a queue or a scheduler calls",
+        ],
+    );
+    let problem = r.options.iter().find(|o| o.violates).unwrap();
+    for text in [&problem.label, &problem.directive] {
+        assert_says(SLOW, text, &["started and forgotten"]);
+    }
 }
 
 /// Our own opinion hands over everything that has a rule of its own, and is low at most.
@@ -249,14 +270,27 @@ async fn the_optimize_rule_hands_over_what_has_a_rule_of_its_own() {
     }
 }
 
-/// Both rules reach a repository of any server language: the slow work rule lives in `api-layer`
-/// (every language arms it) and the parallel rule, which lives in `fullstack` (JavaScript stacks
-/// only), names `api-layer` too.
+/// The slow work rule reaches every server language (`api-layer`). The parallel rule reaches only
+/// the languages whose publishers document a plain way to run calls together, and its fix names
+/// that way for each of them.
 #[tokio::test]
-async fn both_rules_are_offered_to_every_server_stack() {
+async fn the_parallel_rule_is_offered_only_where_its_fix_names_the_way() {
     let set = corpus().await;
     assert_eq!(rule(&set, SLOW).domain, "api-layer");
     let p = rule(&set, PARALLEL);
     assert_eq!(p.domain, "fullstack");
-    assert_eq!(p.extra_domains, vec!["api-layer".to_string()]);
+    let ways = [
+        ("python", "TaskGroup in an async Python function"),
+        ("go", "errgroup in Go"),
+        ("csharp", "Task.WhenAll in C#"),
+        ("rust", "try_join! in Rust"),
+    ];
+    assert_eq!(p.extra_domains, ways.map(|(domain, _)| domain.to_string()));
+    for o in &p.options {
+        let fix = o.remediation.as_deref().unwrap();
+        assert!(fix.contains("Promise.all in JavaScript"), "{fix}");
+        for (domain, way) in ways {
+            assert!(fix.contains(way), "{domain}: {fix}");
+        }
+    }
 }

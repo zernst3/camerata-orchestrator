@@ -1,10 +1,13 @@
 id = "ARCH-PARALLEL-INDEPENDENT-1"
-version = 6
+version = 7
 title = "Calls that do not depend on each other run together, not one after the other"
 domain = "fullstack"
-# Python, Go, Java and the other server languages arm `api-layer`, not `fullstack`: without this
-# the rule was offered to JavaScript stacks only (#1642).
-extra_domains = ["api-layer"]
+# Besides JavaScript, only the languages whose publishers document a plain way to run calls
+# together, which the fix names (#1642, review). Not Ruby (`load_async` runs in the foreground until
+# a thread pool is configured), not PHP (Laravel starts one PHP process for each call) and not Java
+# (a Spring transaction does not reach a new thread): there the fix would not work or would break
+# the app.
+extra_domains = ["python", "go", "csharp", "rust"]
 layer = "universal"
 enforcement = "structured"
 # #1642: running independent calls together is right unless one of the exceptions in the directive
@@ -15,7 +18,7 @@ inspectable = true
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to a page, a request handler or a loop that makes two or more calls over the network or to the database, where no call needs the result of another. Not a problem: a check of the caller, of their rights or of the input that finishes before the calls it protects, a call that needs the result of an earlier one, calls inside the same transaction, several writes that belong together and calls whose order matters. A loop with one database query for each row belongs to SQL-DB-NPLUSONE-1. When the code does not show whether two calls depend on each other, the answer is \"not determined\". There is no deterministic check for this rule: whether two calls depend on each other is read from the code."
+qualifies = "Applies to a page, a request handler or a loop that makes two or more calls over the network or to the database, where no call has to wait for another. Not a problem: whatever has to be true before the next step runs (a check of the caller, of their rights or of the input, a limit or whether the record exists), a call that needs the result of an earlier one, calls that share one database session, connection or transaction, several writes that belong together, calls whose order matters and synchronous calls. A loop with one database query for each row belongs to SQL-DB-NPLUSONE-1. When the code does not show whether two calls depend on each other, the answer is \"not determined\". There is no deterministic check for this rule: whether two calls depend on each other is read from the code."
 
 # Source note: its `sequentialStart` example awaits two timers one after the other and takes 3 seconds; its `concurrent1` example starts both and takes 2, the time of the slowest. Opened 2026-12-21.
 [[sources]]
@@ -27,6 +30,36 @@ title = "MDN: async function (await and concurrency)"
 url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
 title = "MDN: Promise.all()"
 
+# Source note: `gather` and `TaskGroup` run awaitables concurrently. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-task.html"
+title = "Python documentation: Coroutines and tasks"
+
+# Source note: an AsyncSession is not safe to use in several asyncio tasks at once; one session for each task. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/session_basics.html"
+title = "SQLAlchemy 2.0 documentation: Session basics"
+
+# Source note: `Go` runs a function in a new goroutine, `Wait` waits for all, `SetLimit` caps how many run. Opened 2026-12-22.
+[[sources]]
+url = "https://pkg.go.dev/golang.org/x/sync/errgroup"
+title = "Go package documentation: errgroup"
+
+# Source note: creates a task that completes when all of the supplied tasks have completed. Opened 2026-12-22.
+[[sources]]
+url = "https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task.whenall"
+title = ".NET documentation: Task.WhenAll"
+
+# Source note: no parallel operations on one DbContext instance; await each call or use separate instances. Opened 2026-12-22.
+[[sources]]
+url = "https://learn.microsoft.com/en-us/ef/core/dbcontext-configuration/"
+title = "Entity Framework Core documentation: DbContext Lifetime, Configuration, and Initialization"
+
+# Source note: waits on several async expressions at once and returns when all succeed or one fails. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.rs/tokio/latest/tokio/macro.try_join.html"
+title = "Tokio documentation: try_join!"
+
 [decision]
 question = "How does code run calls that do not depend on each other, such as several requests for one page?"
 default = "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially"
@@ -35,9 +68,9 @@ why = "Calls made one after the other take the sum of their times: three calls o
 [[option]]
 id = "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially"
 label = "Calls that do not depend on each other run together"
-directive = "A page, a request handler or a loop that makes two or more calls over the network or to the database runs the calls that do not depend on each other together and waits for all of them, in the way the language offers (Promise.all, asyncio.gather, try_join, errgroup or equivalent). A loop that calls an outside service for each item runs those calls together with a limit on how many run at once. A check of the caller, of their rights or of the input always finishes before the calls it protects, so it never runs together with them, also when they do not use its result. These are correct and not a fault: such a check in front of the calls, a later call that needs the result of an earlier one, calls inside the same transaction, several writes that belong together, calls whose order matters, calls that are started first and awaited afterwards and one query that fetches everything. A loop that sends one database query for each row is not covered here, because it needs one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1). Work the user does not need in the answer is not covered either, because it moves out of the request (ARCH-SLOW-WORK-OUT-OF-REQUEST-1). When the code does not show whether a call goes over the network or whether it needs an earlier result, the answer is \"not determined\" and no fault is asserted."
+directive = "What has to be true before the next step may run is never run together with that step: a check that can stop the request (who is asking, their rights, the input, a limit or whether the record exists) always finishes before the calls it protects, also when they do not use its result. Among the calls that remain, a page, a request handler or a loop that makes two or more calls over the network or to the database runs the calls that do not depend on each other together and waits for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in Python, errgroup in Go, Task.WhenAll in C# and try_join! in Rust. A list that awaits each call while it is built still waits in line. A loop that calls an outside service for each item runs those calls together with a limit on how many run at once. These are correct and not a fault: a later call that needs the result of an earlier one, calls inside the same transaction, calls that share one database session or connection, which runs one query at a time (an AsyncSession of SQLAlchemy or a DbContext of Entity Framework Core), several writes that belong together, calls whose order matters, synchronous calls (a Python, C# or Rust function that is not async or a library with no asynchronous form), calls that are started first and awaited afterwards and one query that fetches everything. A loop that sends one database query for each row is not covered here, because it needs one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1). Work the user does not need in the answer is not covered either, because it moves out of the request (ARCH-SLOW-WORK-OUT-OF-REQUEST-1). When the code does not show whether a call goes over the network, whether it needs an earlier result or whether two queries share a session, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-At <path> start the calls that do not depend on each other together and wait for all of them, with Promise.all, asyncio.gather, try_join, errgroup or the equivalent in your language. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep a check of the caller or of the input first, and run together only what comes after it. Keep calls in line when one needs the result of another, inside a transaction, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
+At <path> start the calls that do not depend on each other together and wait for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go, Task.WhenAll in C# and try_join! in Rust. Whatever has to be true before the next step runs comes first: keep a check of the caller, of the input or of a limit in front, and run together only what comes after it. Never run two queries at once on one shared database session, connection or transaction: give each its own session or keep them in line. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep calls in line when one needs the result of another, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
 """
 effort = "low"
 why = "Calls that run together take about as long as the slowest one instead of the sum of all of them."
@@ -49,6 +82,6 @@ label = "Sequential awaits by default"
 directive = "Calls that do not depend on each other are made one after the other, each waiting for the one before it, also where they could run together."
 why = "Each call waits for the one before it although it does not need its result, so the page or the request takes the sum of all the calls. The user sees the wait every time, and it grows with each call that is added."
 remediation = """
-At <path> start the calls that do not depend on each other together and wait for all of them, with Promise.all, asyncio.gather, try_join, errgroup or the equivalent in your language. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep a check of the caller or of the input first, and run together only what comes after it. Keep calls in line when one needs the result of another, inside a transaction, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
+At <path> start the calls that do not depend on each other together and wait for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go, Task.WhenAll in C# and try_join! in Rust. Whatever has to be true before the next step runs comes first: keep a check of the caller, of the input or of a limit in front, and run together only what comes after it. Never run two queries at once on one shared database session, connection or transaction: give each its own session or keep them in line. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep calls in line when one needs the result of another, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
 """
 effort = "low"

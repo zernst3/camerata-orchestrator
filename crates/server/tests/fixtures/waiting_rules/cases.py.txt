@@ -115,23 +115,23 @@ async def join(body: JoinIn):
     member = await members.create(body)
     await on_join(member)
     return {"id": member.id}
-//// app/dashboard_page.py | parallel | planted | A page | user = await get_user(user_id)
+//// app/dashboard_page.py | parallel | planted | A page | user = await http.get(f"{ACCOUNTS}/users/{user_id}")
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
-    user = await get_user(user_id)
-    news = await get_news()
-    weather = await get_weather()
+    user = await http.get(f"{ACCOUNTS}/users/{user_id}")
+    news = await http.get(f"{NEWS}/latest")
+    weather = await http.get(f"{WEATHER}/today")
     return render("dashboard.html", user=user, news=news, weather=weather)
 //// app/dashboard_page_together.py | parallel | clean | A page | user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
 @router.get("/dashboard/{user_id}", response_class=HTMLResponse)
 async def dashboard(user_id: int):
     user, news, weather = await asyncio.gather(get_user(user_id), get_news(), get_weather())
     return render("dashboard.html", user=user, news=news, weather=weather)
-//// app/summary.py | parallel | planted | a request handler | orders_today = await orders.count_today()
+//// app/summary.py | parallel | planted | a request handler | orders_today = await shop.count_orders_today()
 @router.get("/summary")
 async def summary():
-    orders_today = await orders.count_today()
-    refunds_today = await refunds.count_today()
+    orders_today = await shop.count_orders_today()
+    refunds_today = await billing.count_refunds_today()
     visits = await analytics.visits_today()
     return {"orders": orders_today, "refunds": refunds_today, "visits": visits}
 //// app/profile.py | parallel | clean | needs the result of an earlier one | team = await teams.find(user.team_id)
@@ -213,13 +213,13 @@ async def announce(request: Request, body: AnnouncementIn):
     await require_admin(request)
     await announcements.create(text=body.text)
     return {"ok": True}
-//// app/overview.py | parallel | planted | always finishes before the calls it protects | invoice_count = await invoices.count()
+//// app/overview.py | parallel | planted | always finishes before the calls it protects | invoice_count = await billing.count_invoices()
 @router.get("/overview")
 async def overview(request: Request):
     await require_user(request)
-    invoice_count = await invoices.count()
-    customer_count = await customers.count()
-    product_count = await products.count()
+    invoice_count = await billing.count_invoices()
+    customer_count = await crm.count_customers()
+    product_count = await shop.count_products()
     return {"invoices": invoice_count, "customers": customer_count, "products": product_count}
 //// app/teams.py | parallel | clean | several writes that belong together | await teams.create(id=team_id, name=body.name)
 @router.post("/teams", status_code=201)
@@ -228,3 +228,62 @@ async def create_team(body: TeamIn, user_id: int = Depends(current_user_id)):
     await teams.create(id=team_id, name=body.name)
     await memberships.create(team_id=team_id, user_id=user_id)
     return {"id": team_id}
+//// app/jobs/send_welcome.py | slow | clean | address a queue or a scheduler calls | await mailer.send(welcome(await email_of(job.user_id)))
+@router.post("/jobs/send-welcome", status_code=204)
+async def send_welcome_job(job: WelcomeJob = Depends(verified_job)):
+    await mailer.send(welcome(await email_of(job.user_id)))
+//// app/cron/digest.py | slow | clean | address a queue or a scheduler calls | await mailer.send_batch(await users.wanting_digest())
+@router.get("/cron/digest", status_code=204, dependencies=[Depends(require_cron_secret)])
+async def digest():
+    await mailer.send_batch(await users.wanting_digest())
+//// api/register.py | slow | planted | started and forgotten | task.add_done_callback(log_failure)
+@app.post("/register", status_code=201)
+async def register(body: RegisterIn):
+    user = await users.create(body)
+    task = asyncio.create_task(send_welcome(user))
+    task.add_done_callback(log_failure)
+    return {"id": user.id}
+//// app/register_after.py | slow | clean | the platform's own background task | return JSONResponse({"id": user.id}, 201, background=BackgroundTask(send_welcome, user))
+@router.post("/register")
+async def register(body: RegisterIn):
+    user = await users.create(body)
+    return JSONResponse({"id": user.id}, 201, background=BackgroundTask(send_welcome, user))
+//// app/counts.py | parallel | clean | share one database session or connection | users = await session.scalar(select(func.count()).select_from(User))
+@router.get("/counts")
+async def counts(session: AsyncSession = Depends(get_session)):
+    users = await session.scalar(select(func.count()).select_from(User))
+    orders = await session.scalar(select(func.count()).select_from(Order))
+    return {"users": users, "orders": orders}
+//// shop/views.py | parallel | clean | synchronous calls | orders = list(Order.objects.recent()[:5])
+def home(request):
+    orders = list(Order.objects.recent()[:5])
+    news = list(News.objects.all()[:5])
+    return render(request, "home.html", {"orders": orders, "news": news})
+//// app/answer.py | parallel | clean | always finishes before the calls it protects | allowed = await limiter.hit(user_id)
+@router.post("/answer")
+async def answer(body: QuestionIn, user_id: int = Depends(current_user_id)):
+    allowed = await limiter.hit(user_id)
+    if not allowed:
+        raise HTTPException(status_code=429)
+    return {"answer": await model.ask(body.question)}
+//// app/report.py | parallel | clean | always finishes before the calls it protects | exists = await reports.exists(report_id)
+@router.get("/reports/{report_id}/summary")
+async def summary(report_id: int):
+    exists = await reports.exists(report_id)
+    if not exists:
+        raise HTTPException(status_code=404)
+    return {"summary": await model.summarize(report_id)}
+//// app/start.py | parallel | planted | awaits each call while it is built | profile, news = [await accounts.profile(user_id), await newsroom.latest()]
+@router.get("/start")
+async def start(user_id: int = Depends(current_user_id)):
+    profile, news = [await accounts.profile(user_id), await newsroom.latest()]
+    return {"profile": profile, "news": news}
+//// app/overview_after.py | parallel | clean | waits for all of them | async with asyncio.TaskGroup() as group:
+@router.get("/overview")
+async def overview(request: Request):
+    await require_user(request)
+    async with asyncio.TaskGroup() as group:
+        invoices = group.create_task(billing.count_invoices())
+        customers = group.create_task(crm.count_customers())
+        products = group.create_task(shop.count_products())
+    return {"invoices": invoices.result(), "customers": customers.result(), "products": products.result()}

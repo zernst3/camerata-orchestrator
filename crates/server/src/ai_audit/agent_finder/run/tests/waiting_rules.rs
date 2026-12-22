@@ -14,12 +14,14 @@ const PARALLEL: &str = "ARCH-PARALLEL-INDEPENDENT-1";
 const RAILS: &str = "RUBY-RAILS-BACKGROUND-JOBS-1";
 const GO_TIMEOUTS: &str = "GO-WEB-HANDLER-TIMEOUTS-1";
 const NPLUSONE: &str = "SQL-DB-NPLUSONE-1";
+const FLOATING: &str = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1";
 const OPTIMIZE: &str = "SPIRIT-OPTIMIZE-1";
 const SEQUENTIAL: &str = "independent-concurrent-calls-in-any-code-path-ar";
 const TOGETHER: &str =
     "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially";
 
 const JS: &str = include_str!("../../../../../tests/fixtures/waiting_rules/cases.js.txt");
+const OTHER: &str = include_str!("../../../../../tests/fixtures/waiting_rules/cases.other.txt");
 const PY: &str = include_str!("../../../../../tests/fixtures/waiting_rules/cases.py.txt");
 
 /// One case of the fixture: a small file, the rule it is about, whether the rule reports it, the
@@ -181,6 +183,11 @@ fn review(cases: &[Case], library: &camerata_rules::RuleSet) -> Vec<ScriptStep> 
     let mut citations = Vec::new();
     let mut answers = Vec::new();
     for rule in [PARALLEL, SLOW] {
+        if !cases.iter().any(|c| c.rule == rule) {
+            answers.push(json!({"rule": rule, "answer": "not_applicable",
+                "reason": "This part has no such code."}));
+            continue;
+        }
         let mut numbers = Vec::new();
         for c in cases.iter().filter(|c| c.rule == rule && c.planted) {
             let n = u32::try_from(problems.len() + 1).unwrap();
@@ -278,7 +285,9 @@ async fn the_cases_are_asked_about_and_reported(fixture: &str) {
             .map(|c| (c.path.clone(), c.line))
             .collect();
         expected.sort();
-        assert!(expected.len() >= 3, "{rule}: the fixture plants cases");
+        if rule == PARALLEL || fixture != OTHER {
+            assert!(expected.len() >= 3, "{rule}: the fixture plants cases");
+        }
         let mut got: Vec<(String, usize)> = problems_of(&rows, rule)
             .iter()
             .map(|f| (f.path.clone(), f.line))
@@ -300,6 +309,40 @@ async fn every_javascript_case_is_asked_about_and_reported_and_no_twin_is() {
 #[tokio::test]
 async fn every_python_case_is_asked_about_and_reported_and_no_twin_is() {
     the_cases_are_asked_about_and_reported(PY).await;
+}
+
+/// Go, C# and Rust, each with the fix the rule prints for it and the calls that share a transaction
+/// or a session.
+#[tokio::test]
+async fn every_go_csharp_and_rust_case_is_asked_about_and_reported_and_no_twin_is() {
+    the_cases_are_asked_about_and_reported(OTHER).await;
+}
+
+/// The code after each of our fixes, and every other correct way, gives no row under any
+/// deterministic check of the library. The finder's half of "silent with all rules on" needs a real
+/// model and is left to the real runs.
+#[test]
+fn no_correct_case_is_reported_by_any_deterministic_check() {
+    let ids: Vec<&'static str> = camerata_checks::arch_checker::all_checkers()
+        .iter()
+        .flat_map(|c| c.rule_ids().to_vec())
+        .collect();
+    let armed: std::collections::HashSet<&str> = ids.iter().copied().collect();
+    assert!(armed.len() > 20);
+    let mut seen = 0;
+    for c in [JS, PY, OTHER].into_iter().flat_map(cases) {
+        if c.planted {
+            continue;
+        }
+        seen += 1;
+        let file = vec![(c.path.clone(), c.text.clone())];
+        let mut rows = crate::onboard::audit_files(REPO, &file);
+        rows.extend(crate::onboard::audit_architectural(REPO, &file, &armed));
+        // One file alone is imported by nothing: that says nothing about a whole app.
+        rows.retain(|f| f.rule_id != "ARCH-DEAD-CODE-1");
+        assert!(rows.is_empty(), "{}: {rows:#?}", c.path);
+    }
+    assert!(seen > 70, "{seen}");
 }
 
 /// The two languages plant the same cases, so neither tests less than the other.
@@ -477,6 +520,18 @@ async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() 
         ),
         (
             SLOW,
+            FLOATING,
+            "app/api/join/route.ts",
+            3,
+            "export async function POST(request: Request) {
+  const user = await createUser(await request.json());
+  sendWelcome(user);
+  return Response.json({ id: user.id }, { status: 201 });
+}
+",
+        ),
+        (
+            SLOW,
             GO_TIMEOUTS,
             "internal/http/reports.go",
             3,
@@ -588,10 +643,8 @@ async fn the_fix_keeps_the_check_of_the_caller_in_front() {
     for option in &library.get_by_id(PARALLEL).unwrap().options {
         let fix = option.remediation.as_deref().unwrap();
         assert!(
-            fix.contains(
-                "Keep a check of the caller or of the input first, and run together only what \
-                 comes after it."
-            ),
+            fix.contains("Whatever has to be true before the next step runs comes first")
+                && fix.contains("run together only what comes after it"),
             "{fix}"
         );
     }

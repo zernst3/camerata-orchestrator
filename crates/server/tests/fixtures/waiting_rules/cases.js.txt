@@ -239,3 +239,79 @@ app.post('/teams', async (req, res) => {
   await db.membership.create({ data: { teamId: id, userId: req.userId } });
   res.status(201).json({ id });
 });
+//// app/api/jobs/send-welcome/route.js | slow | clean | address a queue or a scheduler calls | await mailer.sendMail(welcome(await emailOf(userId)));
+export async function POST(request) {
+  const { userId } = await verifiedJob(request);
+  await mailer.sendMail(welcome(await emailOf(userId)));
+  return new Response(null, { status: 204 });
+}
+//// app/api/cron/digest/route.js | slow | clean | address a queue or a scheduler calls | await mailer.sendBatch(await db.user.wantingDigest());
+export async function GET(request) {
+  if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    return new Response(null, { status: 401 });
+  }
+  await mailer.sendBatch(await db.user.wantingDigest());
+  return new Response(null, { status: 204 });
+}
+//// app/api/register/route.js | slow | planted | started and forgotten | sendWelcome(user).catch((error) => logger.error(error));
+export async function POST(request) {
+  const user = await db.user.create({ data: await request.json() });
+  sendWelcome(user).catch((error) => logger.error(error));
+  return Response.json({ id: user.id }, { status: 201 });
+}
+//// supabase/functions/register/index.ts | slow | clean | the platform's own background task | EdgeRuntime.waitUntil(sendWelcome(user));
+Deno.serve(async (request) => {
+  const user = await createUser(await request.json());
+  EdgeRuntime.waitUntil(sendWelcome(user));
+  return Response.json({ id: user.id }, { status: 201 });
+});
+//// server/counts.js | parallel | clean | share one database session or connection | const users = await client.query('select count(*) from users');
+app.get('/counts', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const users = await client.query('select count(*) from users');
+    const orders = await client.query('select count(*) from orders');
+    res.json({ users: users.rows[0].count, orders: orders.rows[0].count });
+  } finally {
+    client.release();
+  }
+});
+//// server/home.js | parallel | clean | synchronous calls | const orders = recentOrders.all();
+import Database from 'better-sqlite3';
+const db = new Database('shop.db');
+const recentOrders = db.prepare('select id, total from orders order by id desc limit 5');
+const latestNews = db.prepare('select title from news order by id desc limit 5');
+app.get('/home', (req, res) => {
+  const orders = recentOrders.all();
+  const news = latestNews.all();
+  res.json({ orders, news });
+});
+//// server/answer.js | parallel | clean | always finishes before the calls it protects | const { success } = await ratelimit.limit(req.userId);
+app.post('/answer', async (req, res) => {
+  const { success } = await ratelimit.limit(req.userId);
+  if (!success) return res.status(429).end();
+  const answer = await model.ask(req.body.question);
+  res.json({ answer });
+});
+//// server/report.js | parallel | clean | always finishes before the calls it protects | const exists = await db.report.count({ where: { id: req.params.id } });
+app.get('/reports/:id/summary', async (req, res) => {
+  const exists = await db.report.count({ where: { id: req.params.id } });
+  if (!exists) return res.status(404).end();
+  const summary = await model.summarize(req.params.id);
+  res.json({ summary });
+});
+//// server/start.js | parallel | planted | awaits each call while it is built | const [user, news] = await Promise.all([await getUser(req.userId), await getNews()]);
+app.get('/start', async (req, res) => {
+  const [user, news] = await Promise.all([await getUser(req.userId), await getNews()]);
+  res.json({ user, news });
+});
+//// server/overview_after.js | parallel | clean | waits for all of them | const [invoices, customers, products] = await Promise.all([
+app.get('/overview', async (req, res) => {
+  await requireUser();
+  const [invoices, customers, products] = await Promise.all([
+    db.invoice.count(),
+    db.customer.count(),
+    db.product.count(),
+  ]);
+  res.json({ invoices, customers, products });
+});
