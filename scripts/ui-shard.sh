@@ -4,13 +4,14 @@
 #   scripts/ui-shard.sh list <out-dir>
 #       Ask every `clickthrough*` test binary for its tests. Writes <out-dir>/all.txt (every test)
 #       and <out-dir>/ignored.txt (the `#[ignore]`d ones), one "<binary><TAB><test>" per line,
-#       sorted. Runs where cargo and the built binaries are (inside the test image).
+#       sorted, and <out-dir>/bins.txt ("<binary><TAB><path of its executable>"). Runs where cargo
+#       and the built binaries are (inside the test image).
 #   scripts/ui-shard.sh plan <all.txt> <shards> <k>
 #       Print the tests of shard k (1 to <shards>): the line numbers of the sorted list that leave
 #       the remainder k-1 when divided by <shards>. Same list in, same shard out, on every machine.
 #   scripts/ui-shard.sh run <all.txt> <shards> <k> <out-dir>
-#       Run shard k: each binary with its own tests of the shard, `--exact`, `--no-fail-fast`
-#       semantics (a red binary does not stop the next one). Writes <out-dir>/ran-<k>.txt, one
+#       Run shard k: each binary's executable (from bins.txt, next to all.txt) with its own tests
+#       of the shard, `--exact`, `--no-fail-fast` semantics (a red binary does not stop the next). Writes <out-dir>/ran-<k>.txt, one
 #       "<binary><TAB><test><TAB><ok|FAILED|ignored>" per test libtest reported, and
 #       <out-dir>/log-<k>.txt. Exits 1 when any test failed, a binary did not run or no result
 #       could be read.
@@ -23,8 +24,11 @@
 # Why this shape (docs/UI_TESTING.md, "UI checks on four machines"): the click-through tests of one
 # binary take a process-wide lock (`support::serial()`, one Chrome install and one machine), so
 # they run one at a time; the split is across machines, never more parallelism inside one. The
-# tests run through libtest itself (`cargo test ... -- --exact <names>`), the same runner as
-# `scripts/clickthrough.sh`, one process per binary. The split is computed from the list the built
+# tests run through libtest itself (the test binary with `--exact <names>`), the same runner as
+# `scripts/clickthrough.sh`, one process per binary, started from the package folder as cargo does.
+# The executables are run directly, not through `cargo test --test <binary>` once each: a cargo
+# test run of ONE binary resolves features differently from the build job's run of all of them and
+# rebuilt three crates (2 minutes) before every binary (the first run of this workflow). The split is computed from the list the built
 # binaries print, so a new test lands in a shard with no edit anywhere.
 #
 # UI_SHARD_CARGO replaces `cargo` (the shell test, scripts/test-ui-shard.sh, stubs it).
@@ -33,6 +37,7 @@
 set -uo pipefail
 export LC_ALL=C
 
+root="$(cd "$(dirname "$0")/.." && pwd)"
 cargo_cmd="${UI_SHARD_CARGO:-cargo}"
 features="liveview-review"
 package="camerata-ui"
@@ -51,7 +56,7 @@ die() {
 # "Running tests/<file>.rs (<path>)" header of each binary, stdout its list; both go to one pipe,
 # in order). $1 = extra libtest arguments (--list or --list --ignored).
 list_tests() {
-  local extra="$1" out line bin
+  local extra="$1" out line bin exe
   # --color never, and the escape codes stripped anyway: CI sets CARGO_TERM_COLOR=always, and a
   # colored "Running" header would not match below (the first run of this script on a runner).
   out="$("$cargo_cmd" test --locked --color never -p "$package" --features "$features" --test 'clickthrough*' -- $extra 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')" \
@@ -61,7 +66,10 @@ list_tests() {
     case "$line" in
       *"Running tests/"*)
         bin="${line#*Running tests/}"
+        exe="${bin#*(}"
+        exe="${exe%)*}"
         bin="${bin%%.rs*}"
+        [ "$extra" != "--list" ] || printf '%s\t%s\n' "$bin" "$exe" >&3
         ;;
       *": test")
         [ -n "$bin" ] || die "a test was listed before any binary header: ${line}"
@@ -77,9 +85,12 @@ cmd_list() {
   [ "$#" -eq 1 ] || usage
   local dir="$1"
   mkdir -p "$dir"
-  list_tests "--list" | sort > "${dir}/all.txt" || exit 1
+  # fd 3 carries "<binary><TAB><executable>" out of the listing, apart from the test lines on stdout
+  list_tests "--list" 3> "${dir}/bins.txt" | sort > "${dir}/all.txt" || exit 1
+  sort -o "${dir}/bins.txt" "${dir}/bins.txt"
   list_tests "--list --ignored" | sort > "${dir}/ignored.txt" || exit 1
   [ -s "${dir}/all.txt" ] || die "no click-through test was listed (an empty list proves nothing)"
+  [ -s "${dir}/bins.txt" ] || die "no click-through test binary was listed"
   echo "ui-shard: $(wc -l < "${dir}/all.txt" | tr -d ' ') click-through tests, $(wc -l < "${dir}/ignored.txt" | tr -d ' ') ignored, in $(cut -f1 "${dir}/all.txt" | sort -u | wc -l | tr -d ' ') binaries"
 }
 
@@ -110,13 +121,23 @@ cmd_run() {
   : > "$ran"
   : > "$log"
   echo "ui-shard: shard ${k} of ${shards}: $(wc -l < "$mine" | tr -d ' ') tests in $(cut -f1 "$mine" | sort -u | wc -l | tr -d ' ') binaries"
-  local failed=0 bin names status one
+  local bins exe workdir failed=0 bin names status one
+  bins="$(dirname "$all")/bins.txt"
+  [ -s "$bins" ] || die "${bins} is missing: it names the test executables (scripts/ui-shard.sh list writes it)"
+  workdir="${UI_SHARD_CWD:-${root}/crates/ui}"
   for bin in $(cut -f1 "$mine" | sort -u); do
     names="$(awk -F'\t' -v b="$bin" '$1 == b { print $2 }' "$mine")"
     one="${dir}/out-${k}-${bin}.txt"
     echo "ui-shard: ${bin}: $(printf '%s\n' "$names" | wc -l | tr -d ' ') tests"
+    exe="$(awk -F'\t' -v b="$bin" '$1 == b { print $2 }' "$bins" | head -n 1)"
+    case "$exe" in /*) ;; *) exe="${root}/${exe}" ;; esac
+    if [ ! -x "$exe" ]; then
+      echo "ui-shard: the executable of ${bin} is not there: ${exe}" >&2
+      failed=1
+      continue
+    fi
     # shellcheck disable=SC2086  # the names are split on purpose: one --exact filter each
-    "$cargo_cmd" test --locked -p "$package" --features "$features" --test "$bin" -- --exact $names 2>&1 | tee "$one"
+    (cd "$workdir" && "$exe" --exact $names) 2>&1 | tee "$one"
     status="${PIPESTATUS[0]}"
     cat "$one" >> "$log"
     [ "$status" -eq 0 ] || { echo "ui-shard: ${bin} exited ${status}" >&2; failed=1; }

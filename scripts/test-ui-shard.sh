@@ -37,7 +37,7 @@ cat > "$T/cargo" <<'STUB'
 args="$*"
 # STUB_COLOR=1: the header and the result lines carry ANSI color, as under CARGO_TERM_COLOR=always.
 esc="$(printf '\033')"
-run_hdr() { if [ -n "${STUB_COLOR:-}" ]; then echo "${esc}[1m${esc}[92m     Running${esc}[0m tests/$1.rs (target/debug/deps/$1-abc)" >&2; else echo "     Running tests/$1.rs (target/debug/deps/$1-abc)" >&2; fi; }
+run_hdr() { if [ -n "${STUB_COLOR:-}" ]; then echo "${esc}[1m${esc}[92m     Running${esc}[0m tests/$1.rs ($STUB_EXE_DIR/$1-abc)" >&2; else echo "     Running tests/$1.rs ($STUB_EXE_DIR/$1-abc)" >&2; fi; }
 case "$args" in
   *"-- --list --ignored"*)
     run_hdr clickthrough
@@ -57,7 +57,7 @@ case "$args" in
     [ -z "${STUB_NEW_TEST:-}" ] || echo "${STUB_NEW_TEST}: test"
     echo; echo "1 test, 0 benchmarks"
     ;;
-  *"--exact"*)
+  "--exact "*)
     names="${args#*--exact }"
     echo "running tests"
     code=0
@@ -82,6 +82,14 @@ case "$args" in
 esac
 STUB
 chmod +x "$T/cargo"
+# The test executables: the stub's own `--exact` branch, under each binary's name. The stub
+# records the folder it runs in, to prove the shard starts them from the package folder.
+mkdir -p "$T/exe" "$T/pkg"
+for b in clickthrough clickthrough_pack clickthrough_extra; do
+  { echo '#!/usr/bin/env bash'; echo 'pwd >> "$STUB_PWD_LOG"'; echo 'exec "$STUB_CARGO" "$@"'; } > "$T/exe/$b-abc"
+  chmod +x "$T/exe/$b-abc"
+done
+export STUB_EXE_DIR="$T/exe" STUB_CARGO="$T/cargo" STUB_PWD_LOG="$T/pwd.log" UI_SHARD_CWD="$T/pkg"
 export UI_SHARD_CARGO="$T/cargo"
 printf '#!/bin/sh\n' > "$T/chrome"
 chmod +x "$T/chrome"
@@ -146,6 +154,7 @@ done
 cat "$T"/r/ran-*.txt | awk -F'\t' '$3 != "ignored" {print $1 "\t" $2}' | sort > "$T/ranall"
 awk 'NR==FNR {s[$0]=1; next} !($0 in s)' "$T/l/ignored.txt" "$T/l/all.txt" | sort > "$T/exp"
 [ "$(cat "$T/ranall")" = "$(cat "$T/exp")" ] || fail "the shards ran something other than the full list minus ignored"
+[ "$(sort -u "$T/pwd.log")" = "$T/pkg" ] || fail "the test executables did not start in the package folder"
 grep -q "${TAB}ignored$" "$T"/r/ran-*.txt || fail "the ignored test was not reported as ignored"
 
 scenario="run: a failing test fails the shard and is named"
