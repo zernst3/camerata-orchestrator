@@ -1,0 +1,16 @@
+rule = "RUST-DOMAIN-6"
+gone = [
+    "one grab-bag enum",
+]
+
+[[silent]]
+code = "pub enum StoreError { Disconnected(#[from] io::Error), MissingKey(String), InvalidHeader { found: String } }"
+because = "the crate exposes a single error enum"
+
+[[reported]]
+code = "pub use sqlx::Error; // in the public API"
+because = "re-exports the underlying framework's or driver's error type from its public API directly"
+
+[[reported]]
+code = "pub fn load(id: u64) -> anyhow::Result<Order> // library crate"
+because = "a library crate's public functions return Box of dyn Error or anyhow Error"

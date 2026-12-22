@@ -1,5 +1,5 @@
 id = "RUST-DOMAIN-6"
-version = 4
+version = 5
 title = "Crate-boundary error types: typed enums organized by category or by aggregate"
 domain = "rust"
 layer = "language"
@@ -23,7 +23,7 @@ title = "The Rust Book: Ch 9.2: Recoverable Errors with Result"
 
 [decision]
 question = "How does the project organize the typed error enums a crate exposes at its public boundary?"
-why = "This rule assumes `rust-domain-4-errors-via-thiserror`'s default (a typed thiserror enum per crate boundary) and addresses the narrower, separate question of how the variants within that enum are organized. It is not an alternative to rust-domain-4, it is the follow-on organizational choice once rust-domain-4's default applies. A crate's public boundary should expose typed, crate-owned error enums that callers can exhaustive-match on, with framework or driver errors mapped into them at the boundary rather than leaked through. Within that, how the enums are grouped is a genuine organizational choice. One shared enum per failure CATEGORY (persistence, validation, business rule, parsing and so on) keeps callers matching a small, stable set and is a natural fit for larger crates whose failure surfaces recur across many operations. One enum per MODULE or AGGREGATE keeps each error type next to the code it describes and is a natural fit for crates organized around independent aggregates, where co-locating the error with its owner aids cohesion. The choice follows from the crate's size and how its failures cluster, not from a presumed winner. Two shapes are not organizational choices but boundary failures, and are called out as the options to avoid regardless of which organization is chosen: collapsing every category into one grab-bag enum, and erasing types through Box of dyn Error / anyhow or re-exporting a framework's error type. Both defeat exhaustive matching and a stable public surface."
+why = "This rule assumes `rust-domain-4-errors-via-thiserror`'s default (a typed thiserror enum per crate boundary) and addresses the narrower, separate question of how the variants within that enum are organized. It is not an alternative to rust-domain-4, it is the follow-on organizational choice once rust-domain-4's default applies. A crate's public boundary should expose typed, crate-owned error enums that callers can exhaustive-match on, with framework or driver errors mapped into them at the boundary rather than leaked through. Within that, how the enums are grouped is a genuine organizational choice. One enum for the whole crate is fine for a small crate: a match on the variant tells the failures apart and the compiler checks it. One shared enum per failure CATEGORY (persistence, validation, business rule, parsing and so on) keeps callers matching a small, stable set and is a natural fit for larger crates whose failure surfaces recur across many operations. One enum per MODULE or AGGREGATE keeps each error type next to the code it describes and is a natural fit for crates organized around independent aggregates, where co-locating the error with its owner aids cohesion. The choice follows from the crate's size and how its failures cluster, not from a presumed winner. Two shapes are not organizational choices but boundary failures, and are called out as the options to avoid regardless of which organization is chosen: re-exporting a framework's error type, and returning Box of dyn Error or anyhow from a library crate. The first ties the public surface to the framework's releases and the second defeats exhaustive matching."
 
 [[option]]
 id = "errors-are-category-scoped-one-shared-enum-per-f"
@@ -45,13 +45,12 @@ why = "Keeps each error type local to its aggregate: the failures of one bounded
 
 [[option]]
 id = "the-crate-exposes-a-single-error-enum-that-mixes"
-violates = true
 label = "Single error enum mixing every failure category"
 directive = "the crate exposes a single error enum that mixes every failure category (persistence, validation, business rule, parsing, networking) into one type, rather than splitting failures into category enums or per-aggregate enums"
 remediation = """
 Consolidate the crate's category-scoped or per-aggregate error enums into a single enum that mixes every failure category, rather than splitting them by category or aggregate. Verify by confirming the crate's public API surfaces exactly one error type covering persistence, validation, business rule and other failures.
 """
-why = "Collapses orthogonal concerns regardless of how the rest of the crate is organized: callers cannot distinguish a validation failure from a persistence failure without inspecting the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants."
+why = "Collapses orthogonal concerns regardless of how the rest of the crate is organized: callers tell a validation failure from a persistence failure only by the variant, the single enum's arms accumulate without bound as the crate grows, and a match that handles only one failure surface must either wildcard or exhaustively name unrelated variants."
 
 [[option]]
 id = "the-crate-re-exports-the-underlying-framework-s"
@@ -66,9 +65,9 @@ why = "Breaks the boundary entirely: the crate's public surface inherits the fra
 [[option]]
 id = "the-crate-s-public-functions-return-box-of-dyn-e"
 violates = true
-label = "Public functions return Box-dyn-Error or anyhow"
-directive = "the crate's public functions return Box of dyn Error or anyhow Error as their error type, rather than typed enums callers can match on"
+label = "Library crate returns Box-dyn-Error or anyhow"
+directive = "a library crate's public functions return Box of dyn Error or anyhow Error as their error type, rather than typed enums callers can match on"
 remediation = """
 Change the crate's public functions to return Box of dyn Error or anyhow::Error instead of a typed enum, removing the caller's ability to match on specific error variants. Verify by confirming the function signatures return the boxed/anyhow error type rather than a crate-specific typed enum.
 """
-why = "Eliminates exhaustive matching: consumers cannot recover specific failure modes and the type system stops helping with error handling, which is the entire reason a typed error enum exists at the boundary: independent of whether errors are grouped by category or by aggregate."
+why = "Eliminates exhaustive matching: consumers can only downcast to a type they guess and the type system stops helping with error handling, which is the entire reason a typed error enum exists at the boundary: independent of whether errors are grouped by category or by aggregate."
