@@ -83,6 +83,17 @@ the texts as they were found. This table says what the rules say now.
 | A25 | SQL-DB-INDEX-1 accepts a missing index on a short fixed list | SQL-DB-INDEX-2 never reports an index on a foreign key. |
 | B2 | ARCH-BOUNDED-LIST-READS-1 accepts the children of a limited page | Only where one parent has few by its nature, and only while a page of them stays far below the cap on rows of the platform (1,000 on Supabase). |
 | B10 | ARCH-NO-LEAKY-ERROR-DETAILS-1 and ARCH-OBSERVABILITY-SILENT-FAILURE-1 say in the same words when the whole error may be logged | Fine when no customer data can be in it. For a database error or a sent request the log gets named fields: no `detail` or `details`, and no message that can repeat a customer's value. |
+| A11 | ARCH-CURRENCY-CONSISTENCY-1 accepts one currency that is named once | A second currency anywhere brings the code back for every amount. Yen times 100 stays reported. |
+| A12 | SQL-TIMESTAMPTZ-1 accepts a future event in local time | The column beside it holds the name of the zone, not an offset. A time that has happened stays reported. |
+| A15 | ARCH-MIDDLEWARE-FIRST-1 leaves the event id to the handler | Its list keeps only the stored answer for a repeated `Idempotency-Key`. |
+| A16 | ARCH-SERVICE-DI-1 is silent in a framework that has its own rule | None. The owner's answer on small apps is not part of it. |
+| A22 | TESTING-DETERMINISTIC-1 and JAVASCRIPT-TESTING-DETERMINISTIC-1 report shared and remote services | A local service starts from a known state. A temporary folder of the test counts like it. |
+| A28 | SQL-FK-CASCADE-FINANCIAL-1 accepts `set null` on an audit table only with a second value | That value is written with the entry in a column of its own. The fix names what `set null` does to the old entry. |
+| A29 | TESTING-DETERMINISTIC-1 accepts a link to an issue | The example is silent only once every accepted way is sent (#1706). |
+| B3 | The fix of UI-AUTH-TOKEN-STORAGE-1 names the check of where a request comes from | It lands with choice 2. |
+| B4 | ARCH-NAMING-ONE-CONCEPT-1 moves all callers in the same change | A package with outside callers may keep the old name, marked as deprecated. |
+| B5 | The fixes of ARCH-SINGLE-SOURCE-LOGIC-1 and ARCH-SHARED-CONSTANT-1 use the public entry of a module | None |
+| B6 | SQL-DB-INDEX-1 accepts a second migration in the same change for a table in use | An index in a later change stays reported. |
 
 Each number has a folder in `crates/rules/tests/fixtures/rule_pairs` with made-up apps: correct ones that stay silent and an
 unsafe neighbor that is reported. Its README says how they are tested. What a rule that a model judges really reports is

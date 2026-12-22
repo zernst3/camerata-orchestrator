@@ -222,3 +222,64 @@ async fn each_key_fits_its_apps() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// One row for each app: its neutral name, its folder, the rules that stay silent and the places
+/// that have to be reported. The name says nothing about the answer, unlike the folder.
+fn table_of_runs() -> String {
+    let mut rows = Vec::new();
+    for (dir, case) in cases() {
+        let entry = name(&dir);
+        let mut apps: Vec<&App> = case.app.iter().collect();
+        apps.sort_by(|a, b| a.folder.cmp(&b.folder));
+        for (i, app) in apps.into_iter().enumerate() {
+            let silent = if app.all_rules {
+                "every rule".to_string()
+            } else {
+                app.silent_for.join("<br>")
+            };
+            let reported: Vec<String> = app
+                .report
+                .iter()
+                .map(|r| {
+                    let text = std::fs::read_to_string(dir.join(&app.folder).join(&r.file))
+                        .unwrap_or_default();
+                    let line = text
+                        .find(r.at.as_str())
+                        .map_or(0, |at| text[..at].matches('\n').count() + 1);
+                    format!("{} at `{}:{line}`", r.rule, r.file)
+                })
+                .collect();
+            rows.push((
+                entry.clone(),
+                format!(
+                    "| {}-{} | {entry}/{} | {} | {} |",
+                    entry.to_ascii_lowercase(),
+                    i + 1,
+                    app.folder,
+                    silent,
+                    reported.join("<br>")
+                ),
+            ));
+        }
+    }
+    // A2 before A10
+    rows.sort_by_key(|(entry, _)| (entry[..1].to_string(), entry[1..].parse::<u32>().ok()));
+    let rows: Vec<String> = rows.into_iter().map(|(_, row)| row).collect();
+    format!("{}\n", rows.join("\n"))
+}
+
+/// `RUNS.md` lists every app with its expected result, so that one run can take them all. After a
+/// change of a key: `UPDATE_RUNS=1 cargo test -p camerata-rules --test rule_pairs_agree`.
+#[test]
+fn the_table_of_runs_matches_the_keys() {
+    let path = root().join("RUNS.md");
+    let text = std::fs::read_to_string(&path).expect("RUNS.md");
+    let start = "|---|---|---|---|\n";
+    let (head, table) = text.split_once(start).expect("the head of the table");
+    let now = table_of_runs();
+    if std::env::var_os("UPDATE_RUNS").is_some() {
+        std::fs::write(&path, format!("{head}{start}{now}")).expect("RUNS.md is written");
+        return;
+    }
+    assert!(table == now, "RUNS.md is out of date, see the comment here");
+}

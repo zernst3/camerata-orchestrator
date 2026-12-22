@@ -11,4 +11,4 @@ its number. A folder can be taken out alone.
 `crates/rules/tests/rule_pairs_agree.rs` holds the key against the rule texts.
 `crates/checks/tests/rule_pairs_in_code.rs` runs every check in code over the apps. Neither calls a
 model. Whether the rules that a model judges keep to the key is shown by a real run, which is
-started by hand.
+started by hand. `RUNS.md` lists every app with its expected result and the command for one run over all.

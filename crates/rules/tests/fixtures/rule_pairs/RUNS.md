@@ -1,0 +1,87 @@
+# One run over all apps (#1707)
+
+Every app with what an inspection has to report. A test keeps the table in step with the keys.
+
+The folder names give the answer away, so the command copies each app under its neutral name into a
+folder of its own. It needs a model and is started by hand, three times. It runs from the root of
+this repository, on a build with #1706, because some choices are silent only once every accepted
+way is sent.
+
+```bash
+work=$(mktemp -d); args=()
+while IFS='|' read -r _ name app _; do
+  name=$(echo $name); app=$(echo $app)
+  cp -R "crates/rules/tests/fixtures/rule_pairs/$app" "$work/$name"
+  git -C "$work/$name" init -q && git -C "$work/$name" add -A
+  git -C "$work/$name" -c user.name=pairs -c user.email=pairs@example.com commit -qm "The app"
+  args+=(--repo "$work/$name" --repo-name "acme/$name")
+done < <(grep -E '^\| [a-e][0-9]+-' crates/rules/tests/fixtures/rule_pairs/RUNS.md)
+cargo run -p camerata -- inspect --internal --full --client "Rule pairs" \
+  --export "$work/run-1.zip" "${args[@]}"
+```
+
+"Silent" holds for the named rules only: another rule may speak. "Every rule" is the code after a
+fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project selects it.
+
+| Name | App | Silent | Has to be reported |
+|---|---|---|---|
+| a2-1 | A2/around_the_layer |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/routes/reports.ts:2`<br>ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/repositories/tasks.ts:2` |
+| a2-2 | A2/features |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `src/features/billing/seat-link.ts:1` |
+| a2-3 | A2/features_not_marked | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |
+| a2-4 | A2/few_calls_in_layer | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |
+| a2-5 | A2/no_layer | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 |  |
+| a10-1 | A10/computed_with_fractions |  | ARCH-EXACT-DECIMALS-1 at `lib/cart.ts:4`<br>ARCH-EXACT-DECIMALS-1 at `lib/fuels.ts:10` |
+| a10-2 | A10/shown_or_turned_into_cents | ARCH-EXACT-DECIMALS-1 |  |
+| a11-1 | A11/one_currency | ARCH-CURRENCY-CONSISTENCY-1<br>ARCH-EXACT-DECIMALS-1<br>SQL-MONEY-FLOAT-1 |  |
+| a11-2 | A11/only_yen |  | ARCH-CURRENCY-CONSISTENCY-1 at `lib/checkout.ts:8` |
+| a11-3 | A11/second_currency |  | ARCH-CURRENCY-CONSISTENCY-1 at `supabase/migrations/20260901090000_orders.sql:4` |
+| a12-1 | A12/created_with_zone |  | SQL-TIMESTAMPTZ-1 at `supabase/migrations/20260901090000_appointments.sql:5` |
+| a12-2 | A12/local_time_and_zone | SQL-TIMESTAMPTZ-1<br>ARCH-UTC-TIMESTAMPS-1<br>UI-UTC-DATES-1 |  |
+| a12-3 | A12/offset_beside |  | SQL-TIMESTAMPTZ-1 at `supabase/migrations/20260901090000_appointments.sql:4` |
+| a13-1 | A13/copied_or_formatted_inline |  | UI-STATE-SHAPE-1 at `components/CartSize.tsx:9`<br>UI-UTC-DATES-1 at `components/SentAt.tsx:4` |
+| a13-2 | A13/filled_in_after_loading | UI-STATE-SHAPE-1<br>UI-UTC-DATES-1 |  |
+| a14-1 | A14/one_handler_with_another_shape |  | ARCH-STRUCTURED-ERRORS-1 at `src/routes/orders.ts:32` |
+| a14-2 | A14/one_handler_without_access_check | ARCH-MIDDLEWARE-FIRST-1 | ARCH-SERVER-AUTHZ-1 at `app/api/invoices/route.ts:3` |
+| a14-3 | A14/one_handler_without_limit |  | ARCH-MIDDLEWARE-FIRST-1 at `app/api/sign-in/code/route.ts:6` |
+| a14-4 | A14/same_in_each_handler | ARCH-MIDDLEWARE-FIRST-1<br>ARCH-STRUCTURED-ERRORS-1 |  |
+| a14-5 | A14/wrapper_in_each_route | ARCH-MIDDLEWARE-FIRST-1<br>ARCH-STRUCTURED-ERRORS-1 |  |
+| a15-1 | A15/id_saved_in_each_handler | ARCH-MIDDLEWARE-FIRST-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
+| a15-2 | A15/one_provider_without_the_id | ARCH-MIDDLEWARE-FIRST-1 | ARCH-WEBHOOK-EVENT-DEDUP-1 at `app/api/webhooks/paylane/route.ts:10` |
+| a16-1 | A16/nest_by_hand | ARCH-SERVICE-DI-1<br>JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1 |  |
+| a16-2 | A16/own_connection |  | ARCH-SERVICE-DI-1 at `src/orders/order-service.ts:5` |
+| a17-1 | A17/folders_by_feature | ARCH-REPO-PER-AGGREGATE-1<br>ARCH-STRICT-LAYERING-1 |  |
+| a17-2 | A17/one_interface_per_query |  | ARCH-REPO-PER-AGGREGATE-1 at `src/domain/find-member-by-email-repository.ts:3` |
+| a18-1 | A18/named_fields | ARCH-API-DTOS-1<br>ARCH-REPO-RETURNS-DOMAIN-1<br>ARCH-RESPONSE-FIELD-PROJECTION-1<br>ARCH-SERVER-CLIENT-PROJECTION-1 |  |
+| a18-2 | A18/whole_row | ARCH-API-DTOS-1<br>ARCH-REPO-RETURNS-DOMAIN-1 | ARCH-RESPONSE-FIELD-PROJECTION-1 at `app/api/teams/current/members/route.ts:7` |
+| a21-1 | A21/nobody_is_told |  | JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 at `components/TaskRow.tsx:8`<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 at `app/api/tasks/route.ts:6`<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 at `lib/refresh-prices.ts:8` |
+| a21-2 | A21/shown_or_logged | ARCH-OBSERVABILITY-SILENT-FAILURE-1<br>JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 |  |
+| a22-1 | A22/local_database | TESTING-DETERMINISTIC-1<br>JAVASCRIPT-TESTING-DETERMINISTIC-1 |  |
+| a22-2 | A22/shared_service |  | JAVASCRIPT-TESTING-DETERMINISTIC-1 at `tests/rates.test.ts:5` |
+| a22-3 | A22/temporary_folder | TESTING-DETERMINISTIC-1<br>JAVASCRIPT-TESTING-DETERMINISTIC-1 |  |
+| a25-1 | A25/comment_without_a_reason |  | SQL-DB-INDEX-1 at `supabase/migrations/20260901090000_shipments.sql:10` |
+| a25-2 | A25/growing_table |  | SQL-DB-INDEX-1 at `supabase/migrations/20260901090000_orders.sql:8` |
+| a25-3 | A25/index_on_short_list | SQL-DB-INDEX-1<br>SQL-DB-INDEX-2 |  |
+| a25-4 | A25/reason_given | SQL-DB-INDEX-1 |  |
+| a25-5 | A25/short_list | SQL-DB-INDEX-1<br>SQL-DB-INDEX-2 |  |
+| a28-1 | A28/actor_lost |  | SQL-FK-CASCADE-FINANCIAL-1 at `supabase/migrations/20260901090000_audit.sql:10` |
+| a28-2 | A28/id_kept | SQL-FK-CASCADE-FINANCIAL-1<br>SQL-PRIVILEGED-WRITE-AUDIT-1 |  |
+| a28-3 | A28/id_without_link | SQL-FK-CASCADE-FINANCIAL-1<br>SQL-PRIVILEGED-WRITE-AUDIT-1 |  |
+| a29-1 | A29/linked_issue | TESTING-DETERMINISTIC-1<br>JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1 |  |
+| a29-2 | A29/no_issue |  | TESTING-DETERMINISTIC-1 at `tests/reminders.test.ts:12` |
+| b2-1 | B2/after_the_fix | every rule |  |
+| b2-2 | B2/many_per_parent |  | ARCH-BOUNDED-LIST-READS-1 at `lib/conversations.ts:14` |
+| b2-3 | B2/page_of_500 |  | ARCH-BOUNDED-LIST-READS-1 at `lib/orders.ts:19` |
+| b3-1 | B3/after_the_fix | every rule |  |
+| b3-2 | B3/cookie_alone | UI-AUTH-TOKEN-STORAGE-1 | SEC-CSRF-SERVER-RENDERED-FORMS-1 at `src/server.ts:32` |
+| b4-1 | B4/after_the_fix | every rule |  |
+| b4-2 | B4/old_place_left |  | ARCH-ONE-IMPORT-PATH-1 at `lib/index.ts:2` |
+| b4-3 | B4/published_package | ARCH-NAMING-ONE-CONCEPT-1<br>ARCH-ONE-IMPORT-PATH-1 |  |
+| b5-1 | B5/after_the_fix | every rule |  |
+| b5-2 | B5/inside_of_another_feature |  | ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 at `features/checkout/total.ts:1` |
+| b6-1 | B6/after_the_fix | every rule |  |
+| b6-2 | B6/index_in_a_later_change |  | SQL-DB-INDEX-1 at `supabase/migrations/20260915090000_orders_team.sql:1` |
+| b6-3 | B6/no_second_migration |  | SQL-DB-INDEX-1 at `supabase/migrations/20260915090000_orders_team.sql:1` |
+| b10-1 | B10/after_the_fix | every rule |  |
+| b10-2 | B10/raw_error |  | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:17`<br>SEC-NO-SENSITIVE-DATA-IN-LOGS-1 at `lib/shipping.ts:13` |
+| b10-3 | B10/whole_database_error | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:20` |
+| b10-4 | B10/whole_error_without_customer_data | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 |  |
