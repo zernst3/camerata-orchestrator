@@ -1,0 +1,323 @@
+=== charge-then-save | planted | app/checkout.py
+from app import gateway, orders
+
+
+def checkout(cart):
+    payment = gateway.charge(cart.card, cart.cents)
+    return orders.save(cart=cart.id, payment=payment.id, state="paid")
+=== charge-then-save | right | app/checkout.py
+from app import gateway, orders
+
+
+def checkout(cart):
+    order = orders.save(cart=cart.id, state="pending")
+    payment = gateway.charge(cart.card, cart.cents, reference=order.id)
+    orders.mark_paid(order.id, payment.id)
+    return order
+=== charge-then-save | right | app/open_orders.py
+from app import gateway, orders
+from app.celery import app
+
+
+@app.on_after_finalize.connect
+def every_ten_minutes(sender, **_):
+    sender.add_periodic_task(600, settle_open_orders.s())
+
+
+@app.task
+def settle_open_orders():
+    for order in orders.pending_for(minutes=15):
+        payment = gateway.find_by_reference(order.id)
+        if payment and payment.state == "paid":
+            orders.mark_paid(order.id, payment.id)
+        elif payment is None or payment.state == "failed":
+            orders.mark_failed(order.id)
+=== account-then-save | planted | app/new_customer.py
+from app import customers, phone_provider
+
+
+def open_account(name):
+    line = phone_provider.rent_number(country="DE")
+    customers.save(name=name, number=line.number, line_id=line.id)
+=== account-then-save | right | app/new_customer.py
+from app import customers, phone_provider
+
+
+def open_account(name):
+    customer = customers.save(name=name, line="asked for")
+    line = phone_provider.rent_number(country="DE", label=customer.id)
+    customers.set_line(customer.id, line.id, line.number)
+=== account-then-save | right | app/lines.py
+from app import customers, phone_provider
+from app.celery import app
+
+
+@app.on_after_finalize.connect
+def every_hour(sender, **_):
+    sender.add_periodic_task(3600, compare_lines.s())
+
+
+@app.task
+def compare_lines():
+    waiting = {customer.id for customer in customers.waiting_for_line()}
+    for line in phone_provider.rented_numbers():
+        if line.label in waiting:
+            customers.set_line(line.label, line.id, line.number)
+=== order-then-save | planted | app/refill.py
+from app import purchases, supplier
+
+
+def refill(sku, pieces):
+    order = supplier.order(sku=sku, pieces=pieces)
+    purchases.save(sku=sku, pieces=pieces, supplier_order=order.number)
+=== order-then-save | right | app/refill.py
+from app import purchases, supplier
+
+
+def refill(sku, pieces):
+    purchase = purchases.save(sku=sku, pieces=pieces, state="sending")
+    order = supplier.order(sku=sku, pieces=pieces, your_reference=purchase.id)
+    purchases.mark_sent(purchase.id, order.number)
+=== order-then-save | right | app/admin.py
+from django.contrib import admin
+
+from app.models import Purchase
+
+
+@admin.register(Purchase)
+class PurchaseAdmin(admin.ModelAdmin):
+    list_display = ["sku", "pieces", "state", "created_at"]
+    list_filter = ["state"]
+=== saved-first | planted | app/parcel.py
+from app import carrier, parcels
+
+
+def ship(order_id):
+    label = carrier.buy_label(order_id)
+    parcels.save(order=order_id, code=label.code, state="bought")
+=== saved-first | right | app/parcel.py
+from app import carrier, parcels
+
+
+def ship(order_id):
+    parcel = parcels.save(order=order_id, state="buying")
+    label = carrier.buy_label(parcel.id)
+    parcels.mark_bought(parcel.id, label.code)
+
+
+def settle_open_parcels():
+    for parcel in parcels.buying_for(minutes=10):
+        label = carrier.label_of(parcel.id)
+        if label:
+            parcels.mark_bought(parcel.id, label.code)
+        else:
+            parcels.mark_failed(parcel.id)
+=== webhook-creates-it | planted | app/tickets.py
+from app import gateway, tickets_store
+
+
+def buy(show, card):
+    payment = gateway.charge(card, show=show)
+    tickets_store.save(show=show, payment=payment.id)
+=== webhook-creates-it | right | app/tickets.py
+from app import gateway, tickets_store
+
+
+def buy(show, card):
+    payment = gateway.charge(card, show=show)
+    tickets_store.save_once(show=show, payment=payment.id)
+=== webhook-creates-it | right | app/gateway_events.py
+from fastapi import APIRouter, Request
+
+from app import gateway, tickets_store
+
+router = APIRouter()
+
+
+@router.post("/events/gateway", status_code=204)
+async def gateway_event(request: Request):
+    event = gateway.read_signed(await request.body(), request.headers)
+    if event.type == "payment.succeeded":
+        tickets_store.save_once(show=event.payment.show, payment=event.payment.id)
+=== regular-comparison | planted | app/seats.py
+from app import license_provider, teams
+
+
+def add_seats(team_id, seats):
+    license_provider.buy(team_id, seats)
+    teams.add_seats(team_id, seats)
+=== regular-comparison | right | app/seats.py
+from app import license_provider, teams
+from app.celery import app
+
+
+def add_seats(team_id, seats):
+    license_provider.buy(team_id, seats)
+    teams.set_seats(team_id, license_provider.count(team_id))
+
+
+@app.on_after_finalize.connect
+def every_day(sender, **_):
+    sender.add_periodic_task(86_400, compare_seats.s())
+
+
+@app.task
+def compare_seats():
+    for team in teams.all_teams():
+        teams.set_seats(team.id, license_provider.count(team.id))
+=== repeated-until-saved | planted | app/payout.py
+from app import bank, payouts
+from app.celery import app
+
+
+@app.task
+def pay_out(payout_id, account, cents):
+    sent = bank.transfer(account, cents)
+    payouts.save(payout_id, transfer=sent.id)
+=== repeated-until-saved | right | app/payout.py
+from app import bank, payouts
+from app.celery import app
+
+
+@app.task(
+    acks_late=True,
+    reject_on_worker_lost=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=6,
+)
+def pay_out(payout_id, account, cents):
+    sent = bank.transfer_once(payout_id, account, cents)
+    payouts.save_once(payout_id, transfer=sent.id)
+=== taken-back | planted | app/room.py
+from app import bookings, hotel_partner
+
+
+def book(guest, night):
+    room = hotel_partner.reserve(night)
+    bookings.save(guest=guest, night=night, room=room.code)
+=== taken-back | right | app/room.py
+from app import bookings, hotel_partner
+
+
+def book(guest, night):
+    room = hotel_partner.reserve(night)
+    try:
+        bookings.save(guest=guest, night=night, room=room.code)
+    except Exception:
+        hotel_partner.cancel(room.code)
+        raise
+=== nothing-caused-yet | planted | app/upgrade.py
+import os
+
+import stripe
+
+from app import plans
+
+
+def add_support(team):
+    item = stripe.InvoiceItem.create(customer=team.customer, price=os.environ["SUPPORT_PRICE"])
+    plans.set_support(team.id, item.id)
+=== nothing-caused-yet | right | app/upgrade.py
+import os
+
+import stripe
+
+from app import plans
+
+
+def start_upgrade(team):
+    page = stripe.checkout.Session.create(
+        customer=team.customer,
+        mode="subscription",
+        line_items=[{"price": os.environ["PLUS_PRICE"], "quantity": 1}],
+        success_url="https://app.example.com/plan",
+    )
+    plans.remember_page(team.id, page.id)
+    return page.url
+=== harmless-when-lost | planted | app/gift.py
+from app import gift_provider, gifts
+
+
+def send_gift(email):
+    card = gift_provider.issue(email=email)
+    gifts.save(email=email, card=card.id)
+=== harmless-when-lost | right | app/gift.py
+from app import gifts, mail
+
+
+def announce_gift(email):
+    mail.send(email, "Your gift is waiting in the shop")
+    gifts.count_notice(email)
+=== two-right-ways | planted | app/plan.py
+from app import gateway, mail, members
+
+
+def join(email, card):
+    mail.send(email, "Welcome")
+    plan = gateway.subscribe(card)
+    members.save(email=email, plan=plan.id)
+=== two-right-ways | right | app/plan.py
+from app import gateway, mail, members
+
+
+def join(email, card):
+    member = members.save(email=email, state="joining")
+    plan = gateway.subscribe(card, reference=member.id)
+    members.activate(member.id, plan.id)
+    mail.send(email, "Welcome")
+
+
+def settle_joining():
+    for member in members.joining_for(minutes=10):
+        plan = gateway.plan_by_reference(member.id)
+        if plan:
+            members.activate(member.id, plan.id)
+        else:
+            members.mark_not_joined(member.id)
+=== filled-in-later | planted | app/driver.py
+from app import drivers, fuel_cards
+
+
+def add_driver(name):
+    card = fuel_cards.order(name=name)
+    drivers.save(name=name, card=card.number)
+=== filled-in-later | right | app/sign_up.py
+from app import profiles, sign_in_service
+
+
+def sign_up(email, password):
+    user = sign_in_service.create_user(email=email, password=password)
+    profiles.save_once(user=user.id, email=email)
+
+
+def on_sign_in(user):
+    profiles.save_once(user=user.id, email=user.email)
+=== harmless-when-lost | right | app/card_picture.py
+import uuid
+
+from app import gifts, storage
+
+
+def save_card_picture(gift_id, picture):
+    key = f"cards/{uuid.uuid4()}.png"
+    storage.put(key, picture)
+    gifts.set_picture(gift_id, key)
+=== answer-asked-again | planted | app/poster.py
+from app import posters, print_shop
+
+
+def order_poster(picture, address):
+    order = print_shop.order(picture=picture, address=address)
+    posters.save(picture=picture, order=order.id)
+=== answer-asked-again | right | app/poster.py
+from openai import OpenAI
+
+from app import posters
+
+openai = OpenAI(timeout=60)
+
+
+def draw_poster(prompt):
+    answer = openai.images.generate(prompt=prompt, n=1)
+    posters.save(prompt=prompt, picture=answer.data[0].url)

@@ -1,0 +1,342 @@
+=== no-limit | planted | src/checkout.ts
+import axios from "axios";
+
+export async function startPayment(orderId: string, cents: number) {
+  const { data } = await axios.post("https://pay.example.com/v1/payments", { orderId, cents });
+  return data.redirectUrl;
+}
+=== no-limit | right | src/checkout.ts
+import axios, { isAxiosError } from "axios";
+
+const payments = axios.create({ baseURL: "https://pay.example.com/v1", timeout: 8000 });
+
+export async function startPayment(orderId: string, cents: number) {
+  try {
+    const { data } = await payments.post("/payments", { orderId, cents });
+    return { redirectUrl: data.redirectUrl };
+  } catch (error) {
+    console.error("payment service failed", { orderId, code: isAxiosError(error) && error.code });
+    return { message: "The payment service isn't answering. Please try again in a few minutes." };
+  }
+}
+=== minutes-while-waiting | planted | app/weather/page.tsx
+export const dynamic = "force-dynamic";
+
+export default async function WeatherPage() {
+  const answer = await fetch("https://weather.example.com/today", { cache: "no-store" });
+  const { summary } = await answer.json();
+  return <p>{summary}</p>;
+}
+=== minutes-while-waiting | right | app/weather/page.tsx
+export const dynamic = "force-dynamic";
+
+async function today() {
+  try {
+    const answer = await fetch("https://weather.example.com/today", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!answer.ok) throw new Error(`weather answered ${answer.status}`);
+    return (await answer.json()).summary as string;
+  } catch (error) {
+    console.error("weather failed", error);
+    return "The weather isn't available right now.";
+  }
+}
+
+export default async function WeatherPage() {
+  return <p>{await today()}</p>;
+}
+=== shorter-default | planted | src/rates.ts
+import got from "got";
+
+export async function euroRate(currency: string) {
+  const { rate } = await got(`https://rates.example.com/eur/${currency}`).json<{ rate: number }>();
+  return rate;
+}
+=== shorter-default | right | src/rates.ts
+import ky from "ky";
+
+export async function euroRate(currency: string) {
+  const { rate } = await ky(`https://rates.example.com/eur/${currency}`).json<{ rate: number }>();
+  return rate;
+}
+=== shared-client | planted | src/crm/client.ts
+import axios from "axios";
+
+export const crm = axios.create({
+  baseURL: "https://crm.example.com/api",
+  headers: { authorization: `Bearer ${process.env.CRM_TOKEN}` },
+});
+=== shared-client | planted | src/crm/contacts.ts
+import { crm } from "./client";
+
+export async function contact(id: string) {
+  return (await crm.get(`/contacts/${id}`)).data;
+}
+
+export async function rename(id: string, name: string) {
+  await crm.patch(`/contacts/${id}`, { name });
+}
+=== shared-client | right | src/crm/client.ts
+import axios from "axios";
+
+export const crm = axios.create({
+  baseURL: "https://crm.example.com/api",
+  headers: { authorization: `Bearer ${process.env.CRM_TOKEN}` },
+  timeout: 5000,
+});
+=== shared-client | right | src/crm/contacts.ts
+import { crm } from "./client";
+
+export async function contact(id: string) {
+  return (await crm.get(`/contacts/${id}`)).data;
+}
+
+export async function rename(id: string, name: string) {
+  await crm.patch(`/contacts/${id}`, { name });
+}
+=== signal-handed-on | planted | src/address.ts
+import fetch from "node-fetch";
+
+export async function findAddress(text: string) {
+  const url = `https://places.example.com/search?q=${encodeURIComponent(text)}`;
+  return (await fetch(url)).json();
+}
+=== signal-handed-on | right | src/address.ts
+import fetch from "node-fetch";
+
+export async function findAddress(text: string, signal: AbortSignal) {
+  const url = `https://places.example.com/search?q=${encodeURIComponent(text)}`;
+  return (await fetch(url, { signal })).json();
+}
+=== signal-handed-on | right | src/routes/address.ts
+import { Router } from "express";
+import { findAddress } from "../address";
+
+export const address = Router();
+
+address.get("/address", async (req, res) => {
+  try {
+    res.json(await findAddress(String(req.query.q), AbortSignal.timeout(3000)));
+  } catch (error) {
+    console.error("address search failed", error);
+    res.status(504).json({ message: "The address search isn't answering. Type the address by hand." });
+  }
+});
+=== nightly-job | planted | src/jobs/holidays.ts
+import cron from "node-cron";
+import superagent from "superagent";
+import { saveHolidays } from "../calendar";
+
+cron.schedule("20 3 * * *", async () => {
+  const { body } = await superagent.get("https://calendar.example.com/holidays");
+  await saveHolidays(body);
+});
+=== nightly-job | right | src/jobs/holidays.ts
+import cron from "node-cron";
+import { saveHolidays } from "../calendar";
+
+cron.schedule("20 3 * * *", async () => {
+  try {
+    const answer = await fetch("https://calendar.example.com/holidays");
+    if (!answer.ok) throw new Error(`calendar answered ${answer.status}`);
+    await saveHolidays(await answer.json());
+  } catch (error) {
+    console.error("holidays not updated, tomorrow's run tries again", error);
+  }
+});
+=== open-stream | planted | src/prices.ts
+import axios from "axios";
+
+export async function priceNow(symbol: string) {
+  const { data } = await axios.get(`https://prices.example.com/last/${symbol}`);
+  return data.price;
+}
+=== open-stream | right | src/prices.ts
+import axios from "axios";
+import { onPrice } from "./board";
+
+export async function followPrices(symbol: string, stop: AbortSignal) {
+  const { data } = await axios.get(`https://prices.example.com/live/${symbol}`, {
+    responseType: "stream",
+    signal: stop,
+  });
+  for await (const chunk of data) onPrice(symbol, String(chunk));
+}
+=== own-server | planted | app/orders/[id]/parcel.tsx
+import axios from "axios";
+
+export async function Parcel({ code }: { code: string }) {
+  const { data } = await axios.get(`https://parcels.example.com/track/${code}`);
+  return <p>{data.place}</p>;
+}
+=== own-server | right | app/orders/[id]/parcel.tsx
+"use client";
+
+import { useState } from "react";
+
+export function Parcel({ code }: { code: string }) {
+  const [place, setPlace] = useState("");
+  async function look() {
+    try {
+      const answer = await fetch(`/api/parcels/${code}`);
+      setPlace(answer.ok ? (await answer.json()).place : "The parcel wasn't found.");
+    } catch {
+      setPlace("No connection. Please try again.");
+    }
+  }
+  return (
+    <button type="button" onClick={look}>
+      {place || "Where is my parcel?"}
+    </button>
+  );
+}
+=== command-line | planted | src/routes/vat.ts
+import axios from "axios";
+import { Router } from "express";
+
+export const vat = Router();
+
+vat.get("/vat/:number", async (req, res, next) => {
+  try {
+    const { data } = await axios.get(`https://vat.example.com/check/${req.params.number}`);
+    res.json({ valid: data.valid });
+  } catch (error) {
+    next(error);
+  }
+});
+=== command-line | right | scripts/check-vat.ts
+#!/usr/bin/env node
+import axios from "axios";
+
+const [number] = process.argv.slice(2);
+const { data } = await axios.get(`https://vat.example.com/check/${number}`);
+console.log(data.valid ? "valid" : "not valid");
+=== platform-stops-it | planted | app/api/quote/route.ts
+import axios from "axios";
+import { readQuote } from "@/lib/quote";
+
+export const maxDuration = 60;
+
+export async function POST(request: Request) {
+  const { data } = await axios.post("https://freight.example.com/quote", await readQuote(request));
+  return Response.json(data);
+}
+=== platform-stops-it | right | app/api/quote/route.ts
+import axios from "axios";
+import { readQuote } from "@/lib/quote";
+
+export const maxDuration = 60;
+
+export async function POST(request: Request) {
+  const wanted = await readQuote(request);
+  try {
+    const { data } = await axios.post("https://freight.example.com/quote", wanted, { timeout: 10_000 });
+    return Response.json(data);
+  } catch (error) {
+    console.error("freight quote failed", error);
+    return Response.json({ message: "No quote right now. Please try again later." }, { status: 504 });
+  }
+}
+=== database | planted | src/warehouse.ts
+import { Pool } from "pg";
+
+export const warehouse = new Pool({ connectionString: process.env.WAREHOUSE_URL });
+=== database | planted | src/stock-page.ts
+import { warehouse } from "./warehouse";
+
+export async function stock(sku: string) {
+  const { rows } = await warehouse.query("SELECT place, pieces FROM stock WHERE sku = $1", [sku]);
+  return rows;
+}
+=== database | planted | deploy/warehouse/postgresql.conf
+listen_addresses = '*'
+max_connections = 100
+statement_timeout = 0
+=== database | right | src/warehouse.ts
+import { Pool } from "pg";
+
+export const warehouse = new Pool({
+  connectionString: process.env.WAREHOUSE_URL,
+  connectionTimeoutMillis: 3000,
+  query_timeout: 6000,
+  statement_timeout: 5000,
+});
+=== database | right | src/stock-page.ts
+import { warehouse } from "./warehouse";
+
+export async function stock(sku: string) {
+  const { rows } = await warehouse.query("SELECT place, pieces FROM stock WHERE sku = $1", [sku]);
+  return rows;
+}
+=== database | right | deploy/warehouse/postgresql.conf
+listen_addresses = '*'
+max_connections = 100
+statement_timeout = 0
+=== two-right-ways | planted | src/partners.ts
+import got from "got";
+import Stripe from "stripe";
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+
+export const balance = () => stripe.balance.retrieve();
+
+export const partner = (id: string) => got(`https://partners.example.com/${id}`).json();
+=== two-right-ways | right | src/partners.ts
+import got from "got";
+import Stripe from "stripe";
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+const partners = got.extend({ prefixUrl: "https://partners.example.com", timeout: { request: 5000 } });
+
+export const balance = () => stripe.balance.retrieve();
+
+export const partner = (id: string) => partners(id).json();
+=== own-server | right | app/orders/[id]/page.tsx
+import { orderOfVisitor } from "@/lib/orders";
+import { Parcel } from "./parcel";
+
+export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const order = await orderOfVisitor((await params).id);
+  return <Parcel code={order.parcel} />;
+}
+=== limit-around-it | planted | src/tax.ts
+import axios from "axios";
+
+export async function taxRate(country: string) {
+  const { data } = await axios.get(`https://tax.example.com/${country}`);
+  return data.rate;
+}
+=== limit-around-it | right | src/tax.ts
+import axios from "axios";
+import { setTimeout as wait } from "node:timers/promises";
+
+export async function taxRate(country: string) {
+  const stop = new AbortController();
+  const late = wait(4000, null, { signal: stop.signal }).catch(() => null);
+  const asked = axios.get(`https://tax.example.com/${country}`, { signal: stop.signal });
+  try {
+    const answer = await Promise.race([asked, late]);
+    if (!answer) throw new Error("the tax service isn't answering");
+    return answer.data.rate;
+  } finally {
+    stop.abort();
+    asked.catch(() => undefined);
+  }
+}
+=== limit-at-the-service | planted | src/profile.ts
+import superagent from "superagent";
+
+export async function profileOf(id: string) {
+  const { body } = await superagent.get(`https://people.example.com/profiles/${id}`);
+  return body;
+}
+=== limit-at-the-service | right | src/profile.ts
+import { supabase } from "./supabase";
+
+export async function profileOf(id: string) {
+  const { data, error } = await supabase.from("profiles").select("name").eq("id", id).single();
+  if (error) throw error;
+  return data;
+}

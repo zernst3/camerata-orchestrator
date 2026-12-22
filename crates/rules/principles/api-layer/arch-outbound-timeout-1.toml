@@ -1,0 +1,88 @@
+id = "ARCH-OUTBOUND-TIMEOUT-1"
+version = 1
+title = "Every call to another service has a time limit"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+# Low to medium, from the work order (#1668). The maximum also decides the overlaps with GO-
+# CONTEXT-PROPAGATION-1, GO-GRPC-CONTEXT-DEADLINES-1 and RUST-AXUM-TIMEOUT-LIMITS-1, which have
+# none: a problem that breaks this rule and one of those is reported there. Calls to an AI model
+# belong to AI-APP-MODEL-USE-BOUNDED-1 (#382). Each default named in the text was read in the
+# library's own documentation and timed against a server that never answers (2026-12-22).
+min_severity = "low"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to calls that leave the app during a request, a background job or a page load: HTTP, email and database calls. The fault is a call with no time limit where the library has none by default, or with only a limit of several minutes while a person waits. Not a fault: a library with a shorter default of its own, a limit set once on a shared client and a command line tool. When the client, its default or the database's settings aren't in the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/axios/axios/v1.x/README.md"
+title = "axios documentation: Request Config: the default timeout is 0, which means no timeout"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psf/requests/main/docs/user/advanced.rst"
+title = "Requests documentation: Timeouts: requests do not time out by default, and without a timeout the code may hang for minutes or more"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/sindresorhus/got/main/documentation/6-timeout.md"
+title = "Got documentation: Timeout options: by default there is no timeout set"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/nodejs/undici/main/docs/docs/api/Client.md"
+title = "undici documentation (the library behind fetch in Node.js): Client: headersTimeout and bodyTimeout are 300 seconds by default"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/encode/httpx/master/docs/advanced/timeouts.md"
+title = "HTTPX documentation: Timeouts: a call raises an error after 5 seconds without network activity by default"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/timeouts"
+title = "Supabase documentation: Timeouts: the database itself ends a query of a visitor after 3 seconds and of a signed in person after 8"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/abortsignal/timeout_static/index.md"
+title = "MDN: AbortSignal.timeout(): a signal that ends the call after the given time"
+
+[decision]
+question = "What does the person see when the other service accepts the call and never answers?"
+default = "each-outside-call-ends-on-time"
+why = "A service that is down is easy: the call fails at once. A service that is slow is worse, because it accepts the call and says nothing. Without a time limit the code waits as long as the other side likes. The page turns, the person clicks again and each waiting call holds memory and often a database connection. When enough of them wait, the whole app stops answering, also for people who don't need that service."
+
+[[option]]
+id = "each-outside-call-ends-on-time"
+label = "Calls to other services have a time limit, set once on a shared client"
+directive = "A call to another service (a payment provider, an email service, another API, a database) in a request, a background job or a page load has a time limit. The fault is a call with no limit where the library has none by default: `axios`, `got`, `node-fetch`, `superagent`, `requests`, `urllib.request` and `smtplib`. A `pg` client counts only where the settings of the database are in the code and set no limit either. It is the same fault when a person waits for the answer and the only limit is the library's own one of several minutes: `fetch` in Node.js and `aiohttp` give up after five. A payment, an email or another service answers in seconds, so a default of minutes doesn't help a person who waits. Calls through one client are one problem with their places. Plain `fetch` in many places with no shared client is one problem for the whole app too, at low. These are correct and not a fault: a library whose own documented default is shorter, such as `httpx` (5 seconds), `ky` (10), `boto3` (60 for each try) or Stripe's (80 for each try); a limit set once on a shared client or in a function that the call goes through; an abort signal or a deadline handed to the call; a limit set around the call (`asyncio.timeout`, `Promise.race` with a timer, a job's own `soft_time_limit`); a background job or a build on a library with a default of minutes; a stream that is meant to stay open; a call from the browser to the app's own server; a client whose service sets the limit on its side, such as Supabase for its database (3 to 8 seconds for visitors); a command line tool, a script that a person starts or a test. The hosting platform stopping the whole function isn't a limit on the call. When the code doesn't show the client, the library's default or the settings of the database (`statement_timeout` can be set there), or when `fetch` runs outside Node.js (a Supabase edge function, a Cloudflare Worker), where no page names a default, the answer is \"not determined\" and no fault is asserted. A call to an AI model in JavaScript, TypeScript or Python is covered by the convention on limits for calls to a model, not by this one."
+remediation = """
+Set a time limit once, on the shared client that the call at <path> uses or in one function that
+every call goes through: the `timeout` setting of the library, `AbortSignal.timeout(...)` for
+`fetch` or `statement_timeout` for a database. Choose a few seconds where a person waits and more
+in a job. Decide what happens when the limit is reached: tell the person that the service isn't
+answering and what they can do, or let the job run again later. A limit doesn't tell whether the
+other side did the work, so look that up before a payment or an order is repeated. The hosting
+platform stopping the whole function isn't such a limit: the person gets an error page and the
+code can't react. Verify by pointing the call at a test server that accepts the connection and
+never answers and confirming that it ends on time with that message.
+"""
+effort = "medium"
+why = "A limit turns a service that hangs into an error that the code can handle and the person can understand."
+
+[[option]]
+id = "outside-calls-can-wait-forever"
+violates = true
+label = "Calls to other services have no time limit, or one of several minutes while a person waits"
+directive = "A request, a background job or a page load calls another service with no time limit, where the library has none by default, or lets a person wait for a default of several minutes."
+remediation = """
+Set a time limit once, on the shared client that the call at <path> uses or in one function that
+every call goes through: the `timeout` setting of the library, `AbortSignal.timeout(...)` for
+`fetch` or `statement_timeout` for a database. Choose a few seconds where a person waits and more
+in a job. Decide what happens when the limit is reached: tell the person that the service isn't
+answering and what they can do, or let the job run again later. A limit doesn't tell whether the
+other side did the work, so look that up before a payment or an order is repeated. The hosting
+platform stopping the whole function isn't such a limit: the person gets an error page and the
+code can't react. Verify by pointing the call at a test server that accepts the connection and
+never answers and confirming that it ends on time with that message.
+"""
+effort = "medium"
+why = "One slow service holds every request that touches it until the whole app stops answering, and nobody sees an error that names the cause."

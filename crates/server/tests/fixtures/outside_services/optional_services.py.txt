@@ -1,0 +1,303 @@
+=== analytics-at-sign-up | planted | app/sign_up.py
+import httpx
+
+from app import users
+
+
+def sign_up(email):
+    user = users.create(email)
+    answer = httpx.post("https://analytics.example.com/events", json={"signed_up": user.id})
+    answer.raise_for_status()
+    return user
+=== analytics-at-sign-up | right | app/sign_up.py
+import logging
+
+import httpx
+
+from app import users
+
+log = logging.getLogger(__name__)
+
+
+def sign_up(email):
+    user = users.create(email)
+    try:
+        httpx.post(
+            "https://analytics.example.com/events", json={"signed_up": user.id}, timeout=2
+        ).raise_for_status()
+    except httpx.HTTPError as error:
+        log.warning("sign up of user %s not counted", user.id, exc_info=error)
+    return user
+=== notice-to-the-team | planted | app/order.py
+from app import chat, orders
+
+
+def place_order(cart):
+    order = orders.place(cart)
+    if not chat.post(f"New order {order.id}"):
+        raise RuntimeError("the order could not be placed")
+    return order
+=== notice-to-the-team | right | app/order.py
+import logging
+
+from app import chat, orders
+
+log = logging.getLogger(__name__)
+
+
+def place_order(cart):
+    order = orders.place(cart)
+    if not chat.post(f"New order {order.id}"):
+        log.warning("the team was not told about order %s", order.id)
+    return order
+=== recommendations-on-a-page | planted | shop/views.py
+from django.http import HttpResponse
+from django.shortcuts import render
+
+from shop import products, recommendations
+
+
+def product_page(request, product_id):
+    item = products.published(product_id)
+    others = recommendations.similar(product_id)
+    if others is None:
+        return HttpResponse(status=503)
+    return render(request, "product.html", {"item": item, "others": others})
+=== recommendations-on-a-page | right | shop/views.py
+from django.shortcuts import render
+
+from shop import products, recommendations
+
+
+def product_page(request, product_id):
+    item = products.published(product_id)
+    others = recommendations.similar(product_id)
+    return render(request, "product.html", {"item": item, "others": others or []})
+=== search-index | planted | app/article.py
+from app import articles, search
+
+
+def publish(article_id):
+    articles.publish(article_id)
+    result = search.add(article_id)
+    if result.error:
+        raise result.error
+=== search-index | right | app/article.py
+import logging
+
+from app import articles, search
+
+log = logging.getLogger(__name__)
+
+
+def publish(article_id):
+    articles.publish(article_id)
+    result = search.add(article_id)
+    if result.error:
+        log.error("article %s is not in the search yet: %s", article_id, result.error)
+        articles.index_later(article_id)
+=== all-at-once | planted | app/dashboard.py
+import asyncio
+
+from app import invoices
+from app.tips import fetch_tips
+
+
+async def dashboard(team):
+    open_ones, tips = await asyncio.gather(invoices.open_for(team), fetch_tips(team))
+    return {"open": open_ones, "tips": tips}
+=== all-at-once | planted | app/tips.py
+import httpx
+
+
+async def fetch_tips(team):
+    async with httpx.AsyncClient(timeout=2) as client:
+        answer = await client.get(f"https://tips.example.com/{team}")
+        answer.raise_for_status()
+        return answer.json()
+=== all-at-once | right | app/dashboard.py
+import asyncio
+import logging
+
+from app import invoices
+from app.tips import fetch_tips
+
+log = logging.getLogger(__name__)
+
+
+async def dashboard(team):
+    open_ones, tips = await asyncio.gather(
+        invoices.open_for(team), fetch_tips(team), return_exceptions=True
+    )
+    if isinstance(open_ones, BaseException):
+        raise open_ones
+    if isinstance(tips, BaseException):
+        log.warning("no tips on the dashboard", exc_info=tips)
+        tips = []
+    return {"open": open_ones, "tips": tips}
+=== all-at-once | right | app/tips.py
+import httpx
+
+
+async def fetch_tips(team):
+    async with httpx.AsyncClient(timeout=2) as client:
+        answer = await client.get(f"https://tips.example.com/{team}")
+        answer.raise_for_status()
+        return answer.json()
+=== really-needed | planted | app/login.py
+from app import codes, statistics
+
+
+def start_login(email):
+    if not statistics.count_login(email):
+        raise RuntimeError("login isn't possible right now")
+    codes.send(email)
+=== really-needed | right | app/login.py
+from app import codes
+
+
+def start_login(email):
+    if not codes.send(email):
+        raise RuntimeError("the login code could not be sent, please try again")
+=== caught-and-noted | planted | app/profile.py
+from app import newsletter, profiles
+
+
+def save_profile(user_id, name):
+    profiles.save(user_id, name)
+    if newsletter.rename(user_id, name) != 200:
+        raise RuntimeError("your profile could not be saved")
+=== caught-and-noted | right | app/profile.py
+import logging
+
+from app import newsletter, profiles
+
+log = logging.getLogger(__name__)
+
+
+def save_profile(user_id, name):
+    profiles.save(user_id, name)
+    status = newsletter.rename(user_id, name)
+    if status != 200:
+        log.warning("newsletter has the old name of user %s: %s", user_id, status)
+=== after-the-answer | planted | app/feedback.py
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app import chat, feedback
+from app.users import User, current_user
+
+router = APIRouter()
+
+
+@router.post("/feedback", status_code=204)
+def save(text: str, user: Annotated[User, Depends(current_user)]):
+    saved = feedback.save(user.id, text)
+    if not chat.post(f"Feedback {saved.id}"):
+        raise HTTPException(500, "Your feedback could not be saved")
+=== after-the-answer | right | app/feedback.py
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Depends
+
+from app import chat, feedback
+from app.users import User, current_user
+
+router = APIRouter()
+
+
+@router.post("/feedback", status_code=204)
+def save(text: str, user: Annotated[User, Depends(current_user)], later: BackgroundTasks):
+    saved = feedback.save(user.id, text)
+    later.add_task(chat.post, f"Feedback {saved.id}")
+=== does-not-throw | planted | app/download.py
+from app import counts, files
+
+
+def download(file_id):
+    link = files.link(file_id)
+    counts.add(file_id)
+    return link
+=== does-not-throw | planted | app/counts.py
+import httpx
+
+
+def add(file_id):
+    httpx.post("https://counts.example.com/add", json={"file": file_id}).raise_for_status()
+=== does-not-throw | right | app/download.py
+from app import counts, files
+
+
+def download(file_id):
+    link = files.link(file_id)
+    counts.add(file_id)
+    return link
+=== does-not-throw | right | app/counts.py
+import logging
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+
+def add(file_id):
+    try:
+        httpx.post("https://counts.example.com/add", json={"file": file_id}, timeout=2)
+    except httpx.HTTPError as error:
+        log.warning("download of file %s not counted", file_id, exc_info=error)
+        return False
+    return True
+=== error-boundary | planted | shop/home.py
+from django.shortcuts import render
+
+from shop import news, tasks
+
+
+def home(request):
+    return render(request, "home.html", {"tasks": tasks.of(request.user), "news": news.latest()})
+=== error-boundary | planted | shop/news.py
+import httpx
+
+
+def latest():
+    return httpx.get("https://news.example.com/latest").raise_for_status().json()["title"]
+=== error-boundary | right | shop/home.py
+from django.shortcuts import render
+
+from shop import tasks
+
+
+def home(request):
+    return render(request, "home.html", {"tasks": tasks.of(request.user)})
+=== error-boundary | right | shop/static/news.js
+const box = document.querySelector("#news");
+try {
+  const answer = await fetch("/news/latest");
+  box.textContent = answer.ok ? (await answer.json()).title : "No news right now.";
+} catch {
+  box.textContent = "No news right now.";
+}
+=== two-right-ways | planted | app/pay.py
+from app import gateway, loyalty, orders
+
+
+def pay(order_id, card):
+    payment = gateway.charge(card, order_id)
+    orders.mark_paid(order_id, payment.id)
+    if not loyalty.add(order_id):
+        raise RuntimeError("the payment failed")
+=== two-right-ways | right | app/pay.py
+from app import gateway, loyalty, orders
+
+
+def pay(order_id, card):
+    payment = gateway.charge(card, order_id)
+    orders.mark_paid(order_id, payment.id)
+    if not loyalty.add(order_id):
+        orders.add_points_later(order_id)
+=== error-boundary | right | shop/templates/home.html
+<!doctype html>
+<title>Home</title>
+<main><p id="news"></p>{% block main %}{% endblock %}</main>
+<script type="module" src="/static/news.js"></script>

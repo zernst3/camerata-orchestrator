@@ -92,7 +92,7 @@ fn places_of(rows: &[&Finding]) -> Vec<(String, usize)> {
 }
 
 /// The Fix ids the rows fall in, once the report builds its tree.
-fn fix_ids_of(
+pub(super) fn fix_ids_of(
     rows: Vec<Finding>,
     of: impl Fn(&Finding) -> bool,
 ) -> std::collections::BTreeSet<String> {
