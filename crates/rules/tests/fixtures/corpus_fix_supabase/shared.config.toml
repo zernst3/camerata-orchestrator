@@ -1,4 +1,4 @@
-# The supabase/config.toml that every pair without settings of its own stands next to.
+# supabase/config.toml
 project_id = "acme-app"
 
 [auth]

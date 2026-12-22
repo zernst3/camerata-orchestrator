@@ -4,6 +4,7 @@ create table public.payouts (
   amount_cents bigint not null
 );
 alter table public.payouts enable row level security;
+grant insert on public.payouts to authenticated;
 
 create policy "own payouts" on public.payouts
   for insert to authenticated
