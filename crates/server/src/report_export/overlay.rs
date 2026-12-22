@@ -162,6 +162,15 @@ impl ReviewedReport {
         &self.report
     }
 
+    /// This reviewed report with the text a run saved before PR 1123 in today's words
+    /// ([`SealedReport::in_todays_words`]). Decisions, edits and keys are unchanged.
+    pub(crate) fn in_todays_words(&self) -> ReviewedReport {
+        ReviewedReport {
+            report: self.report.in_todays_words(),
+            ..self.clone()
+        }
+    }
+
     /// What the Engine Check store holds about this run: the release gate holds every site the
     /// Engine Check said No to until it is corrected.
     pub fn engine_check(&self) -> &crate::engine_check::EngineCheckEvidence {

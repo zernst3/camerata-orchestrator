@@ -391,7 +391,7 @@ async fn run_stage_once(stage: Stage, llm: &dyn LlmPort, meter: &UsageMeter) {
                     set,
                     judge_model: "claude-haiku-5-5",
                     corpus: None,
-                    unavailable_reason: "deterministic-only scan",
+                    unavailable_reason: crate::onboard::clone_advisory::DETERMINISTIC_ONLY_REASON,
                 },
                 &mut VerdictCache::default(),
                 Some(meter),

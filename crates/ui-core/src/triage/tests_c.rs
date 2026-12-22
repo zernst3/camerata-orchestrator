@@ -367,9 +367,9 @@ fn row(path: &str) -> FindingView {
     }))
 }
 
-fn high_row(path: &str) -> FindingView {
+fn medium_row(path: &str) -> FindingView {
     let mut r = row(path);
-    r.severity = "high".to_string();
+    r.severity = "medium".to_string();
     r
 }
 
@@ -571,11 +571,12 @@ fn req_pass2_11_the_undo_entry_names_what_it_would_reverse() {
     let mut m = TriageModel::new();
     let many = m
         .dispose_with_undo(
-            // High rows: a bulk action leaves critical rows for a decision of their own (#615).
+            // Medium rows: a bulk action leaves major rows (critical or high) for a decision of
+            // their own (#615, #1133).
             &[
-                high_row("src/a.rs"),
-                high_row("src/b.rs"),
-                high_row("src/c.rs"),
+                medium_row("src/a.rs"),
+                medium_row("src/b.rs"),
+                medium_row("src/c.rs"),
             ],
             TriageState::FalsePositive,
             "mis-parsed",

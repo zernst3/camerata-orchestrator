@@ -598,7 +598,7 @@ fn a_repo_over_a_lowered_file_cap_discloses_the_unscanned_count() {
     );
     assert_eq!(
         gaps.file_limit_notes[0],
-        "owner/repo reached the 3-file limit, so the scan read the first 3 files in path order. \
+        "owner/repo reached the 3-file limit, so the inspection read the first 3 files in path order. \
          4 files were not read for the inspection."
     );
     // And each of them is named, with its size and the same limit as its reason.

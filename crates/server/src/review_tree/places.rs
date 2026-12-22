@@ -163,13 +163,27 @@ impl PlaceMergeBlock {
 
     /// The block for the problem rows of `findings` and the multi-row `places` among them.
     pub fn of(findings: &[Finding], places: &[PlaceNode]) -> Self {
-        let rows: Vec<&Finding> = findings.iter().filter(|f| is_place_row(f)).collect();
+        let rows: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                is_place_row(f)
+            })
+            .collect();
         let places_out = group_by_place(rows.iter().copied(), |&f| finding_place_key(f)).len();
         Self {
             stage: PLACE_MERGE_STAGE.to_string(),
             rows_in: rows.len(),
             places_out,
-            carried: places.iter().map(|p| p.members.len() - 1).sum(),
+            carried: places
+                .iter()
+                .map(|p| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    p.members.len() - 1
+                })
+                .sum(),
         }
     }
 }
@@ -243,10 +257,11 @@ pub fn merge_places_where(
     // is a place of its own rule. The stored places are the groups of two or more rows, in key
     // order.
     let mut groups = group_by_place(
-        findings
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| is_place_row(f) && !excluded(f)),
+        findings.iter().enumerate().filter(|(_, f)| {
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            is_place_row(f) && !excluded(f)
+        }),
         |&(_, f)| finding_place_key(f),
     );
     groups.retain(|(_, rows)| rows.len() > 1);
@@ -254,14 +269,35 @@ pub fn merge_places_where(
     groups
         .into_iter()
         .map(|((repo, path, line, rule), rows)| {
-            let mut rows: Vec<usize> = rows.into_iter().map(|(i, _)| i).collect();
+            #[cfg(test)]
+            super::work_count::tick(super::work_count::Site::TreeAssembly);
+            let mut rows: Vec<usize> = rows
+                .into_iter()
+                .map(|(i, _)| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    i
+                })
+                .collect();
             // Best first; the earliest row on a tie (`primary_rank` ends on that).
-            rows.sort_by_key(|&i| std::cmp::Reverse(primary_rank(&findings[i], n, i)));
-            let rules: BTreeSet<String> =
-                rows.iter().map(|&i| findings[i].rule_id.clone()).collect();
+            rows.sort_by_key(|&i| {
+                #[cfg(test)]
+                super::work_count::tick(super::work_count::Site::TreeAssembly);
+                std::cmp::Reverse(primary_rank(&findings[i], n, i))
+            });
+            let rules: BTreeSet<String> = rows
+                .iter()
+                .map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    findings[i].rule_id.clone()
+                })
+                .collect();
             let fix_ids: BTreeSet<String> = rows
                 .iter()
                 .filter_map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
                     let f = &findings[i];
                     f.group_path
                         .get(2)
@@ -269,7 +305,14 @@ pub fn merge_places_where(
                 })
                 .map(|fx| fx.id.clone())
                 .collect();
-            let members: Vec<String> = rows.iter().map(|&i| findings[i].site_key.clone()).collect();
+            let members: Vec<String> = rows
+                .iter()
+                .map(|&i| {
+                    #[cfg(test)]
+                    super::work_count::tick(super::work_count::Site::TreeAssembly);
+                    findings[i].site_key.clone()
+                })
+                .collect();
             PlaceNode {
                 // A whole-file place is told apart from the others in its file by its rule.
                 id: if line == 0 {
@@ -494,6 +537,8 @@ pub fn group_by_place<'a, T>(
     let mut groups: Vec<(PlaceKey<'a>, Vec<T>)> = Vec::new();
     let mut at: HashMap<PlaceKey<'a>, usize> = HashMap::new();
     for row in rows {
+        #[cfg(test)]
+        super::work_count::tick(super::work_count::Site::TreeAssembly);
         let key = key_of(&row);
         let slot = *at.entry(key.clone()).or_insert_with(|| {
             groups.push((key, Vec::new()));
