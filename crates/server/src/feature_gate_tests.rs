@@ -6,6 +6,8 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
 
+use camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID;
+
 use super::*;
 use crate::AppState;
 
@@ -204,5 +206,105 @@ fn the_assistant_is_told_which_parts_are_off() {
     assert!(
         note.contains("routines") && !note.contains("design canvas"),
         "{note}"
+    );
+}
+
+/// A route somebody added without giving it a part is refused, even with every part on.
+#[tokio::test]
+async fn an_address_nobody_decided_on_is_refused() {
+    use axum::routing::get;
+    let app = axum::Router::new()
+        .route("/api/new-thing", get(|| async { "ran" }))
+        .route("/api/health", get(|| async { "ran" }))
+        .layer(axum::middleware::from_fn_with_state(
+            FeatureFlags::all_on(),
+            gate,
+        ));
+    for (path, status) in [
+        ("/api/new-thing", SWITCHED_OFF_STATUS),
+        ("/api/health", StatusCode::OK),
+    ] {
+        let request = Request::get(path).body(Body::empty()).expect("request");
+        let answer = app.clone().oneshot(request).await.expect("answer");
+        assert_eq!(answer.status(), status, "{path}");
+    }
+}
+
+async fn checkout(state: &AppState, branch: &str, create: bool) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::json!({ "repo": "acme/app", "branch": branch, "create": create });
+    let request = Request::post("/api/projects/p1/git/checkout")
+        .header("host", "127.0.0.1")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("request");
+    let answer = crate::router(state.clone())
+        .oneshot(request)
+        .await
+        .expect("answer");
+    let status = answer.status();
+    let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    (status, serde_json::from_slice(&body).expect("json"))
+}
+
+/// Choosing the branch to inspect is version 1; creating one is not, and a "branch" that git would
+/// read as an option or a file changes nothing.
+#[tokio::test]
+async fn with_git_writes_off_a_branch_can_be_chosen_and_nothing_else_done() {
+    use crate::test_git::{commit_all, git, write_file};
+    let folder = tempfile::tempdir().expect("tempdir");
+    let repo = folder.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    write_file(repo, "a.txt", "one\n");
+    commit_all(repo, "one");
+    git(repo, &["branch", "release"]);
+    write_file(repo, "a.txt", "an edit nobody committed\n");
+    let state = off_state();
+    state
+        .settings
+        .set_repo_path("acme/app", Some(repo.to_string_lossy().into_owned()));
+
+    let (status, answer) = checkout(&state, "new-one", true).await;
+    assert_eq!(status, SWITCHED_OFF_STATUS, "{answer}");
+    for name in ["a.txt", ".", "--detach", "-f", "new-one"] {
+        let (status, answer) = checkout(&state, name, false).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {answer}");
+        assert_eq!(answer["ok"], false, "{name}: {answer}");
+    }
+    let edited = std::fs::read_to_string(repo.join("a.txt")).expect("the file");
+    assert_eq!(edited, "an edit nobody committed\n");
+
+    let (_, answer) = checkout(&state, "release", false).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    let now = crate::workspace::list_branches(repo).await.expect("git");
+    assert_eq!(now.current, "release");
+    assert_eq!(now.branches.len(), 2, "no branch was created: {now:?}");
+}
+
+#[test]
+fn the_integration_contract_is_withheld_while_governed_development_is_off() {
+    use crate::onboard::ScanReport;
+    let repos = ["me/api".to_string(), "me/web".to_string()];
+    let proposed = |flags: &FeatureFlags| -> Vec<String> {
+        let mut report = ScanReport::gated(&repos);
+        report.proposed_rules = crate::onboard::propose_rules(&[], &repos);
+        // The library's rule of the same id, for one repository.
+        let mut library = report.proposed_rules[0].clone();
+        library.id = INTEGRATION_CONTRACT_RULE_ID.to_string();
+        library.scope = "repo-local".to_string();
+        report.proposed_rules.push(library);
+        withhold_integration_contract(flags, &mut report);
+        report
+            .proposed_rules
+            .into_iter()
+            .filter(|r| r.id == INTEGRATION_CONTRACT_RULE_ID)
+            .map(|r| r.scope)
+            .collect()
+    };
+    assert_eq!(proposed(&FeatureFlags::default()), ["repo-local"]);
+    assert_eq!(
+        proposed(&FeatureFlags::all_on()),
+        ["cross-repo", "repo-local"]
     );
 }

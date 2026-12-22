@@ -11,7 +11,9 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-pub use camerata_api_types::features::{Feature, SWITCHED_OFF_SENTENCE};
+pub use camerata_api_types::features::{
+    is_proposed_integration_contract, Feature, SWITCHED_OFF_SENTENCE,
+};
 
 use crate::feature_flags::FeatureFlags;
 
@@ -67,6 +69,19 @@ pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
             off.join(", ")
         )
     })
+}
+
+/// Take the proposed cross-repository integration contract off `report` while governed
+/// development, whose gate it feeds, is off.
+pub(crate) fn withhold_integration_contract(
+    flags: &FeatureFlags,
+    report: &mut crate::onboard::ScanReport,
+) {
+    if !flags.is_on(Feature::GovernedDevelopment) {
+        report
+            .proposed_rules
+            .retain(|r| !is_proposed_integration_contract(&r.id, &r.scope));
+    }
 }
 
 /// The layer. A request that matched no route passes on to the router's own `404`.
@@ -207,6 +222,9 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects/:id/repos/:repo/link", Part::V1),
     ("/api/projects/:id/reset-onboarding", Part::V1),
     ("/api/projects/:id/git/branches", Part::V1),
+    // Choosing the branch to inspect. Creating one is refused in the handler while
+    // `repo_git_writes` is off.
+    ("/api/projects/:id/git/checkout", Part::V1),
     ("/api/projects/:id/git/log", Part::V1),
     ("/api/projects/:id/git/status", Part::V1),
     ("/api/projects/:id/git/pull", Part::V1),
@@ -574,10 +592,6 @@ pub const ROUTE_TABLE: &[(&str, Part)] = &[
     ("/api/projects/:id/ship", Part::Off(Feature::RepoGitWrites)),
     (
         "/api/projects/:id/branch",
-        Part::Off(Feature::RepoGitWrites),
-    ),
-    (
-        "/api/projects/:id/git/checkout",
         Part::Off(Feature::RepoGitWrites),
     ),
     (

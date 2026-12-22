@@ -634,15 +634,26 @@ pub(crate) struct GitCheckoutReq {
     pub(crate) create: bool,
 }
 
-/// Switch to (or create) a local branch.
+/// Switch to a local branch, or create one.
+///
+/// Switching is version 1: it is how the branch to inspect is chosen. Creating a branch writes to
+/// git, so it is refused while `repo_git_writes` is off. A switch takes only a branch the checkout
+/// has: `git checkout` reads any other word as an option or as a file to overwrite.
 pub(crate) async fn git_checkout(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<GitCheckoutReq>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    if req.create
+        && !state
+            .feature_flags
+            .is_on(crate::feature_gate::Feature::RepoGitWrites)
+    {
+        return crate::feature_gate::refusal();
+    }
     let dir = match resolve_git_dir(&state, &req.repo) {
         Ok(d) => d,
-        Err(e) => return e,
+        Err(e) => return e.into_response(),
     };
     // GAP-2 / PROCESS-BRANCH-NAMING-1 chokepoint: only branch CREATION is gated (a plain switch
     // to an existing branch does not author a name). Opt-in rule, so a no-op by default.
@@ -652,18 +663,28 @@ pub(crate) async fn git_checkout(
             return Json(serde_json::json!({
                 "ok": false,
                 "message": format!("VCS-action gate blocked the branch name `{}`: {e}", req.branch),
-            }));
+            }))
+            .into_response();
         }
     }
     let result = if req.create {
         crate::workspace::create_branch_at(&dir, &req.branch).await
     } else {
-        crate::workspace::switch_branch(&dir, &req.branch).await
+        switch_to_listed_branch(&dir, &req.branch).await
     };
     match result {
         Ok(()) => Json(serde_json::json!({ "ok": true, "branch": req.branch })),
         Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
     }
+    .into_response()
+}
+
+async fn switch_to_listed_branch(dir: &std::path::Path, branch: &str) -> anyhow::Result<()> {
+    let listed = crate::workspace::list_branches(dir).await?.branches;
+    if !listed.iter().any(|b| b == branch) {
+        anyhow::bail!("this checkout has no branch named `{branch}`");
+    }
+    crate::workspace::switch_branch(dir, branch).await
 }
 
 #[derive(serde::Deserialize)]

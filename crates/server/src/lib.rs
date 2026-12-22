@@ -2823,10 +2823,14 @@ pub(crate) fn inspection_stage_efforts(
 /// See [`AuditJobOptions`].
 pub(crate) async fn start_audit_job(
     state: &AppState,
-    req: AuditReq,
+    mut req: AuditReq,
     options: AuditJobOptions,
 ) -> String {
     let state = state.clone();
+    // Before the request is saved or priced, so neither counts a pass that will not run.
+    req.deep &= state
+        .feature_flags
+        .is_on(crate::feature_gate::Feature::DeepSecurityReview);
     // The job's own project (the named one, else the active one): every model the run calls is
     // read from it, so a job for a project that is not the active one runs (and is lock-checked)
     // on its own project's models.
@@ -2882,10 +2886,7 @@ pub(crate) async fn start_audit_job(
     ));
     let requested_mode = crate::ai_audit::ScanMode::parse(req.mode.as_deref());
     let thorough = req.thorough;
-    let deep = req.deep
-        && state
-            .feature_flags
-            .is_on(camerata_api_types::features::Feature::DeepSecurityReview);
+    let deep = req.deep;
     // Scan-type selector: resolve the two flags (both-false coerces to both-true).
     let (run_ai_review, run_deterministic, _coerced) =
         effective_scan_modes(req.run_ai_review, req.run_deterministic);
@@ -3948,6 +3949,10 @@ pub(crate) async fn start_audit_job(
             // context can surface this scan even if the active project changed since the
             // scan was submitted (or no project was active at submission time).
             report.assign_site_keys();
+            crate::feature_gate::withhold_integration_contract(
+                &scan_state.feature_flags,
+                &mut report,
+            );
             match (&project_id, &delta) {
                 // A delta retest is recorded as its own kind of inspection, naming the
                 // inspection it was computed from and the two commits between.
@@ -5960,6 +5965,8 @@ mod preview_evidence_tests;
 
 #[cfg(test)]
 mod cockpit_resume_tests;
+#[cfg(test)]
+mod version_one_path_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
