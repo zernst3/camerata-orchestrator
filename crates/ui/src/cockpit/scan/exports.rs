@@ -382,6 +382,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let mut project_title = use_signal(String::new);
     let mut prepared_by = use_signal(String::new);
     let mut summary_override = use_signal(String::new);
+    // The last export's refusal, kept for the "Reinstall <tool>" button when it is a changed
+    // Typst install (#709, #1115); cleared by the next export.
+    let mut export_refusal = use_signal(|| Option::<String>::None);
 
     rsx! {
         div { class: "audit-export-panel",
@@ -440,6 +443,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                         let pb = prepared_by();
                         let so = summary_override();
                         loading.set(true);
+                        export_refusal.set(None);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
                             let override_opt = if so.trim().is_empty() { None } else { Some(so) };
@@ -475,13 +479,19 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product export saved.");
                                     }
                                 }
-                                Err(msg) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg),
+                                Err(msg) => {
+                                    export_refusal.set(Some(msg.clone()));
+                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
+                                }
                             }
                             loading.set(false);
                         });
                     },
                     if loading() { "Exporting\u{2026}" } else { "{heading}" }
                 }
+            }
+            if let Some(refusal) = export_refusal() {
+                super::ReinstallToolButton { id: "export-reinstall".to_string(), text: refusal }
             }
             OperatorFiles { project_id: operator_project, inspection: operator_inspection }
         }

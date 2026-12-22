@@ -1,7 +1,8 @@
 //! An install is used only while its files still hash to what was installed (#587, review round
-//! 2): a corrupted install is reinstalled, never run. A truncated download or archive is refused
-//! with a plain message and leaves nothing installed. A second run waiting on another's install
-//! says so.
+//! 2). A corrupted install is refused, never run and never reinstalled over (the owner's ruling on
+//! PR 1094, question 1): the whole-tree record (#709) holds the entry files too. A truncated
+//! download or archive is refused with a plain message and leaves nothing installed. A second run
+//! waiting on another's install says so.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use super::*;
 use crate::tool_provisioning::ProvisionError;
 
 #[tokio::test]
-async fn a_corrupted_install_is_reinstalled_never_run() {
+async fn a_corrupted_install_is_refused_never_run_and_never_reinstalled() {
     let tools = FakeTools::new();
     let ruff = tools.env.ensure_ruff().await.expect("provisions");
     let original = std::fs::read(&ruff).unwrap();
@@ -22,21 +23,26 @@ async fn a_corrupted_install_is_reinstalled_never_run() {
     corrupted[last] = b'#';
     std::fs::write(&ruff, &corrupted).unwrap();
 
-    assert!(
-        !tools.env.is_installed(Artifact::Ruff),
-        "a file that no longer hashes to what was installed is not an install"
-    );
-    let again = tools.env.ensure_ruff().await.expect("reinstalled");
-    assert_eq!(again, ruff);
+    let err = tools.env.ensure_ruff().await.expect_err("never handed out");
+    let rel = ruff
+        .strip_prefix(tools.tooling())
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
-        std::fs::read(&again).unwrap(),
-        original,
-        "the pinned file is back"
+        err.to_string(),
+        format!("ruff was not run because {rel} was changed after Camerata installed it.")
     );
+    assert_eq!(
+        std::fs::read(&ruff).unwrap(),
+        corrupted,
+        "nothing is installed over the changed file"
+    );
+    assert_ne!(corrupted, original);
     assert_eq!(
         tools.source.fetched().len(),
-        2,
-        "{:?}",
+        1,
+        "never downloaded again: {:?}",
         tools.source.fetched()
     );
 }
@@ -57,17 +63,19 @@ async fn offline_a_corrupted_install_is_refused_never_run() {
     });
     let err = offline.ensure_ruff().await.expect_err("never handed out");
     assert!(
-        matches!(err, ProvisionError::Offline { tool: "ruff", .. }),
-        "{err:?}"
+        matches!(err, ProvisionError::InstallChanged { tool: "ruff", .. }),
+        "the refusal names the change, online or offline: {err:?}"
     );
 }
 
+/// An install with no whole-tree record (one made before #709) is not an install: it is installed
+/// again once.
 #[tokio::test]
-async fn a_missing_hash_record_is_not_an_install() {
+async fn a_missing_tree_record_is_not_an_install() {
     let tools = FakeTools::new();
     tools.env.ensure_ruff().await.expect("provisions");
     let dir = fetch::install_dir(tools.tooling(), tools.env.pins(Artifact::Ruff));
-    std::fs::remove_file(dir.join(fetch::INSTALLED_HASHES)).unwrap();
+    std::fs::remove_file(dir.join(super::tree::TREE_MANIFEST)).unwrap();
     assert!(!tools.env.is_installed(Artifact::Ruff));
 }
 

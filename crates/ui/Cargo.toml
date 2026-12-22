@@ -103,6 +103,13 @@ name = "clickthrough_det_only_no_key"
 path = "tests/clickthrough_det_only_no_key.rs"
 required-features = ["liveview-review"]
 
+# #1115: from a changed-install refusal, through the Reinstall button, to a clean tools part on
+# resume. Its own binary, so it adds no lines to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_tool_reinstall"
+path = "tests/clickthrough_tool_reinstall.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"
