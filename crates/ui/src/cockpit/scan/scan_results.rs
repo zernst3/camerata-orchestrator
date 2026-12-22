@@ -410,6 +410,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // When the draft last auto-saved (shown with a check), the two-click "start over"
     // arm, and the in-flight "complete onboarding" flag.
     let mut last_saved = use_signal(|| Option::<String>::None);
+    // Why the last draft save failed (#1579): shown in one line in place of the check, so a draft
+    // the server refused (one over its body limit) is never lost silently.
+    let mut save_error = use_signal(|| Option::<String>::None);
     let mut restart_arm = use_signal(|| false);
     let mut finishing = use_signal(|| false);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
@@ -763,11 +766,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             if save_draft {
                 let queue = save_queue.clone();
                 spawn(async move {
-                    save_onboarding_draft_ordered(&queue, draft, || {
-                        // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
-                        last_saved.set(Some(
-                            chrono::Local::now().format("%-I:%M:%S %p").to_string(),
-                        ));
+                    save_onboarding_draft_ordered(&queue, draft, |outcome| match outcome {
+                        Ok(()) => {
+                            // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
+                            last_saved.set(Some(
+                                chrono::Local::now().format("%-I:%M:%S %p").to_string(),
+                            ));
+                            save_error.set(None);
+                        }
+                        Err(reason) => {
+                            // Not saved: no check, and the reason on screen.
+                            last_saved.set(None);
+                            save_error.set(Some(reason));
+                        }
                     })
                     .await;
                 });
@@ -1285,17 +1296,44 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
             }
             if !report.coverage_notes.is_empty() {
-                div { class: "scan-coverage-notes",
-                    p { class: "scan-coverage-notes-title", "Scan coverage" }
-                    for note in report.coverage_notes.iter() {
-                        div { class: "scan-coverage-note",
-                            span { class: "scan-coverage-note-tool", "{note.tool}" }
-                            // #894: the repository the note is about, so a scan of several says
-                            // which one.
-                            if let Some(repo) = note.named_repo() {
-                                span { class: "scan-coverage-note-repo", "{repo}" }
+                // The notes can run to hundreds of lines on a many-repo scan, so they sit in a
+                // collapsed container whose open body scrolls inside itself. The header counts
+                // every note; a note repeated across repos is one group line (#1583). Every row
+                // uses the same fixed columns (tool | repo | message) so each message starts at
+                // one x.
+                details { class: "scan-coverage-notes",
+                    summary { class: "scan-coverage-summary",
+                        span { class: "scan-coverage-notes-title", "Scan coverage" }
+                        span { class: "scan-coverage-count", "{report.coverage_notes.len()}" }
+                    }
+                    div { class: "scan-coverage-grid",
+                        for group in super::coverage_groups::group_coverage_notes(&report.coverage_notes) {
+                            if group.repos.len() > 1 {
+                                details { class: "scan-coverage-group",
+                                    summary { class: "scan-coverage-group-head",
+                                        span { class: "scan-coverage-note-tool", title: "{group.tool}", "{group.tool}" }
+                                        span { class: "scan-coverage-note-repo", "{group.repos.len()} repos" }
+                                        span { class: "scan-coverage-note-msg", "{group.message}" }
+                                    }
+                                    ul { class: "scan-coverage-group-repos",
+                                        for repo in group.repos.iter() {
+                                            li { key: "{repo}", title: "{repo}", "{repo}" }
+                                        }
+                                    }
+                                }
+                            } else {
+                                div { class: "scan-coverage-note",
+                                    span { class: "scan-coverage-note-tool", title: "{group.tool}", "{group.tool}" }
+                                    // #894: the repository the note is about. A note about the
+                                    // whole scan leaves the cell empty so columns stay aligned.
+                                    if let Some(repo) = group.repos.first() {
+                                        span { class: "scan-coverage-note-repo", title: "{repo}", "{repo}" }
+                                    } else {
+                                        span { class: "scan-coverage-note-norepo" }
+                                    }
+                                    span { class: "scan-coverage-note-msg", "{group.message}" }
+                                }
                             }
-                            span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
                 }
@@ -1304,7 +1342,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             // Onboarding status + lifecycle actions. The post-scan steps (audit, triage,
             // apply, wire-CI) are all optional, so "Complete onboarding" is available here.
             div { class: "onboard-actionbar",
-                if let Some(ts) = last_saved() {
+                if let Some(reason) = save_error() {
+                    span { class: "onboard-save-error", role: "alert", "Draft not saved: {reason}" }
+                } else if let Some(ts) = last_saved() {
                     span { class: "onboard-saved", "✓ Auto-saved at {ts}" }
                 }
                 div { class: "onboard-actionbar-spacer" }
@@ -2311,6 +2351,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         AuditReportExportPanel {
                             project_id: pid_report,
                             dispositions,
+                            no_project: project_id.is_empty()
+                                && active_project_res.read().is_some(),
                         }
                         super::remediation::RemediationPlanPanel { project_id: pid_remediation, dispositions }
                     }

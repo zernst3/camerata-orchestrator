@@ -410,6 +410,9 @@ pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
 pub(in crate::cockpit) fn AuditReportExportPanel(
     project_id: String,
     dispositions: Signal<std::collections::HashMap<String, Disposition>>,
+    /// The open project was asked for and there is none.
+    #[props(default)]
+    no_project: bool,
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let heading = camerata_ui_core::export_panel::HEADING;
@@ -470,6 +473,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             crate::cockpit::export_gate::ExportGateHost {
                 project_id: project_id.clone(),
                 inspection: gate_inspection,
+                no_project,
                 button {
                     class: "btn-run",
                     "data-tour": camerata_ui_core::walkthrough::target::EXPORT_PACKAGE,

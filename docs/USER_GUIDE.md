@@ -763,6 +763,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    message (for example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`),
    so a scan of several repos says which one a note means. A note about the whole scan names no
    repo.
+   The section is a closed container with the number of notes beside its name; click it to open.
+   The open list scrolls inside a fixed height and uses fixed columns (tool, repo, message), so
+   every message starts at the same place and a long repo name is cut with an ellipsis (hover for
+   the whole name). A note that repeats across repos with the same tool and text is one line saying
+   how many repos it covers (for example "13 repos"); click it to list every repo. The number
+   beside the name still counts every note. The pre-start list of files that will not be read is a
+   closed, scrolling container too ("Files not read", with its row count).
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as

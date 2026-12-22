@@ -443,15 +443,22 @@ impl DraftStore {
     /// Best-effort flush of `project_id`'s file; the in-memory mirror is authoritative. The
     /// unreadable-file notice is dropped only once a write has succeeded.
     fn flush(&self, project_id: &str) {
+        if let Err(e) = self.try_flush(project_id) {
+            eprintln!("[camerata-server] the draft of {project_id} was not written: {e}");
+        }
+    }
+
+    /// [`Self::flush`], answering why the file was not written.
+    fn try_flush(&self, project_id: &str) -> std::io::Result<()> {
         if self.path.is_none() {
-            return;
+            return Ok(());
         }
-        if self.write_project(project_id).is_ok() {
-            if let Ok(mut n) = self.notice.lock() {
-                // This project's notice, and a shared file's (it concerned every project).
-                n.retain(|(who, _)| who.as_deref().is_some_and(|w| w != project_id));
-            }
+        self.write_project(project_id)?;
+        if let Ok(mut n) = self.notice.lock() {
+            // This project's notice, and a shared file's (it concerned every project).
+            n.retain(|(who, _)| who.as_deref().is_some_and(|w| w != project_id));
         }
+        Ok(())
     }
 
     /// The saved draft for `project_id`, or None when nothing is in progress for it.
@@ -518,10 +525,20 @@ impl DraftStore {
 
     /// Replace `project_id`'s draft.
     pub fn save(&self, project_id: &str, v: serde_json::Value) {
-        if let Ok(mut m) = self.mem.lock() {
-            m.insert(project_id.to_string(), v);
+        if let Err(e) = self.save_checked(project_id, v) {
+            eprintln!("[camerata-server] the draft of {project_id} was not written: {e}");
         }
-        self.flush(project_id);
+    }
+
+    /// [`Self::save`] for the reviewer's own save, answering why it did not reach the disk. The
+    /// draft is kept in memory either way, so this session goes on with it and the next save
+    /// that succeeds writes all of it.
+    pub fn save_checked(&self, project_id: &str, v: serde_json::Value) -> std::io::Result<()> {
+        self.mem
+            .lock()
+            .map_err(|_| std::io::Error::other("draft store mutex poisoned"))?
+            .insert(project_id.to_string(), v);
+        self.try_flush(project_id)
     }
 
     /// Put a finished run's report into `project_id`'s draft as its `audit`, so the review the

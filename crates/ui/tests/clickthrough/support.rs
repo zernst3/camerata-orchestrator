@@ -808,8 +808,9 @@ struct Proxy {
 }
 
 /// A read the proxy holds back before it reaches the server (and the log): the path it ends with
-/// and how long to hold it. A test uses it to make a boot read land late on purpose.
-type Hold = Option<(String, Duration)>;
+/// how long to hold it, and whether only the first such read is held (the later ones, such as a
+/// poll, pass at once). A test uses it to make a boot read land late on purpose.
+type Hold = Option<(String, Duration, bool)>;
 
 /// The reads the app repeats on a timer while it is open (the usage meter, the connection and
 /// notification watchers). They are logged like any other, but the proxy does not count them in
@@ -948,8 +949,16 @@ fn pump_requests(
         if waited_on && !waiting.swap(true, Ordering::SeqCst) {
             inflight.fetch_add(1, Ordering::SeqCst);
         }
-        if let Some((ends_with, delay)) = hold {
-            if heads.iter().any(|r| r.path().ends_with(ends_with.as_str())) {
+        if let Some((ends_with, delay, first_only)) = hold {
+            let matches = heads.iter().any(|r| r.path().ends_with(ends_with.as_str()));
+            // The log holds every read sent up before this one.
+            let seen_before = *first_only
+                && log
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .any(|r| r.path().ends_with(ends_with.as_str()));
+            if matches && !seen_before {
                 std::thread::sleep(*delay);
             }
         }
@@ -1285,7 +1294,19 @@ impl Stack {
     pub fn open_app_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
         Self::open_with(
             seed,
-            Some((ends_with.to_string(), delay)),
+            Some((ends_with.to_string(), delay, false)),
+            |_| {},
+            Mount::App,
+        )
+    }
+
+    /// [`Self::open_app_holding`], for the first such read only: later reads of the same path (a
+    /// poll) pass at once (#1394).
+    #[allow(dead_code)]
+    pub fn open_app_holding_first(seed: Seed, ends_with: &str, delay: Duration) -> Self {
+        Self::open_with(
+            seed,
+            Some((ends_with.to_string(), delay, true)),
             |_| {},
             Mount::App,
         )
@@ -1297,7 +1318,7 @@ impl Stack {
     pub fn open_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
         Self::open_with(
             seed,
-            Some((ends_with.to_string(), delay)),
+            Some((ends_with.to_string(), delay, false)),
             |_| {},
             Mount::Review,
         )

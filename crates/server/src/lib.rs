@@ -41,6 +41,7 @@ pub mod api_agent_driver;
 pub mod app_dirs;
 pub mod arm;
 pub mod auto_fire;
+pub mod body_limit;
 mod chat_finding;
 mod chat_review_context;
 pub mod checkpoint;
@@ -1862,8 +1863,11 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
         .route("/api/inspections", get(list_saved_inspections))
         .route(
             "/api/projects/:id/decisions",
-            get(crate::decisions::routes::get_decisions)
-                .post(crate::decisions::routes::post_decisions),
+            // A draft migration carries every old disposition at once (`body_limit`, #1579).
+            get(crate::decisions::routes::get_decisions).merge(crate::body_limit::limited(
+                post(crate::decisions::routes::post_decisions),
+                crate::body_limit::DISPOSITIONS,
+            )),
         )
         .route(
             "/api/projects/:id/decisions/:decision_id/revoke",
@@ -1975,9 +1979,13 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
                 .layer(delivery_gate.clone())
                 .layer(source_gate.clone()),
         )
+        // The draft holds the whole review: its own explicit body limit (`body_limit`, #1579).
         .route(
             "/api/onboard/draft",
-            get(onboard_draft_get).post(onboard_draft_save),
+            get(onboard_draft_get).merge(crate::body_limit::limited(
+                post(onboard_draft_save),
+                crate::body_limit::DRAFT,
+            )),
         )
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
         .route("/api/projects/:id/repo-health", get(project_repo_health))
@@ -1995,7 +2003,8 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
         .route("/api/projects/:id/suppressions", get(project_suppressions))
         .route(
             "/api/onboard/ignore",
-            post(onboard_ignore).layer(delivery_gate.clone()),
+            crate::body_limit::limited(post(onboard_ignore), crate::body_limit::IGNORED_FINDINGS)
+                .layer(delivery_gate.clone()),
         )
         .route(
             "/api/stories/:id/clarify/suggest",
@@ -2337,17 +2346,31 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
             get(export_triage_log),
         )
         // ── Audit-report (PDF) export ─────────────────────────────────────────
-        .route("/api/projects/:id/audit-report", post(export_audit_report))
+        // The exports and the remediation plan carry the reviewer's dispositions, one per finding:
+        // an explicit limit sized for the largest inspection (`body_limit`, #1579).
+        .route(
+            "/api/projects/:id/audit-report",
+            crate::body_limit::limited(post(export_audit_report), crate::body_limit::DISPOSITIONS),
+        )
         // ── Product export (PDF + Excel workbook, zipped) ─────────────────────
-        .route("/api/projects/:id/product-export", post(export_product))
+        .route(
+            "/api/projects/:id/product-export",
+            crate::body_limit::limited(post(export_product), crate::body_limit::DISPOSITIONS),
+        )
         // ── Remediation work: inspection findings become units of work (roadmap 2c) ──
         .route(
             "/api/projects/:id/remediation/plan",
-            post(remediation::remediation_plan_preview),
+            crate::body_limit::limited(
+                post(remediation::remediation_plan_preview),
+                crate::body_limit::DISPOSITIONS,
+            ),
         )
         .route(
             "/api/projects/:id/remediation/create",
-            post(remediation::remediation_create),
+            crate::body_limit::limited(
+                post(remediation::remediation_create),
+                crate::body_limit::DISPOSITIONS,
+            ),
         )
         // ── App-wide credential manager ───────────────────────────────────────
         // POST /api/credentials/:name  — store a credential (body: { "value": "…" })
@@ -5907,6 +5930,9 @@ mod draft_tests;
 
 #[cfg(test)]
 mod request_origin_tests;
+
+#[cfg(test)]
+mod body_limit_tests;
 
 #[cfg(test)]
 mod tests;

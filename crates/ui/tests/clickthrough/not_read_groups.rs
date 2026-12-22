@@ -67,6 +67,10 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
     // Add the seeded repository as a person does and propose rules: the pre-start check runs.
     stack.propose_rules();
 
+    // The rows sit in a container that starts closed (#1583 layout): open it first.
+    stack.wait_text(".not-read-summary", "Files not read");
+    stack.click(".not-read-summary", "Files not read");
+
     // Every group shows as rows, collapsed: no path is listed yet. The image and the font are
     // under their own group (#861), never under File type not recognized.
     stack.wait_text(
