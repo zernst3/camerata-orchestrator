@@ -1,10 +1,12 @@
 id = "SPIRIT-OPTIMIZE-1"
-version = 4
+version = 6
 title = "Optimization by default"
 domain = "universal"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
+# Our own recommendation with no publisher behind it, so low at most (#1221, the owner's answer 5).
+max_severity = "low"
 inspectable = true
 default = true
 # `policy`, not `grounded`: the CWE pages below define the inefficiency weaknesses to avoid (N+1
@@ -12,6 +14,7 @@ default = true
 # built with parallel async, caching or indexing from day one. That default is this project's own
 # stance, and CWE-1089 in fact warns against too many indices. Only the owner sets `verified`.
 verification = "policy"
+qualifies = "A recommendation of this project and not a published requirement. What has a rule of its own on this list is reported under that rule and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1). Where such a rule is not on this list, the case is reported here."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1073.html"
@@ -40,9 +43,9 @@ why = "When AI carries the cost of writing the performant version, the Knuth-era
 [[option]]
 id = "optimization-by-default"
 label = "Optimization by default"
-directive = "Bake performant patterns (parallel async, caching, indexing, no N+1) into conventions from day one, as the default shape of new code, not a reactive fix after profiling."
+directive = "Prefer the faster pattern as the default shape of new code instead of a fix after profiling. This is a recommendation. What has a rule of its own on this list is reported under that rule and not here: calls that could run together (ARCH-PARALLEL-INDEPENDENT-1), one database query for each row (SQL-DB-NPLUSONE-1), indexes (SQL-DB-INDEX-1 and SQL-DB-INDEX-2) and caching (ARCH-HOT-READ-CACHE-1). Where such a rule is not on this list, the case is reported here."
 remediation = """
-Bake the performant pattern (parallel async calls, caching, indexing, batched queries instead of N+1) into this code's default shape now, rather than shipping the naive version and waiting for profiling to justify fixing it later. Verify by confirming the new code already uses the performant pattern before it ships, not as a follow-up fix after a production slowdown.
+Use the faster pattern at <path> now, as long as the code stays as easy to follow. Calls that could run together, queries for each row, indexes and caching follow the rule that covers them. Verify by timing the changed code before and after: it should be faster and give the same result.
 """
 why = "When AI carries the cost of writing the performant version, the Knuth-era 'premature optimization' calculus flips: the optimization is now nearly free and prevents the firefighting that reactive perf work costs later (5x+)."
 

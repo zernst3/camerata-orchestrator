@@ -31,6 +31,10 @@ pub struct ChecklistRule {
     pub directive: String,
     pub min_severity: Option<String>,
     pub max_severity: Option<String>,
+    /// The rule is this library's own policy with no published source behind it
+    /// (`verification = "policy"`). A problem cited to it and to any other rule is filed under the
+    /// other one, whatever severity bounds the two have (#1642).
+    pub policy: bool,
     /// Empty for a rule with no options.
     pub options: Vec<ChecklistOption>,
     /// When the rule applies: the corpus rule's `qualifies` text, on one line. `None` when the
@@ -254,6 +258,8 @@ pub fn build(
             directive: rule.directive.clone(),
             min_severity: corpus_rule.and_then(|r| r.min_severity.clone()),
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
+            policy: corpus_rule
+                .is_some_and(|r| r.verification() == camerata_rules::Verification::Policy),
             options,
             applies_when,
             stacks: corpus_rule.map(stacks_of).unwrap_or_default(),

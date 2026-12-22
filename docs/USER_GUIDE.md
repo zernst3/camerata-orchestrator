@@ -2727,7 +2727,7 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
+- **All rules**: the full corpus (**457 rules across 23 domains** as of 2026-12-06: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -2760,7 +2760,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-456 corpus rules are emit-only.** For the operator, that means:
+457 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.
@@ -3880,6 +3880,9 @@ The **Rules view** (§4) allows fine-grained rule editing at three scopes:
 
 Click any rule in the **Project rules** table to open its **detail modal**. The operator can:
 - **Switch its chosen option**: if the rule has multiple alternatives (e.g., "no hardcoded secrets" vs. "secrets vaulted"), select a different one. The choice is per-repo.
+  - An update can remove an option or start to count one as a problem. The operator is told in the
+    rule drift notice and in a line on the next inspection. A project that had chosen a removed
+    option gets the rule's default until the operator chooses again.
 - **Add custom sub-options**: for rules that support local overrides, the operator can tack on a custom directive (e.g., "allow X in this repo only").
 - **View the rule's full definition**: the decision question, all available options + rationale, the sources it's grounded in and the enforcement kind.
 

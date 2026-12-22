@@ -2454,6 +2454,96 @@ mod tests {
         }
     }
 
+    /// #1642: slow work inside a request is a problem on every stack. Calls that wait in line are
+    /// one where the language has a plain way to run them together: the parallel rule is suggested
+    /// for JavaScript, Python, Go, C# and Rust and not for Ruby, PHP or Java, where its fix would
+    /// not work or would break the app. The rule on a query for each row is suggested wherever the
+    /// parallel rule is, because that one hands such a loop over. On Rails the general slow work
+    /// rule is not sent the Ruby files (`tests/applies_to_corpus.rs`).
+    #[tokio::test]
+    async fn the_waiting_rules_are_proposed_for_every_server_stack() {
+        for (repo, path, manifest, manifest_body) in [
+            (
+                "acme/next-app",
+                "app/api/orders/route.ts",
+                "package.json",
+                r#"{"dependencies":{"next":"15.0.0","react":"19.0.0"}}"#,
+            ),
+            (
+                "acme/express-api",
+                "server.js",
+                "package.json",
+                r#"{"dependencies":{"express":"4.19.0"}}"#,
+            ),
+            (
+                "acme/fastapi-app",
+                "app/main.py",
+                "requirements.txt",
+                "fastapi==0.115\n",
+            ),
+            (
+                "acme/go-svc",
+                "internal/http/orders.go",
+                "go.mod",
+                "module acme/svc\n",
+            ),
+            (
+                "acme/rails-app",
+                "app/controllers/orders_controller.rb",
+                "Gemfile",
+                "gem 'rails', '~> 8.0'\n",
+            ),
+            (
+                "acme/laravel-app",
+                "app/Http/Controllers/OrderController.php",
+                "composer.json",
+                "{}",
+            ),
+            (
+                "acme/spring-app",
+                "src/main/java/OrderController.java",
+                "pom.xml",
+                "<groupId>org.springframework.boot</groupId>",
+            ),
+            (
+                "acme/dotnet-app",
+                "Controllers/OrderController.cs",
+                "Shop.csproj",
+                "<PackageReference Include=\"Microsoft.AspNetCore.OpenApi\" />",
+            ),
+            (
+                "acme/axum-svc",
+                "src/routes/orders.rs",
+                "Cargo.toml",
+                "[dependencies]\naxum = \"0.8\"\n",
+            ),
+        ] {
+            let repo_files = files(&[(path, ""), (manifest, manifest_body)]);
+            let domains = domains_for_stack(&detect_stack(repo, &repo_files));
+            let proposed = propose_corpus_rules(&[(repo.to_string(), domains)]).await;
+            for id in [
+                "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
+                "ARCH-PARALLEL-INDEPENDENT-1",
+                "SQL-DB-NPLUSONE-1",
+            ] {
+                let rule = proposed
+                    .iter()
+                    .find(|r| r.id == id)
+                    .unwrap_or_else(|| panic!("{id} must be proposed for {repo}"));
+                let offered = id != "ARCH-PARALLEL-INDEPENDENT-1"
+                    || !["acme/rails-app", "acme/laravel-app", "acme/spring-app"].contains(&repo);
+                assert_eq!(rule.recommended, offered, "{repo}: {id} is suggested");
+                assert_eq!(rule.is_auto_recommended, offered, "{repo}: {id}");
+                assert_eq!(rule.repos, vec![repo.to_string()], "{id}");
+            }
+            let rails = proposed
+                .iter()
+                .find(|r| r.id == "RUBY-RAILS-BACKGROUND-JOBS-1")
+                .expect("in the library");
+            assert_eq!(rails.recommended, repo == "acme/rails-app", "{repo}");
+        }
+    }
+
     /// `JAVASCRIPT-REACT-EFFECT-CLEANUP-1` lives in the `javascript:react` domain, which any repo
     /// whose manifest depends on React arms (a Next.js app included), so no `domains_for_stack`
     /// edit is needed. A Python-only repo is not handed it.

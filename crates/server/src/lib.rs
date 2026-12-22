@@ -2879,6 +2879,14 @@ pub(crate) async fn start_audit_job(
         .as_ref()
         .map(project_chosen_options)
         .unwrap_or_default();
+    // A saved choice the rule library changed under is said on the run, never used in silence.
+    if let Some(library) = corpus.as_ref() {
+        notes.extend(crate::onboard::audit::saved_choice_notes(
+            library,
+            selected.iter().map(|r| r.id.as_str()),
+            &chosen_options,
+        ));
+    }
 
     let jobs = state.jobs.clone();
     let transcripts = state.transcripts.clone();

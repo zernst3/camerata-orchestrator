@@ -1,7 +1,10 @@
 id = "SQL-DB-NPLUSONE-1"
-version = 2
+version = 3
 title = "No N+1 query patterns"
 domain = "sql"
+# Offered wherever ARCH-PARALLEL-INDEPENDENT-1 is (#1642): that rule leaves a loop with one query for
+# each row to this one, so no project may be asked the first and not the second.
+extra_domains = ["api-layer", "fullstack"]
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
@@ -26,7 +29,7 @@ why = "N+1 access patterns cause 10-100x slowdowns at scale and are invisible at
 [[option]]
 id = "no-n-1-query-patterns"
 label = "No N+1 query patterns"
-directive = "Iterating a collection with a per-item database call is banned. Use a single batched query (or 1-2 queries with a join / eager-load), never N+1."
+directive = "Iterating a collection with a per-item database call is banned. Use a single batched query (or 1-2 queries with a join / eager-load), never N+1. Where the project also follows a rule of its framework on loading related records (Rails, Django, GORM, Entity Framework Core or Spring), that rule covers the code written with it."
 remediation = """
 Replace the loop that issues one database call per item with a single batched query, or a join/eager-load that fetches the related data in one or two queries total. Verify by running the code path under a query-count profiler and confirming the number of queries no longer scales with the number of items iterated.
 """

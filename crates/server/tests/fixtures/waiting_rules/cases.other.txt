@@ -1,0 +1,76 @@
+//// internal/http/overview.go | parallel | planted | errgroup in Go | weather, err := s.weather.Today(r.Context())
+func (s *Server) Overview(w http.ResponseWriter, r *http.Request) {
+	weather, err := s.weather.Today(r.Context())
+	if err != nil {
+		http.Error(w, "weather is not available", http.StatusBadGateway)
+		return
+	}
+	news, err := s.news.Latest(r.Context())
+	if err != nil {
+		http.Error(w, "news is not available", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, Overview{Weather: weather, News: news})
+}
+//// internal/http/overview_after.go | parallel | clean | errgroup in Go | group, ctx := errgroup.WithContext(r.Context())
+func (s *Server) Overview(w http.ResponseWriter, r *http.Request) {
+	var out Overview
+	group, ctx := errgroup.WithContext(r.Context())
+	group.Go(func() (err error) { out.Weather, err = s.weather.Today(ctx); return err })
+	group.Go(func() (err error) { out.News, err = s.news.Latest(ctx); return err })
+	if err := group.Wait(); err != nil {
+		http.Error(w, "the overview is not available", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, out)
+}
+//// internal/store/transfer.go | parallel | clean | same transaction | if _, err := tx.ExecContext(ctx, debit, amount, from); err != nil {
+func transfer(ctx context.Context, tx *sql.Tx, from, to string, amount int64) error {
+	if _, err := tx.ExecContext(ctx, debit, amount, from); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, credit, amount, to)
+	return err
+}
+//// Controllers/OverviewController.cs | parallel | planted | Task.WhenAll in C# | var weather = await _weather.TodayAsync(token);
+[HttpGet("overview")]
+public async Task<IActionResult> Overview(CancellationToken token)
+{
+    var weather = await _weather.TodayAsync(token);
+    var news = await _news.LatestAsync(token);
+    return Ok(new { weather, news });
+}
+//// Controllers/OverviewAfterController.cs | parallel | clean | Task.WhenAll in C# | await Task.WhenAll(weather, news);
+[HttpGet("overview")]
+public async Task<IActionResult> Overview(CancellationToken token)
+{
+    var weather = _weather.TodayAsync(token);
+    var news = _news.LatestAsync(token);
+    await Task.WhenAll(weather, news);
+    return Ok(new { weather = await weather, news = await news });
+}
+//// Controllers/CountsController.cs | parallel | clean | DbContext of Entity Framework Core | var users = await _db.Users.CountAsync(token);
+[HttpGet("counts")]
+public async Task<IActionResult> Counts(CancellationToken token)
+{
+    var users = await _db.Users.CountAsync(token);
+    var orders = await _db.Orders.CountAsync(token);
+    return Ok(new { users, orders });
+}
+//// src/routes/overview.rs | parallel | planted | try_join! in Rust | let weather = state.weather.today().await?;
+async fn overview(State(state): State<AppState>) -> Result<Json<Overview>, ApiError> {
+    let weather = state.weather.today().await?;
+    let news = state.news.latest().await?;
+    Ok(Json(Overview { weather, news }))
+}
+//// src/routes/overview_after.rs | parallel | clean | try_join! in Rust | let (weather, news) = tokio::try_join!(state.weather.today(), state.news.latest())?;
+async fn overview(State(state): State<AppState>) -> Result<Json<Overview>, ApiError> {
+    let (weather, news) = tokio::try_join!(state.weather.today(), state.news.latest())?;
+    Ok(Json(Overview { weather, news }))
+}
+//// src/store/transfer.rs | parallel | clean | same transaction | sqlx::query(DEBIT).bind(amount).bind(from).execute(&mut **tx).await?;
+async fn transfer(tx: &mut Transaction<'_, Postgres>, from: Uuid, to: Uuid, amount: i64) -> Result<(), StoreError> {
+    sqlx::query(DEBIT).bind(amount).bind(from).execute(&mut **tx).await?;
+    sqlx::query(CREDIT).bind(amount).bind(to).execute(&mut **tx).await?;
+    Ok(())
+}

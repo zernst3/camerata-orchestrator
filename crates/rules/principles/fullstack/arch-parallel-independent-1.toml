@@ -1,50 +1,90 @@
 id = "ARCH-PARALLEL-INDEPENDENT-1"
-version = 4
-title = "Independent concurrent calls in any code path run in parallel, not sequentially"
+version = 8
+title = "Calls that do not depend on each other run together, not one after the other"
 domain = "fullstack"
+# Besides JavaScript, only the languages whose publishers document a plain way to run calls
+# together, which the fix names (#1642, review). Not Ruby (`load_async` runs in the foreground until
+# a thread pool is configured), not PHP (Laravel starts one PHP process for each call) and not Java
+# (a Spring transaction does not reach a new thread): there the fix would not work or would break
+# the app.
+extra_domains = ["python", "go", "csharp", "rust"]
 layer = "universal"
 enforcement = "structured"
-kind = "decision"
+# #1642: running independent calls together is right unless one of the exceptions in the directive
+# holds, so an app where every call waits in line has a problem, not a habit.
+kind = "default_with_exceptions"
 inspectable = true
+# Low to medium (#1642). No `min_severity`: a floor of `low` does nothing.
+max_severity = "medium"
 default = true
 verification = "grounded"
+# Routing: only files of the languages the fix names a way for. `fullstack` is armed by one
+# JavaScript file, and nearly every Rails, Laravel or Spring app has one beside its server code.
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.go", "**/*.cs", "**/*.cshtml", "**/*.rs"] }
+qualifies = "Applies to JavaScript, TypeScript, Python, Go, C# and Rust: a page, a request handler or a loop that makes two or more calls over the network or to the database, where no call has to wait for another. Not a problem: whatever has to be true before the next step runs (a check of the caller, of their rights or of the input, a limit or whether the record exists), a call that needs the result of an earlier one, calls that share one database session, connection or transaction, several writes that belong together, calls whose order matters and synchronous calls. A loop with one database query for each row belongs to SQL-DB-NPLUSONE-1. When the code does not show whether two calls depend on each other, the answer is \"not determined\". There is no deterministic check for this rule: whether two calls depend on each other is read from the code."
 
-[[sources]]
-url = "docs/decisions/2026-06-16_scan_execution_modes.md"
-title = "Decision: Scan execution modes: 'this is literally ARCH-PARALLEL-INDEPENDENT-1, our own rule' (explicitly cited)"
-
+# Source note: its `sequentialStart` example awaits two timers one after the other and takes 3 seconds; its `concurrent1` example starts both and takes 2, the time of the slowest. Opened 2026-12-21.
 [[sources]]
 url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
-title = "MDN: async function (sequential vs. concurrent execution; awaiting in a loop serializes independent work)"
+title = "MDN: async function (await and concurrency)"
+
+# Source note: shows two tasks that do not depend on each other, first awaited in turn and then run together with `Promise.all`. Opened 2026-12-21.
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all"
+title = "MDN: Promise.all()"
+
+# Source note: `gather` and `TaskGroup` run awaitables concurrently. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-task.html"
+title = "Python documentation: Coroutines and tasks"
+
+# Source note: an AsyncSession is not safe to use in several asyncio tasks at once; one session for each task. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/session_basics.html"
+title = "SQLAlchemy 2.0 documentation: Session basics"
+
+# Source note: `Go` runs a function in a new goroutine, `Wait` waits for all, `SetLimit` caps how many run. Opened 2026-12-22.
+[[sources]]
+url = "https://pkg.go.dev/golang.org/x/sync/errgroup"
+title = "Go package documentation: errgroup"
+
+# Source note: creates a task that completes when all of the supplied tasks have completed. Opened 2026-12-22.
+[[sources]]
+url = "https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task.whenall"
+title = ".NET documentation: Task.WhenAll"
+
+# Source note: no parallel operations on one DbContext instance; await each call or use separate instances. Opened 2026-12-22.
+[[sources]]
+url = "https://learn.microsoft.com/en-us/ef/core/dbcontext-configuration/"
+title = "Entity Framework Core documentation: Avoiding DbContext threading issues"
+
+# Source note: waits on several async expressions at once and returns when all succeed or one fails. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.rs/tokio/latest/tokio/macro.try_join.html"
+title = "Tokio documentation: try_join!"
 
 [decision]
-question = "How does code run independent concurrent calls, such as several requests that do not depend on each other?"
+question = "How does code run calls that do not depend on each other, such as several requests for one page?"
 default = "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially"
-why = "Sequential awaits sum the latency of each call (three 50ms calls take 150ms); parallel awaits take the max (three 50ms calls take 50ms). The cost of getting this wrong scales with the slowest call in the group. At network or database latency this difference is directly visible to end users in a UI and shows up as a tail-latency bump in a service. The parallel-await primitive in every modern concurrent runtime is the natural shape for this work; doing it sequentially is a positive choice that should require justification, not the default. Sequentially awaiting independent calls sums latencies needlessly, and the slowdown shows up as a percentile-tail bump in service code and as visible lag in UI code, both hard to attribute back to the specific site that mis-shaped the awaits. Deciding the concurrency pattern case by case with no documented default works while someone is actively thinking about performance and silently regresses when they are not, so throughput drifts down between performance focus periods. Firing the slower calls in the background and returning early changes the contract from synchronous to eventually consistent, which is the right answer in a few specific places (write-side fan-out, telemetry, cache warming) but is not a substitute for parallel awaits on calls whose results the caller actually needs in the response."
+why = "Calls made one after the other take the sum of their times: three calls of 50 ms take 150 ms. The same calls run together take about as long as the slowest one, 50 ms. At the speed of a network or a database the user sees that difference on every page and every request. It is also hard to trace back later, because no single call is slow."
 
 [[option]]
 id = "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially"
-label = "Independent concurrent calls in any code path run in parallel, not sequentially"
-directive = "Wherever code awaits two or more calls that have no data dependency on each other (independent repository lookups in a service, independent backend fetches in a UI component, independent third-party API calls, independent cache fetches), the calls run concurrently via the language's parallel-await primitive (try_join, Promise.all, asyncio.gather, errgroup or equivalent). Sequential awaits on calls without a dependency are a violation. Real exceptions: calls with a true data dependency, calls that must be serialized inside the same transaction and writes whose ordering matters semantically."
+label = "Calls that do not depend on each other run together"
+directive = "This covers JavaScript, TypeScript, Python, Go, C# and Rust code and no other language. What has to be true before the next step may run is never run together with that step: a check that can stop the request (who is asking, their rights, the input, a limit or whether the record exists) always finishes before the calls it protects, also when they do not use its result. Among the calls that remain, a page, a request handler or a loop that makes two or more calls over the network or to the database runs the calls that do not depend on each other together and waits for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in Python, errgroup in Go, Task.WhenAll in C# and try_join! in Rust. A list that awaits each call while it is built still waits in line. A loop that calls an outside service for each item runs those calls together with a limit on how many run at once. These are correct and not a fault: a later call that needs the result of an earlier one, calls inside the same transaction, calls that share one database session or connection, which runs one query at a time (an AsyncSession of SQLAlchemy or a DbContext of Entity Framework Core), several writes that belong together, calls whose order matters, synchronous calls (a Python, C# or Rust function that is not async or a library with no asynchronous form), calls that are started first and awaited afterwards and one query that fetches everything. A loop that sends one database query for each row is not covered here, because it needs one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1). Work the user does not need in the answer is not covered either, because it moves out of the request (ARCH-SLOW-WORK-OUT-OF-REQUEST-1). When the code does not show whether a call goes over the network, whether it needs an earlier result or whether two queries share a session, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Change the sequential awaits on independent calls (repository lookups, backend fetches, third-party API calls, cache fetches with no data dependency on each other) to run concurrently using the language's parallel-await primitive (try_join, Promise.all, asyncio.gather or equivalent). Only keep calls sequential when a later call genuinely depends on an earlier call's result. Verify by timing the code path before and after and confirming its latency drops to roughly the slowest single call instead of the sum of all calls.
+At <path> start the calls that do not depend on each other together and wait for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go, Task.WhenAll in C# and try_join! in Rust. Whatever has to be true before the next step runs comes first: a check of the caller, of the input or of a limit stays in front. Run together only what comes after it. Never run two queries at once on one shared database session, connection or transaction: give each its own session or keep them in line. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep calls in line when one needs the result of another, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
 """
-why = "Sequential awaits sum the latency of each call (three 50ms calls take 150ms); parallel awaits take the max (three 50ms calls take 50ms)."
+effort = "low"
+why = "Calls that run together take about as long as the slowest one instead of the sum of all of them."
 
 [[option]]
 id = "independent-concurrent-calls-in-any-code-path-ar"
+violates = true
 label = "Sequential awaits by default"
-directive = "independent concurrent calls in any code path are awaited sequentially by default; the parallel-await primitive is used only when an author explicitly reaches for it on a case-by-case basis"
-why = "Sequentially awaiting independent calls sums latencies needlessly; the slowdown shows up as a percentile-tail bump in service code and as visible lag in UI code, both hard to attribute back to the specific site that mis-shaped the awaits."
-
-[[option]]
-id = "concurrency-strategy-is-decided-case-by-case-at"
-label = "No project-wide concurrency default"
-directive = "concurrency strategy is decided case by case at each call site with no project-wide default, so each author chooses sequential or parallel based on their own judgment in the moment"
-why = "Case-by-case concurrency decisions work while someone is actively thinking about performance and silently regress when they are not, so throughput drifts down between performance focus periods."
-
-[[option]]
-id = "the-slower-independent-calls-are-fired-in-the-ba"
-label = "Background fire-and-return"
-directive = "the slower independent calls are fired in the background and the response returns before they complete, treating the work as eventually consistent rather than awaiting all calls synchronously"
-why = "Background fire-and-return is the right answer for write-side fan-out, telemetry, or cache warming, but it changes the contract from synchronous to eventually consistent and is not a substitute for parallel awaits on calls whose results the caller actually needs in the response."
+directive = "Calls that do not depend on each other are made one after the other, each waiting for the one before it, also where they could run together."
+why = "Each call waits for the one before it although it does not need its result, so the page or the request takes the sum of all the calls. The user sees the wait every time, and it grows with each call that is added."
+remediation = """
+At <path> start the calls that do not depend on each other together and wait for all of them: Promise.all in JavaScript, asyncio.gather or a TaskGroup in an async Python function, errgroup in Go, Task.WhenAll in C# and try_join! in Rust. Whatever has to be true before the next step runs comes first: a check of the caller, of the input or of a limit stays in front. Run together only what comes after it. Never run two queries at once on one shared database session, connection or transaction: give each its own session or keep them in line. In a loop that calls an outside service for each item, set a limit on how many calls run at once, such as five. Never send one database query for each row all at once: write one query for all rows. Keep calls in line when one needs the result of another, where several writes belong together and where the order matters. Verify by timing the page or the request before and after: it should drop to about the time of the slowest call instead of the sum of all calls.
+"""
+effort = "low"
