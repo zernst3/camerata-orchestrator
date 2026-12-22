@@ -854,7 +854,7 @@ are read as one paragraph, so a list wrapped over two lines is caught); (3) ever
 defined in `AGENTS.md` or `CONVENTIONS.md` on the base (`RUSTSEC-`, `CVE-` and `GHSA-` advisory ids
 are not rules and are skipped); (4) the body has a `Smoke test:` line and `Self-check`
 and `Not done` headings; (5) each cargo or script test command under the `How it was tested` heading
-is followed in the same block by a pasted result line; (6) every `#[test]` function the diff removes
+is followed by a pasted result line, in the same block or in the first fenced block after it (blank lines or one short prose line between); (6) every `#[test]` function the diff removes
 is named in the body; (7) `git merge-tree` against the base is clean (against `PRECHECK_MERGE_BASE`
 instead, when that is set: the autopilot sets it to the integration branch for a later round based on
 an earlier one). Checks 1, 2, 4 and 5 (prose
