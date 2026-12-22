@@ -116,6 +116,10 @@ pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
     // A cached answer that reaches other people, an address or a file path that a request
     // chooses and a payment that is taken for another order.
     "CACHE-SCOPE", "OUTBOUND-ADDRESS", "PATH-STAYS", "PAYMENT-MATCHES",
+    // Firebase access rules that let everybody read or write.
+    "RULES-OPEN", "RECURSIVE-WILDCARD", "RULES-TEST-MODE",
+    // Stored card numbers, and a webhook that anybody can call.
+    "PAN-STORAGE", "WEBHOOK-SIGNATURE",
     // The library's rules on AI features that are about who may reach data or run an action, the
     // provider key, and text from outside that steers the model.
     "ENDPOINT-CALLER", "MODEL-OUTPUT", "BROWSER-PROVIDER", "DANGEROUS-SETTINGS", "OUTSIDE-TEXT",
