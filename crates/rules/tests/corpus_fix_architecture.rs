@@ -73,3 +73,21 @@ async fn a_put_or_delete_that_repeats_safely_needs_no_idempotency_key() {
     }])
     .await;
 }
+
+#[tokio::test]
+async fn money_as_a_whole_number_of_cents_is_exact() {
+    check(&[Case {
+        rule: "ARCH-EXACT-DECIMALS-1",
+        correct_code: &[
+            "Money may also be an integer count of the currency's minor unit",
+            "a JavaScript Number that only ever holds whole minor units",
+        ],
+        still_a_fault: &[
+            "never by binary floating-point",
+            "not REAL or DOUBLE",
+            "A string is not a substitute",
+        ],
+        gone: &["integer-cents representations are not substitutes"],
+    }])
+    .await;
+}
