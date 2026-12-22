@@ -1,0 +1,13 @@
+rule = "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1"
+
+[[silent]]
+code = "let n = { *state.count.lock().unwrap_or_else(|e| e.into_inner()) }; reply(n).await"
+because = "A std mutex that is held briefly and never across an await needs no wrapping"
+
+[[silent]]
+code = "rayon::spawn(move || { let _ = tx.send(resize(img)); }); let out = rx.await?;"
+because = "on a CPU pool such as rayon"
+
+[[reported]]
+code = "async fn load(p: &Path) -> io::Result<String> { std::fs::read_to_string(p) } // large file per request"
+because = "Operations that block for a substantial or unbounded time are called directly inside async functions"

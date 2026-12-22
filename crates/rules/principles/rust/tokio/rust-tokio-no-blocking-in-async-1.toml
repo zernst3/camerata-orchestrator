@@ -1,5 +1,5 @@
 id = "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1"
-version = 5
+version = 6
 title = "Do not call blocking operations directly in async code; use tokio::task::spawn_blocking"
 domain = "rust:tokio"
 layer = "framework"
@@ -17,7 +17,7 @@ why = "Tokio is a cooperative multitasking runtime; it schedules many async task
 [[option]]
 id = "use-spawn-blocking-for-blocking-calls"
 label = "Use tokio::task::spawn_blocking for blocking operations"
-directive = "Any blocking operation (synchronous I/O, CPU work, blocking lock acquisition) is wrapped in tokio::task::spawn_blocking so it runs on a separate thread pool. The async function awaits the spawn_blocking result. Blocking calls are not made directly inside async functions."
+directive = "An operation that can hold the thread for a substantial or unbounded time (synchronous I/O, heavy CPU work, a contended lock) is wrapped in tokio::task::spawn_blocking so it runs on a separate thread pool. The async function awaits the spawn_blocking result. A std mutex that is held briefly and never across an await needs no wrapping. Many CPU-bound jobs run behind a semaphore or on a CPU pool such as rayon. Work without an end gets its own thread."
 remediation = """
 Wrap the blocking call (synchronous I/O, CPU-bound work or a blocking lock) in tokio::task::spawn_blocking so it runs on a separate thread pool, and await its result from the async function instead of calling it directly on the async task. Verify by running a load test with several concurrent requests and confirming the blocking call no longer stalls other async tasks on the same runtime worker.
 """
@@ -26,14 +26,14 @@ why = "spawn_blocking prevents blocking the async runtime and keeps concurrent t
 [[option]]
 id = "use-block-in-place-when-already-on-a-worker-threa"
 label = "use tokio::task::block_in_place instead of spawn_blocking when already running on a multi-thread-runtime worker thread"
-directive = "When code that needs to call a blocking operation is already running inside a multi-threaded Tokio runtime's worker thread (not the current-thread runtime, and not inside spawn_blocking's own pool), wrap the blocking section in tokio::task::block_in_place instead of moving it to spawn_blocking. block_in_place tells the runtime to hand off the other tasks queued on that worker thread to a different thread for the duration of the blocking call, avoiding the extra thread hop (and the Send + 'static + channel-back-of-result machinery) that spawn_blocking's separate thread pool requires."
-why = "spawn_blocking always moves work to a separate blocking-task thread pool and requires the closure (and its result) to cross a thread boundary, which is fine but not free. block_in_place instead reshuffles the current worker thread's other tasks onto another thread and lets the blocking code run in place, which avoids the extra hop when the caller is already inside an async task on a multi-thread-runtime worker. The trade-offs: block_in_place is unavailable on the current-thread runtime (single worker thread, nowhere to move the other tasks to), it's a relatively heavyweight operation on the runtime itself (not meant for frequent, tiny blocking calls: spawn_blocking's pool amortizes better there), and it only makes sense when you're already inside a spawned async task rather than choosing between the two from scratch. For most call sites spawn_blocking remains the simpler default; block_in_place is a targeted optimization for specific hot paths already running on worker threads."
+directive = "When code that needs to call a blocking operation is already running inside a multi-threaded Tokio runtime's worker thread (not the current-thread runtime or a LocalSet, where it panics; not inside spawn_blocking's own pool either), wrap the blocking section in tokio::task::block_in_place instead of moving it to spawn_blocking. block_in_place tells the runtime to hand off the other tasks queued on that worker thread to a different thread for the duration of the blocking call, avoiding the extra thread hop (and the Send + 'static + channel-back-of-result machinery) that spawn_blocking's separate thread pool requires."
+why = "spawn_blocking always moves work to a separate blocking-task thread pool and requires the closure (and its result) to cross a thread boundary, which is fine but not free. block_in_place instead reshuffles the current worker thread's other tasks onto another thread and lets the blocking code run in place, which avoids the extra hop when the caller is already inside an async task on a multi-thread-runtime worker. The trade-offs: block_in_place is unavailable on the current-thread runtime (single worker thread, nowhere to move the other tasks to), it's a relatively heavyweight operation on the runtime itself (and it suspends any other code that runs in the same task, for example in join!), and it only makes sense when you're already inside a spawned async task rather than choosing between the two from scratch. For most call sites spawn_blocking remains the simpler default; block_in_place is a targeted optimization for specific hot paths already running on worker threads."
 
 [[option]]
 id = "blocking-calls-inline-in-async"
 violates = true
 label = "Call blocking operations directly inside async functions"
-directive = "Blocking operations are called directly inside async functions without spawn_blocking. The async executor manages the blocking."
+directive = "Operations that block for a substantial or unbounded time are called directly inside async functions without spawn_blocking, block_in_place or a pool of their own. The async executor manages the blocking."
 why = "Blocking the worker thread prevents all other tasks scheduled on that thread from running while the block is in progress; if many tasks simultaneously block their worker threads, the runtime starves and the application becomes unresponsive under load without any error or warning to indicate why."
 
 [[sources]]
