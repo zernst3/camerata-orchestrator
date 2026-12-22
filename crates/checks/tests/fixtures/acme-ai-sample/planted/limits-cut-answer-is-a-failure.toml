@@ -1,0 +1,7 @@
+# The FAQ call after our own fix: room for the thinking, and a cut answer is a failure.
+id = "limits-cut-answer-is-a-failure"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/faq-answer-checked.ts"
+marker = "planted: limits-cut-answer-is-a-failure"
+expect = "no finding"

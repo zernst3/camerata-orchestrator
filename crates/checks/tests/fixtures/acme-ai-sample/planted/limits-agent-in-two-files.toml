@@ -1,0 +1,7 @@
+# The call in one file and an endless agent loop in another.
+id = "limits-agent-in-two-files"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/desk-model.ts"
+marker = "planted: limits-agent-in-two-files"
+expect = "finding"

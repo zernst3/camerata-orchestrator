@@ -8,11 +8,13 @@
 //! inspection by adding its id to [`MAP_RULE_IDS`], one line.
 //!
 //! A coverage note becomes a `NotAssessed` row at the call it is about, with the reason. It is
-//! never a finding, and the row says why the rule has no answer there.
+//! never a finding, and the row says why the rule has no answer there. Calls with the same open
+//! question for the same reason are one row, which lists every one of them ([`places_of`]).
 //!
 //! Like every checker, it also runs in the CI check and at write time, where a `NotAssessed` row
 //! never bounces an agent.
 
+use super::checks::unbounded_use;
 use super::inventory::Location;
 use super::patterns::browser_provider::BrowserProviderChecker;
 use super::registry::{registered_checks, run_checks};
@@ -53,17 +55,43 @@ impl ArchChecker for AiMapChecker {
         let Some(found) = model_call_inventory(repo, AiAppDomain::Armed) else {
             return Vec::new();
         };
+        // An agent library the map does not read is named once, where it is loaded.
+        let mut rows: Vec<ArchViolation> = unbounded_use::agent_libraries(repo)
+            .into_iter()
+            .map(|used| ArchViolation {
+                file: used.file,
+                line: used.line,
+                ..not_assessed(
+                    unbounded_use::RULE_MODEL_USE_BOUNDED,
+                    None,
+                    format!(
+                        "This app uses {}. Its step limits were not looked at.",
+                        used.library
+                    ),
+                )
+            })
+            .collect();
         if found.map.call_sites().is_empty() && found.unread.is_empty() {
-            return Vec::new();
+            return rows;
         }
         let report = run_checks(&found.map, repo, &registered_checks());
-        let mut rows = report.violations;
+        rows.extend(report.violations);
+        // Calls with one open question for one reason are one row, at the first of them.
+        let mut open: Vec<((String, String), Vec<&Location>)> = Vec::new();
         for note in report.coverage_notes {
             let at = note.entry.as_ref().and_then(|id| place(&found.map, id));
+            let question = (note.rule_id, note.reason.to_string());
+            match open.iter_mut().find(|(asked, _)| *asked == question) {
+                Some((_, places)) => places.extend(at),
+                None => open.push((question, at.into_iter().collect())),
+            }
+        }
+        for ((rule, reason), mut places) in open {
+            places.sort_by(|a, b| (a.file.as_str(), a.line).cmp(&(b.file.as_str(), b.line)));
             rows.push(not_assessed(
-                &note.rule_id,
-                at,
-                format!("Not determined for this model call: {}.", note.reason),
+                &rule,
+                places.first().copied(),
+                open_message(&reason, &places),
             ));
         }
         // A file the map could not read may hold a call: each rule says so once, at the file.
@@ -94,6 +122,44 @@ fn place<'m>(
             .find(|s| s.id() == id)
             .map(|s| s.location())
     })
+}
+
+/// Words before the places of a row that stands for several calls.
+const THE_CALLS: &str = " The calls: ";
+
+fn open_message(reason: &str, places: &[&Location]) -> String {
+    if places.len() < 2 {
+        return format!("Not determined for this model call: {reason}.");
+    }
+    let shown: Vec<String> = places
+        .iter()
+        .map(|at| format!("{}:{}", at.file.as_str(), at.line))
+        .collect();
+    let (last, first) = shown.split_last().map_or(("", &[][..]), |(l, f)| (l, f));
+    format!(
+        "Not determined for {} model calls: {reason}.{THE_CALLS}{} and {last}.",
+        places.len(),
+        first.join(", ")
+    )
+}
+
+/// Every place a row stands for: the calls it lists, or its own line.
+pub fn places_of(row: &ArchViolation) -> Vec<(String, usize)> {
+    let listed = (row.grade == ViolationGrade::NotAssessed)
+        .then(|| row.message.rsplit_once(THE_CALLS))
+        .flatten();
+    let Some((_, calls)) = listed else {
+        return vec![(row.file.clone(), row.line)];
+    };
+    calls
+        .trim_end_matches('.')
+        .split(", ")
+        .flat_map(|part| part.split(" and "))
+        .filter_map(|part| {
+            let (file, line) = part.rsplit_once(':')?;
+            Some((file.to_string(), line.parse().ok()?))
+        })
+        .collect()
 }
 
 /// The one place a map check's open question becomes a row.

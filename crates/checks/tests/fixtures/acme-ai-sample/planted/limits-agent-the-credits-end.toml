@@ -1,0 +1,7 @@
+# A spend check in every step ends the loop: not decided, never a finding.
+id = "limits-agent-the-credits-end"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/credits-agent.ts"
+marker = "planted: limits-agent-the-credits-end"
+expect = "not determined"

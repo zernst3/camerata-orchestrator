@@ -85,7 +85,17 @@ fn checker_rows(
         .filter(|c| checker_applies(**c, files))
         .flat_map(|c| c.check(&view))
         .filter(|v| ai_ids.contains(v.rule_id.as_str()))
-        .map(|v| row_of(&v, corpus_ids))
+        // A row that stands for several calls is held to each of them.
+        .flat_map(|v| {
+            let row = row_of(&v, corpus_ids);
+            camerata_checks::ai_app::map_checker::places_of(&v)
+                .into_iter()
+                .map(move |(file, line)| Row {
+                    file,
+                    line,
+                    ..row.clone()
+                })
+        })
         .collect();
     rows.sort();
     rows

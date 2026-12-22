@@ -76,10 +76,19 @@ pub(crate) fn body_at(url: &str) -> Body {
     body(ANY, Unset::NotRead)
 }
 
-/// Whether an address only lists the provider's models, which uses none: `/v1/models`. An address
-/// that names one model after it (`/models/gemini-2.0-flash:generateContent`) uses it.
+/// Whether a request to an address of a model API uses no model: the list of the models or one
+/// entry of it, files, stores and the threads a later run reads. An address that asks one model
+/// for something names it with a colon (`/models/gemini-2.0-flash:generateContent`).
 pub(crate) fn uses_no_model(url: &str) -> bool {
-    url.trim_end_matches('/').ends_with("/models")
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let lists = path
+        .rfind("/models")
+        .is_some_and(|at| !path[at..].contains(':'));
+    let keeps = ["/v1/files", "/v1/vector_stores", "/v1/uploads"]
+        .iter()
+        .any(|p| path.contains(p));
+    let thread = path.contains("/v1/threads") && !path.contains("/runs");
+    lists || keeps || thread || path.contains("countTokens") || path.contains("count_tokens")
 }
 
 /// The libraries whose requests are read.
@@ -328,6 +337,16 @@ impl<'t, S: Syntax> Request<'_, '_, 't, '_, S> {
             Bound::Import { module, .. } if !module.contains('.') => return State::Absent,
             _ => return open(),
         };
+        // The map takes the library from the name alone. A name that holds another library's session
+        // in this function says that the two disagree.
+        let made_by = S::callee(made)
+            .and_then(|c| S::qualified(c, self.reader.names, self.reader.source))
+            .map(|(module, _)| module);
+        if made_by.is_some_and(|m| m.split('.').next() != Some(self.library)) {
+            return State::Open(
+                "the session is one of another library than the map names".to_string(),
+            );
+        }
         // `session.mount(..)` can put an adapter with a time limit under every request.
         let mounted = self.reader.names.uses(index).iter().any(|u| {
             S::member_of(*u, self.reader.source)

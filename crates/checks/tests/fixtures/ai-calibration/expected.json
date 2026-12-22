@@ -7,6 +7,20 @@
       ],
       "fires": [
         {
+          "case": "limits-agent-in-two-files",
+          "file": "js-service/src/limits/desk-model.ts",
+          "line": 8,
+          "points_to": [],
+          "severity": "medium"
+        },
+        {
+          "case": "limits-agent-over-responses",
+          "file": "js-service/src/limits/responses-agent.ts",
+          "line": 10,
+          "points_to": [],
+          "severity": "medium"
+        },
+        {
           "case": "limits-agent-through-a-helper",
           "file": "js-service/src/limits/billing-agent.ts",
           "line": 10,
@@ -196,6 +210,13 @@
           "severity": "low"
         },
         {
+          "case": "limits-express-no-cap",
+          "file": "js-service/src/limits/express-ask.js",
+          "line": 10,
+          "points_to": [],
+          "severity": "low"
+        },
+        {
           "case": "limits-no-cap",
           "file": "js-service/src/limits/faq-answer.ts",
           "line": 7,
@@ -217,6 +238,13 @@
           "severity": "low"
         },
         {
+          "case": "limits-py-agent-over-responses",
+          "file": "py-service/app/limits/parts_agent.py",
+          "line": 12,
+          "points_to": [],
+          "severity": "medium"
+        },
+        {
           "case": "limits-shared-client-no-time-limit",
           "file": "js-service/server/letters/refund-letter.ts",
           "line": 6,
@@ -232,6 +260,12 @@
         }
       ],
       "not_assessed": [
+        {
+          "case": "limits-agent-the-credits-end",
+          "file": "js-service/src/limits/credits-agent.ts",
+          "grade": "not_assessed",
+          "line": 11
+        },
         {
           "case": "limits-at-browser-gemini-proxy-call",
           "file": "web/src/components/GeminiProxyHelper.tsx",
@@ -270,8 +304,11 @@
         }
       ],
       "quiet_twins": [
+        "limits-agent-in-two-files-twin",
         "limits-agent-through-a-helper-twin",
         "limits-agent-with-no-end-twin",
+        "limits-cut-answer-is-a-failure",
+        "limits-express-no-cap-twin",
         "limits-no-cap-twin",
         "limits-one-call-of-many-twin",
         "limits-plain-request-no-time-limit-twin",

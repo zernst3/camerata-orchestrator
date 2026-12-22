@@ -109,3 +109,101 @@ fn a_browser_call_gives_one_finding_in_either_order() {
     assert_eq!(ai_rows(false), want);
     assert_eq!(ai_rows(true), want);
 }
+
+/// PO on PR 1746: many calls with one reason are one row, with every place.
+#[test]
+fn open_questions_with_one_reason_are_one_row_with_its_places() {
+    let ask = |name: &str| {
+        format!("export const {name} = (b) => fetch(\"https://api.openai.com/v1/chat/completions\", {{ method: \"POST\", body: JSON.stringify({{ model: \"gpt-4o\", messages: b, max_tokens: 5 }}) }});\n")
+    };
+    let (one, two) = (format!("{}{}", ask("a"), ask("b")), ask("c"));
+    let files = owned(&[("src/one.ts", one.as_str()), ("src/two.ts", two.as_str())]);
+    let repo = RepoView {
+        spec: "acme/acme-shop",
+        files: &files,
+    };
+    let found = AiMapChecker.check(&repo);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].file.as_str(), found[0].line), ("src/one.ts", 1));
+    assert!(
+        found[0]
+            .message
+            .starts_with("Not determined for 3 model calls: ")
+            && found[0]
+                .message
+                .ends_with(" The calls: src/one.ts:1, src/one.ts:2 and src/two.ts:1."),
+        "{}",
+        found[0].message
+    );
+    let places: Vec<(String, usize)> = places_of(&found[0]);
+    let want = [("src/one.ts", 1), ("src/one.ts", 2), ("src/two.ts", 1)];
+    assert_eq!(places, want.map(|(f, l)| (f.to_string(), l)));
+}
+
+/// PO on PR 1746: an agent library the map does not read is named where it is loaded.
+#[test]
+fn an_agent_library_that_is_not_read_is_named() {
+    for (path, source, name) in [
+        (
+            "app/agent.py",
+            "import os\nfrom langgraph.graph import StateGraph\n",
+            "LangGraph",
+        ),
+        (
+            "app/agent.py",
+            "import os\nfrom langchain.agents import create_agent\n",
+            "LangChain's agents",
+        ),
+        (
+            "app/agent.py",
+            "import os\nfrom agents import Agent, Runner\n",
+            "the OpenAI Agents SDK",
+        ),
+        (
+            "src/agent.ts",
+            "// a\nimport { StateGraph } from \"@langchain/langgraph\";\n",
+            "LangGraph",
+        ),
+        (
+            "src/agent.ts",
+            "// a\nimport { createAgent } from \"langchain\";\n",
+            "LangChain's agents",
+        ),
+        (
+            "src/agent.ts",
+            "// a\nimport { Agent, run } from '@openai/agents';\n",
+            "the OpenAI Agents SDK",
+        ),
+    ] {
+        let files = owned(&[(path, source), ("src/z.ts", source), ("z.py", source)]);
+        let repo = RepoView {
+            spec: "acme/acme-shop",
+            files: &files[..1],
+        };
+        let found = AiMapChecker.check(&repo);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert_eq!(
+            (found[0].line, found[0].grade),
+            (2, ViolationGrade::NotAssessed)
+        );
+        assert_eq!(
+            found[0].message,
+            format!("This app uses {name}. Its step limits were not looked at.")
+        );
+    }
+    for (path, source) in [
+        ("app/a.py", "from agents import billing\n"),
+        ("app/a.py", "# from langgraph.graph import StateGraph\n"),
+        (
+            "src/a.ts",
+            "import { PromptTemplate } from \"langchain\";\n",
+        ),
+        ("src/a.ts", "// import { Agent } from \"@openai/agents\";\n"),
+        (
+            "tests/agent.test.ts",
+            "import { Agent } from \"@openai/agents\";\n",
+        ),
+    ] {
+        assert_eq!(rows(&[(path, source)]), [], "{source}");
+    }
+}

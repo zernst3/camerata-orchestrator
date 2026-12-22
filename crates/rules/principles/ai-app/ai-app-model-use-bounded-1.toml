@@ -14,7 +14,7 @@ min_severity = "low"
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "A deterministic check over the map of model calls, never a model judgment. It reads JavaScript, TypeScript and Python. For each call the map says whether the code sets three limits: the length of the answer, the time and, for an agent that calls the model again with the results of its tools, the number of steps. One finding for each call, at the call's line, naming every limit that is missing. A limit counts wherever the code sets it: at the call, in its request options, on the client (also when another file of the repository makes the client), in shared settings the call spreads, in a constant, in a setting the code reads, by a timer that stops the call and in the head of the loop or an if that leaves it. A limit the library documents as its own default counts too, however long it is, because the call does end: 10 minutes for the OpenAI and Anthropic libraries, 5 minutes for Mistral's, one step for the AI SDK. So a missing time limit is reported only where the library documents that there is none (Google's Gen AI libraries, LangChain for Python with calls that wait, Requests, urllib, axios and got) or where the code turns the library's own limit off. The library pages behind each default were opened on 2026-12-22. Where the code does not settle a limit the result is not determined, with the reason and the call, in the coverage statement and never a finding: a value a caller passes in, options built in another place, a client handed in or wrapped, a client that goes to a gateway address or sends its requests through code of its own, middleware around the model, an abort signal that may be a visitor's and a library whose page was not read (LlamaIndex for Google, the older Google Generative AI libraries, LlamaIndex for TypeScript and the time limit of LangChain.js for Google and Mistral). A request made with the fetch function of the JavaScript runtime, or with the AI SDK, and no time limit is not determined as well, because the runtime may end a long request by itself. Anthropic's API refuses a request with no output limit, so a call that shows none is not determined. An agent loop is a loop that feeds tool results back to the model; a worker that takes jobs from a queue is not one. Not read: a loop over a LangChain model object, the agent classes of LangChain, LangGraph and the OpenAI Agents SDK, a limit that a gateway's own configuration sets and whether a limit is a sensible one. The limit on how often one user can call an endpoint is a rule of its own. In browser code that AI-APP-NO-BROWSER-PROVIDER-CALLS-1 reports, only that finding is given."
+qualifies = "A deterministic check over the map of model calls, never a model judgment. It reads JavaScript, TypeScript and Python. For each call the map says whether the code sets three limits: the length of the answer, the time and, for an agent that calls the model again with the results of its tools, the number of steps. One finding for each call, at the call's line, naming every limit that is missing. A limit counts wherever the code sets it: at the call, in its request options, on the client (also when another file of the repository makes the client), in shared settings the call spreads, in a constant, in a setting the code reads, by a timer that stops the call and in the head of the loop or an if that leaves it. A limit the library documents as its own default counts too, however long it is, because the call does end: 10 minutes for the OpenAI and Anthropic libraries, 5 minutes for Mistral's, one step for the AI SDK. So a missing time limit is reported only where the library documents that there is none (Google's Gen AI libraries, LangChain for Python with calls that wait, Requests, urllib, axios and got) or where the code turns the library's own limit off. The library pages behind each default were opened on 2026-12-22. Where the code does not settle a limit the result is not determined, with the reason and the call, in the coverage statement and never a finding: a value a caller passes in, options built in another place, a client handed in or wrapped, a client that goes to a gateway address or sends its requests through code of its own, middleware around the model, an abort signal that may be a visitor's and a library whose page was not read (LlamaIndex for Google, the older Google Generative AI libraries, LlamaIndex for TypeScript and the time limit of LangChain.js for Google and Mistral). A request made with the fetch function of the JavaScript runtime, or with the AI SDK, and no time limit is not determined as well, because the runtime may end a long request by itself. Anthropic's API refuses a request with no output limit, so a call that shows none is not determined. An agent loop is a loop that feeds tool results back to the model; a worker that takes jobs from a queue is not one. The loop may be in another file that imports the function with the call. It is reported only when the code shows that nothing but the model's answer ends it: a spend check, a stop flag, an error that ends the loop, a call that offers no tools or a method called on an object makes it not determined. Not read: a loop over a LangChain model object and the agent classes of LangChain, LangGraph and the OpenAI Agents SDK, which the coverage statement names when the app loads them, a limit that a gateway's own configuration sets and whether a limit is a sensible one. The limit on how often one user can call an endpoint is a rule of its own. In browser code that AI-APP-NO-BROWSER-PROVIDER-CALLS-1 reports, only that finding is given."
 
 [[sources]]
 url = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
@@ -56,6 +56,18 @@ title = "AI SDK settings: maxOutputTokens, timeout and abortSignal"
 url = "https://github.com/psf/requests/blob/main/docs/user/advanced.rst"
 title = "Requests: requests do not time out unless a timeout value is set explicitly"
 
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/reasoning"
+title = "OpenAI: reasoning models, where max_output_tokens covers the reasoning and an answer that was cut off has the status incomplete"
+
+[[sources]]
+url = "https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons"
+title = "Claude docs: handling stop reasons, where max_tokens means that the answer was cut off"
+
+[[sources]]
+url = "https://ai.google.dev/api/generate-content"
+title = "Gemini API: finishReason MAX_TOKENS, the limit on the answer was reached"
+
 [decision]
 question = "Does every model call have a limit on the length of the answer and a time limit, and does every agent have a limit on the number of steps?"
 default = "model-use-has-limits"
@@ -81,9 +93,15 @@ responses, maxOutputTokens for the AI SDK and for Google's JavaScript library. F
 the timeout once on the shared client, a little longer than the slowest answer that is still
 useful, and show the user a message with a way to try again when it is reached. For an agent,
 count the steps and stop at a fixed number (max_iterations for Anthropic's tool runner, stopWhen
-for the AI SDK), then return what is there with a note that the agent stopped. Put the numbers in
-one settings file so that they can be changed in one place. Verify by re-running the inspection:
-the line no longer appears under this rule.
+for the AI SDK), then return what is there with a note that the agent stopped. Leave room in the
+limit on the answer, because for a model that thinks first the limit covers the thinking too.
+Check why the answer ended and treat one that was cut off as a failure, never as a short answer:
+finish_reason is length for OpenAI chat, status is incomplete for OpenAI responses, stop_reason is
+max_tokens for Anthropic, finishReason is MAX_TOKENS for Google and length for the AI SDK. The time
+limit counts for each try and the library may try again by itself, so set the number of tries as
+well. Put the numbers in one settings file so that they can be changed in one place. Verify by
+re-running the inspection: the line no longer appears under this rule. Then set the limit on the
+answer very low once and see that the app says that the answer is incomplete.
 """
 effort = "low"
 why = "One request costs at most a known amount and ends after a known time, so a slow provider or a confused agent is an error message and not a bill."

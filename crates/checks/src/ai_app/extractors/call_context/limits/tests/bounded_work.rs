@@ -84,3 +84,17 @@ fn the_files_are_read_once_for_all_calls() {
         "{alone} alone, {among_many} among 200 files"
     );
 }
+
+/// A very long chain of constants ends as not determined, and never runs out of stack.
+#[test]
+fn a_very_long_chain_of_constants_ends() {
+    let mut source = String::from("import OpenAI from \"openai\";\nconst openai = new OpenAI();\nconst S0 = { max_tokens: 5 };\n");
+    for i in 1..3000 {
+        source.push_str(&format!("const S{i} = {{ ...S{} }};\n", i - 1));
+    }
+    let calls = |level: usize| {
+        format!("{source}export const ask = () => openai.chat.completions.create({{ model: \"gpt-4o\", messages: [], ...S{level} }});\n")
+    };
+    assert_eq!(one("src/ask.ts", &calls(20)), "set:3 / library / n/a");
+    assert_eq!(one("src/ask.ts", &calls(2999)), "open / library / n/a");
+}

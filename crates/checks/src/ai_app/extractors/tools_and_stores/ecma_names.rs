@@ -7,8 +7,10 @@
 use tree_sitter::{Node, Tree};
 
 use super::names::{Bound, Decl, Names};
+use super::syntax::Syntax;
 use crate::extract::ecma_walk::{
-    descendants, import_bindings, is_binding_position, is_function_like, namespace_imports, text,
+    descendants, import_bindings, is_binding_position, is_function_like, named_children,
+    namespace_imports, text,
 };
 
 /// The declarations and uses of one file.
@@ -139,6 +141,20 @@ fn declare<'t>(names: &mut Names<'t>, node: Node<'t>, source: &str, root: Node<'
                 .parent()
                 .and_then(|p| p.parent())
                 .is_some_and(|g| g.kind() == "export_statement");
+            if let Some(loaded) = node
+                .child_by_field_name("value")
+                .and_then(|value| loaded_module(value, source))
+            {
+                loads(
+                    names,
+                    name,
+                    &loaded,
+                    source,
+                    enclosing_scope(node, root),
+                    exported,
+                );
+                return;
+            }
             if name.kind() == "identifier" {
                 let bound = match node.child_by_field_name("value") {
                     Some(value) => Bound::Value(value),
@@ -191,6 +207,76 @@ fn declare<'t>(names: &mut Names<'t>, node: Node<'t>, source: &str, root: Node<'
             }
         }
         _ => {}
+    }
+}
+
+/// A module loaded by `require("m")`, `require("m").name` or `await import("m")`: the module and
+/// the name read from it.
+fn loaded_module(value: Node<'_>, source: &str) -> Option<(String, Option<String>)> {
+    let mut value = super::ecma_syntax::Ecma::inner(value);
+    let mut export = None;
+    if value.kind() == "member_expression" {
+        export = Some(text(value.child_by_field_name("property")?, source).to_string());
+        value = super::ecma_syntax::Ecma::inner(value.child_by_field_name("object")?);
+    }
+    if value.kind() != "call_expression" {
+        return None;
+    }
+    let loader = text(value.child_by_field_name("function")?, source);
+    if !matches!(loader, "require" | "import") {
+        return None;
+    }
+    let module = named_children(value.child_by_field_name("arguments")?)
+        .into_iter()
+        .next()?;
+    let module = super::ecma_syntax::Ecma::string(module, source)?;
+    Some((module, export))
+}
+
+/// What a loaded module binds: the whole module or a name of it (`const OpenAI = require(..)`),
+/// or each name a pattern takes (`const { OpenAI, x: y } = require(..)`), as an import does.
+fn loads<'t>(
+    names: &mut Names<'t>,
+    pattern: Node<'t>,
+    (module, export): &(String, Option<String>),
+    source: &str,
+    scope: std::ops::Range<usize>,
+    exported: bool,
+) {
+    let mut bind = |at: Node<'t>, export: Option<String>| {
+        names.declare(Decl {
+            name: text(at, source).to_string(),
+            scope: scope.clone(),
+            class_scope: false,
+            bound: Bound::Import {
+                module: module.clone(),
+                export,
+            },
+            at,
+            exported,
+        });
+    };
+    if pattern.kind() == "identifier" {
+        bind(pattern, export.clone());
+        return;
+    }
+    for part in named_children(pattern) {
+        match part.kind() {
+            "shorthand_property_identifier_pattern" => {
+                bind(part, Some(text(part, source).to_string()))
+            }
+            "pair_pattern" => {
+                if let (Some(key), Some(value)) = (
+                    part.child_by_field_name("key"),
+                    part.child_by_field_name("value"),
+                ) {
+                    if value.kind() == "identifier" {
+                        bind(value, Some(text(key, source).to_string()));
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 

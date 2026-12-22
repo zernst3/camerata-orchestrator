@@ -30,6 +30,10 @@ use crate::model_calls::table::SdkLang;
 /// How far a value is followed through names that hold names.
 const MAX_HOPS: usize = 8;
 
+/// How deep objects may spread each other before the reader stops, so a very long chain in the
+/// client's code never runs out of stack.
+const MAX_DEPTH: usize = 64;
+
 /// What the code shows about one option.
 #[derive(Debug, Clone)]
 pub(crate) enum Shown<'t> {
@@ -62,6 +66,8 @@ pub(crate) struct Reader<'a, 't, S> {
     /// The uses of a declaration that can change one of its keys, found once per key.
     changers: RefCell<HashMap<(usize, String), Vec<usize>>>,
     steps: Cell<usize>,
+    /// How many objects are being read inside each other now.
+    depth: Cell<usize>,
     syntax: PhantomData<S>,
 }
 
@@ -77,6 +83,7 @@ impl<'a, 't, S: Syntax> Reader<'a, 't, S> {
             memo: RefCell::new(HashMap::new()),
             changers: RefCell::new(HashMap::new()),
             steps: Cell::new(0),
+            depth: Cell::new(0),
             syntax: PhantomData,
         }
     }
@@ -174,8 +181,13 @@ impl<'a, 't, S: Syntax> Reader<'a, 't, S> {
                 .clone()
                 .unwrap_or_else(|| Shown::Hidden(CIRCLE.to_string()));
         }
+        if self.depth.get() >= MAX_DEPTH {
+            return Shown::Hidden("the options are built through too many steps".to_string());
+        }
         self.memo.borrow_mut().insert(slot.clone(), None);
+        self.depth.set(self.depth.get() + 1);
         let found = self.read_key(object, key);
+        self.depth.set(self.depth.get() - 1);
         self.memo.borrow_mut().insert(slot, Some(found.clone()));
         found
     }

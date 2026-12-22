@@ -1,0 +1,7 @@
+# The same in Python, with the list of OpenAI's guide.
+id = "limits-py-agent-over-responses"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "py-service/app/limits/parts_agent.py"
+marker = "planted: limits-py-agent-over-responses"
+expect = "finding"

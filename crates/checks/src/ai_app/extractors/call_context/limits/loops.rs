@@ -4,24 +4,31 @@
 //! A loop is an agent loop only when the code in it feeds tool results back ([`RESULT_MARKS`]).
 //! A worker that takes jobs from a queue calls a model in an endless loop too, and has no steps.
 //!
-//! What ends an agent loop is read in this order:
+//! A loop is reported as endless only when the code shows that nothing but the model ends it: its
+//! condition, and every `if` or `switch` that leaves it or goes on to the next round, asks about
+//! the model's answer and nothing else ([`Loops::asks_the_answer_only`]). In this order:
 //!
-//! 1. its head runs a fixed number of rounds (`for i in range(8)`, a counter, a list), or an
-//!    `if` in it that leaves the loop compares a counter or the length of the conversation: the
-//!    step limit is set at that line;
-//! 2. something in the loop may be a limit the reader cannot settle (another comparison, a name
-//!    such as `budget` or `deadline`, a person who answers each round): not determined;
-//! 3. nothing: there is no step limit, and the model alone decides when to stop.
+//! 1. **A limit**: the head runs a fixed number of rounds, a counter that grows or shrinks by a
+//!    number is compared or counted down in a way out, or the length of the conversation is.
+//! 2. **Not determined**: any other way out (a spend check, a stop flag of the job, a function
+//!    whose answer the file does not show, an error that ends the loop), options of the call that
+//!    hang on a count, a call in the loop with no tools, a round that starts new work, a name that
+//!    may stand for a limit and a wait for a person.
+//! 3. **Nothing ends it** but the model.
+//!
+//! Every loop around the call is judged. A loop over a list (the tool calls of one answer) is no
+//! limit on the steps when a loop around it has none. A loop in another file that calls the
+//! exported function with the call in it is found through its import.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
 
 use super::around::words;
 use super::clients::own_nodes;
 use super::options::{Reader, Shown};
-use crate::ai_app::extractors::tools_and_stores::names::Bound;
+use crate::ai_app::extractors::tools_and_stores::names::{Bound, Resolved};
 use crate::ai_app::extractors::tools_and_stores::syntax::Syntax;
 use crate::ai_app::inventory::LineRef;
 use crate::extract::ecma_walk::{descendants, is_function_like, named_children};
@@ -99,7 +106,47 @@ const WAITING_WORDS: &[&str] = &[
     "input", "question", "readline", "recv", "receive", "take", "dequeue", "poll", "prompt", "ask",
 ];
 
+/// Words in a way out that ask how much was used, which grows with the conversation.
+const USAGE_WORDS: &[&str] = &[
+    "usage", "token", "tokens", "cost", "spent", "spend", "credits",
+];
+
+/// Functions that only look at what they are given.
+const PLAIN_FUNCTIONS: &[&str] = &[
+    "len",
+    "any",
+    "all",
+    "bool",
+    "str",
+    "int",
+    "isinstance",
+    "hasattr",
+    "getattr",
+    "next",
+    "list",
+    "Boolean",
+    "String",
+    "Number",
+    "Array",
+    "Object",
+    "JSON",
+    "json",
+    "undefined",
+];
+
+/// The keys that hold the conversation a call sends.
+const CONVERSATION_KEYS: &[&str] = &["messages", "input", "contents", "history", "prompt"];
+
+/// How many names in a row an answer is followed through.
+const MAX_ROUNDS: usize = 16;
+
 const WHY_LIMIT: &str = "something in the loop may be a limit, and the code does not settle it";
+const WHY_EXIT: &str =
+    "something other than the model's answer can end the loop, and the code does \
+                        not show that it limits the steps";
+const WHY_OPTIONS: &str =
+    "a call in the loop may leave the model no tool to ask for, which ends it";
+const WHY_NEW_WORK: &str = "each round of the loop may start new work";
 const WHY_WAITING: &str = "the loop waits for a person or for work in each round";
 
 /// Reads the loops of one file. Each loop is judged once.
@@ -107,16 +154,26 @@ pub(crate) struct Loops<'l, 'a, 't, S> {
     reader: &'l Reader<'a, 't, S>,
     /// The model calls of the file: their options are never a loop's limit.
     model_calls: HashSet<usize>,
+    /// The model calls that show they have no tools, so the model cannot ask for one.
+    without_tools: HashSet<usize>,
     judged: RefCell<HashMap<usize, Steps>>,
     /// The declaration that holds each function or value, by the node it holds.
     held_by: HashMap<usize, usize>,
+    /// Every declaration of a name in the file.
+    by_name: HashMap<&'l str, Vec<usize>>,
 }
 
 impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
-    pub(crate) fn new(reader: &'l Reader<'a, 't, S>, model_calls: HashSet<usize>) -> Self {
+    pub(crate) fn new(
+        reader: &'l Reader<'a, 't, S>,
+        model_calls: HashSet<usize>,
+        without_tools: HashSet<usize>,
+    ) -> Self {
         let mut held_by = HashMap::new();
+        let mut by_name: HashMap<&'l str, Vec<usize>> = HashMap::new();
         for (index, decl) in reader.names.all() {
             reader.step(1);
+            by_name.entry(decl.name.as_str()).or_default().push(index);
             match &decl.bound {
                 Bound::Function(f) if !decl.class_scope => {
                     held_by.insert(f.id(), index);
@@ -131,8 +188,10 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
         Loops {
             reader,
             model_calls,
+            without_tools,
             judged: RefCell::new(HashMap::new()),
             held_by,
+            by_name,
         }
     }
 
@@ -151,17 +210,8 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
                 }
             }
         }
-        let mut open = None;
-        let mut limited = None;
-        for place in places {
-            match self.at(place, has_tools) {
-                Steps::NoLoop => {}
-                found @ Steps::Unlimited { .. } => return found,
-                found @ Steps::Open { .. } => open = open.or(Some(found)),
-                found @ Steps::Limited { .. } => limited = limited.or(Some(found)),
-            }
-        }
-        if let Some(found) = open.or(limited) {
+        let found = self.strongest(places, has_tools);
+        if found != Steps::NoLoop {
             return found;
         }
         if calls_itself && has_tools {
@@ -175,9 +225,26 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
         Steps::NoLoop
     }
 
-    /// The loop around one place that calls the model.
+    /// The answer of several places that lead to the model: an endless loop wins, then one the
+    /// code does not settle.
+    pub(crate) fn strongest(&self, places: Vec<Node<'t>>, has_tools: bool) -> Steps {
+        let (mut open, mut limited) = (None, None);
+        for place in places {
+            match self.at(place, has_tools) {
+                Steps::NoLoop => {}
+                found @ Steps::Unlimited { .. } => return found,
+                found @ Steps::Open { .. } => open = open.or(Some(found)),
+                found @ Steps::Limited { .. } => limited = limited.or(Some(found)),
+            }
+        }
+        open.or(limited).unwrap_or(Steps::NoLoop)
+    }
+
+    /// The loops around one place that leads to the model, innermost first. A loop with a real
+    /// limit bounds the run, whatever starts it again. A loop over a list does not.
     fn at(&self, place: Node<'t>, has_tools: bool) -> Steps {
         let mut endless = None;
+        let mut over_a_list = None;
         let mut current = place.parent();
         while let Some(node) = current {
             self.reader.step(1);
@@ -185,16 +252,22 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
                 break;
             }
             if is_loop(node) {
-                match self.judge(node) {
+                match self.judge(node, place) {
                     Steps::NoLoop => {
                         if node.kind() == "while_statement" || has_no_condition(node) {
                             endless = endless.or(Some(node));
                         }
                     }
+                    steps @ Steps::Limited { .. } if self.is_over_a_list(node) => {
+                        over_a_list = over_a_list.or(Some(steps));
+                    }
                     steps => return steps,
                 }
             }
             current = node.parent();
+        }
+        if let Some(steps) = over_a_list {
+            return steps;
         }
         match endless {
             // The call may use tools, and the loop does not show that it feeds results back.
@@ -208,17 +281,24 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
         }
     }
 
+    /// Whether a loop runs once for each part of a list, not a number of times.
+    fn is_over_a_list(&self, node: Node<'t>) -> bool {
+        node.child_by_field_name("right")
+            .map(S::inner)
+            .is_some_and(|over| !(S::is_call(over) && self.reader.callee_name(over) == "range"))
+    }
+
     /// What ends `node`, [`Steps::NoLoop`] when it feeds no tool results back.
-    fn judge(&self, node: Node<'t>) -> Steps {
+    fn judge(&self, node: Node<'t>, place: Node<'t>) -> Steps {
         if let Some(known) = self.judged.borrow().get(&node.id()) {
             return known.clone();
         }
-        let steps = self.read_loop(node);
+        let steps = self.read_loop(node, place);
         self.judged.borrow_mut().insert(node.id(), steps.clone());
         steps
     }
 
-    fn read_loop(&self, node: Node<'t>) -> Steps {
+    fn read_loop(&self, node: Node<'t>, place: Node<'t>) -> Steps {
         let nodes = self.nodes_of(node);
         let feeds_results = nodes.iter().any(|n| {
             let text = match n.kind() {
@@ -248,16 +328,34 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
             Head::Endless => {}
         }
         let counters = self.counters(&nodes);
-        let mut unsettled = false;
-        for comparison in self.deciding_comparisons(node, &nodes) {
-            match self.bounds(comparison, &counters) {
-                Bounds::Yes => return limited(comparison),
-                Bounds::Maybe => unsettled = true,
-                Bounds::No => {}
+        let conversation = self.conversation(node, place);
+        let ways_out = self.ways_out(node, &nodes);
+        for way in &ways_out {
+            if let Some(at) = self.counts(*way, &counters, &conversation) {
+                return limited(at);
             }
         }
-        if unsettled {
-            return open(WHY_LIMIT);
+        // What the calls in the loop are given may end it too.
+        let calls: Vec<Node<'t>> = self.calls_in(node);
+        if calls.iter().any(|c| {
+            self.without_tools.contains(&c.id()) || self.hangs_on_a_count(*c, node, &counters)
+        }) {
+            return open(WHY_OPTIONS);
+        }
+        let answer = self.answer_names(node, place, &calls, &nodes);
+        if conversation
+            .iter()
+            .any(|name| !answer.contains(name) && self.is_declared_in(name, node))
+        {
+            return open(WHY_NEW_WORK);
+        }
+        for way in &ways_out {
+            if !self.asks_the_answer_only(*way, &answer) || self.asks_the_usage(*way) {
+                return open(WHY_EXIT);
+            }
+        }
+        if nodes.iter().any(|n| self.ends_on_an_error(*n)) {
+            return open(WHY_EXIT);
         }
         for n in &nodes {
             let name = match n.kind() {
@@ -273,15 +371,476 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
             if clock || words.iter().any(|w| LIMIT_WORDS.contains(&w.as_str())) {
                 return open(WHY_LIMIT);
             }
-            let is_called = S::call_of(*n).is_some()
-                || n.parent()
-                    .filter(|p| matches!(p.kind(), "member_expression" | "attribute"))
-                    .is_some_and(|p| S::call_of(p).is_some());
-            if is_called && words.iter().any(|w| WAITING_WORDS.contains(&w.as_str())) {
+            // The function that is called waits, not the object it is called on: `input(..)` asks
+            // a person, `input.push(..)` grows a list.
+            // The helper that holds the model call waits for the model, whatever its name.
+            let asks_the_model = S::callee(place).is_some_and(|c| {
+                descendants(c)
+                    .into_iter()
+                    .any(|x| self.reader.text(x) == name)
+            });
+            if asks_the_model {
+                continue;
+            }
+            if self.is_called(*n) && words.iter().any(|w| WAITING_WORDS.contains(&w.as_str())) {
                 return open(WHY_WAITING);
             }
         }
         Steps::Unlimited { starts }
+    }
+
+    /// Whether `name` is the function of a call: `f` of `f(..)` and of `x.f(..)`.
+    fn is_called(&self, name: Node<'t>) -> bool {
+        if S::call_of(name).is_some() {
+            return true;
+        }
+        name.parent()
+            .filter(|p| {
+                p.child_by_field_name("property")
+                    .or_else(|| p.child_by_field_name("attribute"))
+                    .is_some_and(|last| last.id() == name.id())
+            })
+            .is_some_and(|member| S::call_of(member).is_some())
+    }
+
+    /// The model calls inside a loop.
+    fn calls_in(&self, node: Node<'t>) -> Vec<Node<'t>> {
+        descendants(node)
+            .into_iter()
+            .filter(|n| {
+                self.reader.step(1);
+                self.model_calls.contains(&n.id())
+            })
+            .collect()
+    }
+
+    /// The names of the list a place sends to the model: the value of `messages`, `input` or
+    /// `contents`, or the arguments of the helper that holds the call.
+    fn conversation(&self, node: Node<'t>, place: Node<'t>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let holder = if self.model_calls.contains(&place.id()) {
+            descendants(place)
+                .into_iter()
+                .filter(|n| {
+                    self.reader.step(1);
+                    matches!(
+                        n.kind(),
+                        "pair" | "keyword_argument" | "shorthand_property_identifier"
+                    )
+                })
+                .filter_map(|n| {
+                    if n.kind() == "shorthand_property_identifier" {
+                        return CONVERSATION_KEYS
+                            .contains(&self.reader.text(n))
+                            .then_some(n);
+                    }
+                    let key = n
+                        .child_by_field_name("key")
+                        .or_else(|| n.child_by_field_name("name"))?;
+                    let key = self
+                        .reader
+                        .text(key)
+                        .trim_matches(|c| matches!(c, '"' | '\''));
+                    CONVERSATION_KEYS
+                        .contains(&key)
+                        .then(|| n.child_by_field_name("value"))
+                        .flatten()
+                })
+                .collect()
+        } else {
+            place
+                .child_by_field_name("arguments")
+                .map(named_children)
+                .unwrap_or_default()
+        };
+        let _ = node;
+        for value in holder {
+            // The list itself, or a list built from it (`[system, ...messages]`).
+            for n in descendants(value) {
+                self.reader.step(1);
+                if S::is_identifier(n) && !self.is_called(n) {
+                    out.insert(self.reader.text(n).to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// The questions that decide whether the loop goes on: its own condition, and those of each
+    /// `if` or `switch` in it that leaves it or goes on to the next round.
+    fn ways_out(&self, node: Node<'t>, nodes: &[Node<'t>]) -> Vec<Node<'t>> {
+        let mut out: Vec<Node<'t>> = node
+            .child_by_field_name("condition")
+            .filter(|c| c.kind() != "empty_statement")
+            .into_iter()
+            .collect();
+        for n in nodes {
+            let asked = match n.kind() {
+                "if_statement" | "elif_clause" => n.child_by_field_name("condition"),
+                "switch_statement" => n.child_by_field_name("value"),
+                "match_statement" => n.child_by_field_name("subject"),
+                _ => None,
+            };
+            if asked.is_some() && self.moves_on(*n, node) {
+                out.extend(asked);
+            }
+        }
+        out
+    }
+
+    /// Whether something under `part` leaves `node` or starts its next round. A `break` of a loop
+    /// or a `switch` inside it is theirs.
+    fn moves_on(&self, part: Node<'t>, node: Node<'t>) -> bool {
+        own_nodes(part).into_iter().any(|n| {
+            self.reader.step(1);
+            match n.kind() {
+                "return_statement" | "throw_statement" | "raise_statement" => true,
+                "break_statement" | "continue_statement" => {
+                    let mut current = n.parent();
+                    while let Some(p) = current {
+                        if p.id() == node.id() {
+                            return true;
+                        }
+                        let own = is_loop(p)
+                            || (p.kind() == "switch_statement" && n.kind() == "break_statement");
+                        if own {
+                            return false;
+                        }
+                        current = p.parent();
+                    }
+                    false
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// The place in a way out that limits the rounds: a counter compared or counted down, or the
+    /// length of the conversation compared.
+    fn counts(
+        &self,
+        way: Node<'t>,
+        counters: &BTreeSet<String>,
+        conversation: &BTreeSet<String>,
+    ) -> Option<Node<'t>> {
+        let whole = S::inner(way);
+        // `while (left--)` and Python's `while left:`.
+        let counted_down = whole.kind() == "update_expression"
+            || (S::is_identifier(whole) && counters.contains(&self.reader.compact(whole)));
+        if counted_down {
+            return Some(whole);
+        }
+        descendants(way).into_iter().find(|n| {
+            self.reader.step(1);
+            let Some((left, right, orders)) = self.comparison(*n) else {
+                return false;
+            };
+            let sides = [S::inner(left), S::inner(right)];
+            let is_counter = |n: Node<'t>| {
+                n.kind() == "update_expression" || counters.contains(&self.reader.compact(n))
+            };
+            let is_text = |n: Node<'t>| matches!(n.kind(), "string" | "template_string");
+            let counted = sides.iter().any(|s| is_counter(*s));
+            if counted && (orders || !sides.iter().any(|s| is_text(*s))) {
+                return true;
+            }
+            if !orders
+                || sides
+                    .iter()
+                    .any(|s| matches!(self.reader.text(*s), "0" | "1"))
+            {
+                return false;
+            }
+            sides.iter().any(|s| {
+                let of = match S::member_parts(*s, self.reader.source) {
+                    Some((object, "length")) => Some(S::inner(object)),
+                    _ if S::is_call(*s) && self.reader.callee_name(*s) == "len" => {
+                        match self.reader.positional(*s, 0) {
+                            Shown::Value(list) => Some(S::inner(list)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                of.is_some_and(|list| {
+                    S::is_identifier(list) && conversation.contains(self.reader.text(list))
+                })
+            })
+        })
+    }
+
+    /// Whether the options of a call in the loop hang on a count (`tool_choice: last ? "none" :
+    /// "auto"` with `last = n >= 6`).
+    fn hangs_on_a_count(
+        &self,
+        call: Node<'t>,
+        node: Node<'t>,
+        counters: &BTreeSet<String>,
+    ) -> bool {
+        descendants(call).into_iter().any(|n| {
+            self.reader.step(1);
+            if !S::is_identifier(n) {
+                return false;
+            }
+            let name = self.reader.text(n);
+            if counters.contains(name) {
+                return true;
+            }
+            self.values_in(name, node).into_iter().any(|value| {
+                descendants(value)
+                    .into_iter()
+                    .any(|v| S::is_identifier(v) && counters.contains(self.reader.text(v)))
+            })
+        })
+    }
+
+    /// The values the loop gives `name`.
+    fn values_in(&self, name: &str, node: Node<'t>) -> Vec<Node<'t>> {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|i| {
+                self.reader.step(1);
+                node.byte_range()
+                    .contains(&self.reader.names.decl(**i).at.start_byte())
+            })
+            .filter_map(|i| match self.reader.names.decl(*i).bound {
+                Bound::Value(v) => Some(v),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn is_declared_in(&self, name: &str, node: Node<'t>) -> bool {
+        self.by_name.get(name).into_iter().flatten().any(|i| {
+            let decl = self.reader.names.decl(*i);
+            node.byte_range().contains(&decl.at.start_byte()) && is_declaration(decl.at)
+        })
+    }
+
+    /// The names that hold the model's answer, or something made of nothing but it: the result of
+    /// the call, what is read out of it, text collected from it and a flag set from it.
+    fn answer_names(
+        &self,
+        node: Node<'t>,
+        place: Node<'t>,
+        calls: &[Node<'t>],
+        nodes: &[Node<'t>],
+    ) -> BTreeSet<String> {
+        let sources: Vec<usize> = calls.iter().map(|c| c.id()).chain([place.id()]).collect();
+        // Every name the loop writes, with what it writes: `None` where the value is not one the
+        // code shows as a whole.
+        let mut writes: BTreeMap<String, Vec<Option<Node<'t>>>> = BTreeMap::new();
+        for n in descendants(node) {
+            self.reader.step(1);
+            let (target, value) = match n.kind() {
+                "variable_declarator" => (
+                    n.child_by_field_name("name"),
+                    n.child_by_field_name("value"),
+                ),
+                "assignment_expression"
+                | "augmented_assignment_expression"
+                | "assignment"
+                | "augmented_assignment" => (
+                    n.child_by_field_name("left"),
+                    n.child_by_field_name("right"),
+                ),
+                "for_in_statement" | "for_statement" | "for_in_clause" => (
+                    n.child_by_field_name("left"),
+                    n.child_by_field_name("right"),
+                ),
+                "named_expression" => (
+                    n.child_by_field_name("name"),
+                    n.child_by_field_name("value"),
+                ),
+                _ => continue,
+            };
+            let Some(target) = target else { continue };
+            for name in descendants(target) {
+                let plain = matches!(
+                    name.kind(),
+                    "identifier" | "shorthand_property_identifier_pattern"
+                );
+                if plain {
+                    writes
+                        .entry(self.reader.text(name).to_string())
+                        .or_default()
+                        .push(value);
+                }
+            }
+        }
+        let _ = nodes;
+        let mut answer = BTreeSet::new();
+        // A name built from another needs a round of its own. The rest stay unknown, which leaves
+        // the loop not determined.
+        for _ in 0..MAX_ROUNDS {
+            let before = answer.len();
+            for (name, values) in &writes {
+                if answer.contains(name) {
+                    continue;
+                }
+                let from_the_answer = values.iter().all(|value| {
+                    value.is_some_and(|v| {
+                        let whole = S::inner(v);
+                        if sources.contains(&whole.id()) || self.leads_to(whole, &sources) {
+                            return true;
+                        }
+                        is_plain_value(whole) && self.is_under_the_answer(v, node, &answer)
+                            || (!is_plain_value(whole)
+                                && self.asks_the_answer_only(v, &{
+                                    // `text += delta` reads its own name.
+                                    let mut with_itself = answer.clone();
+                                    with_itself.insert(name.clone());
+                                    with_itself
+                                })
+                                && !self.is_a_count(v))
+                    })
+                });
+                if from_the_answer {
+                    answer.insert(name.clone());
+                }
+            }
+            if answer.len() == before {
+                break;
+            }
+        }
+        answer
+    }
+
+    /// Whether the value is what a call to the model gives, through `.then(..)`, `.json()` and the
+    /// like: the call is at the start of the chain.
+    fn leads_to(&self, value: Node<'t>, sources: &[usize]) -> bool {
+        let mut current = value;
+        for _ in 0..12 {
+            self.reader.step(1);
+            if sources.contains(&current.id()) {
+                return true;
+            }
+            let next = if S::is_call(current) {
+                S::callee(current).map(S::inner)
+            } else {
+                S::member_parts(current, self.reader.source).map(|(object, _)| S::inner(object))
+            };
+            match next {
+                Some(node) => current = node,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// `n = n + 1`: a count, not the answer.
+    fn is_a_count(&self, value: Node<'t>) -> bool {
+        descendants(value)
+            .into_iter()
+            .any(|n| matches!(n.kind(), "number" | "integer" | "float"))
+            && matches!(
+                S::inner(value).kind(),
+                "binary_expression" | "binary_operator" | "number" | "integer" | "float"
+            )
+    }
+
+    /// Whether every `if` between a plain value (`done = true`) and the loop asks about the answer
+    /// only.
+    fn is_under_the_answer(
+        &self,
+        value: Node<'t>,
+        node: Node<'t>,
+        answer: &BTreeSet<String>,
+    ) -> bool {
+        let mut under = false;
+        let mut current = value.parent();
+        while let Some(n) = current {
+            if n.id() == node.id() {
+                break;
+            }
+            if matches!(n.kind(), "if_statement" | "elif_clause") {
+                match n.child_by_field_name("condition") {
+                    Some(c) if self.asks_the_answer_only(c, answer) => under = true,
+                    _ => return false,
+                }
+            }
+            current = n.parent();
+        }
+        under
+    }
+
+    /// Whether an expression asks about the model's answer and nothing else: every name in it holds
+    /// the answer, is made inside the expression itself, or is a plain function or a word the code
+    /// spells out.
+    fn asks_the_answer_only(&self, asked: Node<'t>, answer: &BTreeSet<String>) -> bool {
+        descendants(asked).into_iter().all(|n| {
+            self.reader.step(1);
+            if n.kind() == "this" {
+                return false;
+            }
+            if !S::is_identifier(n) || self.is_attribute_name(n) {
+                return true;
+            }
+            let name = self.reader.text(n);
+            answer.contains(name)
+                || PLAIN_FUNCTIONS.contains(&name)
+                || self.is_made_in(name, asked)
+                || self.is_a_word(n)
+        })
+    }
+
+    /// A name declared inside `part`: the parameter of a small function, or the variable of a
+    /// comprehension.
+    fn is_made_in(&self, name: &str, part: Node<'t>) -> bool {
+        self.by_name.get(name).into_iter().flatten().any(|i| {
+            part.byte_range()
+                .contains(&self.reader.names.decl(*i).at.start_byte())
+        })
+    }
+
+    /// A name for a text the code spells out (`const DONE = "stop"`).
+    fn is_a_word(&self, name: Node<'t>) -> bool {
+        match self
+            .reader
+            .names
+            .resolve(self.reader.text(name), name.start_byte())
+        {
+            Resolved::One(i) => match &self.reader.names.decl(i).bound {
+                Bound::Value(v) => S::string(*v, self.reader.source).is_some(),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Python: the `attr` of `x.attr` and the name of a keyword are identifiers too.
+    fn is_attribute_name(&self, node: Node<'t>) -> bool {
+        node.parent().is_some_and(|p| {
+            let field = match p.kind() {
+                "attribute" => "attribute",
+                "keyword_argument" => "name",
+                _ => return false,
+            };
+            p.child_by_field_name(field)
+                .is_some_and(|a| a.id() == node.id())
+        })
+    }
+
+    fn asks_the_usage(&self, asked: Node<'t>) -> bool {
+        descendants(asked).into_iter().any(|n| {
+            matches!(
+                n.kind(),
+                "identifier" | "property_identifier" | "shorthand_property_identifier"
+            ) && words(self.reader.text(n))
+                .iter()
+                .any(|w| USAGE_WORDS.contains(&w.as_str()))
+        })
+    }
+
+    /// An error that ends the loop with a `return` or a `break`: what fails is not shown. Throwing
+    /// it on is what happens with no `catch` too.
+    fn ends_on_an_error(&self, node: Node<'t>) -> bool {
+        matches!(node.kind(), "catch_clause" | "except_clause")
+            && own_nodes(node)
+                .into_iter()
+                .any(|n| matches!(n.kind(), "return_statement" | "break_statement"))
     }
 
     /// The nodes of a loop without what the model calls in it are given.
@@ -337,41 +896,6 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
         }
     }
 
-    /// The comparisons that can end the loop: those of its condition, and those of an `if` that
-    /// leaves it.
-    fn deciding_comparisons(&self, node: Node<'t>, nodes: &[Node<'t>]) -> Vec<Node<'t>> {
-        let mut conditions: Vec<Node<'t>> =
-            node.child_by_field_name("condition").into_iter().collect();
-        for n in nodes {
-            if !matches!(n.kind(), "if_statement" | "elif_clause") {
-                continue;
-            }
-            let leaves = n.child_by_field_name("consequence").is_some_and(|c| {
-                own_nodes(c).into_iter().any(|x| {
-                    self.reader.step(1);
-                    matches!(
-                        x.kind(),
-                        "break_statement"
-                            | "return_statement"
-                            | "throw_statement"
-                            | "raise_statement"
-                    )
-                })
-            });
-            if leaves {
-                conditions.extend(n.child_by_field_name("condition"));
-            }
-        }
-        conditions
-            .into_iter()
-            .flat_map(descendants)
-            .filter(|n| {
-                self.reader.step(1);
-                self.comparison(*n).is_some()
-            })
-            .collect()
-    }
-
     /// The two sides of a comparison, and whether it orders them (`<`) rather than asks for
     /// equality.
     fn comparison(&self, node: Node<'t>) -> Option<(Node<'t>, Node<'t>, bool)> {
@@ -403,56 +927,31 @@ impl<'l, 'a, 't, S: Syntax> Loops<'l, 'a, 't, S> {
         }
     }
 
-    /// Whether a comparison limits the number of rounds.
-    fn bounds(&self, comparison: Node<'t>, counters: &BTreeSet<String>) -> Bounds {
-        let Some((left, right, orders)) = self.comparison(comparison) else {
-            return Bounds::No;
-        };
-        let (left, right) = (S::inner(left), S::inner(right));
-        let counted = |n: Node<'t>| {
-            n.kind() == "update_expression" || counters.contains(&self.reader.compact(n))
-        };
-        if counted(left) || counted(right) {
-            return Bounds::Yes;
-        }
-        if !orders {
-            return Bounds::No;
-        }
-        let is_length = |n: Node<'t>| {
-            matches!(S::member_parts(n, self.reader.source), Some((_, "length")))
-                || (S::is_call(n) && self.reader.callee_name(n) == "len")
-        };
-        // `calls.length > 0` asks whether there is anything left to do.
-        let is_zero_or_one = |n: Node<'t>| matches!(self.reader.text(n), "0" | "1");
-        match (
-            is_length(left) || is_length(right),
-            is_zero_or_one(left) || is_zero_or_one(right),
-        ) {
-            (true, false) => Bounds::Yes,
-            (_, true) => Bounds::No,
-            _ => Bounds::Maybe,
-        }
-    }
-
-    /// The names the loop counts with: `i++`, `n += 1`, `n = n + 1`.
+    /// The names the loop counts with, each changed by a number: `i++`, `n += 1`, `n = n + 1`.
+    /// Text that grows (`text += delta`) is no count.
     fn counters(&self, nodes: &[Node<'t>]) -> BTreeSet<String> {
+        let is_number = |n: Node<'t>| matches!(S::inner(n).kind(), "number" | "integer" | "float");
         let mut out = BTreeSet::new();
         for n in nodes {
+            let left = n.child_by_field_name("left");
+            let right = n.child_by_field_name("right");
             let target = match n.kind() {
                 "update_expression" => n.child_by_field_name("argument"),
                 "augmented_assignment_expression" | "augmented_assignment" => {
-                    n.child_by_field_name("left")
+                    left.filter(|_| right.is_some_and(is_number))
                 }
                 "assignment_expression" | "assignment" => {
-                    let left = n.child_by_field_name("left");
-                    let grows = left
-                        .zip(n.child_by_field_name("right"))
-                        .is_some_and(|(l, r)| {
-                            matches!(S::inner(r).kind(), "binary_expression" | "binary_operator")
-                                && descendants(r)
-                                    .into_iter()
-                                    .any(|x| self.reader.compact(x) == self.reader.compact(l))
-                        });
+                    let grows = left.zip(right).is_some_and(|(l, r)| {
+                        let sum = S::inner(r);
+                        let name = self.reader.compact(l);
+                        matches!(sum.kind(), "binary_expression" | "binary_operator")
+                            && ["left", "right"]
+                                .iter()
+                                .any(|f| sum.child_by_field_name(f).is_some_and(is_number))
+                            && descendants(sum)
+                                .into_iter()
+                                .any(|x| self.reader.compact(x) == name)
+                    });
                     left.filter(|_| grows)
                 }
                 _ => None,
@@ -578,10 +1077,27 @@ enum Head {
     Open,
 }
 
-enum Bounds {
-    Yes,
-    Maybe,
-    No,
+/// A value the code spells out: `true`, `None`, a text, a number.
+fn is_plain_value(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "true"
+            | "false"
+            | "null"
+            | "undefined"
+            | "none"
+            | "string"
+            | "number"
+            | "integer"
+            | "float"
+    )
+}
+
+/// Whether a name is declared here rather than given a new value: in Python both look alike, so
+/// there every write counts as one.
+fn is_declaration(at: Node<'_>) -> bool {
+    at.parent()
+        .is_none_or(|p| p.kind() != "assignment_expression")
 }
 
 fn is_loop(node: Node<'_>) -> bool {
@@ -603,6 +1119,55 @@ fn has_no_condition(node: Node<'_>) -> bool {
 
 fn is_function(node: Node<'_>) -> bool {
     is_function_like(node) || matches!(node.kind(), "function_definition" | "lambda")
+}
+
+/// The name of the function around a call, and whether it is a method of a class.
+pub(crate) struct Function {
+    pub(crate) name: String,
+    pub(crate) is_method: bool,
+}
+
+/// The function a call is in, when it has a name another file can call it by.
+pub(crate) fn function_name<S: Syntax>(call: Node<'_>, source: &str) -> Option<Function> {
+    let mut function = enclosing_function(call)?;
+    // A small function handed to another call belongs to the function around it.
+    loop {
+        let parent = function.parent()?;
+        if let Some(name) = function.child_by_field_name("name") {
+            let mut class = function.parent();
+            while let Some(n) = class {
+                if matches!(n.kind(), "class_body" | "class_definition") {
+                    break;
+                }
+                if is_function(n) {
+                    return None;
+                }
+                class = n.parent();
+            }
+            return Some(Function {
+                name: source.get(name.byte_range())?.to_string(),
+                is_method: class.is_some(),
+            });
+        }
+        if parent.kind() == "variable_declarator" {
+            let name = parent.child_by_field_name("name")?;
+            return Some(Function {
+                name: source.get(name.byte_range())?.to_string(),
+                is_method: false,
+            });
+        }
+        function = enclosing_function(function)?;
+    }
+}
+
+/// Whether a file holds a mark of a tool result.
+pub(crate) fn may_feed_results(source: &str) -> bool {
+    RESULT_MARKS
+        .iter()
+        .filter(|m| **m != "tool")
+        .any(|m| source.contains(m))
+        || source.contains("\"tool\"")
+        || source.contains("'tool'")
 }
 
 fn enclosing_function(node: Node<'_>) -> Option<Node<'_>> {

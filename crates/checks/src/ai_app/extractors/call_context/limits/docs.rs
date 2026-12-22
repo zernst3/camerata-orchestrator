@@ -466,6 +466,14 @@ pub(crate) fn makes_no_request(function: &str) -> bool {
     )
 }
 
+/// The SDK methods that count what a request would send: the model writes no answer.
+pub(crate) fn writes_no_answer(method: &str) -> bool {
+    matches!(
+        method,
+        "countTokens" | "count_tokens" | "computeTokens" | "compute_tokens"
+    )
+}
+
 /// Google's Gen AI SDK, whose limits sit inside `config`.
 fn google(python: bool, chat: bool, interaction: bool) -> Docs {
     if interaction {

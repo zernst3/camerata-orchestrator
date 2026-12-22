@@ -1,0 +1,7 @@
+# An endless agent over the Responses API, whose conversation is called input.
+id = "limits-agent-over-responses"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/responses-agent.ts"
+marker = "planted: limits-agent-over-responses"
+expect = "finding"

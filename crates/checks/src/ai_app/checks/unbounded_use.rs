@@ -23,7 +23,7 @@
 use std::collections::BTreeSet;
 
 use crate::ai_app::inventory::{
-    AiInventory, CallLimits, CallSite, Fact, LineRef, Reason, Runtime, Setting, WhenUnset,
+    AiInventory, CallLimits, CallSite, Fact, Language, LineRef, Reason, Runtime, Setting, WhenUnset,
 };
 use crate::ai_app::patterns::browser_provider::BrowserProviderChecker;
 use crate::ai_app::registry::{AiCheckReport, AiMapCheck, CoverageNote};
@@ -69,6 +69,94 @@ impl AiMapCheck for UnboundedUseCheck {
         }
         report
     }
+}
+
+/// An agent library the map does not read, at the first line that loads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentLibrary {
+    pub library: &'static str,
+    pub file: String,
+    pub line: usize,
+}
+
+/// The agent libraries whose step limits this rule does not look at, each once. The names are from
+/// the libraries' own pages, opened on 2026-12-22:
+/// https://docs.langchain.com/oss/python/langgraph/graph-api,
+/// https://docs.langchain.com/oss/python/langchain/agents and
+/// https://github.com/openai/openai-agents-python/blob/main/README.md.
+pub fn agent_libraries(repo: &RepoView<'_>) -> Vec<AgentLibrary> {
+    let mut out: Vec<AgentLibrary> = Vec::new();
+    for (path, source) in repo.files {
+        let Some(language) = crate::model_calls::source_language(path) else {
+            continue;
+        };
+        let may_load = ["langgraph", "langchain", "agents"]
+            .iter()
+            .any(|name| source.contains(name));
+        if !may_load || crate::model_calls::skipped(path) {
+            continue;
+        }
+        for (at, line) in source.lines().enumerate() {
+            let library = match language {
+                Language::Python => python_agent_library(line.trim_start()),
+                _ => ecma_agent_library(line.trim_start()),
+            };
+            let Some(library) = library else { continue };
+            if !out.iter().any(|used| used.library == library) {
+                out.push(AgentLibrary {
+                    library,
+                    file: path.clone(),
+                    line: at + 1,
+                });
+            }
+        }
+    }
+    out
+}
+
+const LANGGRAPH: &str = "LangGraph";
+const LANGCHAIN_AGENTS: &str = "LangChain's agents";
+const OPENAI_AGENTS: &str = "the OpenAI Agents SDK";
+
+fn python_agent_library(line: &str) -> Option<&'static str> {
+    let loads = |module: &str| {
+        ["from ", "import "].iter().any(|word| {
+            line.strip_prefix(word)
+                .and_then(|rest| rest.strip_prefix(module))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ' ', ',']))
+        })
+    };
+    if loads("langgraph") {
+        return Some(LANGGRAPH);
+    }
+    if loads("langchain.agents") {
+        return Some(LANGCHAIN_AGENTS);
+    }
+    // `agents` is also a name an app gives a folder of its own.
+    let names = line.strip_prefix("from agents import ")?;
+    names
+        .split([',', '(', ')', ' '])
+        .any(|name| matches!(name, "Agent" | "Runner"))
+        .then_some(OPENAI_AGENTS)
+}
+
+fn ecma_agent_library(line: &str) -> Option<&'static str> {
+    let is_load = ["import", "export", "}", "const", "let", "var"]
+        .iter()
+        .any(|word| line.starts_with(word));
+    let names = |module: &str| {
+        is_load
+            && ['"', '\'']
+                .iter()
+                .any(|q| line.contains(&format!("{q}{module}")))
+    };
+    if names("@langchain/langgraph") {
+        return Some(LANGGRAPH);
+    }
+    if names("@openai/agents") {
+        return Some(OPENAI_AGENTS);
+    }
+    (names("langchain") && line.contains("createAgent")).then_some(LANGCHAIN_AGENTS)
 }
 
 /// The files in which the browser rule reports a defect. Read only when the map holds a call in

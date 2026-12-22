@@ -1,0 +1,7 @@
+# The same two files with a loop that counts.
+id = "limits-agent-in-two-files-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/desk-model-counted.ts"
+marker = "planted: limits-agent-in-two-files-twin"
+expect = "no finding"

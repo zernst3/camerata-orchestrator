@@ -123,11 +123,19 @@ fn read_file<S: Syntax>(
         })
         .collect();
     let model_calls: HashSet<usize> = nodes.iter().flatten().map(|n| n.id()).collect();
+    let without_tools: HashSet<usize> = sites
+        .iter()
+        .zip(&nodes)
+        .filter_map(|(site, node)| {
+            let node = (*node)?;
+            shows_no_tools(&reader, repo, site, node).then(|| node.id())
+        })
+        .collect();
     let file = File {
         reader: &reader,
         repo,
         finder: Finder::new(&reader, repo, path),
-        loops: Loops::new(&reader, model_calls),
+        loops: Loops::new(&reader, model_calls, without_tools),
     };
     let limits = sites
         .iter()
@@ -138,6 +146,39 @@ fn read_file<S: Syntax>(
         })
         .collect();
     (limits, reader.steps())
+}
+
+/// What a call of an SDK shows about its tools.
+fn tools_of<'t, S: Syntax>(reader: &Reader<'_, 't, S>, call: Node<'t>) -> Shown<'t> {
+    for path in [&["tools"][..], &["functions"], &["config", "tools"]] {
+        match reader.option(call, 0, path) {
+            Shown::Absent => {}
+            other => return other,
+        }
+    }
+    Shown::Absent
+}
+
+/// Whether a call shows that it gives the model no tools.
+fn shows_no_tools<'t, S: Syntax>(
+    reader: &Reader<'_, 't, S>,
+    repo: &Repo<'_>,
+    site: &CallSite,
+    call: Node<'t>,
+) -> bool {
+    if http::LIBRARIES.contains(&site.library.as_str()) {
+        let request = http::Request {
+            reader,
+            repo,
+            call,
+            library: &site.library,
+        };
+        return match request.body() {
+            Shown::Value(body) => matches!(reader.key(body, "tools"), Shown::Absent),
+            _ => false,
+        };
+    }
+    matches!(tools_of(reader, call), Shown::Absent)
 }
 
 /// The call of a listed method at a call site. `new OpenAI().chat.completions.create(..)` starts
@@ -186,6 +227,23 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         let callee = S::callee(call)
             .map(|c| self.reader.compact(c))
             .unwrap_or_default();
+        if docs::writes_no_answer(&self.reader.callee_name(call)) {
+            let none = || (State::Absent, Unset::NotNeeded);
+            return limits_of(none(), none(), none(), None);
+        }
+        if family == Family::NotRead {
+            let why = format!(
+                "the documentation of {} was not read, so its limits were not looked at",
+                crate::ai_app::extractors::tools_and_stores::names::shown_module(&site.library)
+            );
+            let open = || (State::Open(why.clone()), Unset::NotRead);
+            // A call with no tools takes one step, whatever the library.
+            let steps = match tools_of(self.reader, call) {
+                Shown::Absent => (State::Absent, Unset::NotNeeded),
+                _ => open(),
+            };
+            return limits_of(open(), open(), steps, None);
+        }
         if family == Family::AiSdk && docs::makes_no_request(&self.reader.callee_name(call)) {
             let none = || (State::Absent, Unset::NotNeeded);
             return limits_of(none(), none(), none(), None);
@@ -209,7 +267,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
             &docs,
             receiver.as_ref().map(|r| (&r.clients, &r.copy)),
         );
-        let tools = self.tools(call);
+        let tools = tools_of(self.reader, call);
         let (steps, starts) = self.steps(site, call, &docs, &tools);
         limits_of(output, time, steps, starts)
     }
@@ -364,15 +422,17 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         }
     }
 
-    /// What the call shows about its tools.
-    fn tools(&self, call: Node<'t>) -> Shown<'t> {
-        for path in [&["tools"][..], &["functions"], &["config", "tools"]] {
-            match self.reader.option(call, 0, path) {
-                Shown::Absent => {}
-                other => return other,
-            }
+    /// The steps of a call: the loops of this file, then those of a file that calls the function
+    /// the call is in.
+    fn loops_around(&self, call: Node<'t>, tools: &Shown<'t>) -> Steps {
+        let here = self.loops.around(call, tools);
+        if here != Steps::NoLoop || matches!(tools, Shown::Absent) {
+            return here;
         }
-        Shown::Absent
+        match loops::function_name::<S>(call, self.reader.source) {
+            Some(function) => self.repo.loops_elsewhere::<S>(self.finder.path, &function),
+            None => Steps::NoLoop,
+        }
     }
 
     fn steps(
@@ -389,7 +449,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         if !writes_an_answer {
             return ((State::Absent, Unset::NotNeeded), None);
         }
-        match self.loops.around(call, tools) {
+        match self.loops_around(call, tools) {
             Steps::Unlimited { starts } => {
                 return ((State::Absent, Unset::NoLimit), Some(starts));
             }
@@ -503,7 +563,7 @@ impl<'t, S: Syntax> File<'_, '_, 't, '_, S> {
         } else {
             read(&["tools"])
         };
-        let (steps, starts) = match self.loops.around(call, &tools) {
+        let (steps, starts) = match self.loops_around(call, &tools) {
             Steps::NoLoop => ((State::Absent, Unset::NotNeeded), None),
             Steps::Unlimited { starts } => ((State::Absent, Unset::NoLimit), Some(starts)),
             Steps::Limited { limit, starts } => ((State::Set(limit), Unset::NoLimit), Some(starts)),

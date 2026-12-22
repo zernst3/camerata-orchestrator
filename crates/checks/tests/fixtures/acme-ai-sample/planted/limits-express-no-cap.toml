@@ -1,0 +1,7 @@
+# An Express app that loads the library with require: no limit on the answer.
+id = "limits-express-no-cap"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/express-ask.js"
+marker = "planted: limits-express-no-cap"
+expect = "finding"

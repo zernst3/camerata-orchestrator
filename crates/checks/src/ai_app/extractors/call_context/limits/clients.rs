@@ -13,11 +13,12 @@ use camerata_ai_detect::provider_host_of;
 use tree_sitter::Node;
 
 use super::docs::{family, Family};
+use super::loops::{may_feed_results, Function, Loops, Steps};
 use super::options::{is_nothing, Number, Reader, Shown};
 use super::State;
 use crate::ai_app::extractors::tools_and_stores::names::{Bound, Resolved};
 use crate::ai_app::extractors::tools_and_stores::syntax::Syntax;
-use crate::ai_app::inventory::RepoPath;
+use crate::ai_app::inventory::{Language, RepoPath};
 use crate::arch_checker::RepoView;
 use crate::extract::ecma_walk::{descendants, is_function_like, named_children};
 use crate::model_calls::table::SdkLang;
@@ -64,6 +65,8 @@ pub(crate) struct Repo<'r> {
     /// The answers to questions about every file, each asked of the files once.
     holds: RefCell<HashMap<&'static str, bool>>,
     binds: Cell<Option<bool>>,
+    /// The loops of other files around each function they import, by file and name.
+    loops: RefCell<HashMap<(String, String), Steps>>,
     /// How many files those questions read, for the test on bounded work.
     files_read: Cell<usize>,
 }
@@ -80,6 +83,7 @@ impl<'r> Repo<'r> {
             seen: RefCell::new(HashMap::new()),
             holds: RefCell::new(HashMap::new()),
             binds: Cell::new(None),
+            loops: RefCell::new(HashMap::new()),
             files_read: Cell::new(0),
         }
     }
@@ -142,6 +146,94 @@ impl<'r> Repo<'r> {
         });
         self.binds.set(Some(found));
         found
+    }
+
+    /// The loop in another file that calls `function` of the file at `path`, through its import. A
+    /// method called on an object is not followed: when a file that feeds tool results back calls
+    /// one of that name, the answer is open.
+    pub(crate) fn loops_elsewhere<S: Syntax>(&self, path: &str, function: &Function) -> Steps {
+        let slot = (path.to_string(), function.name.clone());
+        if let Some(known) = self.loops.borrow().get(&slot) {
+            return known.clone();
+        }
+        let (mut open, mut limited, mut endless) = (None, None, None);
+        for (other, source) in self.files {
+            let same_language = crate::model_calls::source_language(other)
+                .is_some_and(|l| (l == Language::Python) == (S::LANG == SdkLang::Python));
+            let may_call = same_language
+                && other != path
+                && !crate::model_calls::skipped(other)
+                && source.contains(&function.name)
+                && may_feed_results(source);
+            if !may_call {
+                continue;
+            }
+            self.files_read.set(self.files_read.get() + 1);
+            if function.is_method {
+                if source.contains(&format!(".{}(", function.name)) {
+                    open = open.or(Some(Steps::Open {
+                        why: "another file calls this method and feeds the results of tools back, \
+                              and calls on an object are not followed"
+                            .to_string(),
+                        starts: None,
+                    }));
+                }
+                continue;
+            }
+            match self.loop_in::<S>(other, source, path, &function.name) {
+                Steps::NoLoop => {}
+                found @ Steps::Unlimited { .. } => endless = endless.or(Some(found)),
+                found @ Steps::Open { .. } => open = open.or(Some(found)),
+                found @ Steps::Limited { .. } => limited = limited.or(Some(found)),
+            }
+        }
+        let found = endless.or(open).or(limited).unwrap_or(Steps::NoLoop);
+        self.loops.borrow_mut().insert(slot, found.clone());
+        found
+    }
+
+    /// The loop in the file `other` around its calls of `name` from the file at `path`.
+    fn loop_in<S: Syntax>(&self, other: &str, source: &str, path: &str, name: &str) -> Steps {
+        let (Some(tree), Ok(file)) = (S::parse(other, source), RepoPath::new(other)) else {
+            return Steps::NoLoop;
+        };
+        let names = S::names(&tree, source);
+        let mut places = Vec::new();
+        for (index, decl) in names.all() {
+            let Bound::Import { module, export } = &decl.bound else {
+                continue;
+            };
+            let is_file = |module: &str| self.resolve(S::LANG, other, module) == Some(path);
+            // `import { ask } from "./llm"`, `from app.llm import ask`.
+            let by_name = match S::LANG {
+                SdkLang::Ecma => export.as_deref() == Some(name) && is_file(module),
+                SdkLang::Python => module
+                    .rsplit_once('.')
+                    .is_some_and(|(m, n)| n == name && is_file(m)),
+            };
+            // `import * as llm from "./llm"`, `from app import llm`.
+            let whole = !by_name
+                && match S::LANG {
+                    SdkLang::Ecma => export.is_none() && is_file(module),
+                    SdkLang::Python => is_file(module),
+                };
+            for node in names.uses(index) {
+                if by_name {
+                    places.extend(S::call_of(*node));
+                } else if whole {
+                    if let Some((member, prop)) = S::member_of(*node, source) {
+                        if prop == name {
+                            places.extend(S::call_of(member));
+                        }
+                    }
+                }
+            }
+        }
+        if places.is_empty() {
+            return Steps::NoLoop;
+        }
+        let reader = Reader::<S>::new(&names, source, file);
+        Loops::new(&reader, HashSet::new(), HashSet::new()).strongest(places, true)
     }
 
     /// The one file an import of `module` in the file at `from` means.

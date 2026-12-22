@@ -1,0 +1,7 @@
+# The same Express app with the limit.
+id = "limits-express-no-cap-twin"
+issue = 382
+rule_id = "AI-APP-MODEL-USE-BOUNDED-1"
+file = "js-service/src/limits/express-ask-short.js"
+marker = "planted: limits-express-no-cap-twin"
+expect = "no finding"
