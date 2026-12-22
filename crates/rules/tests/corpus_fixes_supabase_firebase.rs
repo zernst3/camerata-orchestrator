@@ -458,3 +458,55 @@ async fn firebase_ownership_says_why_a_printed_example_is_still_a_fault() {
         &["A create rule may check the incoming document"],
     );
 }
+
+/// A star anywhere in the host part of a redirect pattern is reported, at the rule's own severity.
+/// A star in the path is fine, and an exact origin or a local development URL stays silent. The
+/// text no longer presents a host wildcard on a project-owned domain as acceptable. The reason is
+/// only Supabase's own public recommendation to use the exact redirect URL in production.
+#[tokio::test]
+async fn redirect_allowlist_reports_any_wildcard_in_the_host() {
+    let rule = rule("SUPABASE-AUTH-REDIRECT-ALLOWLIST-1").await;
+    let required = required(&rule);
+    assert_says(
+        &required,
+        &[
+            "A `*` or `**` may appear only in the path, never in the host",
+            "For preview deployments, use a separate Supabase project",
+            "Supabase recommends the exact redirect URL for production",
+        ],
+    );
+    // Planted: each star-in-host form is named as reported.
+    let fault = fault(&rule);
+    assert_says(
+        &fault,
+        &[
+            "a bare `*`",
+            "`https://*.ourapp.com`",
+            "`https://*-<team>.vercel.app`",
+            "`https://**--<site>.netlify.app`",
+        ],
+    );
+    // Planted: an exact host, with and without a path star, and a local development URL, conform.
+    let qualifies = flat(rule.qualifies().unwrap_or_default());
+    assert_says(
+        &qualifies,
+        &[
+            "`https://app.ourapp.com`",
+            "`https://app.ourapp.com/**`",
+            "`http://localhost:3000/**`",
+            "a `*` or `**` in the host part",
+        ],
+    );
+    // The old advice to scope a wildcard to a project-owned host is gone.
+    let whole = format!("{required} {fault} {qualifies} {}", fix(&rule));
+    assert_never_says(
+        &whole,
+        &[
+            "preview.ourapp.com",
+            "preview.yourapp.com",
+            "own DNS",
+            "DNS the project controls",
+            "DNS can create",
+        ],
+    );
+}
