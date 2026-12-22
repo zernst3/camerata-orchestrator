@@ -147,9 +147,15 @@ pub(super) fn build_alternatives_block(alternatives: &[RuleAlternatives]) -> Str
             } else {
                 ""
             };
+            // #1706: a choice rule's marked option is a fault, not one of the ways to pick.
+            let fault = if o.violates && crate::choice_rules::is_choice_kind(a.kind) {
+                " [ALWAYS WRONG]"
+            } else {
+                ""
+            };
             b.push_str(&format!(
-                "    * option id \"{}\" — {}: {}{}\n      why: {}\n",
-                o.id, o.label, o.directive, marker, o.why
+                "    * option id \"{}\" — {}: {}{}{}\n      why: {}\n",
+                o.id, o.label, o.directive, marker, fault, o.why
             ));
         }
         if a.selected_option_id.is_none() {
@@ -158,6 +164,12 @@ pub(super) fn build_alternatives_block(alternatives: &[RuleAlternatives]) -> Str
         b.push('\n');
     }
     b
+}
+
+/// [`build_alternatives_block`] for the choice rule tests, which live beside the shared text.
+#[cfg(test)]
+pub(crate) fn alternatives_block_for_test(alternatives: &[RuleAlternatives]) -> String {
+    build_alternatives_block(alternatives)
 }
 
 /// Fail-soft recommendations for every listed rule, all pointing at the currently-selected

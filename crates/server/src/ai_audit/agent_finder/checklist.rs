@@ -27,7 +27,8 @@ pub struct ChecklistOption {
 pub struct ChecklistRule {
     pub id: String,
     pub title: String,
-    /// The project's chosen option's directive, else the rule's default.
+    /// The project's chosen option's directive, else the rule's default. A rule that describes a
+    /// choice carries every way it accepts ([`crate::choice_rules::text_for_model`]).
     pub directive: String,
     pub min_severity: Option<String>,
     pub max_severity: Option<String>,
@@ -251,7 +252,7 @@ pub fn build(
         out.push(ChecklistRule {
             id: rule.id.clone(),
             title,
-            directive: rule.directive.clone(),
+            directive: crate::choice_rules::text_for_model(corpus_rule, &rule.directive),
             min_severity: corpus_rule.and_then(|r| r.min_severity.clone()),
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
             options,

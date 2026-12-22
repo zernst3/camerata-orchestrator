@@ -6632,6 +6632,27 @@ checked against the file. A place that cannot be checked (no such line, a blank 
 problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
 
+**Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
+`decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
+its text on every path (the checklist, the rule index's files, the rule by rule finder, the detail
+step, the second reader and the group review): one sentence says that every accepted way is right,
+then come all options, each marked accepted, ALWAYS WRONG or this project's way. The judge that
+fits invented findings gets a one-line form and the chat gets the same sentence and marks. An
+option is always wrong when the library marks it `violates`, or when it is one of the four in
+`UNMARKED_UNSAFE`: options of `decision` rules that leave a client less safe and that the library
+does not mark. A project's own way is an accepted option other than the rule's default, because a
+project keeps the default as its option for every rule it adopted.
+
+Such a rule has its option counts checked whatever its enforcement tier or family, unless the gate
+answers it. A problem that belongs under no rule it was cited to is refused when it only calls an
+accepted way wrong: its label is the rule's own id, or the agent listed its place under an accepted
+way that does not depart from the convention. A refused problem is marked
+`engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. A problem
+rated high or critical with a label of its own is never refused, and nothing is refused where the
+project chose a way itself. The rule by rule finder has no option counts in its answers, so there
+the text is the only guard. A test walks the whole library and fails when a choice rule is sent
+without one of its ways.
+
 ### Rows from problems
 
 Each problem becomes a finding (`reply::to_findings`) carrying captures the operator can read (the

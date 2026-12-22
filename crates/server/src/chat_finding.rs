@@ -127,7 +127,7 @@ pub(crate) fn read_refusal(
     (!plain).then_some("outside_the_clone")
 }
 
-fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -> String {
+pub(crate) fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -> String {
     let Some(rule) = rule else {
         return format!(
             "Rule {rule_id}: its text is not in the rule corpus (a model-named or tool rule). \
@@ -141,6 +141,10 @@ fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -> String {
         rule.enforcement.as_str(),
         rule.summary.trim()
     );
+    let choice = crate::choice_rules::Choice::of(rule);
+    if choice.is_some() {
+        out.push_str(&format!("{}\n", crate::choice_rules::CHOICE_SENTENCE));
+    }
     if let Some(q) = rule
         .decision_question
         .as_deref()
@@ -163,8 +167,15 @@ fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -> String {
             } else {
                 ""
             };
+            let fault = if crate::choice_rules::is_fault(rule.id_str(), &o.id, o.violates) {
+                " (always wrong)"
+            } else if choice.is_some() {
+                " (accepted)"
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "  - {}{default}: {} Why: {}\n",
+                "  - {}{default}{fault}: {} Why: {}\n",
                 o.label,
                 o.directive.trim(),
                 o.why.trim()

@@ -597,7 +597,12 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
 /// Whether a finder row keyed to `rule` is not a departure from the rule's standard, so it does
 /// not belong under the rule (convention model design, A1). A rule with no record keeps its
 /// rows, and so does a rule whose standard is its own named defect.
-fn leaves_rule(f: &Finding, rule: &str, records: &[RuleConvention]) -> bool {
+fn leaves_rule(
+    f: &Finding,
+    rule: &str,
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+) -> bool {
     let Some(c) = records
         .iter()
         .find(|c| c.rule_id.eq_ignore_ascii_case(rule))
@@ -609,25 +614,47 @@ fn leaves_rule(f: &Finding, rule: &str, records: &[RuleConvention]) -> bool {
             return false;
         }
     }
-    crate::conventions::row_status(c, &c.standard, f)
-        != camerata_api_types::audit::PlaceStatus::Departs
+    (open_choices.contains(&c.rule_id.to_ascii_uppercase()) && follows_accepted_way(f, c))
+        || crate::conventions::row_status(c, &c.standard, f)
+            != camerata_api_types::audit::PlaceStatus::Departs
+}
+
+/// Whether the agent itself listed the row's place under a way that its choice rule accepts, and
+/// no place in the row departs from what most of the code does (#1706).
+fn follows_accepted_way(f: &Finding, c: &RuleConvention) -> bool {
+    let (option, basis) = crate::conventions::option_for_standard(f, c, &c.standard);
+    let Some(option) = option.filter(|_| basis == camerata_api_types::audit::OptionBasis::Listed)
+    else {
+        return false;
+    };
+    c.options
+        .iter()
+        .any(|o| o.option_id == option && !o.violates)
+        && crate::conventions::option_status(c, &c.standard, &option)
+            != camerata_api_types::audit::PlaceStatus::Departs
 }
 
 /// Move each agent problem that is not a departure from the standard of the rule it is keyed to
 /// off that rule: to the next rule it was cited to that it belongs under, else to the `AI-` id of
-/// its own label. A problem is never thrown out. `findings` and `problems` are in the same order.
+/// its own label. A problem the agent found on its own judgment is never thrown out. The one
+/// problem that is refused (#1706, returned as a count) is one that only calls an accepted way of
+/// a choice rule wrong: see [`calls_accepted_way_wrong`]. It is marked and kept for the reviewer.
+/// `findings` and `problems` are in the same order.
 fn rekey_non_departing(
     findings: &mut [Finding],
     problems: &[Problem],
     records: &[RuleConvention],
+    open_choices: &HashSet<String>,
     adopted: &HashSet<String>,
-) {
+) -> usize {
+    let mut refused = 0;
     if findings.len() != problems.len() || records.is_empty() {
-        return;
+        return refused;
     }
     for (f, p) in findings.iter_mut().zip(problems) {
         if !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
-            || !leaves_rule(f, &f.rule_id.to_ascii_uppercase(), records)
+            || crate::engine_discard::is_discarded(f)
+            || !leaves_rule(f, &f.rule_id.to_ascii_uppercase(), records, open_choices)
         {
             continue;
         }
@@ -637,11 +664,16 @@ fn rekey_non_departing(
             .into_iter()
             .flat_map(|c| c.split(','))
             .map(|r| r.trim().to_ascii_uppercase())
-            .find(|r| adopted.contains(r) && !leaves_rule(f, r, records));
+            .find(|r| adopted.contains(r) && !leaves_rule(f, r, records, open_choices));
         match next {
             Some(rule) => {
                 f.also_matches.retain(|r| *r != rule);
                 f.rule_id = rule;
+            }
+            None if calls_accepted_way_wrong(f, p, records, open_choices) => {
+                crate::engine_discard::mark(f, crate::engine_discard::ACCEPTED_WAY);
+                refused += 1;
+                continue;
             }
             None => {
                 let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
@@ -658,11 +690,44 @@ fn rekey_non_departing(
         let keep: Vec<String> = f
             .also_matches
             .iter()
-            .filter(|r| !leaves_rule(f, &r.to_ascii_uppercase(), records))
+            .filter(|r| !leaves_rule(f, &r.to_ascii_uppercase(), records, open_choices))
             .cloned()
             .collect();
         f.also_matches = keep;
     }
+    refused
+}
+
+/// Whether a problem that belongs under no rule it was cited to only calls an accepted way of a
+/// choice rule wrong (#1706). Two cases:
+///
+/// - the agent wrote it from the rule (its label is the rule's own id), so without the rule there
+///   is no problem;
+/// - the agent listed the problem's place under a way the rule accepts.
+///
+/// The second case spares a problem rated high or critical that has a label of its own: a serious
+/// defect at that line that was cited to the wrong rule must reach the reviewer as a problem.
+fn calls_accepted_way_wrong(
+    f: &Finding,
+    p: &Problem,
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+) -> bool {
+    let rule = f.rule_id.to_ascii_uppercase();
+    if !open_choices.contains(&rule) {
+        return false;
+    }
+    if p.label.trim().eq_ignore_ascii_case(&rule) {
+        return true;
+    }
+    let serious = ["critical", "high"]
+        .iter()
+        .any(|s| f.severity.eq_ignore_ascii_case(s));
+    !serious
+        && records
+            .iter()
+            .find(|c| c.rule_id.eq_ignore_ascii_case(&rule))
+            .is_some_and(|c| follows_accepted_way(f, c))
 }
 
 /// The listed places of the problems as rows (`findings` and `problems` are in the same order).
@@ -1052,16 +1117,31 @@ pub async fn find_repo(
 
     // A problem that is not a departure from the standard of the rule it was cited to is never
     // thrown out: it moves to the next rule it was cited to that it belongs under, else to its
-    // own label. It stays listed on the rule's conforming places.
+    // own label. It stays listed on the rule's conforming places. The exception is a problem that
+    // only calls an accepted way of a choice rule wrong: it is refused, marked and counted.
+    let mut refused_problems = 0usize;
     for r in &mut reports {
-        rekey_non_departing(&mut r.findings, &r.problems, &conv.records, &adopted_all);
+        refused_problems += rekey_non_departing(
+            &mut r.findings,
+            &r.problems,
+            &conv.records,
+            &conv.open_choices,
+            &adopted_all,
+        );
     }
-    rekey_non_departing(
+    refused_problems += rekey_non_departing(
         &mut joints_findings,
         &joints_problems,
         &conv.records,
+        &conv.open_choices,
         &adopted_all,
     );
+    if refused_problems > 0 {
+        extras.notes.push(format!(
+            "{repo}: {refused_problems} problem(s) called an accepted way of a rule that describes \
+             a choice wrong; they were refused and kept with the thrown out rows"
+        ));
+    }
 
     // Every further place of a problem is a sibling row of it, from the model's own `places` (a
     // cited rule's option places are census only). No producer writes
@@ -1095,6 +1175,12 @@ pub async fn find_repo(
         .count();
     rows.extend(siblings);
     rows.extend(unresolved);
+    // A refused problem covers no place: a place of the same problem that does depart keeps its
+    // own departure row.
+    let (refused_rows, kept) = rows.into_iter().partition::<Vec<_>, _>(|f| {
+        crate::engine_discard::reason_of(f) == Some(crate::engine_discard::ACCEPTED_WAY)
+    });
+    let mut rows = kept;
     let (departures, held_places, place_notes) =
         conventions::departure_and_held_rows(&conv.records, &rows, corpus);
     extras.notes.extend(place_notes);
@@ -1122,6 +1208,7 @@ pub async fn find_repo(
     let mut seen = HashSet::new();
     proposed.retain(|p| seen.insert(p.id.clone()));
 
+    rows.extend(refused_rows.iter().cloned());
     let mut stage_samples: Vec<StageSample> = Vec::new();
     stage_samples.push(StageSample {
         stage: "agent-finder".to_string(),
@@ -1130,6 +1217,18 @@ pub async fn find_repo(
         accounting: StageAccounting::default(),
         model: Some(options.model.clone()),
     });
+    if !refused_rows.is_empty() {
+        let mut acc = StageAccounting::default();
+        acc.other
+            .push(("accepted_way_refused".to_string(), refused_rows.len()));
+        stage_samples.push(StageSample {
+            stage: "agent-finder-accepted-way-refusal".to_string(),
+            rows_in: rows.len(),
+            rows_out: rows.len() - refused_rows.len(),
+            accounting: acc,
+            model: None,
+        });
+    }
 
     // Anchor, set aside what the parser threw out, same-rule same-place dedup and merge.
     crate::ai_audit::resolve_finding_lines(&mut rows, &model_files);
