@@ -19,6 +19,41 @@ pub(in crate::cockpit) fn opened_inspection() -> Option<String> {
         .and_then(|opened| opened.0.read().clone())
 }
 
+/// An export the server refused: its own sentence, and whether the refusal offers the key-value
+/// check of the saved inspection (#1005: the inspection has no readable record of the key values
+/// its secret search found, so the server answers `key_value_check` beside the message).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cockpit) struct ExportRefusal {
+    pub message: String,
+    pub key_value_check: bool,
+}
+
+impl ExportRefusal {
+    /// A failure with no server answer (the request did not go out, the body did not read).
+    pub(in crate::cockpit) fn plain(e: impl std::fmt::Display) -> Self {
+        Self {
+            message: e.to_string(),
+            key_value_check: false,
+        }
+    }
+
+    /// The refusal a non-2xx answer carries: its `message` (else `fallback`) and its offer.
+    pub(in crate::cockpit) async fn of(resp: reqwest::Response, fallback: &str) -> Self {
+        let body = resp.json::<serde_json::Value>().await.ok();
+        let message = body
+            .as_ref()
+            .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
+            .unwrap_or_else(|| fallback.to_string());
+        let key_value_check = body
+            .as_ref()
+            .is_some_and(|v| v.get("key_value_check").is_some_and(|o| o.is_object()));
+        Self {
+            message,
+            key_value_check,
+        }
+    }
+}
+
 /// Fetch and return the Markdown deep report for the active project from
 /// `GET /api/projects/:id/deep-report`: the Markdown on success, else the server's own sentence
 /// (`message`), so a refusal reaches the operator. #924: the route refuses with 422
@@ -32,7 +67,7 @@ pub(in crate::cockpit) fn opened_inspection() -> Option<String> {
 pub(in crate::cockpit) async fn fetch_deep_report(
     project_id: &str,
     inspection: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, ExportRefusal> {
     let url = format!(
         "{}/api/projects/{}/deep-report",
         crate::bff_base(),
@@ -43,19 +78,15 @@ pub(in crate::cockpit) async fn fetch_deep_report(
         .query(&inspection_query(inspection))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(ExportRefusal::plain)?;
     if resp.status().is_success() {
-        return resp.text().await.map_err(|e| e.to_string());
+        return resp.text().await.map_err(ExportRefusal::plain);
     }
-    Err(resp
-        .json::<serde_json::Value>()
-        .await
-        .ok()
-        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
-        .unwrap_or_else(|| {
-            "The deep report could not be exported. Run an audit with the deep tier first."
-                .to_string()
-        }))
+    Err(ExportRefusal::of(
+        resp,
+        "The deep report could not be exported. Run an audit with the deep tier first.",
+    )
+    .await)
 }
 
 /// The `data-control` mark of the deep report export button (the click tests find it by it).
@@ -73,6 +104,9 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
     let mut report_md: Signal<Option<String>> = use_signal(|| None);
     // An earlier inspection's deep report is refused by the server: only the latest one is kept.
     let opened = opened_inspection();
+    // #1005: the refusal of an inspection with no key-value record, shown with its action.
+    let mut needs_check: Signal<Option<String>> = use_signal(|| None);
+    let check_project = project_id.clone();
 
     rsx! {
         div { class: "deep-export-panel",
@@ -100,11 +134,15 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                         let _guard = crate::loading::LoadingGuard::new();
                         // SOC-2 inclusion is feature-flag-driven server-side; no client param.
                         match fetch_deep_report(&pid, inspection.as_deref()).await {
-                            Ok(md) => report_md.set(Some(md)),
-                            Err(msg) => crate::toast::push_toast(
+                            Ok(md) => {
+                                needs_check.set(None);
+                                report_md.set(Some(md));
+                            }
+                            Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
+                            Err(r) => crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Error,
-                                msg,
+                                r.message,
                             ),
                         }
                         loading.set(false);
@@ -112,6 +150,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                 },
                 if loading() { "Exporting\u{2026}" } else { "Export deep report (Markdown)" }
             }
+            super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
             if let Some(md) = report_md.read().clone() {
                 div { class: "deep-export-modal-overlay",
                     onclick: move |_| report_md.set(None),
@@ -165,7 +204,7 @@ pub(in crate::cockpit) async fn export_product_zip(
     inspection: Option<&str>,
     dispositions: &std::collections::HashMap<String, Disposition>,
     options: &camerata_ui_core::product_export::ProductExportOptions,
-) -> Result<(Vec<u8>, String), String> {
+) -> Result<(Vec<u8>, String), ExportRefusal> {
     let url = format!(
         "{}/api/projects/{}/product-export",
         crate::bff_base(),
@@ -183,16 +222,10 @@ pub(in crate::cockpit) async fn export_product_zip(
         ))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(ExportRefusal::plain)?;
 
     if !resp.status().is_success() {
-        let msg = resp
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
-            .unwrap_or_else(|| "Product export failed.".to_string());
-        return Err(msg);
+        return Err(ExportRefusal::of(resp, "Product export failed.").await);
     }
 
     let filename = resp
@@ -203,7 +236,7 @@ pub(in crate::cockpit) async fn export_product_zip(
         .map(|s| s.trim_end_matches('"').to_string())
         .unwrap_or_else(|| "camerata-audit-export.zip".to_string());
 
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
+    let bytes = resp.bytes().await.map_err(ExportRefusal::plain)?.to_vec();
     Ok((bytes, filename))
 }
 
@@ -285,7 +318,7 @@ pub(super) fn ClientNameField(
 pub(in crate::cockpit) async fn fetch_triage_log(
     project_id: &str,
     inspection: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, ExportRefusal> {
     let url = format!(
         "{}/api/projects/{}/{}",
         crate::bff_base(),
@@ -297,23 +330,27 @@ pub(in crate::cockpit) async fn fetch_triage_log(
         .query(&inspection_query(inspection))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(ExportRefusal::plain)?;
     if resp.status().is_success() {
-        return resp.text().await.map_err(|e| e.to_string());
+        return resp.text().await.map_err(ExportRefusal::plain);
     }
-    Err(resp
-        .json::<serde_json::Value>()
-        .await
-        .ok()
-        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
-        .unwrap_or_else(|| "The triage log could not be downloaded.".to_string()))
+    Err(ExportRefusal::of(resp, "The triage log could not be downloaded.").await)
 }
+
+/// The `data-control` mark of the triage log download button.
+pub(in crate::cockpit) const DOWNLOAD_TRIAGE_LOG_MARK: &str = "download-triage-log";
 
 /// The operator's files: working files for the person running the inspection, written outside the
 /// client package. Today that is the triage log (per rule, what the AI pass proposed, what review
 /// kept, held or threw out, and why). Internal working notes, not reviewed, not for the client.
 #[component]
-fn OperatorFiles(project_id: String, inspection: Option<String>) -> Element {
+fn OperatorFiles(
+    project_id: String,
+    inspection: Option<String>,
+    /// The panel's key-value check offer (#1005): a refusal for a missing record lands here.
+    needs_check: Signal<Option<String>>,
+) -> Element {
+    let mut needs_check = needs_check;
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut loading = use_signal(|| false);
     rsx! {
@@ -321,6 +358,7 @@ fn OperatorFiles(project_id: String, inspection: Option<String>) -> Element {
             p { class: "section-label", "Operator files (internal, not part of the client package)" }
             button {
                 class: "btn-edit-sm",
+                "data-control": DOWNLOAD_TRIAGE_LOG_MARK,
                 disabled: loading(),
                 onclick: move |_| {
                     let pid = project_id.clone();
@@ -330,6 +368,7 @@ fn OperatorFiles(project_id: String, inspection: Option<String>) -> Element {
                         let _guard = crate::loading::LoadingGuard::new();
                         match fetch_triage_log(&pid, inspection.as_deref()).await {
                             Ok(csv) => {
+                                needs_check.set(None);
                                 if save_csv("camerata-triage-log-INTERNAL.csv", csv).await {
                                     crate::toast::push_toast(
                                         toasts,
@@ -338,10 +377,11 @@ fn OperatorFiles(project_id: String, inspection: Option<String>) -> Element {
                                     );
                                 }
                             }
-                            Err(msg) => crate::toast::push_toast(
+                            Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
+                            Err(r) => crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Error,
-                                msg,
+                                r.message,
                             ),
                         }
                         loading.set(false);
@@ -382,6 +422,10 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let mut project_title = use_signal(String::new);
     let mut prepared_by = use_signal(String::new);
     let mut summary_override = use_signal(String::new);
+    // #1005: the refusal of an inspection with no key-value record, shown with its action. The
+    // package and the triage log share it: one record serves every export.
+    let mut needs_check: Signal<Option<String>> = use_signal(|| None);
+    let check_project = project_id.clone();
 
     rsx! {
         div { class: "audit-export-panel",
@@ -471,11 +515,13 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                             };
                             match export_product_zip(&pid, inspection.as_deref(), &disp_snapshot, &options).await {
                                 Ok((bytes, filename)) => {
+                                    needs_check.set(None);
                                     if save_bytes(&filename, bytes).await {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product export saved.");
                                     }
                                 }
-                                Err(msg) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg),
+                                Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
+                                Err(r) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message),
                             }
                             loading.set(false);
                         });
@@ -483,7 +529,8 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     if loading() { "Exporting\u{2026}" } else { "{heading}" }
                 }
             }
-            OperatorFiles { project_id: operator_project, inspection: operator_inspection }
+            super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
+            OperatorFiles { project_id: operator_project, inspection: operator_inspection, needs_check }
         }
     }
 }
