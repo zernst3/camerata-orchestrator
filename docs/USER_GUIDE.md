@@ -5758,7 +5758,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   unsure row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown
   and decided on its own or together with the others of its fix. The wire value of the second is
   still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
-- **Review timer**: the internal clock on the Flat view's strip (§3).
+- **Review timer**: the internal clock on the Flat view's strip and the Tree lane's strip (§3).
 - **Order**: how the Queue is cut (Curated, By file, By rule, Critical first), and how the Tree
   lane's table lays out its rows (Category first or Flat). The two share one saved choice.
 - **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with

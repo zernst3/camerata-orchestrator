@@ -5182,10 +5182,10 @@ pub fn readme_version_line(version: &ManifestVersion, replaces_seal: Option<&str
     )
 }
 
-/// The README's words for an inspection saved before its scanning build was recorded.
 /// The largest saved-inspection draft the server takes: room for tens of thousands of findings.
 pub const ONBOARD_DRAFT_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
+/// The README's words for an inspection saved before its scanning build was recorded.
 pub const SCANNED_WITH_NOT_RECORDED: &str = "not recorded";
 
 impl ManifestProvenance {
