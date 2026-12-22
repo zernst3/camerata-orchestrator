@@ -1,5 +1,5 @@
 id = "CSHARP-EFCORE-MIGRATIONS-CHECKED-IN-1"
-version = 5
+version = 6
 title = "EF Core migrations are checked into source control and applied as part of the deployment process"
 domain = "csharp:efcore"
 layer = "library"
@@ -12,22 +12,22 @@ verification = "grounded"
 [decision]
 question = "How are EF Core schema migrations produced and applied to the database?"
 default = "migrations-in-source-control"
-why = "EF Core's dotnet ef migrations add command generates a C# migration file and a snapshot of the current model. These files are the executable record of every schema change the application has made, in order. Excluding them from source control breaks the ability to reproduce schema history on a new database, breaks the ability to review schema changes in code review (a migration is code), and breaks coordinated deployment (the application binary expects a schema that the database will not have if migrations are not applied). Applying migrations at application startup (Database.Migrate() in Program.cs) is a common pattern but has a failure mode under horizontal scaling: two instances starting simultaneously both attempt to apply the same migration, producing locking contention or a double-apply error. Applying migrations as a pre-deploy step (a migration job, EF Bundles, or a CI/CD pipeline step that runs dotnet ef database update before the new binary is deployed) decouples schema changes from application startup and allows a single migration run per deployment. The EnsureCreated() method is a separate anti-pattern: it creates the schema from the current model snapshot without creating or tracking any migration, so subsequent migrations cannot be applied to a database that was created via EnsureCreated."
+why = "EF Core's dotnet ef migrations add command generates a C# migration file and a snapshot of the current model. These files are the executable record of every schema change the application has made, in order. Excluding them from source control breaks the ability to reproduce schema history on a new database, breaks the ability to review schema changes in code review (a migration is code), and breaks coordinated deployment (the application binary expects a schema that the database will not have if migrations are not applied). Applying migrations at application startup (Database.Migrate() in Program.cs) is a common pattern but has a failure mode under horizontal scaling: before EF Core 9, two instances starting at the same time could both apply the same migration. Since EF Core 9 a database-wide lock prevents that, but the running app still needs the right to change the schema and nobody reviews the SQL first. Applying migrations as a pre-deploy step (an EF Core migration bundle for automation, or a SQL script where someone reviews the SQL, applied before the new binary is deployed) decouples schema changes from application startup and allows a single migration run per deployment. The EnsureCreated() method is a separate anti-pattern: it creates the schema from the current model snapshot without creating or tracking any migration, so subsequent migrations cannot be applied to a database that was created via EnsureCreated."
 
 [[option]]
 id = "migrations-in-source-control"
 label = "Migrations generated via dotnet ef migrations add, checked in, applied as a pre-deploy step"
-directive = "Schema changes are made by modifying the EF Core model (entities, relationships, configuration) and running dotnet ef migrations add <Name> to generate a migration file. The generated migration file and the updated model snapshot are committed to source control in the same PR as the model change they implement. Migrations are applied as a pre-deploy step (migration runner job, EF Bundle or pipeline step), not inside Program.cs. Database.EnsureCreated() is forbidden in production code; it may appear only in test setup helpers that create in-memory or ephemeral databases."
+directive = "Schema changes are made by modifying the EF Core model (entities, relationships, configuration) and running dotnet ef migrations add <Name> to generate a migration file. The generated migration file and the updated model snapshot are committed to source control in the same PR as the model change they implement. Migrations are applied as a pre-deploy step (an EF Core migration bundle, a SQL script or another pipeline step), not inside Program.cs. Database.EnsureCreated() is forbidden in production code; it may appear only in test setup helpers that create in-memory or ephemeral databases."
 remediation = """
 Generate a migration file with dotnet ef migrations add for this schema change, and commit the migration file and the updated model snapshot in the same PR as the entity change that caused it. Apply migrations as an explicit pre-deploy step rather than relying on EnsureCreated. Verify by confirming the migrations folder in source control reflects the current entity model and a fresh database ends up in the same schema state after applying them.
 """
-why = "Checked-in migrations are reviewable, reproducible and deployable independently of application startup; a pre-deploy runner avoids startup-time migration races under horizontal scaling."
+why = "Checked-in migrations are reviewable, reproducible and deployable independently of application startup; a pre-deploy step keeps the right to change the schema out of the running app."
 
 [[option]]
 id = "migrate-on-startup"
 label = "Database.Migrate() called in Program.cs on every startup"
 directive = "context.Database.Migrate() (or equivalent) is called during application startup so the database schema is always brought to the latest migration when the process starts. Migrations are still checked into source control."
-why = "Simpler to configure than a separate deployment step; races under concurrent restarts can cause locking errors on the migration history table. Acceptable for single-instance deployments where startup races do not occur."
+why = "Simpler to configure than a separate deployment step; EF Core 9 and later take a database-wide lock, so concurrent starts no longer race. Acceptable when the app may hold the right to change the schema and nobody has to review the SQL first."
 
 [[option]]
 id = "ensure-created-no-migrations"
