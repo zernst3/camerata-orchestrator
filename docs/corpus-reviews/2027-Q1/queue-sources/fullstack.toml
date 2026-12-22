@@ -1,0 +1,30 @@
+# Corpus review, Q1 2027, issue #1221. Domain: fullstack. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 1 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1):
+# - ARCH-MONOLITH-FIRST-1 [Wording or source, low] was UNCERTAIN, source not reached
+#   Accept.
+
+[[entry]]
+rule = "ARCH-MONOLITH-FIRST-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 3, is SHIFTED here. The page opens. Fowler argues in 2015 for starting with a monolith, presents the other side too and calls all advice on the topic tentative. The rule presumes no answer among three. So its title and its source lean one way while its text does not."
+since = "unknown"
+should_say = "Keep the three equal options. In the title of the source add \"(an argument for one of the options, called tentative by its author)\" and add the two Microsoft guides that sweep 3 read, which weigh all three."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "martinfowler.com: Monolith First"
+address = "https://martinfowler.com/bliki/MonolithFirst.html"
+version = "2015-06-03"
+read_on = "2026-12-22"
+publisher = false
+supports = "partly"
